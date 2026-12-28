@@ -4,32 +4,13 @@ mod append;
 mod queue;
 use super::*;
 use crate::render::skinning::dispatch::tests::standalone::raster::tiles::compact as flat;
+use crate::render::test_support::tile_lists::{
+    CLOUD, SPANS, references, span_input, unpack_compact,
+};
 use bevy_msaa_oit::{MsaaOitError, experimental::TileLists};
 use flat::surface::review::timing;
 pub(super) use queue::setup_matched;
 use std::sync::{Arc, atomic::AtomicUsize};
-
-const SPANS: &str = include_str!("lists.wesl");
-const CLOUD: u32 = u32::MAX;
-
-#[test]
-fn span_bindings_match_compact_scan() {
-    let module = validate(SPANS, None).unwrap();
-    for entry in &module.entry_points {
-        assert_eq!(entry.workgroup_size, [128, 1, 1]);
-    }
-    assert_eq!(kernel_bindings(&module, "count_spans"), [0, 4, 5, 8]);
-    assert_eq!(kernel_bindings(&module, "scatter_spans"), [0, 4, 5, 8, 11]);
-}
-
-fn span_input(grid: UVec2, spans: &[URect], slots: u32) -> Vec<[u32; 4]> {
-    let mut input = vec![[grid.x, slots, 0, 0]];
-    for r in spans {
-        assert!(r.min.cmple(r.max).all() && r.max.cmple(grid).all());
-        input.push([r.min.x, r.min.y, r.max.x, r.max.y]);
-    }
-    input
-}
 
 type ScanPass<'a> = (&'a ComputePipeline, u32, BindGroup);
 
@@ -176,36 +157,7 @@ fn read_lists(
     }
     let headers = words::<[u32; 2]>(gpu, headers);
     let ids = flat::words(gpu, ids);
-    Ok(unpack(columns, headers, &ids))
-}
-
-fn unpack(columns: u32, headers: Vec<[u32; 2]>, ids: &[u32]) -> TileLists {
-    let mut cursor = 0;
-    let ranges = headers.into_iter().map(|[start, len]| {
-        assert_eq!(cursor, start);
-        cursor += len;
-        (start, len)
-    });
-    tile_lists(columns, ranges, ids)
-}
-
-fn tile_lists(columns: u32, ranges: impl Iterator<Item = (u32, u32)>, ids: &[u32]) -> TileLists {
-    let mut result = TileLists::new();
-    for (tile, (start, len)) in ranges.enumerate() {
-        if len == 0 {
-            continue;
-        }
-        let mut draws = ids[start as usize..(start + len) as usize].to_vec();
-        // Atomic scatter can permute IDs. Restore stable instance runs for
-        // the existing CPU encoder. Never use the scatter slot as a tie key.
-        draws.sort_unstable();
-        if draws.last() == Some(&CLOUD) {
-            draws.pop();
-        }
-        let tile = count(tile);
-        result.insert((tile / columns * 16, tile % columns * 16), draws);
-    }
-    result
+    Ok(unpack_compact(columns, headers, &ids))
 }
 
 fn stress(builder: &Builder) {

@@ -7,7 +7,7 @@ mod replay;
 mod storage;
 mod waves;
 use super::*;
-use append::{Append, references};
+use append::Append;
 use bevy_msaa_oit::experimental::{CaptureGrid, TileQueue};
 
 const QUEUE: &str = include_str!("queue.wesl");

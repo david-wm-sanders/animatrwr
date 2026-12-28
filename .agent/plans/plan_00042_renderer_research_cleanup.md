@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth) and [3I](#stage-3i--scene-composition-and-fading) complete · Binning and list review next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading) and [3J](#stage-3j--mixed-scene-binning-and-tile-lists) complete · Queue review next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -276,6 +276,32 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 **Reproduction.** Use the [3A release command and supervisor](#stage-3a--plugin-regressions) with the [3G limits](#stage-3g--resident-inputs-and-resolution) and 640 MiB resize headroom. Run `composition::verify_scene_composition`, the offset 320 px camera control and all four 3A fade labels separately on Vulkan and DX12. For the original `verify_bevy_scene`, `verify_bevy_fade` and `verify_bevy_ghosts` use [Plan 25’s 9.1 settings](plan_00025_compute_rasterisation.md#91-results) with `RWR_CAMERA_HDR=1`. Compare the scene, fade and ghost records in each backend’s `control` and `repeat` logs under `target/renderer-cleanup/1d9fb3a/`.
 
 **3I review approved.** Retain the two-ghost experiment and its CPU reference for checking independent surfaces and transparency ordering.
+
+### Stage 3J — Mixed scene binning and tile lists
+
+- [x] Trace all eight checks through the CPU bins, compact scan, bounded append and queue consumers. Run the four verification filters and the retained two-ghost reference on both APIs before extraction.
+- [x] Isolate the tile span format, shader bindings, sizing and readback checks. Verify rank preservation, cloud-only tiles and exact recovery capacity without a GPU.
+- [x] Compare the inventories and repeat the supervised controls. Review the profiling cases separately from the correctness controls.
+
+**Ownership · based on `4e6c272`.** [Bevy MSAA OIT](../../crates/bevy_msaa_oit/src/geometry.rs) builds the CPU reference. A clipped triangle still consumes its original rank. The final rectangle reserves cloud coverage and contributes no triangle ID. [The trial hook](../../crates/bevy_msaa_oit/src/render.rs) compares every returned list against the CPU bins before allowing capture. The queued path also needs the same rectangle header, checked capacity and compact retry.
+
+| Original tests under `scene::ghosts::check` | Decision for Checkpoint B |
+| --- | --- |
+| `lists::span_bindings_match_compact_scan`, `lists::append::append_layout_and_limits` | Move both to [`render::test_support::tile_lists`](../../crates/bevy_voxel_anim/src/render/test_support/tile_lists.rs) with the [unchanged shader](../../crates/bevy_voxel_anim/src/render/test_support/tile_lists.wesl). Keep these checks CPU-only. |
+| `bins::verify_bevy_bins` | Keep the full-view and bounded CPU comparison, including near-plane fallback. The portable, subgroup, append and queue controls share its five scenes. |
+| `lists::verify_bevy_lists`, `lists::verify_bevy_wave_lists` | Keep both exact builders. They cover the final partial block, capacity refusal, many overlapping triangles and the live mixed provider. |
+| `lists::append::verify_bevy_append` | Keep the 4–64 slot boundary checks and whole-view retry. A cloud reservation can overflow a full tile even though it adds no draw. |
+| `lists::profile_bevy_lists`, `lists::append::profile::profile_bevy_append` | Keep for now. They check results after replay at larger resolutions, including concentrated versus spread-out references. Preserve those assertions before retiring timing loops. |
+
+**Results.** All 28 supervised runs passed and recovered. On each backend the same 147 correctness records repeated exactly, including coverage, pane intersections, ghost comparisons and retry counts. The five scenes scheduled 28, 212, 82, 256 and 256 tiles respectively, matching [Plan 25](plan_00025_compute_rasterisation.md#94d12-results). Portable and subgroup scans checked 98 mixed lists each. Forced overflow triggered six retries per backend.
+
+Both queue modes passed, including CPU fallback. Each API also checked three scan sizes and 50 append cases at 1080p and 4K. Concentrated references triggered retry at 4, 8 and 16 slots at both sizes. The approved 32-slot setting fitted all ten workloads. These replay checks establish correctness only. No new timing comparison was made.
+
+**Verification.** Ordinary and release passed 308 tests each, the visibility probe passed 311 and `cargo test --locked -p bevy_msaa_oit --lib` passed 21. The three voxel inventories differ only by the two moved checks and two new CPU tests. All 231 ignored names are unchanged. Workspace formatting and strict library Clippy passed. Test Clippy retained 41 warnings.
+
+**Reproduction.** Use the [3A release build and supervisor](#stage-3a--plugin-regressions) with the [3G limits](#stage-3g--resident-inputs-and-resolution), 640 MiB resize headroom and Plan 25’s [9.1 environment](plan_00025_compute_rasterisation.md#91-results) with HDR. Run the four verification filters above plus `verify_bevy_ghosts` before and after extraction on both APIs. Also run the two profiling filters and `verify_bevy_queue` and `verify_bevy_queue_fallback` after extraction. Set `RWR_QUALIFY=queued` for the two queue filters and `batched` otherwise. Compare `coverage`, `checked_mixed_lists`, `append_retries`, `intersection`, `pair` and `half_pane` records under `target/renderer-cleanup/4e6c272/`.
+
+**3J review approved.** Keep both profiling cases for their large-grid and concentrated-overlap replay checks.
 
 ## Stage 4 — Retire experiments in batches
 

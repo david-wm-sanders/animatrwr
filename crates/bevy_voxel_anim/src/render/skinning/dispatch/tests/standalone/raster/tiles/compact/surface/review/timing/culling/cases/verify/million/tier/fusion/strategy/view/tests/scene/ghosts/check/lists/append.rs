@@ -1,6 +1,7 @@
 //! 9.4D.4. One fixed run per tile. Consume a whole view or retry it
 //! through the approved compact builder. Never expose a partial list.
 use super::*;
+use crate::render::test_support::tile_lists::{append_sizes, unpack_append};
 mod profile;
 
 const SLOTS: [u32; 5] = [4, 8, 16, 32, 64];
@@ -8,49 +9,6 @@ const SLOTS: [u32; 5] = [4, 8, 16, 32, 64];
 pub(super) struct Append {
     pub(super) pipeline: ComputePipeline,
     pub(super) compact: Builder,
-}
-
-pub(super) fn references(spans: &[URect]) -> Result<u32, MsaaOitError> {
-    spans.iter().try_fold(0u32, |total, span| {
-        span.width()
-            .checked_mul(span.height())
-            .and_then(|n| total.checked_add(n))
-            .ok_or(MsaaOitError::Capacity)
-    })
-}
-
-fn sizes(grid: UVec2, jobs: u32, slots: u32, limit: u64) -> Result<[u64; 4], MsaaOitError> {
-    let tiles = grid.x.checked_mul(grid.y).ok_or(MsaaOitError::Capacity)?;
-    let entries = tiles.checked_mul(slots).ok_or(MsaaOitError::Capacity)?;
-    let bytes = [
-        (u64::from(jobs) + 1) * 16,
-        u64::from(tiles) * 4,
-        4,
-        u64::from(entries) * 4,
-    ];
-    if jobs == 0 || bytes.iter().any(|&n| n == 0 || n > limit) {
-        return Err(MsaaOitError::Capacity);
-    }
-    Ok(bytes)
-}
-
-#[test]
-fn append_layout_and_limits() {
-    let module = validate(SPANS, Some("APPEND")).unwrap();
-    assert_eq!(kernel_bindings(&module, "append_spans"), [0, 4, 7, 8]);
-    assert_eq!(module.entry_points[0].workgroup_size, [128, 1, 1]);
-    let grid = UVec2::new(240, 135);
-    assert_eq!(
-        sizes(grid, 3, 64, 8_294_400).unwrap(),
-        [64, 129_600, 4, 8_294_400]
-    );
-    for (size, slots, limit) in [
-        (grid, 64, 8_294_399),
-        (grid, 0, u64::MAX),
-        (UVec2::splat(32768), 4, u64::MAX),
-    ] {
-        assert_eq!(sizes(size, 3, slots, limit), Err(MsaaOitError::Capacity));
-    }
 }
 
 impl Append {
@@ -75,7 +33,7 @@ impl Append {
         if jobs > limits.max_compute_workgroups_per_dimension {
             return Err(MsaaOitError::Capacity);
         }
-        let bytes = sizes(
+        let bytes = append_sizes(
             grid,
             jobs,
             slots,
@@ -165,11 +123,7 @@ fn read_append(
     }
     let counts = flat::words(gpu, &replay.outputs[0]);
     let ids = flat::words(gpu, &replay.outputs[1]);
-    let ranges = counts.into_iter().enumerate().map(|(tile, n)| {
-        assert!(n <= slots);
-        (count(tile) * slots, n)
-    });
-    Some(tile_lists(columns, ranges, &ids))
+    Some(unpack_append(columns, slots, counts, &ids))
 }
 
 fn stress(append: &Append) {
