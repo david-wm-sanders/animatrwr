@@ -1,0 +1,76 @@
+# Renderer research inventory · 9e86b55
+
+[Plan 42](../plan_00042_renderer_research_cleanup.md#stage-1--classify-the-research) covers 423 tests and 75 shaders. Match the most specific module path first. Counts include the exceptions below. A shader count describes where the source lives, including shaders loaded by other families. Zero often means the family borrows its parent’s fixtures.
+
+**Keep** preserves the case in place. **Move** preserves its name and inputs under the proposed home. **Archive** preserves the source and historical instructions in the snapshot. **Unresolved** keeps the code in place until its consumers and assertions have successors. No replacements are proposed yet. Never remove a whole subtree based on one row.
+
+## Skinning and dispatch
+
+Start at `render/skinning`. Most entries below `dispatch/tests/standalone/raster` are GPU experiments. The five plugin checks are actual consumer regressions hidden 20 levels down.
+
+| Module or subtree | Plans | Regular / ignored | Shaders | Proposed action | Behaviour and dependencies |
+| --- | --- | ---: | ---: | --- | --- |
+| `skinning/tests + dispatch/tests` | 18 | 2 / 3 | 0 | keep | Skinning slots, device limits, pose reuse and updates |
+| `standalone` | 18, 25 | 3 / 1 | 0 | keep | Packed decoder, pose addressing and WESL bindings |
+| `raster` | 25, 33, 38 | 6 / 11 | 3 | move | Hardware ownership oracle, projections, depth ties, Standard and wave compatibility → raster/tests/coverage |
+| `tiles` | 25 | 3 / 6 | 1 | unresolved | Masks, compact lists and partial edges. Separate legacy tile budgets from current capacity checks |
+| `compact/surface` | 25 | 2 / 0 | 2 | move | Contour and effect shader interfaces → raster/tests/effects |
+| `surface/review` | 25 | 3 / 7 | 1 | unresolved | Projection parity, effects, capsule motion and storage clocks share fixture builders |
+| `timing/culling` | 25 | 14 / 8 | 4 | unresolved | Conservative culling and holes share fixtures with rejected bone and cluster variants |
+| `compact/scale` | 25, 38 | 31 / 3 | 4 | unresolved | Bounded projection, scan, shader variants and winner offsets feed later raster fixtures |
+| `verify/million` | 18, 25, 38 | 14 / 19 | 0 | unresolved | Pose ranges, chunking, dispatch budgets and selector thresholds feed 8D and the CPU crossover |
+| `fusion/strategy` | 18, 25, 38 | 0 / 15 | 0 | unresolved | Scale, contour and tile profiling. Preserve the 8D and parallel pose baselines |
+| `strategy/view` | 25, 27 | 3 / 1 | 1 | move | Budget admission and view integration → raster/tests/admission |
+| `tests/resident` | 25, 27 | 2 / 3 | 0 | move | Resolution, resident and capability refusal → raster/tests/resident |
+| `resolution/plugin` | 25, 27 | 0 / 5 | 0 | move | Camera lifecycle, activation and fallback → raster/tests/plugin |
+| `tests/occlusion` | 25 | 3 / 1 | 2 | unresolved | Pyramid and gating checks. Confirm which depth controls remain in use |
+| `tests/scene` | 25, 37 | 0 / 3 | 1 | unresolved | Moving pane, independent ghosts and fade comparisons share provider setup |
+| `ghosts/check/{bins, lists}` | 25, 37 | 2 / 6 | 1 | unresolved | CPU list, append and bounded recovery references still underpin Plan 25 |
+| `lists/queue` | 25, 37 | 2 / 10 | 4 | unresolved | Queue storage, replay, sparse occupancy and deep-stack comparisons |
+| `check/stored` | 25, 35 | 6 / 2 | 4 | unresolved | Offscreen storage, simultaneous allocation and resize admission controls |
+| `stored/demand` | 25, 37 | 3 / 9 | 6 | unresolved | Regenerated winners, one-slot cache, direct reads and edge controls |
+| `stored/paired` | 25 | 1 / 1 | 0 | unresolved | Matched producer inputs and direct replay slices for stored versus regenerated comparisons |
+
+## Surfaces
+
+Start at `render/surface/tests`. The sparse branch starts at `overlap/visible/review/sparse_trial`. The capture shaders serve nested modules even when those modules own no shader files.
+
+| Module or subtree | Plans | Regular / ignored | Shaders | Proposed action | Behaviour and dependencies |
+| --- | --- | ---: | ---: | --- | --- |
+| `surface/tests` | 18, 35 | 5 / 17 | 2 | keep | Private surface ownership, alpha, scene depth, parity, lifetime and recovery |
+| `proximity` | 39, 41 | 0 / 4 | 0 | keep | Camera capsule, dithering and fade recovery. Preserve the unmarked-camera checks |
+| `overlap` | 35, 37 | 2 / 5 | 2 | move | Independent winners and hardware composition reference → surface/tests/overlap |
+| `overlap/visible` | 18, 35 | 13 / 3 | 4 | unresolved | Tile directories, page ordering, visibility and remapped commands |
+| `visible/review` | 27, 35 | 3 / 11 | 0 | unresolved | RGBA16F controls, occupancy, output precision and scene capture |
+| `sparse_trial` | 35 | 8 / 8 | 0 | unresolved | Sparse hardware parity, limits, readbacks and dense recovery fixtures |
+| `sparse_trial/motion` | 35, 36 | 45 / 12 | 0 | unresolved | Growth, retries, shared memory leases and streaming readback. Admission is used across trees |
+| `sparse_trial/integration` | 35, 37 | 2 / 4 | 0 | move | Crossing panes, MSAA and tie references → surface/tests/transparency |
+| `integration/oit` | 37 | 2 / 5 | 0 | move | Native winners and active plugin routing → surface/tests/oit |
+| `integration/capture` | 37 | 3 / 2 | 16 | unresolved | Mixed capture layout and shader validation. Shared shaders also feed tiling cases |
+| `capture/resolve/tiles` | 37 | 13 / 14 | 1 | unresolved | Coverage, ordering, batching, deep meshes and shared output |
+| `tiles/batch/live` | 37 | 3 / 4 | 0 | move | Live batching, binning and intersections → surface/tests/oit/live |
+| `sparse_trial/outlines` | 33, 38 | 20 / 1 | 16 | unresolved | Separate shipped contour and spacing checks from superseded glow variants |
+
+## Exceptions to the family defaults
+
+Move `scene_and_export` to `surface/tests/oit/export` with its paired control. [Photographrwr](../../../src/plugins/photographrwr/output.rs) consumes its `RWR_MIXED_RGBA` output in `mixed_transparency_png`. Preserve the readback and PNG round trip together.
+
+The following **19 ignored tests** are archive candidates. Keep the shader, input and reference helpers shared with retained cases until their last consumer moves.
+
+| Plan | Candidates | Why |
+| --- | --- | --- |
+| 25 | `profile_raster_contention`, `profile_bone_culling`, `profile_cluster_culling`, `profile_coarse_culling` | Historical alternatives to the retained raster and culling paths |
+| 25, 38 | `profile_shading_waves`, `profile_wave_fusion`, `profile_adaptive_fusion`, `profile_fused_scatter` | Timing comparisons for alternative wave and fused kernels |
+| 25 | `diagnose_bevy_queue`, `diagnose_bevy_stacks`, `diagnose_bevy_cache` | Instrumented diagnostics only. Keep the corresponding qualification and correctness cases pending review |
+| 27, 35 | `surface_cost_camera_colour`, `investigate_order`, `compare_budgets`, `sparse_surface_cost`, `dense_4k_gpu_pilot`, `surface_cost` | Historical camera, allocation and timing trials. Keep the admission, retry and precision assertions |
+| 37 | `insertion_sort`, `network_sort` | Earlier sort comparisons. Review deep-stack and eight-key replay coverage separately |
+
+## Migration order
+
+1. **Save the plugin checks first.** Move `verify_bevy_plugin`, `verify_bevy_plugin_camera`, `verify_bevy_plugin_fallback`, `verify_bevy_plugin_lifetimes` and `verify_bevy_plugin_recovery` under `render::raster::tests::plugin`. Preserve the bundled arm, late activation, offset and resize, marker removal, missing features, zero budget, multi-camera growth and replacement of resources. Match existing image hashes and report assertions.
+2. **Separate shared support.** The [surface fixture](../../../crates/bevy_voxel_anim/src/render/surface/tests.rs) exports `target`, `update_until`, `screenshot` and `fade_parameters`. Its `admission` re-export traverses `overlap → visible → review → sparse_trial → motion::shared`. Move the shared budget and lease together with their tests before touching that chain. The raster host, stored and on-demand comparisons borrow them.
+3. **Keep live paths reproducible.** Plan 18 still needs the pose crossover controls. Plan 25 needs the scale, pane, ghost and cache baselines. Plan 27 depends on the plugin checks and the separate viewer fixtures. Plan 41 needs Plan 39’s `camera_fade_recovery`, the route controls and the new High F7 mixed-surface test. Preserve the active `bevy_msaa_oit` crate and integrations. Keep historical trials separate from public APIs.
+4. **Audit hooks before removing anything.** The ownership helpers `trial_rasters`, `prepare_indirect`, `select_layers`, `draw_colour` and `draw_compact` serve visibility, outline and overlap experiments. Preserve production draw paths and check test-only dispatch counters and `freeze_set` separately. Recheck relative shader includes when moving files. The [renderer guide](../../../crates/bevy_voxel_anim/docs/render-architecture.md) links to the manual cache and standalone resolver.
+5. **Migrate filters and documentation.** The [benchmark skill](../../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) links to the sparse trial. The supervisor accepts a caller-provided case label and command. Preserve exact Rust filters and the `RWR_GPU_GUARD`, `RWR_GPU_CASE` and fixture environment contracts. Use archived sources for old commands. A textual match alone is insufficient, as “intersections” in the visibility tool guide refers to geometry.
+
+Local evidence under `target/renderer-cleanup/9e86b55/` includes `tests.csv` (qualified name, source, ignored status, plan and action), `files.csv` (fixtures, includes and environment controls) and `references.csv` (candidate references for review). The latter includes prose and this inventory is a proposal pending Checkpoint A.
