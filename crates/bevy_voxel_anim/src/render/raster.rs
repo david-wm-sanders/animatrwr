@@ -22,7 +22,7 @@ use bevy::{
         Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderSystems,
         camera::ExtractedCamera,
         render_asset::RenderAssets,
-        render_resource::{PipelineCache, TextureFormat, TextureUsages, WgpuFeatures},
+        render_resource::{PipelineCache, TextureFormat, TextureUsages, WgpuFeatures, WgpuLimits},
         renderer::{RenderDevice, RenderQueue},
         storage::GpuShaderBuffer,
         sync_world::RenderEntity,
@@ -317,13 +317,12 @@ fn prepare(
         .retain(|id, _| views.routes.get(id) == Some(&Ok(())));
 }
 
-fn check_device(device: &RenderDevice) -> Result<(), Issue> {
-    let limits = device.limits();
+fn check_device(features: WgpuFeatures, limits: &WgpuLimits) -> Result<(), Issue> {
     let required = WgpuFeatures::SHADER_INT64
         | WgpuFeatures::SHADER_INT64_ATOMIC_ALL_OPS
         | WgpuFeatures::SHADER_INT64_ATOMIC_MIN_MAX
         | WgpuFeatures::SUBGROUP;
-    if !device.features().contains(required)
+    if !features.contains(required)
         || limits.max_storage_buffers_per_shader_stage < 8
         || limits.max_compute_invocations_per_workgroup < 256
         || limits.max_compute_workgroup_size_x < 256
@@ -357,7 +356,7 @@ impl Views {
         }
         let device = &inputs.device;
         let limits = device.limits();
-        check_device(device)?;
+        check_device(device.features(), &limits)?;
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
         let Some(&(draw, _)) = members.entities_cpu_culling.first() else {
             return Err(Issue::Subject);
@@ -484,6 +483,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packed_and_subgroup_requirements_are_independent() {
+        let required = WgpuFeatures::SHADER_INT64
+            | WgpuFeatures::SHADER_INT64_ATOMIC_ALL_OPS
+            | WgpuFeatures::SHADER_INT64_ATOMIC_MIN_MAX
+            | WgpuFeatures::SUBGROUP;
+        let limits = WgpuLimits::default();
+        assert_eq!(check_device(required, &limits), Ok(()));
+        for feature in required.iter() {
+            assert_eq!(
+                check_device(required - feature, &limits),
+                Err(Issue::Device),
+                "{feature:?}"
+            );
+        }
+    }
+
+    #[test]
     fn strict_report_requires_every_member_and_no_fallback() {
         let good = VoxelRasterReport {
             camera: Entity::PLACEHOLDER,
@@ -498,6 +514,22 @@ mod tests {
             issue: None,
         };
         assert!(good.matches_request());
+        let fallback = VoxelRasterReport {
+            expected: 1,
+            composed: 0,
+            billboards: 1,
+            fallback: Some(VoxelPath::VertexDirect),
+            issue: Some(Issue::Pending),
+            ..good
+        };
+        assert!(!fallback.matches_request());
+        assert!(
+            !VoxelRasterReport {
+                composed: 1,
+                ..fallback
+            }
+            .matches_request()
+        );
         for bad in [
             VoxelRasterReport {
                 composed: 2,

@@ -1,6 +1,7 @@
 //! Only the ordinary plugin is installed. There is no Host, research
 //! adapter, bench-only render system or readback in the production path.
 mod lifetime;
+mod resident;
 mod view;
 use crate::{
     VoxelPath, VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRenderPreferences,
@@ -122,6 +123,7 @@ fn verify_bevy_plugin_camera() {
     run(VoxelPath::VertexDirect, |app| {
         app.insert_resource(ClearColor(Color::BLACK));
         let (model, clip) = running_cowboy();
+        let points = crate::point_buffer::pack_points(&model.points);
         spawn_actor(app, model, clip, 0.);
         let shot = Shot::new(app);
         let cam = shot.cam;
@@ -150,6 +152,7 @@ fn verify_bevy_plugin_camera() {
 
         assert!(selected(app, cam));
         assert!(clean != green && rear != green);
+        resident::check_samples(app, &shot, &points, [&clean, &green, &rear, &front]);
     });
 }
 
@@ -173,6 +176,11 @@ fn verify_bevy_plugin_fallback() {
                 })
         });
         let fallback = screenshot(app, cam);
+        let views = app
+            .sub_app(bevy::render::RenderApp)
+            .world()
+            .resource::<super::Views>();
+        assert!(views.pipes.is_none() && views.states.is_empty());
         app.world_mut()
             .entity_mut(cam)
             .remove::<VoxelRasterCamera>();

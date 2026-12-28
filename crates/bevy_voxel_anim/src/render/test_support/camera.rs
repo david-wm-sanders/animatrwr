@@ -1,4 +1,5 @@
 //! Four-sample perspective camera with a physical viewport inside a padded target.
+mod samples;
 use super::target;
 use bevy::{
     camera::Viewport, core_pipeline::tonemapping::Tonemapping, prelude::*,

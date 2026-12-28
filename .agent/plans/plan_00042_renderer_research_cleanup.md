@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility) and [3F](#stage-3f--view-admission-and-routing) complete · Resident checks next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing) and [3G](#stage-3g--resident-inputs-and-resolution) complete · Occlusion review next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -203,6 +203,32 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 | First resized to 281 × 157 | 2,395 compute, 2,387 without sampleable depth, 2,165 at 1× MSAA |
 
 **Reproduction.** Use the [3A release build](#stage-3a--plugin-regressions) and set `RWR_DIR` for vanilla `soldier_cowboy_pink` and `running`. Run the exact `verify_bevy_view` filter from `--ignored --list` with Plan 25’s 9.1 environment. Run `render::raster::tests::plugin::view::verify_camera_routes` with only the game root. Use one supervised process per case and backend with `--peak-mib 3072 --resize-mib 256 --reserve-mib 2048`. On the RTX 5070 Ti the control and plugin peaked at 222 and 220 MiB above idle on Vulkan, 183 and 184 MiB on DX12. All recovered. Logs and inventories are under `target/renderer-cleanup/5bf759b/`.
+
+### Stage 3G — Resident inputs and resolution
+
+- [x] Trace the two CPU and three GPU cases. Run the original resident, failure and offset HDR controls on both backends before changing shared fixtures.
+- [x] Test the plugin's strict delivery report and individual device feature requirements. Cover native, packed-disabled and wave-disabled fallback.
+- [x] Exercise live point and pose pages, a nonzero point range, palette changes, a frozen panda after removal of its live parent and return to the cowboy.
+- [x] Share the four-sample CPU colour reference with the installed plugin. Keep bounded readbacks and the trial’s separate DX12 sRGB diagnostic.
+- [x] Verify the inventory, supervised runs, capture hashes and coverage map. Keep the historical controls through Checkpoint B.
+
+| Historical check | Retained coverage |
+| --- | --- |
+| `strict_requires_one_complete_replacement` | [`strict_report_requires_every_member_and_no_fallback`](../../crates/bevy_voxel_anim/src/render/raster.rs) rejects incomplete, duplicate and fallback submissions using the actual plugin report. |
+| `packed_and_subgroup_requirements_are_independent` | The same name under `render::raster::tests` now tests the production device check with each required feature removed in turn. |
+| `verify_bevy_resident` | [`resident::verify_resident_inputs`](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/resident.rs) compares bound page identities, the first GPU skinning job and nine images across the cowboy, panda, pose, palette, frozen copy and recovery. |
+| `verify_bevy_resident_failures` | [Plugin](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin.rs) budget and missing-feature tests, [3A lifetime and recovery](#stage-3a--plugin-regressions) and [3F attachment checks](#stage-3f--view-admission-and-routing). Refusal on a feature-limited device leaves no raster pipeline or camera state. The adapter alone promises retention of the old buffer ID after a refused resize. |
+| `verify_bevy_resolution` | `verify_bevy_plugin_camera` uses the [shared sample checker](../../crates/bevy_voxel_anim/src/render/test_support/camera/samples.rs) on the plugin’s raw and outlined winners. Only test builds enable copies from these buffers and the job list. The adapter retains its early-pass comparison and sRGB diagnostic. |
+
+**Results based on `f41ba57`.** All 42 supervised processes recovered on the RTX 5070 Ti. Peak growth over idle reached 1,765 MiB on Vulkan and 1,724 MiB on DX12. Ordinary and release each passed 306 tests and `visibility-probe` passed 309. All listed 229 ignored. One CPU and one ignored GPU test were added. Formatting and strict library Clippy passed. Test Clippy retained 41 warnings. Local evidence is under `target/renderer-cleanup/f41ba57/`.
+
+- **Resident inputs.** All 18 offset, slot and point-count records matched [Plan 25](ref/plan_00025_96b_resident.csv). The original adapter already differed from all 18 historical image hashes before 3G. Its pre-change images repeated exactly after extraction. The adapter uses an sRGB camera for this sequence and the plugin requires HDR. Keep the [new plugin hashes](ref/plan_00042_resident_hashes.csv) separate for Checkpoint B. The frozen panda matched its original pose even after despawning its parent.
+- **Resolution.** All 64 HDR images were within one byte per channel of the CPU reconstruction. Both origins matched the [3A captures](ref/plan_00042_plugin_hashes.csv) through 1080p. At 1440p and 4K the final crops differed by origin but matched their respective [Plan 25 references](ref/plan_00025_96b3_camera.csv). Raw and outlined buffers matched between origins at every size. The 320 × 180 DX12 sRGB control still showed 982 foreground-glass pixels beyond tolerance. No HDR case showed that error.
+
+**Reproduction.** Use the [3A release build](#stage-3a--plugin-regressions) with the [local ATL setup](#stage-3e--subgroup-compatibility) as needed. Run each exact filter separately on each backend with `RWR_DIR` set. Use 4,864 MiB peak, 2,048 MiB reserve and 640 MiB resize, increasing resize to 768 MiB at 1440p and 1,536 MiB at 4K.
+
+- Under `render::raster::tests::plugin`, use the 3A settings for `resident::verify_resident_inputs`, `verify_bevy_plugin`, `view::verify_camera_routes` and both `verify_bevy_plugin_fallback` modes. Run `verify_bevy_plugin_camera` at widths 320, 1920, 2560 and 3840 with `RWR_VIEW_HDR=1` and `RWR_VIEW_OFFSET` unset or 1.
+- For the adapter use [Plan 25’s resident inputs](plan_00025_compute_rasterisation.md#96b1-results) with the same 3A executable. Run the resident case, the failure case with all features and with `packed` or `waves` disabled, and offset HDR at width 320. Repeat the resident and offset checks after extraction, including offset sRGB.
 
 ## Stage 4 — Retire experiments in batches
 

@@ -190,18 +190,28 @@ pub(crate) fn read_range(
     offset: u64,
     size: u64,
 ) -> Vec<u8> {
-    let staging = gpu.0.create_buffer(&BufferDescriptor {
+    read_range_on(&gpu.0, &gpu.1, buffer, offset, size)
+}
+
+pub(crate) fn read_range_on(
+    device: &bevy::render::renderer::RenderDevice,
+    queue: &RenderQueue,
+    buffer: &bevy::render::render_resource::Buffer,
+    offset: u64,
+    size: u64,
+) -> Vec<u8> {
+    let staging = device.create_buffer(&BufferDescriptor {
         label: Some("storage buffer readback"),
         size,
         usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut encoder = gpu.0.create_command_encoder(&default());
+    let mut encoder = device.create_command_encoder(&default());
     encoder.copy_buffer_to_buffer(buffer, offset, &staging, 0, size);
-    gpu.1.submit([encoder.finish()]);
+    queue.submit([encoder.finish()]);
     let slice = staging.slice(..);
     slice.map_async(MapMode::Read, |result| result.unwrap());
-    gpu.0.poll(gpu_benchmark::readback_wait()).unwrap();
+    device.poll(gpu_benchmark::readback_wait()).unwrap();
     slice.get_mapped_range().unwrap().to_vec()
 }
 

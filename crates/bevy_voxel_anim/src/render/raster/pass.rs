@@ -68,6 +68,13 @@ impl CameraPass {
             } else {
                 BufferUsages::STORAGE
             };
+            // Only the test harness reads back jobs and sample winners.
+            #[cfg(test)]
+            let usage = if matches!(slot, Slot::Jobs | Slot::Raw | Slot::Output) {
+                usage | BufferUsages::COPY_SRC
+            } else {
+                usage
+            };
             let buffer = device.create_buffer(&BufferDescriptor {
                 label: Some("Standard camera scratch"),
                 size,

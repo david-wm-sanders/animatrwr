@@ -21,8 +21,8 @@ Start at `render/skinning`. Most entries below `dispatch/tests/standalone/raster
 | `verify/million` | 18, 25, 38 | 14 / 19 | 0 | unresolved | Pose ranges, chunking, dispatch budgets and selector thresholds feed 8D and the CPU crossover |
 | `fusion/strategy` | 18, 25, 38 | 0 / 15 | 0 | unresolved | Scale, contour and tile profiling. Preserve the 8D and parallel pose baselines |
 | `strategy/view` | 25, 27 | 3 / 1 | 1 | replace | [3F](../plan_00042_renderer_research_cleanup.md#stage-3f--view-admission-and-routing) maps all four to production reservations and camera routes. Keep the historical adapter, shader and controls pending Checkpoint B and the dependent resident, scene and occlusion reviews. |
-| `tests/resident` | 25, 27 | 2 / 3 | 0 | move | Resolution, resident and capability refusal → raster/tests/resident |
-| `resolution/plugin` | 25, 27 | 0 / 5 | 0 | move | Camera lifecycle, activation and fallback → raster/tests/plugin |
+| `tests/resident` | 25, 27 | 2 / 3 | 0 | replace | [3G](../plan_00042_renderer_research_cleanup.md#stage-3g--resident-inputs-and-resolution) maps all five to the plugin, including the shared CPU sample reference. Keep the original controls for Checkpoint B. |
+| `resolution/plugin` | 25, 27 | 0 / 5 | 0 | move | [3A](../plan_00042_renderer_research_cleanup.md#stage-3a--plugin-regressions) moved all five camera lifecycle, activation and fallback checks to `raster/tests/plugin`. |
 | `tests/occlusion` | 25 | 3 / 1 | 2 | unresolved | Pyramid and gating checks. Confirm which depth controls remain in use |
 | `tests/scene` | 25, 37 | 0 / 3 | 1 | unresolved | Moving pane, independent ghosts and fade comparisons share provider setup |
 | `ghosts/check/{bins, lists}` | 25, 37 | 2 / 6 | 1 | unresolved | CPU list, append and bounded recovery references still underpin Plan 25 |
