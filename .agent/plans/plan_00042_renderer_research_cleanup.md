@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution) and [3H](#stage-3h--opaque-scene-depth) complete · Scene review next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth) and [3I](#stage-3i--scene-composition-and-fading) complete · Binning and list review next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -252,6 +252,30 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 **Verification.** All 112 control records per backend repeated exactly before and after 3H. All eight supervised processes recovered. The only inventory change was one ignored test. Ordinary and release suites passed 306 tests each, the visibility probe passed 309 and each listed 230 ignored. Workspace formatting and strict library Clippy passed. Test Clippy still reports 41 warnings.
 
 **Reproduction.** Use the [3A release build and filters](#stage-3a--plugin-regressions) and [3G supervision settings](#stage-3g--resident-inputs-and-resolution) with 640 MiB resize headroom. Run `occlusion::verify_opaque_occlusion` and `verify_bevy_plugin_camera` on both APIs. For the historical `verify_bevy_occlusion` use the [9.5 pilot environment](plan_00025_compute_rasterisation.md#95-results) with `RWR_PYRAMID_BASE=waves`, `RWR_PYRAMID=waves-auto` and `RWR_RASTER_PILOT=1`. Compare the `occlusion_check` rows by backend, scene, camera, skinning and early rejection. Logs are under `target/renderer-cleanup/c4cac3b/`.
+
+### Stage 3I — Scene composition and fading
+
+- [x] Trace the original scene, fade and ghost controls. Run all three on Vulkan and DX12 before changing shared fixtures.
+- [x] Verify the plugin’s opaque and faded depth writes, including moving glass and exterior ink.
+- [x] Check the retained fade and overlap controls. Separate plugin fallback from the two-ghost research reference and record the inventory decision for Checkpoint B.
+
+**Coverage map · based on `1d9fb3a`.** Keep the three original filters working until Checkpoint B. The production renderer can present one private fading surface per view. The experimental compositor resolves multiple independent cloud surfaces and mesh fragments together.
+
+| Historical case | Production coverage | Research dependency |
+| --- | --- | --- |
+| [9.2](plan_00025_compute_rasterisation.md#92-results) · `verify_bevy_scene` | 3G checks colours, 3H checks wall coverage and [3I](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/composition.rs) checks depth after presentation. Share the skybox, panels and paused cowboy. | Preserve the single-sample control, early versus late rejection, exact and one-step depth ties and isolated replay in the snapshot. |
+| [9.3](plan_00025_compute_rasterisation.md#93-results) · `verify_bevy_fade` | 3I checks that a private surface leaves depth untouched. Keep [camera fade recovery](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery.rs) for endpoints, linear blending, two cameras, overlap fallback and return to one partial actor. Medium also checks manual opacity and the height sweep. | Keep the sorted glass reference, per-point alpha and bounded sweep with the adapter. The live compute path excludes manual effects. |
+| [9.4](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) · `verify_bevy_ghosts` | Two partial actors trigger whole-view fallback on Ultra. Both must contribute and removing either must restore the remaining actor. | Retain the independent CPU colour reference, moving pane, depth ties, camera reversal and intersecting tilted geometry. The control also exercises bounded scheduling and on-demand replay. Review those consumers before separating the fixture. |
+
+**Results.** Both backends passed the new 384 × 224 HDR test. Each of six frames compared 344,064 scene depth samples with the initial snapshot and shaded winners. At 0 s the plugin wrote 18,251 body and 2,142 exterior samples when opaque. Fading preserved the rear depth at both 0 and 0.2 s. Returning the blue pane and restoring the opaque pose reproduced the corresponding images exactly.
+
+- The [3A manifest](ref/plan_00042_plugin_hashes.csv) matched all eight offset camera images and all eight 15-position fade sweeps across the two APIs. The overlap controls confirmed both actors contributed and Ultra recovered after fallback.
+- All 56 selected historical measurements per API repeated before and after sharing the skybox. The 15 ghost comparisons per backend stayed within one 8-bit step of the CPU reference. Keep those controls for Plan 25. The original adapter still found 4,128 exterior samples, versus the plugin’s 2,142. Its wall image hash already differed from 9.2 before this change (`45c0d955…` versus `27e8d417…`). These are separate image baselines.
+- All 24 qualifying processes passed and recovered. Exclude an initial DX12 camera launch that inherited a cleared `RWR_VIEW_HDR` after the Vulkan fades. It reported camera fallback and recovered. The corrected HDR run passed. Ordinary and release passed 306 tests each, the visibility probe passed 309, and all three inventories gained only the new ignored test (231 ignored). Formatting and strict library Clippy passed. Test Clippy retained 41 warnings.
+
+**Reproduction.** Use the [3A release command and supervisor](#stage-3a--plugin-regressions) with the [3G limits](#stage-3g--resident-inputs-and-resolution) and 640 MiB resize headroom. Run `composition::verify_scene_composition`, the offset 320 px camera control and all four 3A fade labels separately on Vulkan and DX12. For the original `verify_bevy_scene`, `verify_bevy_fade` and `verify_bevy_ghosts` use [Plan 25’s 9.1 settings](plan_00025_compute_rasterisation.md#91-results) with `RWR_CAMERA_HDR=1`. Compare the scene, fade and ghost records in each backend’s `control` and `repeat` logs under `target/renderer-cleanup/1d9fb3a/`.
+
+**3I review approved.** Retain the two-ghost experiment and its CPU reference for checking independent surfaces and transparency ordering.
 
 ## Stage 4 — Retire experiments in batches
 

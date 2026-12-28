@@ -1,9 +1,8 @@
 //! Check every lane before MSAA resolve. The reference is the same pose
 //! without a wall. Each raw winner must survive or disappear as a unit.
 use super::*;
-pub(super) use crate::render::test_support::scene::{panel, ready};
+pub(super) use crate::render::test_support::scene::{panel, ready, skybox};
 use bevy::camera::Hdr;
-use bevy::core_pipeline::Skybox;
 use bevy::pbr::StandardMaterial;
 use bevy::prelude::{Mesh, Mesh3d, MeshMaterial3d, Rectangle};
 
@@ -123,30 +122,6 @@ impl Audit {
         assert!(kept > 500 && lost > 500);
         assert_eq!(edges == 0, single);
     }
-}
-
-fn skybox(app: &mut App, cam: Entity) {
-    let mut image = Image::new_fill(
-        wgpu::Extent3d {
-            width: 2,
-            height: 2,
-            depth_or_array_layers: 6,
-        },
-        wgpu::TextureDimension::D2,
-        &[0, 32, 96, 255],
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        default(),
-    );
-    image.texture_view_descriptor = Some(wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::Cube),
-        ..default()
-    });
-    let handle = app.world_mut().resource_mut::<Assets<Image>>().add(image);
-    app.world_mut().entity_mut(cam).insert(Skybox {
-        image: Some(handle),
-        brightness: 500.,
-        ..default()
-    });
 }
 
 fn panels(app: &mut App, cam: Entity) -> Audit {

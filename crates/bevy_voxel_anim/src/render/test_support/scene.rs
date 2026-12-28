@@ -1,7 +1,7 @@
 //! Actors and ordinary opaque or translucent Bevy meshes used by camera tests.
 use super::screenshot;
 use crate::BillboardDraw;
-use bevy::prelude::*;
+use bevy::{core_pipeline::Skybox, prelude::*};
 use bevy_rwr_assets::{
     AnimationClip, VoxelAnimationAsset, VoxelModelAsset, parse_animation_asset, parse_voxel_model,
 };
@@ -54,6 +54,30 @@ pub(in crate::render) fn child(app: &App, root: Entity) -> Entity {
         .iter()
         .find(|id| app.world().get::<BillboardDraw>(*id).is_some())
         .unwrap()
+}
+
+pub(in crate::render) fn skybox(app: &mut App, cam: Entity) {
+    let mut image = Image::new_fill(
+        wgpu::Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 6,
+        },
+        wgpu::TextureDimension::D2,
+        &[0, 32, 96, 255],
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        default(),
+    );
+    image.texture_view_descriptor = Some(wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::Cube),
+        ..default()
+    });
+    let handle = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    app.world_mut().entity_mut(cam).insert(Skybox {
+        image: Some(handle),
+        brightness: 500.,
+        ..default()
+    });
 }
 
 pub(in crate::render) fn panel(
