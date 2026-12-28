@@ -1,22 +1,6 @@
 //! Exercise the viewer's shared contour pass on a single synthetic block.
 use super::*;
-
-const SOURCE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/shaders/raster/contours.wesl"
-));
-const ULTRA: &str = "RINGS,REJECT_EMPTY,SINGLE_VIEW,VIEW_BATCH";
-
-#[test]
-fn standard_contour_variants_match_the_viewer() {
-    for (flags, bindings) in [
-        ("RINGS,VIEW_BATCH,HARDWARE", &[0, 1, 2, 3, 4, 5, 6][..]),
-        (ULTRA, &[0, 1, 3, 4, 5, 6, 16, 17][..]),
-    ] {
-        let module = validate(SOURCE, Some(flags)).unwrap();
-        assert_eq!(kernel_bindings(&module, "contours"), bindings);
-    }
-}
+use crate::render::test_support::shader::{CONTOURS, ULTRA_CONTOURS};
 
 // The view stores four samples per pixel, in row-major 8 x 8 tiles.
 fn key(x: usize, y: usize) -> usize {
@@ -32,7 +16,7 @@ const REAR: u32 = 0.01f32.to_bits();
 #[ignore = "requires a compute-capable graphics adapter"]
 fn standard_coverage_preserves_unclaimed_colour_and_depth() {
     let gpu = new_device();
-    let pipeline = kernel(&gpu, SOURCE, "contours", Some(ULTRA));
+    let pipeline = kernel(&gpu, CONTOURS, "contours", Some(ULTRA_CONTOURS));
     let storage = |contents: &[u8]| {
         gpu.0.create_buffer_with_data(&BufferInitDescriptor {
             label: None,

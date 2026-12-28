@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [Plugin checks](#stage-3a--plugin-regressions) and [shared admission](#stage-3b--shared-admission) complete · Shader and layout checks next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [Plugin checks](#stage-3a--plugin-regressions), [shared admission](#stage-3b--shared-admission) and [shader interfaces](#stage-3c--contour-and-effect-interfaces) complete · Raster coverage next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -128,6 +128,18 @@ The move adds 91 Rust lines for standalone test support, imports and compatibili
 `cargo fmt --all --check` and strict plugin library Clippy passed. Test Clippy retained 41 warnings. This step changes CPU-side test accounting only. No additional GPU captures were needed.
 
 The [sparse trial adapter](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/shared.rs) still prices its layouts, passes a previous lease only for tiled storage and reports driver allocations. Its five layout-dependent tests retain coverage of retries, reuse, shrink and regrowth, device limits and 4K readback. The stored-versus-hardware comparison still needs `mixed.rs` for `hardware_pair`. Keep that fixture until its comparison has a successor.
+
+### Stage 3C — Contour and effect interfaces
+
+- [x] Move WESL compilation, Naga validation and entry-point binding inspection to [test support](../../crates/bevy_voxel_anim/src/render/test_support/shader.rs). Preserve the missing-decoder test and the paged trial’s import of `Hit`.
+- [x] Group the [viewer checks](../../crates/bevy_voxel_anim/src/render/raster/tests/effects.rs) under `render::raster::tests::effects`. Keep the dense reference checks under its `trial` module. Check the 20-byte paint record, 8-byte winner and optional opacity uniform.
+- [x] Compare the ordinary and diagnostic inventories with 3B. Verify both producers, camera presentation and trial variants with the CPU shader tests.
+
+**Results based on `5f6de1a`.** All four checks passed with `cargo test --locked -p bevy_voxel_anim --lib render::raster::tests::effects` and with `--features visibility-probe`. The complete binaries passed 302 and 305 tests respectively. Three tests moved and one was added. Both lists of 227 ignored tests matched 3B. Workspace formatting and strict plugin library Clippy passed. Test Clippy retained 41 warnings. These checks validate shader interfaces on the CPU. No new image or timing claims. Local inventories and logs are in `target/renderer-cleanup/5f6de1a/`.
+
+**Retirement review.** Both High and Ultra use [contours.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) and [camera.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl). [High](../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) reads multisampled hardware attachments. [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) reads compute buffers and rejects empty blocks. Keep both variants and the [opaque and fading presentation layouts](../../crates/bevy_voxel_anim/src/render/standard.rs).
+
+The dense contour adapter still serves `profile_surface_review`. The original effects shader still serves projection, parity, depth and paged comparisons. The atlas tests still compile glow, compact and wave-list variants. Review these with their consumers at Checkpoint B. All shader sources remain unchanged.
 
 ## Stage 4 — Retire experiments in batches
 

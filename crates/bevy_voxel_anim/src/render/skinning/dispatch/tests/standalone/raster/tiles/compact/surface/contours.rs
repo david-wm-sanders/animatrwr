@@ -1,22 +1,6 @@
 //! Keep the accepted outline kernel common to both producers.
 use super::*;
-
-fn shader() -> String {
-    let body = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/decision/lines.wgsl"
-    ));
-    let header = include_str!("adapter.wgsl");
-    format!(
-        "{header}\n{}",
-        body.replace("textureDimensions(scene)", "extent")
-    )
-}
-
-#[test]
-fn contour_interface_parses() {
-    naga::front::wgsl::parse_str(&shader()).unwrap();
-}
+use crate::render::test_support::shader::trial::contour_shader;
 
 pub(super) struct Contours(ComputePipeline);
 
@@ -26,7 +10,7 @@ impl Contours {
             .0
             .create_and_validate_shader_module(ShaderModuleDescriptor {
                 label: None,
-                source: ShaderSource::Wgsl(shader().into()),
+                source: ShaderSource::Wgsl(contour_shader().into()),
             });
         Self(
             gpu.0

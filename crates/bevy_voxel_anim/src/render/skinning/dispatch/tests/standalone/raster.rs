@@ -8,6 +8,7 @@ mod tiles;
 
 use super::*;
 use crate::point_buffer::pack_points;
+use crate::render::test_support::shader::kernel_bindings;
 use bevy_rwr_assets::VoxelPoint;
 use std::ops::Range;
 
@@ -104,30 +105,6 @@ fn priority_fits_the_full_depth_key() {
     assert_eq!(end_rank(0, u32::MAX, 1), Some(u32::MAX));
     assert_eq!(end_rank(1, u32::MAX, 1), None);
     assert_eq!(end_rank(0, 1 << 31, 2), None);
-}
-
-// WESL can keep globals for other entry points (notably the hardware
-// reference). Inspect the actual entry point rather than the whole module.
-fn kernel_bindings(module: &naga::Module, name: &str) -> Vec<u32> {
-    let entry = module
-        .entry_points
-        .iter()
-        .position(|e| e.name == name)
-        .unwrap();
-    let info = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(module)
-    .unwrap();
-    let mut bindings: Vec<_> = module
-        .global_variables
-        .iter()
-        .filter(|(id, _)| !info.get_entry_point(entry)[*id].is_empty())
-        .filter_map(|(_, var)| var.binding.as_ref().map(|b| b.binding))
-        .collect();
-    bindings.sort_unstable();
-    bindings
 }
 
 #[test]

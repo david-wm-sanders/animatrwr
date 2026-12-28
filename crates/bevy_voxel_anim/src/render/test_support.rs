@@ -2,6 +2,7 @@
 pub(super) mod admission;
 pub(super) mod camera;
 pub(super) mod scene;
+pub(super) mod shader;
 
 use bevy::{
     camera::RenderTarget,

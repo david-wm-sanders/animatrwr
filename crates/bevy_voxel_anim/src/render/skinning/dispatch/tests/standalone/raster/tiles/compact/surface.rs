@@ -5,28 +5,10 @@ mod review;
 
 use super::super::super::coverage::Hardware;
 use super::*;
+use crate::render::test_support::shader::trial::EFFECTS;
 use bevy::camera::CameraProjection;
 
-const EFFECTS: &str = include_str!("surface/effects.wesl");
 const SAMPLES: u32 = 4;
-
-#[test]
-fn effect_bindings_validate() {
-    let staged = validate(EFFECTS, None).unwrap();
-    let fused = validate(EFFECTS, Some("FUSED")).unwrap();
-    assert_eq!(kernel_bindings(&staged, "collect"), [0, 1, 5, 6, 7]);
-    let active = validate(EFFECTS, Some("FUSED,POINT_EFFECTS")).unwrap();
-    assert_eq!(kernel_bindings(&fused, "project_fused"), [0, 2, 3, 14]);
-    assert_eq!(kernel_bindings(&active, "project_fused"), [0, 2, 3, 14, 15]);
-    assert_eq!(kernel_bindings(&fused, "collect_projected"), [5, 6, 7]);
-    assert_eq!(kernel_bindings(&active, "collect_projected"), [5, 6, 7]);
-    assert_eq!(kernel_bindings(&fused, "collect"), [0, 2, 5, 6, 7, 14]);
-    assert_eq!(kernel_bindings(&staged, "pack_surface"), [0, 5, 16]);
-    assert_eq!(kernel_bindings(&staged, "unpack_surface"), [0, 1, 3, 7, 16]);
-    assert_eq!(kernel_bindings(&fused, "unpack_surface"), [0, 3, 7, 16]);
-    // A uniform or capsule fade must not depend on centres or matrices.
-    assert_eq!(kernel_bindings(&staged, "collect_static"), [0, 2, 5, 7]);
-}
 
 fn storage(gpu: &RenderResources, bytes: u64) -> Buffer {
     gpu.0.create_buffer(&BufferDescriptor {
