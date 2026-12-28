@@ -3,8 +3,8 @@
 mod contours;
 mod review;
 
-use super::super::super::coverage::Hardware;
 use super::*;
+use crate::render::test_support::raster::hardware::Hardware;
 use crate::render::test_support::shader::trial::EFFECTS;
 use bevy::camera::CameraProjection;
 

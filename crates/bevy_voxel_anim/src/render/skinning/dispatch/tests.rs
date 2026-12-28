@@ -1,7 +1,7 @@
 mod standalone;
 
 use super::*;
-use crate::render::test_support::shader::{DECODER, SKINNING};
+use crate::render::test_support::shader::{DECODER, SKIN_CENTRES, SKINNING};
 use crate::{
     BillboardBuffers,
     point_pool::{
@@ -12,8 +12,6 @@ use crate::{
 };
 use bevy::{ecs::system::RunSystemOnce, render::settings::RenderResources};
 use bevy_rwr_assets::MAX_BONES;
-
-const SKIN_CENTRES: &str = include_str!("../../../skin_centres.wesl");
 
 fn init_world(gpu: &RenderResources, masked: bool) -> World {
     let mut world = World::new();

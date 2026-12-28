@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [Plugin checks](#stage-3a--plugin-regressions), [shared admission](#stage-3b--shared-admission) and [shader interfaces](#stage-3c--contour-and-effect-interfaces) complete · Raster coverage next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces) and [3D](#stage-3d--raster-coverage-and-depth-priority) complete · Subgroup compatibility next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -140,6 +140,29 @@ The [sparse trial adapter](../../crates/bevy_voxel_anim/src/render/surface/tests
 **Retirement review.** Both High and Ultra use [contours.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) and [camera.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl). [High](../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) reads multisampled hardware attachments. [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) reads compute buffers and rejects empty blocks. Keep both variants and the [opaque and fading presentation layouts](../../crates/bevy_voxel_anim/src/render/standard.rs).
 
 The dense contour adapter still serves `profile_surface_review`. The original effects shader still serves projection, parity, depth and paged comparisons. The atlas tests still compile glow, compact and wave-list variants. Review these with their consumers at Checkpoint B. All shader sources remain unchanged.
+
+### Stage 3D — Raster coverage and depth priority
+
+- [x] Move centre projection, page addressing and reverse-depth checks to [coverage](../../crates/bevy_voxel_anim/src/render/raster/tests/coverage.rs). Group native sample comparisons under [billboards](../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/billboards.rs) and Standard contour coverage under [standard](../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/standard.rs).
+- [x] Share the [reference rasteriser](../../crates/bevy_voxel_anim/src/render/test_support/raster.rs) and [hardware comparison](../../crates/bevy_voxel_anim/src/render/test_support/raster/hardware.rs) with the remaining research. Keep the tile, profile and subgroup module paths intact.
+- [x] Check both test inventories against `2d8d023` and verify that both reference shaders are unchanged.
+- [x] Run the eight ignored checks on Vulkan and DX12 under supervision. Compare the near-agent hashes with [Plan 25](plan_00025_compute_rasterisation.md) and check per-sample ownership at 1× and 4×.
+
+**Reproduction.** Use the 3A release build command. List the coverage tests with `--list render::raster::tests::coverage::`. Run each ignored test with its full name and `--ignored --exact --nocapture --test-threads=1` through the [supervisor](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload). Set `RWR_DIR` to the game root for the agent checks. Use one process per test and backend. Allow 2,048 MiB peak, 512 MiB resize and 2,048 MiB reserve. These checks compare results, with no timing claim.
+
+| Filter after `render::raster::tests::coverage::` | Reference |
+| --- | --- |
+| `raster_single_sample`, `raster_viewport_and_invalid_projections`, `raster_shared_points_and_competing_pages` | Exact CPU expectations for clear pixels, projections and point addressing |
+| `raster_depth_order_and_clear` | Exact priority ties, one-ULP differences, the far plane and repeated clears |
+| `raster_near_agent` | Serial CPU depth buffer and Plan 25 owner and colour hashes at 800 × 600 and 1920 × 1080 |
+| `billboards::billboard_sample_owners_match_hardware`, `billboards::billboard_near_agent` | Native `R32Uint` ownership before resolve, including empty samples and shared edges |
+| `standard::standard_coverage_preserves_unclaimed_colour_and_depth` | Fractional exterior coverage, preserved rear samples and interior contrast |
+
+**Results based on `2d8d023`.** All 16 supervised processes passed and recovered on an RTX 5070 Ti with Vulkan and DX12 (static DXC). Both supported packed selection and matched the split reference. At each sample count, 36 synthetic views matched hardware. The nine-position agent pan checked 21.6 million sample locations per backend across 1× and 4× with zero ownership or coverage differences. The centre tests reproduced both Plan 25 hashes and the 2 ULP maximum depth difference on each backend.
+
+Four regular and eight ignored tests moved. No other inventory changes. The ordinary and release plugin suites each passed 302 tests, and `visibility-probe` passed 305. Each listed 227 ignored. Formatting and strict library Clippy passed. Test Clippy retained 41 warnings. Both moved WESL files matched the original Git blobs. Evidence is under `target/renderer-cleanup/2d8d023/`.
+
+The shared fixture still supports the legacy profiling and tile comparisons. The three subgroup checks under `standalone/raster/subgroups.rs` are the remaining compatibility checks from the inventory’s raster row. Move them before reviewing the later view and surface families.
 
 ## Stage 4 — Retire experiments in batches
 

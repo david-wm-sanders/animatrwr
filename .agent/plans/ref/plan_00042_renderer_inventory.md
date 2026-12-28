@@ -6,13 +6,13 @@
 
 ## Skinning and dispatch
 
-Start at `render/skinning`. Most entries below `dispatch/tests/standalone/raster` are GPU experiments. The five plugin checks are actual consumer regressions hidden 20 levels down.
+Start at `render/skinning`. Most entries below `dispatch/tests/standalone/raster` are GPU experiments. At the baseline, the five plugin checks were consumer regressions hidden 20 levels down. This table tracks the original paths.
 
 | Module or subtree | Plans | Regular / ignored | Shaders | Proposed action | Behaviour and dependencies |
 | --- | --- | ---: | ---: | --- | --- |
 | `skinning/tests + dispatch/tests` | 18 | 2 / 3 | 0 | keep | Skinning slots, device limits, pose reuse and updates |
 | `standalone` | 18, 25 | 3 / 1 | 0 | keep | Packed decoder, pose addressing and WESL bindings |
-| `raster` | 25, 33, 38 | 6 / 11 | 3 | move | Standard viewer binding check moved to `raster/tests/effects` in 3C. Hardware ownership oracle, projections, depth ties, Standard sample coverage and wave compatibility → raster/tests/coverage |
+| `raster` | 25, 33, 38 | 6 / 11 | 3 | move | [3C](../plan_00042_renderer_research_cleanup.md#stage-3c--contour-and-effect-interfaces) moved the Standard binding check. [3D](../plan_00042_renderer_research_cleanup.md#stage-3d--raster-coverage-and-depth-priority) moved 4 regular and 8 ignored coverage checks. Wave compatibility (1 regular and 2 ignored) remains under `raster/subgroups`. |
 | `tiles` | 25 | 3 / 6 | 1 | unresolved | Masks, compact lists and partial edges. Separate legacy tile budgets from current capacity checks |
 | `compact/surface` | 25 | 2 / 0 | 2 | move | [3C](../plan_00042_renderer_research_cleanup.md#stage-3c--contour-and-effect-interfaces) moved both checks to `raster/tests/effects::trial`. Keep the source fixtures with the dense comparisons. |
 | `surface/review` | 25 | 3 / 7 | 1 | unresolved | Projection parity, effects, capsule motion and storage clocks share fixture builders |

@@ -2,7 +2,7 @@
 mod raster;
 
 use super::*;
-use crate::render::test_support::shader::{DECODER_MODULE, compile, validate};
+use crate::render::test_support::shader::{DECODER_MODULE, compile, kernel, validate};
 use bevy::render::render_resource::{
     BindGroupLayout, ComputePipeline, RawComputePipelineDescriptor, ShaderModuleDescriptor,
     ShaderSource,
@@ -66,30 +66,6 @@ fn standalone_skinning_decodes_a_packed_point() {
     for masked in [false, true] {
         dispatch(&gpu, masked);
     }
-}
-
-fn kernel(
-    gpu: &RenderResources,
-    entry: &str,
-    name: &str,
-    feature: Option<&str>,
-) -> ComputePipeline {
-    let source = compile(entry, feature, Some(DECODER)).unwrap();
-    let shader = gpu
-        .0
-        .create_and_validate_shader_module(ShaderModuleDescriptor {
-            label: Some(name),
-            source: ShaderSource::Wgsl(source.into()),
-        });
-    gpu.0
-        .create_compute_pipeline(&RawComputePipelineDescriptor {
-            label: Some(name),
-            layout: None,
-            module: &shader,
-            entry_point: Some(name),
-            compilation_options: default(),
-            cache: None,
-        })
 }
 
 fn dispatch(gpu: &RenderResources, masked: bool) {

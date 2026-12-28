@@ -1,8 +1,15 @@
 //! CPU-only WESL compilation and per-entry-point reflection for renderer tests.
+use bevy::render::{
+    render_resource::{
+        ComputePipeline, RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource,
+    },
+    settings::RenderResources,
+};
 use wesl::{CompileOptions, resolver::VirtualResolver};
 
 pub(in crate::render) const DECODER_MODULE: &str = "bevy_voxel_anim::shaders::formats::voxel8";
 pub(in crate::render) const DECODER: &str = include_str!("../../shaders/formats/voxel8.wesl");
+pub(in crate::render) const SKIN_CENTRES: &str = include_str!("../../skin_centres.wesl");
 pub(in crate::render) const SKINNING: &str = include_str!("../../shaders/animation/skinning.wesl");
 pub(in crate::render) const CONTOURS: &str = include_str!("../../shaders/raster/contours.wesl");
 pub(in crate::render) const ULTRA_CONTOURS: &str = "RINGS,REJECT_EMPTY,SINGLE_VIEW,VIEW_BATCH";
@@ -116,4 +123,28 @@ pub(in crate::render) fn kernel_bindings(module: &naga::Module, name: &str) -> V
         .collect();
     bindings.sort_unstable();
     bindings
+}
+
+pub(in crate::render) fn kernel(
+    gpu: &RenderResources,
+    entry: &str,
+    name: &str,
+    feature: Option<&str>,
+) -> ComputePipeline {
+    let source = compile(entry, feature, Some(DECODER)).unwrap();
+    let shader = gpu
+        .0
+        .create_and_validate_shader_module(ShaderModuleDescriptor {
+            label: Some(name),
+            source: ShaderSource::Wgsl(source.into()),
+        });
+    gpu.0
+        .create_compute_pipeline(&RawComputePipelineDescriptor {
+            label: Some(name),
+            layout: None,
+            module: &shader,
+            entry_point: Some(name),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        })
 }

@@ -1,6 +1,7 @@
 //! Shared offscreen fixtures. Callers choose which renderer plugins to install.
 pub(super) mod admission;
 pub(super) mod camera;
+pub(super) mod raster;
 pub(super) mod scene;
 pub(super) mod shader;
 
