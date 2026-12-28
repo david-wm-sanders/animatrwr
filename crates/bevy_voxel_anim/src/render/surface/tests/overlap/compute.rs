@@ -518,8 +518,10 @@ pub(super) fn resolved_srgba(image: &[u8], format: TextureFormat) -> std::borrow
     if pixel_bytes(format) == 4 {
         return image.into();
     }
-    image
-        .chunks_exact(8)
+    let (pixels, remainder) = image.as_chunks::<8>();
+    assert!(remainder.is_empty(), "incomplete RGBA16F pixel");
+    pixels
+        .iter()
         .flat_map(|pixel| {
             let channels = std::array::from_fn(|i| {
                 half::f16::from_le_bytes([pixel[2 * i], pixel[2 * i + 1]]).to_f32()
@@ -741,6 +743,7 @@ fn atlas_clipping_resize_and_overflow() {
         Transform::from_xyz(4.5, 0., 0.),
     ];
     for (w, h) in [(192, 137), (SIZE, SIZE)] {
+        gpu_benchmark::supervision::admit(&mut pair.app, "atlas resize").unwrap();
         for camera in pair.cameras {
             let target = super::target(&mut pair.app, w, h);
             pair.app.world_mut().entity_mut(camera).insert(target);

@@ -39,8 +39,8 @@ Start at `render/surface/tests`. The sparse branch starts at `overlap/visible/re
 | --- | --- | ---: | ---: | --- | --- |
 | `surface/tests` | 18, 35 | 5 / 17 | 2 | keep | Private surface ownership, alpha, scene depth, parity, lifetime and recovery |
 | `proximity` | 39, 41 | 0 / 4 | 0 | keep | Camera capsule, dithering and fade recovery. Preserve the unmarked-camera checks |
-| `overlap` | 35, 37 | 2 / 5 | 2 | move | Independent winners and hardware composition reference → surface/tests/overlap |
-| `overlap/visible` | 18, 35 | 13 / 3 | 4 | unresolved | Tile directories, page ordering, visibility and remapped commands |
+| `overlap` | 35, 37 | 2 / 5 | 2 | move 2, keep 5 | [3S](../plan_00042_renderer_research_cleanup.md#stage-3s--surface-overlap-and-visibility) moved per-sample composition and pair layout to [visibility](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility.rs). Keep the independent hardware, atlas and background controls. |
+| `overlap/visible` | 18, 35 | 13 / 3 | 4 | move 13, keep 3 | [3S](../plan_00042_renderer_research_cleanup.md#stage-3s--surface-overlap-and-visibility) moved page, tile, gather, sparse, owner and shader checks. Keep shared poses, remapped draws, slot reuse and the installed grid with the High harness. The new compact stride check is outside these baseline totals. |
 | `visible/review` | 27, 35 | 3 / 11 | 0 | unresolved | RGBA16F controls, occupancy, output precision and scene capture |
 | `sparse_trial` | 35 | 8 / 8 | 0 | unresolved | Sparse hardware parity, limits, readbacks and dense recovery fixtures |
 | `sparse_trial/motion` | 35, 36 | 45 / 12 | 0 | unresolved | Growth, retries, shared memory leases and streaming readback. Admission is used across trees |

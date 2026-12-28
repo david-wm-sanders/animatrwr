@@ -14,6 +14,7 @@ mod proximity;
 mod readback;
 mod recovery;
 mod resolve;
+mod visibility;
 
 use super::*;
 use crate::render::test_support::{screenshot, target, update_until};

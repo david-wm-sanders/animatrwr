@@ -11,8 +11,9 @@ mod review;
 mod sparse;
 mod tiles;
 use super::{
+    super::visibility::{self, Layout, pack, pack_for},
     SIZE,
-    atlas::{self, CameraData, Region},
+    atlas::{self, CameraData},
     compute::{Lane, OutputLayout, Trial},
     owners, target, update_until,
 };
@@ -95,111 +96,11 @@ fn redirect(
 struct Effect(SurfaceFade);
 
 fn high() -> App {
-    super::super::headless_path(VoxelRenderPreferences::compacted(), |app| {
+    let mut app = super::super::headless_path(VoxelRenderPreferences::compacted(), |app| {
         hybrid::before_compaction(app.sub_app_mut(RenderApp), redirect);
-    })
-}
-
-// Even an integer viewport shift changed sample coverage on the distant grid.
-// Share one screen-aligned page between disjoint rectangles. The original
-// draw index determines the scratch address and tie order on every page.
-struct Layout {
-    format: WinnerFormat,
-    size: UVec2,
-    pages: Vec<Vec<usize>>,
-    regions: Vec<Region>,
-    words: Vec<[u32; 8]>,
-    bytes: u64,
-}
-
-impl Layout {
-    // Both storage paths need every rectangle, at least one batched job,
-    // and a full-screen 8x8 dispatch with one Z group per sample. A failed
-    // candidate bin can use a full scan, but that still reads all rectangles.
-    fn fits(&self, limits: &WgpuLimits) -> bool {
-        let binding = limits
-            .max_storage_buffer_binding_size
-            .min(limits.max_buffer_size);
-        let groups = self.size.max_element().div_ceil(8).max(4);
-        self.size.max_element() <= limits.max_texture_dimension_2d
-            && groups <= limits.max_compute_workgroups_per_dimension
-            && limits.max_compute_workgroup_size_x >= 8
-            && limits.max_compute_workgroup_size_y >= 8
-            && limits.max_compute_invocations_per_workgroup >= 64
-            && size_of::<gather::Job>() as u64 <= binding
-            && size_of_val(self.words.as_slice()) as u64 <= binding
-    }
-}
-
-fn pack(rects: impl Iterator<Item = URect>, size: UVec2, max_bytes: u64) -> Option<Layout> {
-    pack_for(rects, size, max_bytes, WinnerFormat::Shaded)
-}
-
-fn pack_for(
-    rects: impl Iterator<Item = URect>,
-    size: UVec2,
-    max_bytes: u64,
-    format: WinnerFormat,
-) -> Option<Layout> {
-    let mut samples = 0u32;
-    let mut pages: Vec<Vec<usize>> = Vec::new();
-    let mut regions: Vec<Region> = Vec::new();
-    let mut words = Vec::new();
-    for (i, screen) in rects.enumerate() {
-        let extent = screen.size();
-        if screen.max.cmpgt(size).any() || extent.min_element() == 0 {
-            return None;
-        }
-        if let Some(page) = pages.iter_mut().find(|page| {
-            page.iter()
-                .all(|&j| screen.intersect(regions[j].screen).is_empty())
-        }) {
-            page.push(i);
-        } else {
-            pages.push(vec![i]);
-        }
-        let region = Region {
-            screen,
-            origin: screen.min,
-        };
-        let mut data = region.words();
-        data[6] = samples;
-        samples = samples.checked_add(extent.x.checked_mul(extent.y)?.checked_mul(4)?)?;
-        words.push(data);
-        regions.push(region);
-    }
-    let bytes = u64::from(samples) * format.stride();
-    if bytes == 0 || bytes > max_bytes {
-        return None;
-    }
-    Some(Layout {
-        format,
-        size,
-        pages,
-        regions,
-        words,
-        bytes,
-    })
-}
-
-#[test]
-fn pages_keep_the_original_order_and_check_total_storage() {
-    let a = URect::new(0, 0, 8, 8);
-    let b = URect::new(8, 0, 16, 8);
-    let layout = |limit, bytes| pack([a, a, b, b, a].into_iter(), UVec2::splat(limit), bytes);
-    let packed = layout(16, 20480).unwrap();
-    assert_eq!(packed.pages, [vec![0, 2], vec![1, 3], vec![4]]);
-    assert_eq!(packed.words[4][6], 1024);
-    assert!(layout(16, 20479).is_none());
-    assert!(layout(7, u64::MAX).is_none());
-    assert!(
-        pack(
-            [URect::new(0, 0, 65536, 65536)].into_iter(),
-            UVec2::splat(65536),
-            u64::MAX
-        )
-        .is_none()
-    );
+    });
+    super::admit(&mut app);
+    app
 }
 
 fn root(main: &World, world: &World, draw: Entity) -> Entity {
@@ -986,7 +887,11 @@ fn check_distant_overlap(app: &mut App, compositor: &Compositor, camera: Entity,
 fn vanilla_grid() {
     let mut app = high();
     let camera = camera(&mut app, Transform::from_xyz(0., 28., 1250.));
-    let actors = spawn_grid(&mut app);
+    // Exercise the entire installation, including additions to the original
+    // 266-character grid. Timed comparisons still require the fixed roster.
+    let actors = installed_grid(&mut app);
+    assert!(actors.len() >= 266);
+    eprintln!("visible grid: {} actors", actors.len());
     check_grid(&mut app, camera, &actors);
 }
 

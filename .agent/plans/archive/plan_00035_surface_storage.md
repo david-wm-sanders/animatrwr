@@ -450,7 +450,7 @@ flowchart LR
 
 **Review** — Keep a directory only where savings survive construction costs. A directory can accelerate lookup while leaving the physical allocation unchanged.
 
-**Implementation · Based on `4f7c2af`.** The [CPU directory](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/tiles.rs) stores one 32-bit offset per tile plus a sentinel, followed by original draw indices. Each instance has one half-open rectangle. Visiting its covered tiles once in draw order avoids duplicates while retaining distinct instances of the same model. Checked prefix sums, allocation checks and device limits guard the complete list. The [shader](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.wgsl) checks exact bounds before reading a clipped winner. Empty tile ranges write transparent output. If construction fails, the view uses the full scan.
+**Implementation · Based on `4f7c2af`.** The [CPU directory](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/tiles.rs) stores one 32-bit offset per tile plus a sentinel, followed by original draw indices. Each instance has one half-open rectangle. Visiting its covered tiles once in draw order avoids duplicates while retaining distinct instances of the same model. Checked prefix sums, allocation checks and device limits guard the complete list. The [shader](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.wgsl) checks exact bounds before reading a clipped winner. Empty tile ranges write transparent output. If construction fails, the view uses the full scan.
 
 Use the existing projected bone bounds, current maximum main and outline width, one-pixel guard and full-view fallback at near-plane crossings. The trial fades change alpha only and have no extra screen-space radius. Any future effect that expands coverage must expand the shared rectangle before atlas packing and binning. The tile directory adds storage without changing winner or compositor allocations.
 
@@ -851,7 +851,7 @@ Before 3E, agree how to handle a changing pool requirement. The frozen calibrati
 
 ##### Tile demand before 3E
 
-- [x] Check candidate lists, pool size and sort addresses on the CPU. The [candidate directory](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/tiles.rs) keeps 266 overlapping draws in order or rejects the entire list when one byte short. The [pool budget](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/sparse.rs) checks both bindings, workgroup dimensions and 32-bit sample indices. These checks do not qualify larger workloads.
+- [x] Check candidate lists, pool size and sort addresses on the CPU. The [candidate directory](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/tiles.rs) keeps 266 overlapping draws in order or rejects the entire list when one byte short. The [pool budget](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/sparse.rs) checks both bindings, workgroup dimensions and 32-bit sample indices. These checks do not qualify larger workloads.
 - [x] Measure demand across the run cycle and two camera cuts. Compare with the opening pose plus 10% and check the return to that pose.
 - [x] Agree the capacity and overflow policy before using a moving pool. Never present the rejected overlay as a valid frame.
 
@@ -1249,7 +1249,7 @@ The [3E.5C scissor](#3e5c-results) limits the final raster blend. Earlier, the [
 
 For B, start with partial grids containing gaps. Compare against A, include the cost of generating the tile list and account for skipped samples within the blend rectangle. Keep the current whole-screen scan as a control. No production renderer changes, 4K work or tile-list experiments in this step.
 
-**Based on `3e4d989`.** The [test compositor](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/dispatch.rs) rounds the blend bounds out to 8 × 8 pixels and passes a pixel origin to the packed shader. Add it to the invocation coordinates before all depth, rectangle, candidate and output lookups. Retain the original path when the rounded region covers the view or the trial retries with dense storage.
+**Based on `3e4d989`.** The [test compositor](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility.rs) rounds the blend bounds out to 8 × 8 pixels and passes a pixel origin to the packed shader. Add it to the invocation coordinates before all depth, rectangle, candidate and output lookups. Retain the original path when the rounded region covers the view or the trial retries with dense storage.
 
 - [x] Verify odd dimensions, unchanged image hashes and a sentinel outside the scissor.
 - [x] Verify packed samples during camera cuts, crossings, resize and dense retries.
@@ -1288,7 +1288,7 @@ For B, start with partial grids containing gaps. Compare against A, include the 
 
 #### Dispatch B — Skip empty candidate tiles
 
-**Based on `39a8eff`.** Use the [16 × 16 candidate directory](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/tiles.rs) to skip gaps inside A's rectangle. Candidate tiles contain at least one projected draw bound. They can still contain no visible samples. Leave exact GPU occupancy to C.
+**Based on `39a8eff`.** Use the [16 × 16 candidate directory](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/tiles.rs) to skip gaps inside A's rectangle. Candidate tiles contain at least one projected draw bound. They can still contain no visible samples. Leave exact GPU occupancy to C.
 
 - [x] Append unique tile indices in screen order to the same upload. Preserve all candidate ranges and tie order. Check the binding size and dispatch limits before running. Abort an unsupported trial.
 - [x] Launch four 8 × 8 groups per tile per MSAA sample. Clear the packed output before scanning so the scissored blend sees transparent gaps. Measure the clear separately and include it in the GPU total.
@@ -1897,7 +1897,7 @@ The original resize loops used the higher tiered control. The [7C rerun](#7c-att
 
 **Prototype scope · based on `0d444ad`.** The [trial](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/compact.rs) stores hardware depth and original owner in eight bytes. Dense offsets count samples and the sparse directory counts tiles, so both retain their original indices. The 4 × 4 and 8 × 8 tiles now need 512 B and 2 KiB respectively, down from 1 KiB and 4 KiB. Two complete 4K layers need 506.25 MiB before directory and auxiliary storage, which fits the fixed 512 MiB dense retry on a capable device.
 
-The [gather jobs](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/gather.rs) freeze one extraction. After atlas reuse, group jobs again by point buffer. Resolve the original instance’s point offset and current pooled centre range independently. The shader retains biased hardware depth, uses posed centre Y for the sweep and preserves the opaque endpoint. Both trial formats use the billboard palette for bone colours. Compact gather skips point and centre bindings. Decode reads the point for a nonempty winner and the posed centre for an active sweep. This is a source-level count. Measure GPU traffic and any repeated skinning later with Plan 25.
+The [gather jobs](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/gather.rs) freeze one extraction. After atlas reuse, group jobs again by point buffer. Resolve the original instance’s point offset and current pooled centre range independently. The shader retains biased hardware depth, uses posed centre Y for the sweep and preserves the opaque endpoint. Both trial formats use the billboard palette for bone colours. Compact gather skips point and centre bindings. Decode reads the point for a nonempty winner and the posed centre for an active sweep. This is a source-level count. Measure GPU traffic and any repeated skinning later with Plan 25.
 
 The [256 × 256 diagnostic](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/decode.rs) expands winners into a separate 16-byte comparison buffer. Charge the expansion, readback and second job table to verification. It needs six storage bindings in the decoder and binding index 13. Keep this diagnostic out of timing and larger targets. The reference compositor still takes shaded records. [7B](#7b-results) reads compact input in a separate pass.
 

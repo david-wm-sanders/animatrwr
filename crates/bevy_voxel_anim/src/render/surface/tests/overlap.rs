@@ -9,6 +9,7 @@ use super::{
     headless, owners,
     readback::{Sample, samples},
     surfaces, target, update_until,
+    visibility::composite,
 };
 use crate::VoxelSurfaceOpacity;
 use bevy::{
@@ -24,46 +25,6 @@ use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 
 const SIZE: u32 = 256;
 const CENTRE: usize = 128 * 256 + 128;
-
-// Reverse Z. At equal depth the later instance wins, matching a fixed draw
-// order with GreaterEqual. The wall is opaque, so output alpha is always one.
-fn composite(mut winners: [(Sample, Vec4); 2], wall: f32) -> Vec3 {
-    if winners[0].0.depth > winners[1].0.depth {
-        winners.swap(0, 1);
-    }
-    let mut rgb = Vec3::Y;
-    for (sample, rgba) in winners {
-        if sample.owner != 0 && sample.depth >= wall {
-            rgb = rgba.truncate() * rgba.w + rgb * (1. - rgba.w);
-        }
-    }
-    rgb
-}
-
-#[test]
-fn ordering_and_opacity_are_independent_at_each_sample() {
-    let red = |depth, alpha| (Sample { owner: 1, depth }, Vec4::new(1., 0., 0., alpha));
-    let blue = (
-        Sample {
-            owner: 1,
-            depth: 0.5,
-        },
-        Vec4::new(0., 0., 1., 0.5),
-    );
-    let lanes = [0.75, 0.25, 0.5, 0.75].map(|z| composite([red(z, 0.5), blue], 0.1));
-    assert_eq!(lanes[0], Vec3::new(0.5, 0.25, 0.25));
-    assert_eq!(lanes[1], Vec3::new(0.25, 0.25, 0.5));
-    assert_eq!(lanes[2], lanes[1]);
-    assert_eq!(
-        lanes.into_iter().sum::<Vec3>() / 4.,
-        Vec3::new(0.375, 0.25, 0.375)
-    );
-    assert_eq!(
-        composite([red(0.75, 0.), blue], 0.1),
-        Vec3::new(0., 0.5, 0.5)
-    );
-    assert_eq!(composite([red(0.75, 1.), blue], 0.75), Vec3::X);
-}
 
 struct Pair {
     app: App,
@@ -109,6 +70,15 @@ fn trial_camera(app: &mut App, camera: Entity) -> Entity {
     camera
 }
 
+// Manual correctness checks can run directly or under the GPU supervisor.
+// Register before the first update and request admission before creating targets.
+fn admit(app: &mut App) {
+    if std::env::var_os("RWR_GPU_GUARD").is_some() {
+        gpu_benchmark::install(app, false);
+        gpu_benchmark::supervision::admit(app, "overlap").unwrap();
+    }
+}
+
 impl Pair {
     fn arms(opacity: f32, configure: impl FnOnce(&mut VoxelModelAsset)) -> Self {
         let mut app = headless();
@@ -142,6 +112,7 @@ impl Pair {
         clip: &str,
         opacity: f32,
     ) -> Self {
+        admit(&mut app);
         let adapter = app
             .sub_app(RenderApp)
             .world()

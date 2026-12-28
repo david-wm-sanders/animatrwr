@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads) and [3R](#stage-3r--strategy-profiles) complete · Surface overlap next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles) and [3S](#stage-3s--surface-overlap-and-visibility) complete · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -509,7 +509,38 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - All 24 additional threaded pose results matched. On each backend the local workers retained nine guides and the shared pool retained one. All 18 supervised processes recovered, with peak board growth of 526 MiB. These are correctness checks at one million points. No throughput retiming or larger grid runs.
 - The only inventory change was the new ordinary test, which also passed six threaded invocations. Ordinary and release passed 316 tests each, visibility-probe passed 319 and MSAA OIT passed 21. All 231 ignored tests remain. Formatting and strict library Clippy passed. Test Clippy reproduced the same 41 warnings.
 
-**3R review pending.** The skinning inventory has no unresolved rows. Start the surface review with `overlap` and its direct `visible` tests. Keep the deeper sparse trials separate.
+**3R review approved.** Keep the 15 strategy controls with their runner until Checkpoint B.
+
+### Stage 3S — Surface overlap and visibility
+
+- [x] Reconcile the two overlap and 13 visibility checks with their eight ignored device controls. Exclude the nested `visible/review` trials.
+- [x] Establish supervised controls for independent winners, composition, visibility and slot reuse.
+- [x] Separate reusable CPU references and layout checks from the GPU harnesses. Retain original draw order and device limits.
+- [x] Compare ordinary and diagnostic inventories, repeat the GPU controls and map remaining dependencies for review.
+
+**Scope · based on `bc6d2fd`.** All 15 ordinary checks moved to [visibility](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility.rs) and its [helpers](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/). The eight device controls retain their exact filters under `render::surface::tests::overlap`. The new `compact_records_change_bytes_without_moving_samples` check packs the same overlapping rectangles into 960 and 480 bytes and rejects a 479-byte budget. Both formats preserve page order and sample offsets.
+
+| Original checks | Current home under `surface::tests::visibility` |
+| --- | --- |
+| Pair composition and atlas, page order, rounded dispatch and draw-local owner | Module root |
+| Point-buffer batching and compact ordering limits | `gather` |
+| Compact and mixed OIT bindings | `shaders` |
+| Sparse slots and directory limits | `sparse` |
+| Candidate order, crowded tiles, listed dispatch and masked gaps | `tiles` |
+
+**Reproduction.** Use the [3A release build](#stage-3a--plugin-regressions) with static DXC, `RWR_DIR` and one supervised process per filter and backend. Select the eight ignored overlap tests outside `visible::review` from `--ignored --list --format terse`. Use `--peak-mib 2048 --resize-mib 128 --reserve-mib 2048 --deadline 300`. Set `RWR_CAMERA_HDR=1` except for the sRGB `compare_scene_composition` control. Use a fresh `RWR_SURFACE_OUTPUT` directory per build. The pre-extraction control added supervisor admission and allowed the installed grid to grow beyond 266 actors. Both runs exercised 274 actors. Historical fixed-grid comparisons still require exactly 266.
+
+**Capture reference.** The three 256 × 256 RGBA captures from `compute_matches_crossing_vanilla_characters` matched across Vulkan and DX12 before extraction. Logs and inventories are under `target/renderer-cleanup/bc6d2fd/`. The local manifest at `experiments/renderer-cleanup/bc6d2fd/baseline.json` records each API separately.
+
+| Capture | SHA-256 on both backends |
+| --- | --- |
+| `agent-ahead.rgba` | `fe600daf30705e23b8a154021838c46a57a5470489ab029622692000ed898694` |
+| `agent-behind.rgba` | `9ed8aff11f6c12638eeea3823bc4f8af791d0f7d6ef43b71beeacffc5e48f915` |
+| `crossing.rgba` | `8b6fc3f712dfa3604506169941a32ae077a3a1b7272abdf5cafefbc7757e9087` |
+
+**Verification.** All 32 supervised processes passed and recovered across the two builds and two backends. Peak board growth was 440 MiB. All six repeated captures matched the original bytes. Only the expected 15 filter moves and one new test changed the inventories. Default and release passed 317 tests each, visibility-probe passed 320 and MSAA OIT passed 21. All 231 ignored filters stayed identical. Formatting and strict library Clippy passed. Test Clippy dropped from 41 to 38 warnings.
+
+**3S review.** Keep the eight hardware controls until Checkpoint B. The binding tests still assemble the four original WGSL files from the overlap tree. The sparse and mixed trials also depend on them. Keep the readback sample and shared depth-owner record distinct because their field order differs. Next review the three ordinary checks and 11 ignored controls directly under `visible/review` before tackling `sparse_trial`.
 
 ## Stage 4 — Retire experiments in batches
 
