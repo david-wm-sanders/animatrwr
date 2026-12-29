@@ -6,6 +6,7 @@ function Get-BenchLine([string[]] $Lines, [string] $Prefix) {
 }
 
 function Get-RenderArguments([string] $Path, [switch] $LegacyCompact) {
+    if ($Path -eq 'compute-raster') { return '--graphics','ultra','--submission','auto' }
     if ($Path -eq 'compact-indirect') {
         if ($LegacyCompact) {
             return '--graphics','medium','--submission','indirect','--compact-voxels'
@@ -44,6 +45,20 @@ function Read-RenderReport($Lines, $Path, $Frames, $Cycles, $Models, $Grid) {
     }
     $transitions = 5 * (1 + 2 * $Cycles)
     $prefix = "^LAB BENCH active=$resolved support=(DirectOnly|Native|MayEmulate) playing=$Frames paused=$Frames transitions=$transitions fallback=0 missing=0 "
+    if ($resolved -eq 'compute-raster') {
+        if ($actual -cnotmatch ($prefix + 'billboards=0 composed=(\d+) partial=0 hidden=0$')) {
+            throw "Invalid Ultra coverage. $actual"
+        }
+        $support, $members = $Matches[1], [long]$Matches[2]
+        $maximum = $Models * 2 * $Frames
+        if ($members -lt (2 * $Frames) -or $members -gt $maximum -or
+            ($Grid -eq 'full' -and $members -ne $maximum) -or
+            ($Lines -cmatch '^LAB BENCH compacted_members=')) {
+            throw "Inconsistent Ultra composition. $actual"
+        }
+        return [ordered]@{ Request=$request; Active=$resolved; Support=$support
+            Members=$members; Billboards=0; Composed=$members }
+    }
     if ($actual -cnotmatch ($prefix + 'calls=(\d+) members=(\d+) dispatches=(\d+) reuse=(\d+)$')) {
         throw "Invalid renderer coverage. $actual"
     }
@@ -78,7 +93,12 @@ function Read-BenchReport {
     if ($ExitCode -ne 0) { throw "Benchmark exited with code $ExitCode." }
     $log = "$Stdout`n$Stderr" -replace '\x1B\[[0-9;]*m', ''
     $failure = 'LAB BENCH (?:aborted|exited|exceeded)|Using embedded character|panicked at|\bERROR\s+\w+::'
-    $fallback = 'retaining (?:direct draws|vertex skinning)|\bfallbacks?[=: ]+(?!0\b|false\b)\S+'
+    # The viewer logs camera changes even during shader warmup. The strict
+    # LAB BENCH report checks every timed frame and transition separately.
+    if ($Path -eq 'compute-raster') {
+        $log = $log -replace '(?m)(graphics=Ultra active=\S+ outline=Classic reason=Pending raster=Some\(VoxelRasterReport .+?)fallback: Some\(ComputeDirect\)', '$1warmup'
+    }
+    $fallback = 'retaining (?:direct draws|vertex skinning)|\bfallbacks?[=: ]+(?!0\b|false\b|None\b)\S+'
     # A vertex-only run can legitimately report zero compute capacity.
     if ($Stdout -cnotmatch '(?m)^LAB BENCH active=vertex-direct ') { $fallback += '|max_centres=0\b' }
     if ($log -match "(?im)^.*(?:$failure|$fallback).*$") {

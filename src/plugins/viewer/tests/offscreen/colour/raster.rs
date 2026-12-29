@@ -12,6 +12,9 @@ fn host(external: bool) -> (App, Entity) {
     start_view(external, true)
 }
 fn start_view(external: bool, timed: bool) -> (App, Entity) {
+    start_sized(external, timed, SIZE)
+}
+fn start_sized(external: bool, timed: bool, size: UVec2) -> (App, Entity) {
     let mut app = App::new();
     if external {
         let root = PathBuf::from(env::var_os("RWR_DIR").expect("set RWR_DIR"));
@@ -25,17 +28,40 @@ fn start_view(external: bool, timed: bool) -> (App, Entity) {
     }
     let prefs = match profile().as_str() {
         "high" | "classic" => VoxelRenderPreferences::compacted(),
-        "ultra" | "medium" => VoxelRenderPreferences::new(VoxelPath::ComputeDirect, default()),
+        "main" if cfg!(feature = "visibility-probe") => {
+            VoxelRenderPreferences::new(VoxelPath::ComputeDirect, default())
+        }
+        "ultra" | "medium" | "rings" => {
+            VoxelRenderPreferences::new(VoxelPath::ComputeDirect, default())
+        }
         _ => panic!("unknown test profile"),
     };
-    if profile() == "ultra" {
+    if matches!(profile().as_str(), "ultra" | "rings") {
         app.insert_resource(VoxelRasterBudget(2 << 30));
     }
     app.insert_resource(prefs);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / 60.,
     )));
-    ViewerPlugin::install_offscreen(&mut app, SIZE, default());
+    ViewerPlugin::install_offscreen(&mut app, size, default());
+    if profile() == "rings" {
+        // Test-only cost control. Omit just the cross-actor exterior search
+        // before the camera loads its shader. This loses foreground ink.
+        let path = std::path::Path::new("bevy_voxel_anim/shaders/raster/contours.wesl");
+        let shader = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/crates/bevy_voxel_anim/src/shaders/raster/contours.wesl"
+        ));
+        let search = "@if(VIEW_BATCH) line = foreground_ink(centre, wall, line, lane);";
+        assert_eq!(shader.matches(search).count(), 1);
+        app.world()
+            .resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+            .insert_asset(
+                path.to_owned(),
+                path,
+                shader.replace(search, "").into_bytes(),
+            );
+    }
     assert!(env::var_os("RWR_GPU_GUARD").is_some());
     gpu_benchmark::install(&mut app, false);
     while app.plugins_state() == PluginsState::Adding {
@@ -92,7 +118,7 @@ struct Observation {
     complete: bool,
 }
 fn report(app: &App, camera: Entity) -> Option<Observation> {
-    if profile() != "ultra" {
+    if !matches!(profile().as_str(), "ultra" | "rings") {
         let status = app.world().resource::<VoxelRenderStatus>();
         let r = status.view(camera)?;
         assert!(status.raster(camera).is_none());
@@ -104,7 +130,7 @@ fn report(app: &App, camera: Entity) -> Option<Observation> {
                 && r.submitted() == r.expected
                 && r.expected > 0
                 && r.vertex == 0
-                && if profile() == "medium" {
+                && if matches!(profile().as_str(), "medium" | "main") {
                     r.compute as usize == r.expected
                 } else {
                     r.compacted == r.indirect
@@ -681,10 +707,23 @@ fn raster_recovery() {
 #[test]
 #[ignore = "supervised matched profile timing"]
 fn raster_intervals() {
-    let (mut app, cam) = host(true);
+    let (mut app, cam) = start_sized(true, true, HD);
+    #[cfg(feature = "visibility-probe")]
+    if profile() == "main" {
+        let view = app.world().get::<RenderEntity>(cam).unwrap().id();
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .entity_mut(view)
+            .insert(bevy_voxel_anim::diagnostics::MainOnlyBillboards);
+    }
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
     let total = app.world().resource::<LoadedCatalog>().models.len();
     for scene in ["single", "full", "partial"] {
+        if scene == "single" {
+            app.world_mut()
+                .entity_mut(cam)
+                .insert(Transform::from_xyz(0., 27.5, 90.));
+        }
         if scene == "full" {
             app.world_mut().write_message(ToggleGrid);
         }
@@ -708,40 +747,87 @@ fn raster_intervals() {
             for mut player in world.query::<&mut AnimationPlayer>().iter_mut(world) {
                 player.playing = playing;
             }
-            // Animation changes membership along a partial frustum. Check every
-            // report against the workload range rather than freezing one count.
-            for _ in 0..16 {
-                app.update();
-            }
-            let mut prior = report(&app, cam).unwrap();
-            let mut samples = Vec::with_capacity(120);
-            let mut peak = 0;
-            for _ in 0..120 {
-                let start = Instant::now();
-                app.update();
-                samples.push(start.elapsed().as_secs_f64() * 1000.);
-                let next = report(&app, cam).unwrap();
-                assert!(
-                    next.complete
-                        && expected.contains(&next.expected)
-                        && next.frame == prior.frame + 1
-                        && next.generation == prior.generation,
-                    "{next:?}"
-                );
-                prior = next;
-                peak = peak.max(allocated(&app));
-            }
-            samples.sort_by(f64::total_cmp);
-            eprintln!(
-                "profile,{},{scene},{playing},{},{:.5},{:.5},{peak}",
-                profile(),
-                prior.expected,
-                samples[59].midpoint(samples[60]),
-                samples[113]
-            );
+            intervals(&mut app, cam, scene, playing, &expected);
         }
     }
     gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
+#[ignore = "supervised fixed-camera opaque and near-fade controls"]
+fn raster_pair_intervals() {
+    let (mut app, cam, front, back) = pair();
+    let world = app.world_mut();
+    for actor in [front, back] {
+        world.entity_mut(actor).insert(Visibility::Inherited);
+        world.get_mut::<AnimationPlayer>(actor).unwrap().playing = false;
+    }
+    world
+        .entity_mut(cam)
+        .insert(Transform::from_xyz(0., 27.5, 22.5))
+        .remove::<bevy_voxel_anim::VoxelCameraFade>();
+    for scene in ["opaque", "fade"] {
+        if scene == "fade" {
+            app.world_mut()
+                .entity_mut(cam)
+                .insert(bevy_voxel_anim::VoxelCameraFade);
+        }
+        settle(&mut app, cam, 2..=2);
+        intervals(&mut app, cam, scene, false, &(2..=2));
+    }
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+fn intervals(
+    app: &mut App,
+    cam: Entity,
+    scene: &str,
+    playing: bool,
+    expected: &std::ops::RangeInclusive<usize>,
+) {
+    // Animation changes membership along a partial frustum. Check every
+    // report against the workload range rather than freezing one count.
+    for _ in 0..16 {
+        app.update();
+    }
+    let mut prior = report(app, cam).unwrap();
+    let mut samples = Vec::with_capacity(120);
+    let mut peak = 0;
+    for _ in 0..120 {
+        let start = Instant::now();
+        app.update();
+        samples.push(start.elapsed().as_secs_f64() * 1000.);
+        let next = report(app, cam).unwrap();
+        assert!(
+            next.complete
+                && expected.contains(&next.expected)
+                && next.frame == prior.frame + 1
+                && next.generation == prior.generation,
+            "{next:?}"
+        );
+        if matches!(scene, "opaque" | "fade") {
+            let status = app.world().resource::<VoxelRenderStatus>();
+            if let Some(r) = status.raster(cam) {
+                assert_eq!(r.partial, usize::from(scene == "fade"));
+                assert_eq!(r.hidden, 0);
+            } else if profile() == "high" {
+                assert_eq!(
+                    status.view(cam).unwrap().compute,
+                    u32::from(scene == "fade")
+                );
+            }
+        }
+        prior = next;
+        peak = peak.max(allocated(app));
+    }
+    samples.sort_by(f64::total_cmp);
+    eprintln!(
+        "profile,{},{scene},{playing},{},{:.5},{:.5},{peak}",
+        profile(),
+        prior.expected,
+        samples[59].midpoint(samples[60]),
+        samples[113]
+    );
 }
 
 #[test]

@@ -6,8 +6,8 @@ use bevy::{
     render::{ExtractSchedule, MainWorld, RenderApp},
 };
 use bevy_voxel_anim::{
-    VoxelIndirectSupport, VoxelPath, VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished,
-    VoxelViewReport,
+    VoxelIndirectSupport, VoxelPath, VoxelRasterBudget, VoxelRasterIssue, VoxelRasterReport,
+    VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished, VoxelViewReport,
 };
 
 #[derive(Default)]
@@ -23,6 +23,7 @@ pub(super) struct Audit {
     calls: u64,
     members: u64,
     compact: bool,
+    ultra: bool,
 }
 
 pub(super) fn register(app: &mut App) {
@@ -45,21 +46,22 @@ fn observe(mut main: ResMut<MainWorld>, mut previous: Local<Option<Sample>>) {
         .single(&main)
         .ok();
     if let Some(tag) = previous.take() {
-        let report = main
+        let preferences = main.resource::<bevy_voxel_anim::VoxelRenderPreferences>();
+        let compact = preferences.compacts_voxels();
+        let ultra = main.contains_resource::<VoxelRasterBudget>();
+        let status = main
             .get_resource::<VoxelRenderStatus>()
-            .filter(|s| {
-                main.get::<bevy_voxel_anim::VoxelStandardCamera>(tag.camera)
-                    .is_none()
-                    || s.standard(tag.camera)
-            })
-            .and_then(|s| s.view(tag.camera))
-            .copied();
-        let compact = main
-            .resource::<bevy_voxel_anim::VoxelRenderPreferences>()
-            .compacts_voxels();
+            .filter(|s| !compact || s.standard(tag.camera));
+        let report = status.and_then(|s| s.view(tag.camera)).copied();
+        let raster = status.and_then(|s| s.raster(tag.camera)).copied();
         let mut run = main.resource_mut::<Run>();
         run.audit.compact = compact;
-        if let Err(reason) = run.audit.observe(tag, report, preset) {
+        let result = if ultra {
+            run.audit.observe_raster(tag, report, raster, preset)
+        } else {
+            run.audit.observe(tag, report, preset)
+        };
+        if let Err(reason) = result {
             run.audit.failure = Some(reason);
         }
     }
@@ -73,7 +75,85 @@ fn observe(mut main: ResMut<MainWorld>, mut previous: Local<Option<Sample>>) {
     }
 }
 
+impl Sample {
+    fn measured(self, preset: BenchmarkPreset) -> bool {
+        matches!(self.stage, Stage::Playing | Stage::Paused) && self.frame >= preset.warmup()
+    }
+
+    fn transition(self) -> bool {
+        matches!(self.stage, Stage::Enter | Stage::Exit | Stage::Playing) && self.frame < TRANSITION
+    }
+}
+
 impl Audit {
+    fn check_frame(&mut self, tag: Sample, r: VoxelViewReport) -> Result<(), String> {
+        if r.camera != tag.camera
+            || self.last.is_some_and(|(generation, frame)| {
+                generation != r.generation || frame + 1 != r.frame
+            })
+        {
+            return Err("device changed or render report missing during benchmark".into());
+        }
+        self.last = Some((r.generation, r.frame));
+        Ok(())
+    }
+
+    // A successful Ultra view suppresses the ordinary draw. Its membership
+    // lives in the matching raster report, never in the billboard counters.
+    fn observe_raster(
+        &mut self,
+        tag: Sample,
+        view: Option<VoxelViewReport>,
+        raster: Option<VoxelRasterReport>,
+        preset: BenchmarkPreset,
+    ) -> Result<(), String> {
+        if matches!(tag.stage, Stage::Loading) {
+            return Ok(());
+        }
+        self.ready = false;
+        let strict = tag.measured(preset) || tag.transition();
+        let Some(view) = view else {
+            return if strict {
+                Err("missing Ultra camera report".into())
+            } else {
+                Ok(())
+            };
+        };
+        self.check_frame(tag, view)?;
+        let Some(r) = raster else {
+            return Err("missing Ultra raster report".into());
+        };
+        if (r.camera, r.generation, r.frame) != (tag.camera, view.generation, view.frame) {
+            return Err("stale Ultra raster report".into());
+        }
+        if !r.matches_request()
+            || r.partial != 0
+            || r.hidden != 0
+            || view.submitted() != 0
+            || view.calls != 0
+            || view.expected != 0
+        {
+            if !strict
+                && matches!(
+                    r.issue,
+                    Some(
+                        VoxelRasterIssue::Pending
+                            | VoxelRasterIssue::Incomplete
+                            | VoxelRasterIssue::Subject
+                    )
+                )
+            {
+                return Ok(());
+            }
+            return Err(format!(
+                "Ultra requires complete opaque composition without billboards: {r:?}"
+            ));
+        }
+        self.ready = true;
+        self.ultra = true;
+        self.record(tag, preset, view, u64::from(r.composed))
+    }
+
     fn observe(
         &mut self,
         tag: Sample,
@@ -83,10 +163,8 @@ impl Audit {
         if matches!(tag.stage, Stage::Loading) {
             return Ok(());
         }
-        let measured =
-            matches!(tag.stage, Stage::Playing | Stage::Paused) && tag.frame >= preset.warmup();
-        let transition = matches!(tag.stage, Stage::Enter | Stage::Exit | Stage::Playing)
-            && tag.frame < TRANSITION;
+        let measured = tag.measured(preset);
+        let transition = tag.transition();
         self.ready = report
             .is_some_and(|r| r.matches_request() && (!self.compact || r.compacted == r.indirect));
         let Some(r) = report else {
@@ -96,13 +174,7 @@ impl Audit {
                 Ok(())
             };
         };
-        if self
-            .last
-            .is_some_and(|(generation, frame)| generation != r.generation || frame + 1 != r.frame)
-        {
-            return Err("device changed or render report missing during benchmark".into());
-        }
-        self.last = Some((r.generation, r.frame));
+        self.check_frame(tag, r)?;
         if !r.matches_request()
             && (measured
                 || transition
@@ -124,17 +196,27 @@ impl Audit {
                 r.compacted, r.indirect
             ));
         }
-        if transition {
+        self.record(tag, preset, r, r.submitted() as u64)
+    }
+
+    fn record(
+        &mut self,
+        tag: Sample,
+        preset: BenchmarkPreset,
+        r: VoxelViewReport,
+        members: u64,
+    ) -> Result<(), String> {
+        if tag.transition() {
             self.transitions += 1;
         }
-        if measured {
+        if tag.measured(preset) {
             let path = (r.requested, r.indirect_support);
             if self.path.replace(path).is_some_and(|before| before != path) {
                 return Err("render path or view support changed".into());
             }
             self.samples[usize::from(matches!(tag.stage, Stage::Paused))] += 1;
             self.calls += u64::from(r.calls);
-            self.members += r.submitted() as u64;
+            self.members += members;
             match r.work {
                 VoxelSkinningWork::None => {}
                 VoxelSkinningWork::Dispatched(count) => self.dispatches += count,
@@ -155,8 +237,15 @@ impl Audit {
             return Err("missing render reports for measured frames or transitions");
         }
         let Some((active, support)) = self.path else {
-            return Err("no observed voxel draws");
+            return Err("no observed voxel frames");
         };
+        if self.ultra {
+            println!(
+                "LAB BENCH active=compute-raster support={support:?} playing={} paused={} transitions={} fallback=0 missing=0 billboards=0 composed={} partial=0 hidden=0",
+                self.samples[0], self.samples[1], self.transitions, self.members
+            );
+            return Ok(());
+        }
         if self.compact {
             println!("LAB BENCH compacted_members={}", self.members);
         }
@@ -204,6 +293,91 @@ mod tests {
                 issue: None,
             },
         )
+    }
+
+    #[test]
+    fn ultra_requires_the_current_complete_composite_even_during_transitions() {
+        let (tag, mut view) = sample();
+        view.expected = 0;
+        view.calls = 0;
+        view.indirect = 0;
+        view.requested = VoxelPath::ComputeDirect;
+        view.available = Some(view.requested);
+        let raster = VoxelRasterReport {
+            camera: tag.camera,
+            generation: view.generation,
+            frame: view.frame,
+            expected: 2,
+            composed: 2,
+            hidden: 0,
+            partial: 0,
+            billboards: 0,
+            fallback: None,
+            issue: None,
+        };
+        let preset = BenchmarkPreset::Quick;
+        for sample in [
+            tag,
+            Sample {
+                stage: Stage::Paused,
+                ..tag
+            },
+            Sample {
+                stage: Stage::Enter,
+                frame: 0,
+                ..tag
+            },
+        ] {
+            for bad in [
+                None,
+                Some(VoxelRasterReport { frame: 9, ..raster }),
+                Some(VoxelRasterReport {
+                    generation: 2,
+                    ..raster
+                }),
+                Some(VoxelRasterReport {
+                    composed: 1,
+                    ..raster
+                }),
+                Some(VoxelRasterReport {
+                    billboards: 1,
+                    ..raster
+                }),
+                Some(VoxelRasterReport {
+                    fallback: Some(VoxelPath::ComputeDirect),
+                    ..raster
+                }),
+                Some(VoxelRasterReport {
+                    issue: Some(VoxelRasterIssue::Pending),
+                    ..raster
+                }),
+                Some(VoxelRasterReport {
+                    partial: 1,
+                    ..raster
+                }),
+                Some(VoxelRasterReport {
+                    hidden: 1,
+                    ..raster
+                }),
+            ] {
+                assert!(
+                    Audit::default()
+                        .observe_raster(sample, Some(view), bad, preset)
+                        .is_err()
+                );
+            }
+            let mut audit = Audit::default();
+            audit
+                .observe_raster(sample, Some(view), Some(raster), preset)
+                .unwrap();
+            assert!(audit.ready);
+            assert_eq!(audit.members, if sample.transition() { 0 } else { 2 });
+            assert!(
+                audit
+                    .observe_raster(sample, Some(view), Some(raster), preset)
+                    .is_err()
+            );
+        }
     }
 
     #[test]

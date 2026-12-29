@@ -194,6 +194,21 @@ mod tests {
         assert_eq!(Layout::new(size, &counts, &limits), Err(Issue::Dispatch));
     }
     #[test]
+    fn stage_eight_scale_is_checked_before_allocating_tile_lists() {
+        let size = UVec2::new(1920, 1080);
+        let limits = WgpuLimits {
+            max_compute_workgroups_per_dimension: 65_535,
+            ..default()
+        };
+        for (actors, points, ranges) in [(50, 200_000, 78_150), (5000, 2000, 80_000)] {
+            let counts = vec![points; actors];
+            let smaller = Layout::new(size, &counts[..actors / 10], &limits).unwrap();
+            assert_eq!(smaller.points, 1_000_000);
+            assert_eq!(smaller.ranges * 10, ranges);
+            assert_eq!(Layout::new(size, &counts, &limits), Err(Issue::Dispatch));
+        }
+    }
+    #[test]
     fn bounded_lists_and_shared_pages() {
         let limits = WgpuLimits {
             max_storage_buffer_binding_size: 1 << 30,

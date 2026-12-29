@@ -186,9 +186,8 @@ fn run_viewer(mut request: ViewerRequest) -> AppExit {
     let mut app = App::new();
     configure_settings(&mut app, &mut request);
     app.insert_resource(request.preferences);
-    debug_assert!(!request.ultra || !benchmark);
     if benchmark {
-        report_request(request.requested, request.preferences.path());
+        report_request(&request);
     }
     if let Err(error) = prepare_viewer(&mut app, &request) {
         eprintln!("error: {error}");
@@ -219,7 +218,13 @@ fn run_viewer(mut request: ViewerRequest) -> AppExit {
     clippy::print_stdout,
     reason = "Preserve original CLI choices in benchmark metadata"
 )]
-fn report_request((graphics, submission): (&str, &str), resolved: bevy_voxel_anim::VoxelPath) {
+fn report_request(request: &ViewerRequest) {
+    let (graphics, submission) = request.requested;
+    let resolved = if request.ultra {
+        "compute-raster".to_owned()
+    } else {
+        request.preferences.path().to_string()
+    };
     println!("LAB BENCH graphics={graphics} submission={submission} resolved={resolved}");
 }
 

@@ -73,7 +73,7 @@ The capture checks both the subject recorded by `BillboardCapture` and the camer
 
 ## Experimental Ultra camera
 
-[animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) or a photograph into this route for Ultra with automatic submission. This includes interactive LAB BENCH. Timed Ultra benchmarks remain unavailable.
+[animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) or a photograph into this route for Ultra with automatic submission. Timed LAB BENCH also requests this camera. The [benchmark audit](../../../src/plugins/viewer/benchmark/renderer.rs) matches the raster and billboard reports by camera, device generation and frame. A measured Ultra frame requires complete opaque composition and zero billboard draws, including on grid entry. The point pool uploads new ranges after buffer growth and before raster admission.
 
 ```powershell
 cargo dev -- view soldier_cowboy_pink -a running --graphics ultra

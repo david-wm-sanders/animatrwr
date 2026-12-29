@@ -39,6 +39,19 @@ $base = Read-Fixture $fixture
 $request = 'LAB BENCH graphics=auto submission=auto resolved=vertex-direct'
 $actual = 'LAB BENCH active=vertex-direct support=Native playing=250 paused=250 transitions=35 fallback=0 missing=0 calls=1000 members=1000 dispatches=0 reuse=0'
 $auto = "$request`n$actual`n$fixture"
+$ultra = @"
+LAB BENCH graphics=ultra submission=auto resolved=compute-raster
+LAB BENCH active=compute-raster support=Native playing=250 paused=250 transitions=35 fallback=0 missing=0 billboards=0 composed=1000 partial=0 hidden=0
+$fixture
+"@
+if (((Get-RenderArguments compute-raster) -join ' ') -cne '--graphics ultra --submission auto') { throw 'Ultra CLI mismatch.' }
+$warmup = 'graphics=Ultra active=compute-direct outline=Classic reason=Pending raster=Some(VoxelRasterReport { fallback: Some(ComputeDirect) })'
+$raster = Read-BenchReport $ultra "$warmup`nfallback: None" 0 image quick full off '' compute-raster
+Assert-Rejected 'fallback' { Read-BenchReport $ultra 'fallback: Some(ComputeDirect)' 0 image quick full off '' compute-raster }
+if ($raster.Renderer.Composed -ne 1000) { throw 'Missing Ultra members.' }
+Assert-Rejected 'composition' { Read-BenchReport $ultra.Replace('composed=1000','composed=999') '' 0 image quick full off '' compute-raster }
+Assert-Rejected 'coverage' { Read-BenchReport $ultra.Replace('billboards=0','billboards=1') '' 0 image quick full off '' compute-raster }
+Assert-Rejected 'coverage' { Read-BenchReport $ultra.Replace('active=compute-raster','active=compute-direct') '' 0 image quick full off '' compute-raster }
 $vertex = Read-Fixture $auto
 $null = Read-Fixture $auto 'Voxel skinning max_centres=0'
 $indirect = $auto.Replace('graphics=auto submission=auto','graphics=medium submission=indirect').Replace('vertex-direct','compute-indirect').Replace('calls=1000','calls=500').Replace('dispatches=0 reuse=0','dispatches=250 reuse=250')

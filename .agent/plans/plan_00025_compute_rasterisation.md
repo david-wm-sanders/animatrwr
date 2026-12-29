@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.6C · Capture and export](#96c--verify-capture-and-export) approved at `b31247b`. Photographrwr now prefers Standard. [9.6D](#96d--measure-the-integrated-route) is next. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.6D](#96d--measure-the-integrated-route) measured · ready for Checkpoint E review on `feature/ultra-benchmark` from `89acd83`. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -64,7 +64,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | [DX12 measured](#dx12-offset-results) · [Header decision approved](#empty-list-check) · [Measured](#8d-review-results) |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
-| 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D](#96d--measure-the-integrated-route) |
+| 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4248,15 +4248,84 @@ After extracting camera reuse into a helper, one Vulkan rerun stopped before cap
 
 #### 9.6D — Measure the integrated route
 
-- [ ] Add a strict Ultra benchmark request for the [profile comparison](plan_00027_point_cloud_render_strategies.md#25d--review-promotion) after viewer admission works. Check the raster report for each measured frame. Compare Medium Classic, High Standard and Ultra Standard in one build. Include a hardware main-only control to separate the price of Standard from the cost of finding winners. Record fallback and exclude mixed frames.
+- [x] **D.1** Enable strict Ultra in timed LAB BENCH and validate its reports in the comparison harness.
+- [x] **D.2** Qualify the ordinary build on Vulkan and DX12. Compare full and partial grids, playing and paused.
+- [x] **D.3** Repeat the integrated profile controls with a hardware main-only reference, single-character fades and scale checks. Distinguish unsupported workloads from valid timings.
+- [x] **D.4** Verify the workspace and record the evidence and outstanding limits for Checkpoint E.
 
-- [ ] Repeat Stage 8 comparisons with composition included. Report opaque-only cost separately from fades. Run workspace formatting, locked checks, tests and strict Clippy. Verify the ordinary build separately from the opt-in prototype. Leave interactive `cargo dev` review to the user.
+- [x] Add a strict Ultra benchmark request for the [profile comparison](plan_00027_point_cloud_render_strategies.md#25d--review-promotion) after viewer admission works. Check the raster report for each measured frame. Compare Medium Classic, High Standard and Ultra Standard in one build. Include a hardware main-only control to separate the price of Standard from the cost of finding winners. Record fallback and exclude mixed frames.
 
-**Stage 9 outcome** — Record the selected scheduling route, image and depth comparisons, transparency limits, fallback behaviour and end-to-end costs for Checkpoint E. Keep any unresolved overlap or MSAA differences visible in the recommendation.
+- [x] Repeat Stage 8 comparisons with composition included. Report opaque-only cost separately from fades. Run workspace formatting, locked checks, tests and strict Clippy. Verify the ordinary build separately from the opt-in prototype. Leave interactive `cargo dev` review to the user.
+
+**D.1 · First entry.** The first supervised Vulkan Quick run aborted at frame 32. All 274 actors fell back to ComputeDirect on grid entry. The page upload ran in PrepareResources, after raster admission in Queue. Schedule it in QueueMeshes after GPU shader buffer preparation. The same pilot then composed 137,000 actor samples over 250 playing and 250 paused frames, with all 35 transition frames verified separately. The audit requires matching camera, generation and consecutive frame numbers, complete opaque composition and zero ordinary submissions. Initial pipeline warmup is outside the timing windows. Keep the audit enabled for first entry.
+
+**D.2 · Ordinary release.** Based on `89acd83`, Windows, RTX 5070 Ti, driver 617.42, vanilla `running`, 274 models and 577,013 source points. Build with `cargo build --locked --release --bin animatrwr`. SHA-256 starts with `DA605ACE51B4`. Run the following once per backend and grid with fresh output paths. The [supervisor](../../tools/gpu-benchmark/) drained the GPU after each update. All 32 processes recovered. Local results are under `target/gpu-benchmark/96d-{vk,dx}-{full,partial}`.
+
+```powershell
+.\scripts\Compare-LabBench.ps1 -Supervised -Baseline .\target\release\animatrwr.exe `
+    -BaselinePath compact-indirect -CandidatePath compute-raster -Pairs 2 -Preset quick `
+    -Grid full -Backend vulkan -PeakMiB 4864 -ResizeMiB 1024 -ReserveMiB 2048 `
+    -Output target/gpu-benchmark/96d-vk-full
+```
+
+800 × 600, 4× MSAA, opaque, headless. Average of the AB and BA run medians / p95s in ms. Noise is the larger absolute High A/A median difference across two pairs. The Quick series checks admission and direction. It is too small to establish a speedup.
+
+| Backend and grid | State | High Standard | Ultra Standard | A/A noise (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Vulkan full | Playing | 1.998 / 2.438 | 1.906 / 2.333 | 0.186 |
+| Vulkan full | Paused | 1.920 / 2.434 | 1.859 / 2.345 | 0.027 |
+| DX12 full | Playing | 2.525 / 3.158 | 2.352 / 2.938 | 0.296 |
+| DX12 full | Paused | 2.331 / 2.911 | 2.241 / 2.833 | 0.078 |
+| Vulkan partial | Playing | 2.136 / 2.634 | 1.966 / 2.485 | 0.161 |
+| Vulkan partial | Paused | 2.074 / 2.636 | 1.876 / 2.368 | 0.123 |
+| DX12 partial | Playing | 2.694 / 3.250 | 2.421 / 3.010 | 0.071 |
+| DX12 partial | Paused | 2.551 / 3.132 | 2.303 / 2.862 | 0.094 |
+
+Full coverage was 137,000 per run. Moving partial membership varied between 90,593 and 90,646 submissions across 500 samples. Partial medians favoured Ultra by 8–10% in these two pairs. Maximum whole-board growth above each process's idle reading (High / Ultra) was 478 / 477 MiB Vulkan full, 441 / 440 MiB DX12 full, 477 / 733 MiB Vulkan partial and 439 / 693 MiB DX12 partial. Changing membership can require simultaneous old and replacement scratch. These are board readings, not isolated resource sizes.
+
+**D.3 · Integrated controls.** [Raw run summaries](ref/plan_00025_integrated_profiles.csv) retain both medians, p95s, final visible counts and peak allocations. Build `cargo test --release --locked -p animatrwr --lib --no-run --features visibility-probe` (SHA-256 prefix `A13E9AB8A4D1`). Only the hardware main-only switch needs the feature. Use the [offscreen tests](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) with `RWR_DIR` set, `RUST_LOG=warn`, and DXC available for DX12. For each backend run the following with fresh labels and directories. The two timing series use forward and reverse profile order.
+
+```powershell
+$env:RWR_VIEW_PROFILE = 'ultra'
+python -B tools/gpu-benchmark/supervise.py --case $label --backend $backend `
+    --peak-mib 4864 --resize-mib 1024 --reserve-mib 2048 --deadline 240 `
+    --output "target/gpu-benchmark/96d-controls/$label/guard" `
+    -- $testExe --ignored --nocapture --test-threads=1 raster_intervals
+```
+
+Use `main`, `medium`, `high`, `rings`, `ultra` for `raster_intervals`. These 1,920 × 1,080 views include Bevy composition, the camera target conversion and the GPU completion wait. UI hidden, 4× MSAA, 16 settling updates followed by 120 checked host intervals per state. Values are the means of two playing medians in ms. Paused intervals are in the CSV. The live grid evaluates ECS animation. [8F](#8f-results) replayed grid poses and used empty scene depth, so subtracting those timings would misstate compositor cost.
+
+| Backend and scene | Hardware main | Medium Classic | High Standard | Ultra without foreground search | Ultra Standard |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan near cowboy | 1.341 | 1.240 | 2.465 | 2.612 | 2.615 |
+| Vulkan full · 274 | 1.737 | 1.989 | 3.124 | 3.112 | 3.156 |
+| Vulkan partial · 211 at last sample | 1.763 | 2.155 | 4.410 | 3.651 | 3.696 |
+| DX12 near cowboy | 1.448 | 1.497 | 3.022 | 2.924 | 3.013 |
+| DX12 full · 274 | 2.065 | 2.292 | 3.682 | 3.489 | 3.490 |
+| DX12 partial · 211 at last sample | 2.086 | 2.451 | 5.080 | 3.926 | 3.959 |
+
+- Hardware main skips the second Medium instance. Classic added 0.23–0.39 ms on the moving grids. High changes both submission and contours, so High minus main includes compaction too. Ultra's partial view was 0.71 ms faster than High on Vulkan and 1.12 ms faster on DX12. Full-grid Ultra peaked at 533 / 548 MiB allocated on the device against High's 400 / 420 MiB. Peak board growth across the HD and fade processes was 1,246 / 1,208 MiB. Board readings cover each whole process, including scene changes.
+- The test-only `rings` control removes just the call to `foreground_ink` in the embedded shader. The playing grids differed by at most 0.05 ms on average across the two runs per profile. Signs varied across individual runs. Both APIs changed 211 pixels in the partial capture when that search was removed. Keep the overlap fix.
+- For `raster_pair_intervals` use `medium`, `high`, `ultra`. At 800 × 600 keep the paused cowboy and panda fixed, camera 22.5 units away, then enable proximity on the same view. Check a single private draw on High or one partial composite on Ultra throughout the fade samples. The table reports mean median ms for opaque → one partial actor. Proximity remains disabled in the CLI benchmark.
+
+| Backend | Medium | High | Ultra |
+| --- | ---: | ---: | ---: |
+| Vulkan | 1.396 → 1.488 | 2.387 → 2.531 | 2.078 → 2.360 |
+| DX12 | 1.613 → 1.768 | 2.924 → 3.233 | 2.407 → 2.763 |
+
+**Scale limit.** The [layout test](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) checks both 8F actor distributions before allocating. The one-million-point layouts pass dispatch sizing. At 10 million points, 50 × 200,000 and 5,000 × 2,000 need 78,150 and 80,000 ranges against 65,535 per dimension. Even after splitting dispatches, the worst-case reference list alone is 2.56 GB, above the 2 GiB view allowance. No integrated 10-million timing or 60 FPS claim. Revisit dispatch splitting with adaptive tile capacity before another stress run.
+
+**D.4 · Verification and Checkpoint E proposal.** Retain explicit Ultra and the existing Auto policy. Use the compute pass after opaque geometry and before transmissive and transparent geometry. Keep the hardware routes for compatibility. Review memory and frame tails before changing defaults.
+
+- Both backends passed `raster_catalogue` and `raster_overlap` with fresh `RWR_CAMERA_OUTPUT` directories. All 18 corresponding RGBA pairs matched byte for byte. The opaque wall blocked the character, the transparent pane blended, and all 3,382 tested foreground ink pixels survived overlap on each API. The earlier 9.6B differences on other fixtures, subpixel coverage, depth ties and transparent intersections remain open. A second partial actor still requires whole-view fallback. All 38 supervised control and image processes recovered.
+- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` (652 passed, 161 ignored), the opt-in release library suite (215 passed, 32 ignored), and `scripts/benchmark/Test-Report.ps1` passed. Ignored GPU filters above ran separately. Strict `cargo clippy --locked -p bevy_voxel_anim --all-targets --no-deps -- -D warnings` passed with and without `visibility-probe`.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` failed on existing empty-assert diagnostics and unfulfilled lint expectations in `hollowrwr`, `rwr_data` and `bevy_rwr_assets`. The focused application check also reported existing warnings outside the changed lines. Leave interactive `cargo dev` review to the user.
+
+
 
 ## Stage 10 — Evaluate a reusable renderer
 
-**Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings). The recommended next change is [permanent build availability](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) for the existing renderer. This can precede new formats, extraction and Auto selection. [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route) remain open.
+**Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings). [Permanent build availability](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) shipped before [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route). Review these results before considering new formats, extraction or Auto selection.
 
 - [x] Trace the current inputs, view admission and output. Identify the smallest reusable contract and where RWR assumptions still enter.
 - [x] Review coordinate limits, bone IDs, chunk origins and [17- and 32-matrix pose tables](plan_00020_extended_voxel_rigs.md). Record portability, compatibility and migration risks.

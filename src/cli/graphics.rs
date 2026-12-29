@@ -8,7 +8,7 @@ pub(crate) struct GraphicsArgs {
     /// Auto (default) prefers High for render and Low for view and benchmark.
     /// Low uses vertex skinning. Medium uses compute skinning.
     /// High uses hardware Standard outlines and adds compaction outside captures.
-    /// Ultra requests compute rasterisation with Standard outlines in view and render.
+    /// Ultra uses compute rasterisation with Standard outlines. Leave submission on auto.
     #[arg(
         long = "graphics",
         value_name = "GRAPHICS",

@@ -43,12 +43,6 @@ impl BenchmarkArgs {
         let graphics = self.character.graphics;
         let (package, rotation) = self.character.into_settings(discovery);
         let mut preferences = graphics.resolve(VoxelFallback::RequireRequested)?;
-        if graphics.ultra() {
-            return Err(clap::Error::raw(
-                clap::error::ErrorKind::ArgumentConflict,
-                "Ultra supports view and render. Use --graphics high for timed LAB BENCH runs.",
-            ));
-        }
         if self.compact_voxels {
             if preferences.path() != VoxelPath::ComputeIndirect || preferences.compacts_voxels() {
                 return Err(clap::Error::raw(
@@ -63,7 +57,7 @@ impl BenchmarkArgs {
             settings: None,
             preferences,
             requested: graphics.labels(),
-            ultra: false,
+            ultra: graphics.ultra(),
             startup: None,
             package,
             rotation,
