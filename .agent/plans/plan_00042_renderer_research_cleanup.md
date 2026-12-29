@@ -1,6 +1,6 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [4C.2 complete](#4c2-results) · [4C.3 next](#4c3--review-remaining-surface-experiments) · Baseline `9e86b55`
+**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [4C.3 complete](#4c3-results) · Review before Stage 5 · Baseline `9e86b55`
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
@@ -20,7 +20,7 @@ Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bev
 | [4B](#4b--retire-historical-implementations) | Remove historical implementations and keep production regressions | [Complete](#4b-results) · 34,224 fewer Rust code lines |
 | [4C.1](#4c1--retire-isolated-fixtures) | Retire isolated fixtures and preserve useful assertions | [Complete](#4c1-results) |
 | [4C.2](#4c2--simplify-wesl-variants) | Remove unselected shader branches | [Complete](#4c2-results) |
-| [4C.3](#4c3--review-remaining-surface-experiments) | Consolidate surface controls and reconcile coverage | Next · Review before Stage 5 |
+| [4C.3](#4c3--review-remaining-surface-experiments) | Consolidate surface controls and reconcile coverage | [Complete](#4c3-results) · Review before Stage 5 |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
 ## Initial survey
@@ -962,9 +962,29 @@ Against `e67b5c2`, the three modules shed **174 physical WESL lines**. Removed t
 
 #### 4C.3 — Review remaining surface experiments
 
-- [ ] Review historical allocation policies, alternative output formats and dense versus sparse compositors individually. Identify which alternatives still provide an independent correctness reference. Consolidate shared setup where practical.
-- [ ] Keep admission, resize, overflow, recovery, ordering, precision and export checks. Preserve the unresolved [3U](#stage-3u--sparse-surface-controls) evidence, two ghosts, moving pane, pose crossover controls and the benchmark skill's serial fixture.
-- [ ] Repeat the [4B verification](#4b-results) with both plugin configurations. Reconcile test names and ignored status, compare lint findings, verify active links and point retired commands to `2123fd6`. Report net Rust and shader reductions separately, including any code moved to another crate.
+- [x] Trace the allocation, output and compositor alternatives. Keep the basic hybrid policy, full-precision controls, packed output, dense reference and sparse replay. The [inventory](ref/plan_00042_renderer_inventory.md#stage-4c3-review) records the reasons.
+- [x] Review historical allocation policies, alternative output formats and dense versus sparse compositors individually. Identify which alternatives still provide an independent correctness reference. Consolidate shared setup where practical.
+- [x] Keep admission, resize, overflow, recovery, ordering, precision and export checks. Preserve the unresolved [3U](#stage-3u--sparse-surface-controls) evidence, two ghosts, moving pane, pose crossover controls and the benchmark skill's serial fixture.
+- [x] Repeat the [4B verification](#4b-results) with both plugin configurations. Reconcile test names and ignored status, compare lint findings, verify active links and point retired commands to `2123fd6`. Report net Rust and shader reductions separately, including any code moved to another crate.
+
+#### 4C.3 results
+
+Based on `7cef307`. Only test code changed. Removed the old retain, trim, cooldown and prediction comparisons and the padded D.6 output. [Plan 35](archive/plan_00035_surface_storage.md) points historical commands to `2123fd6`. The [hybrid zoom test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/returns.rs) now checks the final timed overlay against an independent replay after measurement. The precision comparisons share scene and capture setup.
+
+**Size.** This step removed 235 net Rust code lines and changed no shaders. Across 4C, Tokei reports 44,168 → 42,470 Rust code lines in `bevy_voxel_anim/src` and 2,741 → 2,831 in `bevy_msaa_oit/src`. The combined reduction is **1,608 Rust code lines** plus **701 physical shader lines**. This falls below the 2,000–4,000 Rust estimate. Keeping both dense and sparse compositors preserves independent checks of tile addressing and overflow recovery.
+
+**Verification.** Reports are under `target/renderer-cleanup/7cef307/`. Both plugin configurations lost exactly two ordinary tests (prediction and cooldown) and one ignored timing filter (`moving_retention`) since 4C.2. All other names and ignored classifications matched. The active renderer links and all 29 links pinned to `2123fd6` resolved locally. Four unrelated links in archived Plan 3 still target the former point-cloud and mesh modules.
+
+| Locked checks | Passed | Ignored |
+| --- | ---: | ---: |
+| `cargo test -p bevy_voxel_anim --lib` | 249 | 115 |
+| Same with `--features visibility-probe` | 252 | 115 |
+| `cargo test -p bevy_msaa_oit --lib` | 25 | 0 |
+| `cargo test --workspace -j 1` | 645 | 158 |
+
+The first parallel workspace link exhausted memory (MSVC LNK1102). One build job succeeded. Formatting, the workspace check across all targets, strict plugin library and OIT test Clippy, and `git diff --check` passed. Both repository-wide and standalone catalogue strict Clippy checks remain blocked by existing findings in `hollowrwr`, `rwr_data`, `bevy_rwr_assets` and `rwr_catalog`. The plugin test comparison retained 20 findings, one fewer than 4B and unchanged since 4C.1.
+
+**Proposed Stage 5 coverage.** On Vulkan and DX12, include `scheduled_opaque_parity`, `trial_releases_the_whole_view_and_recovers`, `compact_samples_match_audit_before_and_after_blend`, `packed_overlay_precision` and `float_camera_colour`. Run supervised `returns::repeated_zoom` with `overlap,1920,1080,8,hybrid,verify` and separately with `time` for the final timed overlay. Retain the 3U single and overlap controls, two ghosts, moving pane, export and recovery cases. Keep the 266-model ordering comparison deferred while the roster differs. No GPU comparisons ran in 4C.3.
 
 **Review before Stage 5.** Agree on the retained controls and the affected Vulkan and DX12 cases. Record outstanding dependencies and leave uncertain candidates in place.
 

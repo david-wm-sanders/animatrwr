@@ -73,12 +73,7 @@ struct Fixed {
 }
 
 impl Fixed {
-    fn new(app: &App, mixed: bool) -> Self {
-        Self::with_output(app, mixed, OutputLayout::Padded)
-    }
-
     fn with_output(app: &App, mixed: bool, output: OutputLayout) -> Self {
-        // Preserve the historical D.6 dense profiling fixtures.
         let mut fixed = Self::with_storage(app, mixed, output, None);
         fixed.enable_compaction(app);
         fixed
@@ -537,12 +532,20 @@ fn gpu_spans(app: &mut App, label: &str, names: &[String], samples: usize) {
 
 // Exercise the exact in-schedule path used by the timing fixture, including
 // the shader variant without audit writes. Compare final resolved images.
+fn scene_scan(grid: Scene) -> Scan {
+    if grid == Scene::Full {
+        Scan::Tile16
+    } else {
+        Scan::Full
+    }
+}
+
 fn images(path: Path, grid: Scene) -> [Vec<u8>; 2] {
     let (mut app, camera, _) = review_scene(path, grid);
     [SIZE, 512].map(|side| {
         resize(&mut app, camera, side);
         if path == Path::Trial {
-            let fixed = Fixed::with_output(&app, false, OutputLayout::Padded);
+            let fixed = Fixed::with_output(&app, false, OutputLayout::Compact);
             app.sub_app_mut(RenderApp).insert_resource(fixed);
         }
         let opaque = screenshot(&mut app, camera);
@@ -555,14 +558,6 @@ fn images(path: Path, grid: Scene) -> [Vec<u8>; 2] {
                 .any(|p| *p != [0, 255, 0, 255])
         );
         if path == Path::Trial {
-            // Isolate the stride change before comparing against the opaque
-            // renderer, which has a different blend and resolve path.
-            app.sub_app_mut(RenderApp)
-                .world_mut()
-                .remove_resource::<Fixed>();
-            let compact = Fixed::with_output(&app, false, OutputLayout::Compact);
-            app.sub_app_mut(RenderApp).insert_resource(compact);
-            identical(&opaque, &screenshot(&mut app, camera));
             let compare = |app: &mut App, expected: &[u8]| {
                 for scan in [Scan::Full, Scan::Tile8, Scan::Tile16] {
                     {
@@ -679,7 +674,7 @@ fn trial_releases_the_whole_view_and_recovers() {
     assert_eq!(table.slot(replacement), Some(slot));
     let compositor = Compositor::new(&app);
     identical(&baseline, &compositor.render(&app, false, |_| {}));
-    let mut fixed = Fixed::new(&app, false);
+    let mut fixed = Fixed::with_output(&app, false, OutputLayout::Compact);
     fixed.gather = Gather::Batched;
     app.sub_app_mut(RenderApp).insert_resource(fixed);
     identical(&reference, &screenshot(&mut app, first));

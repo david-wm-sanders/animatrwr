@@ -7,7 +7,7 @@ use super::*;
 use crate::render::test_support::admission::{self as shared, BudgetPolicy};
 use std::sync::{Arc, OnceLock};
 use visibility::admission::{
-    Attempt, FrameError, Recovery, Retained, Storage, ViewPool, Work, dense_storage, policy,
+    Attempt, FrameError, Recovery, Retained, Storage, ViewPool, Work, dense_storage,
 };
 
 // Share the encoder and the harness's existing submission-completion wait.

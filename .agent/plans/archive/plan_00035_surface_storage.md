@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-> **Historical commands.** Use revision `62f9a5c` for the historical surface cost, budget and ordering filters. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `2123fd6` for the camera background and occupancy trials retired in [4C.1](../ref/plan_00042_renderer_inventory.md#stage-4c1-review).
+> **Historical commands.** Use revision `62f9a5c` for the historical surface cost, budget and ordering filters. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `2123fd6` for the camera background and occupancy trials retired in [4C.1](../ref/plan_00042_renderer_inventory.md#stage-4c1-review). Use `2123fd6` for the padded D.6 output, `moving_retention` and the non-hybrid `repeated_zoom` cases retired in [4C.3](../ref/plan_00042_renderer_inventory.md#stage-4c3-review).
 
 **Status** — Closed at `0602958` · [Checkpoint D approved](#7d--handover) · [Shared output verified](#shared-output)
 
@@ -926,7 +926,7 @@ Retry times measure the extra dense allocation, layout, compacted gather, submis
 - [x] Replay the same close-up and withdrawal. Measure 120 further moving frames per case at 1080p with the supervisor's synchronised memory readings. Include reallocation and any retries. Check packed output outside timing.
 - [x] Record the savings, serial intervals and trade-off on a return to the close-up. Review before changing the default policy.
 
-The [retention comparison](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) begins with the 20 verified 3E.2 frames. Both variants then run 40 more warm-ups and 120 measured moving frames at the same camera distance. Start tracking demand after the verified opening. A full qualifying window therefore changes the buffer on timed sample 21. An empty-only window leaves the buffer alone. The CPU test checks the exact quarter boundary, pressure, interrupted windows, spare capacity and empty frames.
+The [retention comparison](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) begins with the 20 verified 3E.2 frames. Both variants then run 40 more warm-ups and 120 measured moving frames at the same camera distance. Start tracking demand after the verified opening. A full qualifying window therefore changes the buffer on timed sample 21. An empty-only window leaves the buffer alone. The CPU test checks the exact quarter boundary, pressure, interrupted windows, spare capacity and empty frames.
 
 **Results · based on `6afb9d1`.** The 513 × 387 Vulkan pilot passed. All 12 supervised 1080p runs recovered with 198 updates each and zero timeouts. Demand matched frame by frame across the 1,440 timed samples, ranging from 3,718 to 4,461 tiles. Neither policy needed a timed retry. Every run's last packed overlay matched the dense reference on that backend. The 20 opening poses and last pose also passed the per-sample checks.
 
@@ -955,7 +955,7 @@ Can we reclaim the 102.1 MiB saved in [3E.3](#3e3--retained-memory-after-a-close
 
 **Prediction from the recorded trace.** Replaying the six trimmed 1080p logs from 3E.3 predicts one hybrid retry at step 8. Demand reaches 5,476 tiles against 4,910 allocated. Restoring 31,047 slots covers the next two demands of 13,362 and 28,224. Trim alone predicts three retries and retain predicts zero. Verify these predictions on the GPU.
 
-- [x] **3E.4A** — Extend the [retention fixture](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) with a second zoom and repeated cycles. Test growth beyond the remembered peak, independent views and resetting history when a view is destroyed or its tile layout becomes incompatible.
+- [x] **3E.4A** — Extend the [retention fixture](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) with a second zoom and repeated cycles. Test growth beyond the remembered peak, independent views and resetting history when a view is destroyed or its tile layout becomes incompatible.
 - [x] **3E.4B** — Alternate rapid cuts with long holds. Compare cooldown against immediate eligibility for shrinking. Record the cooldown duration in frames and elapsed time.
 - [x] **3E.4C** — Include near-plane crossings and empty coverage inside full-screen bounds. Charge prediction work to the measured frame and record how much extra memory false predictions retain.
 - [x] Run paired, order-balanced Vulkan and DX12 comparisons under [Plan 36 supervision](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) through 1080p. Separate return-to-close-up latency from steady playback. Report median, p95 and worst frame, retries, allocations, peak and retained winner bytes, allocator totals and synchronised board readings.
@@ -965,7 +965,7 @@ Can we reclaim the 102.1 MiB saved in [3E.3](#3e3--retained-memory-after-a-close
 
 ##### 3E.4 method
 
-The [repeated zoom fixture](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/returns.rs) uses the [per-view policies](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/policy.rs) only in the supervised tests. The pool owns its history for the lifetime of one view and tile layout. The CPU checks cover independent pools, recreation, growth beyond a remembered peak, cooldown and the prediction threshold.
+The [repeated zoom fixture](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/returns.rs) uses the [per-view policies](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/policy.rs) only in the supervised tests. The pool owns its history for the lifetime of one view and tile layout. The CPU checks cover independent pools, recreation, growth beyond a remembered peak, cooldown and the prediction threshold.
 
 After the verified 20-frame opening and 40 more warm-ups, repeat the exact poses from steps 8–11 four times. The first zoom follows 120 distant frames including warm-up. Subsequent holds last 12, 72, 132, 128 and 130 frames, with a direct cut to the empty step 11 after the 132-frame hold. At 30 Hz these holds span 0.4 to 4.4 seconds of simulated time. Each run covers 571 measured or verification updates. Diagnostic wall time differs from simulation time.
 
@@ -1016,7 +1016,7 @@ Across cooldown and predict, each 60-frame delay accounted for 156–183 ms of m
 
 **21 December 2026 · Approved after `6060374`.** Use [basic hybrid](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/policy.rs) by default for per-view sparse winner storage in moving surface trials. After 60 consecutive frames below 25% utilisation, shrink to the busiest frame in that window plus 10%. Keep the allocation for an entirely empty window. Remember the largest successful sparse capacity for this view and tile layout. On overflow, retry the same frame densely if supported, then request the greater of that peak or current demand plus 10%, subject to the existing limits.
 
-Retain, trim, cooldown and prediction remain explicit comparison options. Named comparisons start a fresh observation window after the 20 opening poses while keeping the measured peak. The production viewer is unchanged. Carry this policy into subsequent surface trials. The remaining reverse timings were paused at this decision.
+Retain, trim, cooldown and prediction were explicit comparison options at this revision. Named comparisons start a fresh observation window after the 20 opening poses while keeping the measured peak. The production viewer is unchanged. Carry this policy into subsequent surface trials. The remaining reverse timings were paused at this decision.
 
 **Verification.** `cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` and `cargo test --locked -p bevy_voxel_anim --lib --quiet` passed (101 passed, 66 ignored). The new CPU test checks window reset, one recovery from 4,910 to 31,047 slots and immediate eligibility for the next shrink window. No further GPU runs.
 

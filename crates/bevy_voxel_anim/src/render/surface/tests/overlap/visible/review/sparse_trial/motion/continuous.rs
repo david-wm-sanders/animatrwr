@@ -4,7 +4,6 @@ mod budgets;
 pub(in super::super) use budgets::compare_overlay;
 mod decode;
 mod resize;
-mod retention;
 mod returns;
 use crate::render::surface::tests::readback::stream;
 
@@ -12,7 +11,6 @@ struct Comparison {
     owners: blake3::Hash,
     overlay: blake3::Hash,
 }
-use super::policy::Policy;
 use super::*;
 use crate::components::AnimationPlayer;
 

@@ -15,7 +15,6 @@ pub struct Lane {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OutputLayout {
     Audit,
-    Padded,
     Compact,
     Packed,
 }
@@ -23,7 +22,7 @@ pub enum OutputLayout {
 impl OutputLayout {
     pub fn full_precision_vectors(self) -> u32 {
         match self {
-            Self::Audit | Self::Padded => 2,
+            Self::Audit => 2,
             Self::Compact | Self::Packed => 1,
         }
     }
@@ -53,13 +52,11 @@ fn output_layout_checks_four_samples_and_device_limits() {
     let mut limits = WgpuLimits::default();
     let compact = 16 * 1024 * 1024;
     assert_eq!(size_of::<Lane>(), 32);
-    for layout in [OutputLayout::Audit, OutputLayout::Padded] {
-        assert_eq!(layout.bytes(view, &limits), Some(2 * compact));
-    }
+    assert_eq!(OutputLayout::Audit.bytes(view, &limits), Some(2 * compact));
     limits.max_storage_buffer_binding_size = compact;
     assert_eq!(OutputLayout::Compact.bytes(view, &limits), Some(compact));
     assert_eq!(OutputLayout::Packed.bytes(view, &limits), Some(compact / 2));
-    assert_eq!(OutputLayout::Padded.bytes(view, &limits), None);
+    assert_eq!(OutputLayout::Audit.bytes(view, &limits), None);
     limits.max_buffer_size = compact - 1;
     assert_eq!(OutputLayout::Compact.bytes(view, &limits), None);
     assert_eq!(

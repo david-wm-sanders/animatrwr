@@ -363,14 +363,6 @@ fn supervised_case() -> String {
     std::env::var("RWR_GPU_CASE").expect("missing supervisor case")
 }
 
-fn scene_scan(grid: Scene) -> Scan {
-    if grid == Scene::Full {
-        Scan::Tile16
-    } else {
-        Scan::Full
-    }
-}
-
 // Untimed sizing evidence only. Freeze each pose through extraction and the
 // counter pass, so a camera cut cannot mix two views in one measurement.
 #[test]

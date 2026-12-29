@@ -2,6 +2,16 @@
 
 > **Stage 4B.** The [retirements](#stage-4b-retirements) below supersede the original classifications and temporary Stage 3 holds. For the earlier 4A removals see [exceptions](#exceptions-to-the-family-defaults).
 
+## Stage 4C.3 review
+
+Use `2123fd6` for the original [Plan 35](../archive/plan_00035_surface_storage.md) comparison commands. The live surface tests are under [render/surface/tests](../../../crates/bevy_voxel_anim/src/render/surface/tests/).
+
+| Comparison | Coverage to retain |
+| --- | --- |
+| Allocation | Basic hybrid shrinks after 60 low-demand frames, remembers the successful peak and regrows after overflow. Retain independent views, interrupted and empty windows, retry limits, the repeated zoom and its last timed overlay check. Retain-only, trim-only, cooldown and prediction were comparison policies. Keep fixed and resolution-aware byte limits separate from the choice of growth policy. |
+| Output | Audit records hit, visibility and blend counts alongside colour. Compact provides full-precision colour for the packed half-precision comparison. Padded reserved audit space without writing the extra data. Its D.6 timing comparison is historical. Keep blend, precision, limit and resolve checks. |
+| Dense and sparse | Keep both. The dense scan independently checks sparse winner identities and overlay hashes. It also handles allocation failures. A sparse run against itself would miss common errors in the directory and tile addressing. Keep the [3U discrepancy](../plan_00042_renderer_research_cleanup.md#stage-3u--sparse-surface-controls) open. |
+
 ## Stage 4C.1 review
 
 Use `2123fd6` to reproduce the [4B tree](../plan_00042_renderer_research_cleanup.md#4b-results) before these retirements. The six families contain 20 regular and seven ignored checks. No repository launch script or skill selects their historical filters. Plans 35 and 37 record the earlier commands.

@@ -3,7 +3,7 @@
 mod handover;
 mod limits;
 pub mod mixed;
-pub mod policy;
+mod policy;
 mod recovery;
 mod shared;
 pub mod workloads;
@@ -130,10 +130,6 @@ impl ViewPool {
             );
         }
         let words = sparse::directory(layout, self.side, limits);
-        if let Some(words) = words {
-            // The first directory word holds the reservation counter.
-            self.requested = self.history.predict(self.requested, words - 1);
-        }
         choose(
             layout.format,
             layout.bytes,

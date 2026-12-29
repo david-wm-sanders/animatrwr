@@ -54,7 +54,7 @@ fn sort_links_and_compositor_indices_stay_in_u32() {
     };
     let half = UVec2::new(size.x, size.y / 2);
     assert!(OutputLayout::Packed.bytes(half, &limits).is_some());
-    assert_eq!(OutputLayout::Padded.bytes(half, &limits), None);
+    assert_eq!(OutputLayout::Audit.bytes(half, &limits), None);
     assert_eq!(OutputLayout::Packed.bytes(size, &limits), None);
 }
 

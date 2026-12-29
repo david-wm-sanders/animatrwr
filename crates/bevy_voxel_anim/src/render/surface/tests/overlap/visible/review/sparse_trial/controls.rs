@@ -161,7 +161,6 @@ fn surface_controls() {
     let path = match mode {
         "medium" => Path::Medium,
         "high" => Path::High,
-        "d6" if resolution == "512" => Path::Trial,
         "full" | "scissor" | "region" | "binned" | "listed" | "masked" => Path::Trial,
         "split" if measurement == "gpu" => Path::Trial,
         _ => panic!("unsupported control"),
@@ -207,12 +206,8 @@ fn surface_controls() {
     }
     supervision::admit_timing(&mut app, &label).unwrap();
     if path == Path::Trial {
-        let mut fixed = if mode == "d6" {
-            Fixed::new(&app, true)
-        } else {
-            let capacity = calibrate(&mut app, tile);
-            fixture(&app, scan, Some((tile, capacity)))
-        };
+        let capacity = calibrate(&mut app, tile);
+        let mut fixed = fixture(&app, scan, Some((tile, capacity)));
         let rect = fixed.layout.bounds();
         eprintln!(
             "blend,{rect:?},output={}",

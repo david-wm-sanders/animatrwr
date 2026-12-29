@@ -1,4 +1,4 @@
-//! Compare the 3B control and compact output against a fully instrumented
+//! Compare compact and packed output against a fully instrumented
 //! scan, including linear samples before the camera blend and MSAA resolve.
 use super::*;
 use bevy::render::renderer::RenderQueue;
@@ -74,10 +74,17 @@ fn read_samples(world: &World, layout: OutputLayout, blocked: bool) -> Vec<[u32;
 fn capture(
     app: &mut App,
     camera: Entity,
-    fixed: Fixed,
+    scan: Scan,
     layout: OutputLayout,
+    fades: &[SurfaceFade],
     blocked: bool,
 ) -> (Vec<u8>, Vec<[u32; 4]>) {
+    let mut fixed = Fixed::with_output(app, true, layout);
+    fixed.gather = Gather::Batched;
+    fixed.scan = scan;
+    if !fades.is_empty() {
+        fixed.fades.copy_from_slice(fades);
+    }
     app.sub_app_mut(RenderApp).insert_resource(fixed);
     let image = screenshot(app, camera);
     let render = app.sub_app_mut(RenderApp);
@@ -87,44 +94,46 @@ fn capture(
 }
 
 fn compare(app: &mut App, camera: Entity, scan: Scan, blocked: bool) -> usize {
-    let mut render = |layout| {
-        let mut fixed = Fixed::with_output(app, true, layout);
-        fixed.gather = Gather::Batched;
-        fixed.scan = scan;
-        capture(app, camera, fixed, layout, blocked)
-    };
-    let (reference, samples) = render(OutputLayout::Audit);
+    let (reference, samples) = capture(app, camera, scan, OutputLayout::Audit, &[], blocked);
     if blocked {
         let pixels = reference.as_chunks::<4>().0;
         assert!(pixels.iter().any(|p| p[3] == 0));
         assert!(pixels.iter().any(|p| (1..255).contains(&p[3])));
         assert!(pixels.iter().any(|p| p[3] == 255));
     }
-    let mut mismatches = 0;
-    for layout in [OutputLayout::Padded, OutputLayout::Compact] {
-        let (image, actual) = render(layout);
-        identical(
-            bytemuck::cast_slice(&samples),
-            bytemuck::cast_slice(&actual),
-        );
-        // Check every layout's samples even if the native sRGB resolve
-        // differs. The final assertion still requires exact byte equality.
-        assert_eq!(reference.len(), image.len());
-        if let Some(i) = reference.iter().zip(&image).position(|(a, b)| a != b) {
-            let delta = reference
-                .iter()
-                .zip(&image)
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap();
-            eprintln!(
-                "{layout:?} identical linear samples, resolved byte {i}: {} vs {}, max delta {delta}",
-                reference[i], image[i]
-            );
-            mismatches += 1;
-        }
+    let (image, actual) = capture(app, camera, scan, OutputLayout::Compact, &[], blocked);
+    identical(
+        bytemuck::cast_slice(&samples),
+        bytemuck::cast_slice(&actual),
+    );
+    // Check every scene's samples even if a native sRGB resolve differs.
+    assert_eq!(reference.len(), image.len());
+    let Some(i) = reference.iter().zip(&image).position(|(a, b)| a != b) else {
+        return 0;
+    };
+    let delta = reference
+        .iter()
+        .zip(&image)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    eprintln!(
+        "Compact identical linear samples, resolved byte {i}: {} vs {}, max delta {delta}",
+        reference[i], image[i]
+    );
+    1
+}
+
+fn output_scene(grid: Scene) -> (App, Entity) {
+    let (mut app, camera, _) = review_scene(Path::Trial, grid);
+    if grid == Scene::Single {
+        app.world_mut()
+            .get_mut::<Camera>(camera)
+            .unwrap()
+            .clear_color = ClearColorConfig::Custom(Color::NONE);
+        panel(&mut app, Color::linear_rgb(0., 0., 1.), 40., 0., 5., 0.12);
     }
-    mismatches
+    (app, camera)
 }
 
 #[test]
@@ -132,44 +141,19 @@ fn compare(app: &mut App, camera: Entity, scan: Scan, blocked: bool) -> usize {
 fn compact_samples_match_audit_before_and_after_blend() {
     let mut mismatches = 0;
     for grid in [Scene::Single, Scene::Full, Scene::Partial] {
-        let (mut app, camera, _) = review_scene(Path::Trial, grid);
-        let blocked = grid == Scene::Single;
-        if blocked {
-            app.world_mut()
-                .get_mut::<Camera>(camera)
-                .unwrap()
-                .clear_color = ClearColorConfig::Custom(Color::NONE);
-            panel(&mut app, Color::linear_rgb(0., 0., 1.), 40., 0., 5., 0.12);
-        }
+        let (mut app, camera) = output_scene(grid);
+        let scan = scene_scan(grid);
         for side in [SIZE, 512] {
             resize(&mut app, camera, side);
-            mismatches += compare(
-                &mut app,
-                camera,
-                if grid == Scene::Full {
-                    Scan::Tile16
-                } else {
-                    Scan::Full
-                },
-                blocked,
-            );
+            mismatches += compare(&mut app, camera, scan, grid == Scene::Single);
         }
     }
     assert_eq!(mismatches, 0, "resolved images differing from audit");
 }
 
 fn compare_packed(app: &mut App, camera: Entity, label: &str, scan: Scan, fades: &[SurfaceFade]) {
-    let mut render = |layout| {
-        let mut fixed = Fixed::with_output(app, true, layout);
-        fixed.gather = Gather::Batched;
-        fixed.scan = scan;
-        if !fades.is_empty() {
-            fixed.fades.copy_from_slice(fades);
-        }
-        capture(app, camera, fixed, layout, false)
-    };
-    let (reference, samples) = render(OutputLayout::Compact);
-    let (actual, packed) = render(OutputLayout::Packed);
+    let (reference, samples) = capture(app, camera, scan, OutputLayout::Compact, fades, false);
+    let (actual, packed) = capture(app, camera, scan, OutputLayout::Packed, fades, false);
     if label == "faint" {
         // At least one sample must contain both translucent surfaces.
         assert!(samples.iter().any(|s| f32::from_bits(s[3]) > 0.00015));
@@ -209,19 +193,8 @@ fn compare_packed(app: &mut App, camera: Entity, label: &str, scan: Scan, fades:
 fn packed_overlay_precision() {
     assert!(std::env::var_os("RWR_CAMERA_HDR").is_some());
     for grid in [Scene::Single, Scene::Partial, Scene::Full] {
-        let (mut app, camera, _) = review_scene(Path::Trial, grid);
-        let scan = if grid == Scene::Full {
-            Scan::Tile16
-        } else {
-            Scan::Full
-        };
-        if grid == Scene::Single {
-            app.world_mut()
-                .get_mut::<Camera>(camera)
-                .unwrap()
-                .clear_color = ClearColorConfig::Custom(Color::NONE);
-            panel(&mut app, Color::linear_rgb(0., 0., 1.), 40., 0., 5., 0.12);
-        }
+        let (mut app, camera) = output_scene(grid);
+        let scan = scene_scan(grid);
         for side in [SIZE, 512] {
             resize(&mut app, camera, side);
             compare_packed(&mut app, camera, &format!("{grid:?}-{side}"), scan, &[]);
