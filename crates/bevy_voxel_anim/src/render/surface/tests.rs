@@ -15,6 +15,7 @@ mod proximity;
 mod readback;
 mod recovery;
 mod resolve;
+mod transparency;
 mod visibility;
 
 use super::*;

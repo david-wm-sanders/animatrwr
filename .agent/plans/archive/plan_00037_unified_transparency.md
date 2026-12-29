@@ -77,7 +77,7 @@ flowchart TD
 
 ### Stage 1 results · `230ea61` plus the test changes
 
-The [CPU reference](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/reference.rs) reads independent dense cloud winners before GPU sorting. Each log line lists the eye position, pixel, lane, covered sources in compositing order, reverse-Z depths and premultiplied linear RGBA. Mesh depth comes from intersecting camera rays with the known plane. The four nominal sample offsets in pixels are `(3,1)/8`, `(7,3)/8`, `(1,5)/8` and `(5,7)/8`. Confirm actual hardware coverage and lane positions during Stage 2.
+The [CPU reference](../../../crates/bevy_voxel_anim/src/render/surface/tests/transparency.rs) uses the [wall and character fixtures](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/reference.rs) to read independent dense cloud winners before GPU sorting. Each log line lists the eye position, pixel, lane, covered sources in compositing order, reverse-Z depths and premultiplied linear RGBA. Mesh depth comes from intersecting camera rays with the known plane. The four nominal sample offsets in pixels are `(3,1)/8`, `(7,3)/8`, `(1,5)/8` and `(5,7)/8`. Confirm actual hardware coverage and lane positions during Stage 2.
 
 **Tilted wall.** At 256 × 256 with eye Z = +12, the red arm is nearer. Both arms and the black pane have 50% opacity over opaque green. The opposite view swaps red and blue. These are resolved linear colours before display encoding.
 
@@ -830,7 +830,7 @@ Both backends matched the historical controls across 28 layer cases. At 256² we
 
 #### 4D.2 · Depth reconstruction rejected for general draws
 
-The [GPU depth probe](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/mask_depth.wgsl) uses centre depth, screen derivatives and the four [sample offsets](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/reference.rs). It writes reconstructed depths into diagnostic colour slots. The [host comparison](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/resolve/tiles/overdraw/mask_depth.rs) checks per-lane identities and ordering against hardware sample interpolation before blending.
+The [GPU depth probe](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/mask_depth.wgsl) uses centre depth, screen derivatives and the four [sample offsets](../../../crates/bevy_voxel_anim/src/render/surface/tests/transparency.rs). It writes reconstructed depths into diagnostic colour slots. The [host comparison](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/resolve/tiles/overdraw/mask_depth.rs) checks per-lane identities and ordering against hardware sample interpolation before blending.
 
 - Both backends exactly reproduced the binary X and Y slopes, the opaque threshold that failed with centre depth and the exact-tie fixture.
 - With float32 gradients, 625 steep-plane samples and 914 clipped samples differed by one representable depth step. On two nearly coincident planes **439 of 2,048 samples changed order on each backend**. Both planes have the same colour, so a colour hash alone could miss the error.

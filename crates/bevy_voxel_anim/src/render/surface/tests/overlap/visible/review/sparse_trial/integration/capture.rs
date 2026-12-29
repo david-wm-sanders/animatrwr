@@ -3,7 +3,7 @@
 mod gpu;
 mod resolve;
 use super::*;
-use reference::{Hit, SAMPLES, Source, composite};
+use crate::render::surface::tests::transparency::{Hit, SAMPLES, Source, composite};
 
 const X: u32 = 96;
 const Y: u32 = 124;

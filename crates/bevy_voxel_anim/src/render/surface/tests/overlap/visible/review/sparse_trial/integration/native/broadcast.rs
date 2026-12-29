@@ -1,8 +1,8 @@
 //! Optional C. Snapshot the native centre node before Bevy clears the list.
 //! Broadcasting it to all four cloud samples loses both edge and depth detail.
 use super::*;
+use crate::render::surface::tests::transparency::{Hit, SAMPLES, Source, composite};
 use bevy::core_pipeline::{core_3d::main_transparent_pass_3d, oit::resolve::node::oit_resolve};
-use reference::{Hit, SAMPLES, Source, composite};
 
 #[derive(Resource)]
 struct Probe {
