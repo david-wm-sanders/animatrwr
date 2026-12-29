@@ -13,17 +13,7 @@ fn shader() -> String {
     compact::shader_source() + "\n" + include_str!("contours.wgsl")
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Settings {
-    size: [u32; 2],
-    near: f32,
-    focal: f32,
-    gap: f32,
-    slope: f32,
-    adaptive: u32,
-    exterior: u32,
-}
+use crate::render::surface::tests::outlines::{Settings, eligible};
 
 impl Settings {
     fn variants(view: &ExtractedView) -> [Self; 6] {
@@ -204,18 +194,6 @@ impl Plane<'_> {
     }
 }
 
-fn eligible(rule: Settings, back: f32, front: f32, d2: u32) -> bool {
-    if front <= back {
-        return false;
-    }
-    let distance = f32::from(u16::try_from(d2).unwrap()).sqrt();
-    let z = rule.near / front;
-    let spacing = rule.focal / z;
-    let rise = (distance / spacing - 1.).max(0.) * rule.slope;
-    rule.near / back.max(1e-30) - z >= rule.gap + rise
-        && (rule.adaptive == 0 || distance <= (0.2 * spacing).clamp(1., 5.))
-}
-
 fn validate(
     plane: &Plane,
     records: &mut [Lane],
@@ -340,30 +318,4 @@ fn exhaustive_shader_is_valid() {
     )
     .validate(&module)
     .unwrap();
-}
-
-#[test]
-fn slope_and_spacing_preserve_the_front_surface() {
-    let fixed = Settings {
-        size: [20, 20],
-        near: 1.,
-        focal: 10.,
-        gap: 2.5,
-        slope: 0.,
-        adaptive: 0,
-        exterior: 0,
-    };
-    let slope = Settings { slope: 1., ..fixed };
-    let adaptive = Settings {
-        adaptive: 1,
-        ..fixed
-    };
-    let (front, back) = (1. / 10., 1. / 14.);
-    assert!(!eligible(fixed, front, back, 1));
-    assert!(!eligible(fixed, front, front, 1));
-    assert!(eligible(fixed, back, front, 16));
-    assert!(!eligible(slope, back, front, 16));
-    assert!(eligible(slope, 1. / 20., front, 16));
-    assert!(eligible(adaptive, back, front, 1));
-    assert!(!eligible(adaptive, back, front, 4));
 }

@@ -184,26 +184,7 @@ fn report(name: &str, series: &str, mut stamps: &[u64], widths: [u32; 2], period
     }
 }
 
-fn stage_ticks(times: &[u64]) -> [u64; 4] {
-    match *times {
-        [start, capture, resolve, blend] => {
-            [capture - start, 0, resolve - capture, blend - resolve]
-        }
-        [start, capture, masks, resolve, blend] => [
-            capture - start,
-            masks - capture,
-            resolve - masks,
-            blend - resolve,
-        ],
-        _ => unreachable!(),
-    }
-}
-
-#[test]
-fn profile_preserves_the_whole_interval() {
-    assert_eq!(stage_ticks(&[10, 12, 19, 22]), [2, 0, 7, 3]);
-    assert_eq!(stage_ticks(&[10, 12, 13, 19, 22]), [2, 1, 6, 3]);
-}
+use crate::render::surface::tests::oit::tiles::stage_ticks;
 
 pub(super) fn measure_shared(trial: &Tiled, case: &Case, clouds: bool, profile: bool) {
     let capacity = trial.grid.capacity(case);

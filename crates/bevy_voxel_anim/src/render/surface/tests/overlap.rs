@@ -23,7 +23,7 @@ use bevy::{
 };
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 
-const SIZE: u32 = 256;
+pub(super) const SIZE: u32 = 256;
 const CENTRE: usize = 128 * 256 + 128;
 
 struct Pair {

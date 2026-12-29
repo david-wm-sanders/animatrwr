@@ -1,22 +1,39 @@
 //! Compare the 4G full scan with a sparse row-major triangle directory.
-use super::*;
+use bevy::prelude::*;
+
+pub const TILE: u32 = 16;
+
+pub struct Tile {
+    pub x: u32,
+    pub y: u32,
+    pub clouds: u32,
+    pub draws: Vec<u32>,
+}
+
+pub fn eligible(m: &StandardMaterial) -> Result<(), &'static str> {
+    if !m.unlit || m.alpha_mode != AlphaMode::Blend {
+        return Err("expected unlit alpha blend");
+    }
+    if m.specular_transmission != 0. || m.diffuse_transmission != 0. || m.depth_bias != 0. {
+        return Err("transmission or depth bias");
+    }
+    if m.base_color_texture.is_some()
+        || m.emissive_texture.is_some()
+        || m.normal_map_texture.is_some()
+        || m.metallic_roughness_texture.is_some()
+        || m.occlusion_texture.is_some()
+        || m.depth_map.is_some()
+    {
+        return Err("textured material");
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Pathway {
+pub enum Pathway {
     Scan,
     Bins,
     Reuse,
-}
-
-impl Pathway {
-    pub(super) fn selected() -> Self {
-        match std::env::var("RWR_MESH_PATH").as_deref() {
-            Ok("scan") => Self::Scan,
-            Ok("bins") | Err(_) => Self::Bins,
-            Ok("reuse") => Self::Reuse,
-            _ => panic!("expected scan, bins or reuse"),
-        }
-    }
 }
 
 fn tile(x: u32, y: u32) -> Tile {
@@ -52,7 +69,7 @@ fn scan(size: UVec2, bounds: &[Rect], full: bool) -> Vec<Tile> {
     tiles
 }
 
-pub(super) fn bins(size: UVec2, bounds: &[Rect], full: bool, path: Pathway) -> Vec<Tile> {
+pub fn bins(size: UVec2, bounds: &[Rect], full: bool, path: Pathway) -> Vec<Tile> {
     if full || path == Pathway::Scan {
         return scan(size, bounds, full);
     }
@@ -112,4 +129,25 @@ fn sparse_bins_preserve_edges_draw_order_and_partial_tiles() {
     assert_eq!(empty[0].clouds, 0);
     assert_eq!(empty[0].draws.len(), 0);
     assert_eq!(bins(size, &bounds[..1], true, Pathway::Bins).len(), 9);
+}
+
+#[test]
+fn reject_unsupported_participants() {
+    let mut m = StandardMaterial {
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    };
+    assert!(eligible(&m).is_ok());
+    m.unlit = false;
+    assert!(eligible(&m).is_err());
+    m.unlit = true;
+    m.alpha_mode = AlphaMode::Add;
+    assert!(eligible(&m).is_err());
+    m.alpha_mode = AlphaMode::Blend;
+    m.specular_transmission = 0.25;
+    assert!(eligible(&m).is_err());
+    m.specular_transmission = 0.;
+    m.base_color_texture = Some(default());
+    assert!(eligible(&m).is_err());
 }

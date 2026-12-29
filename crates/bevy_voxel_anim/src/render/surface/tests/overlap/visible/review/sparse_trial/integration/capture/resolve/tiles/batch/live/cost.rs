@@ -224,7 +224,7 @@ fn prepare_plugin(
     size: UVec2,
     case: Case,
     pool: u32,
-) -> Option<motion::mixed::MixedView> {
+) -> Option<visibility::admission::mixed::MixedView> {
     let account = SharedBudget::mixed();
     if case == Case::Disabled {
         return None;

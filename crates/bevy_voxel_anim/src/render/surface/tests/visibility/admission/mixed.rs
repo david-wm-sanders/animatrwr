@@ -4,23 +4,23 @@ use super::*;
 
 pub(crate) struct MixedView {
     targets: MixedTargets,
-    _clouds: shared::Grant,
-    _mesh: shared::Lease,
+    _clouds: Grant,
+    _mesh: Lease,
 }
 
 impl MixedView {
     // Consume the frame. Moving only its targets would leave the other
     // leases alive in the caller until the end of that scope.
-    pub(in super::super) fn finish(self) -> MixedTargets {
+    pub fn finish(self) -> MixedTargets {
         self.targets
     }
 }
 
 // After the last GPU consumer, the camera and output can outlive
 // the per-frame lists and cloud scratch. Replacement can be staged.
-pub(in super::super) struct MixedTargets {
-    _camera: shared::Lease,
-    pub(in super::super) output: shared::Lease,
+pub struct MixedTargets {
+    _camera: Lease,
+    pub output: Lease,
 }
 
 impl SharedBudget {
@@ -33,7 +33,7 @@ impl SharedBudget {
         self.mixed_view(size, WinnerFormat::DepthOwner, mesh_bytes, limits)
     }
 
-    pub(in super::super) fn mixed_view(
+    pub fn mixed_view(
         &self,
         size: UVec2,
         format: WinnerFormat,

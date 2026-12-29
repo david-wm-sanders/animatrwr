@@ -11,78 +11,13 @@ mod shared;
 mod sweep;
 use super::*;
 
-// The original square cases run in separate supervised processes.
-// Limit the largest mesh binding to 1024² pixels × 4 lanes × 32 bytes.
-#[derive(Clone, Copy, Debug)]
-struct Grid {
-    width: u32,
-    height: u32,
-    groups: u32,
-    count: usize,
-    samples: usize,
-    nodes: usize,
-    bytes: u64,
-    scale: u32,
-}
+use crate::render::surface::tests::oit::tiles::Grid;
 
 impl Grid {
-    fn parse(label: &str, expected: &str) -> Option<Self> {
-        let (name, width) = label.split_once(',').unwrap_or((label, "256"));
-        if name != expected {
-            return None;
-        }
-        let width = match width {
-            "256" => SIZE,
-            "512" => 512,
-            "1024" => 1024,
-            _ => return None,
-        };
-        Some(Self::new(width, width))
-    }
-
-    fn workgroups(self) -> [u32; 2] {
-        [self.groups, self.height.div_ceil(SIDE)]
-    }
-
-    fn new(width: u32, height: u32) -> Self {
-        let groups = width.div_ceil(SIDE);
-        let samples = width * height * 4;
-        Self {
-            width,
-            height,
-            groups,
-            count: (groups * height.div_ceil(SIDE)) as usize,
-            samples: samples as usize,
-            nodes: samples as usize,
-            bytes: u64::from(samples) * 8,
-            scale: width / SIZE,
-        }
-    }
-
     // Disjoint panes need at most one node per sample. The overdraw
     // fixture sizes the same pool for its deepest stack before admission.
     fn capacity(self, case: &Case) -> usize {
         if case.panes.is_empty() { 1 } else { self.nodes }
-    }
-}
-
-#[test]
-fn bounded_square_trials() {
-    for (label, width) in [
-        ("tiles", 256),
-        ("tiles,256", 256),
-        ("tiles,512", 512),
-        ("tiles,1024", 1024),
-    ] {
-        let grid = Grid::parse(label, "tiles").unwrap();
-        assert_eq!(grid.width, width);
-        assert_eq!(grid.groups * SIDE, width);
-        assert_eq!(grid.count * 64 * 4, grid.samples);
-        assert_eq!(grid.bytes, u64::from(width).pow(2) * 32);
-        assert!(grid.samples * size_of::<Node>() <= 128 * 1024 * 1024);
-    }
-    for label in ["tiles,0", "tile-cost,512", "tiles,1024,1", "tiles,2048"] {
-        assert!(Grid::parse(label, "tiles").is_none());
     }
 }
 

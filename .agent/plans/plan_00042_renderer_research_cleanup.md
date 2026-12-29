@@ -1,6 +1,6 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · Stage 3 in progress · [Plan 27 Stage 2.6](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) signed off · Baseline `9e86b55`
+**Status** — [Checkpoint A approved](#restoration-results) · Stage 3 complete · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [Plan 27 Stage 2.6](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) signed off · Baseline `9e86b55`
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
@@ -14,8 +14,9 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits), [3W](#stage-3w--streaming-surface-readback), [3X](#stage-3x--motion-budgets-ordering-and-resize), [3Y](#stage-3y--mesh-intersections-and-sample-ordering) and [3Z](#stage-3z--native-winners-and-msaa-oit-routing) complete · Checkpoint B pending |
-| [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits), [3W](#stage-3w--streaming-surface-readback), [3X](#stage-3x--motion-budgets-ordering-and-resize), [3Y](#stage-3y--mesh-intersections-and-sample-ordering) and [3Z](#stage-3z--native-winners-and-msaa-oit-routing) complete · Checkpoint B approved |
+| [3](#stage-3--rescue-the-regression-suite) | C · Remaining surface controls | [3AA](#stage-3aa--mixed-capture), [3AB](#stage-3ab--tiled-resolve-and-export), [3AC](#stage-3ac--live-mesh-batching), [3AD](#stage-3ad--outline-references) · Checkpoint B approved |
+| [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Next |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
 ## Initial survey
@@ -90,10 +91,10 @@ Move one family at a time while the old controls still work. Prefer tests beside
 | `test_support` | Shared scene setup, readback, image comparison, admission accounting and supervised device helpers |
 
 - [x] Rescue the five plugin checks buried under `…/resident/resolution/plugin` first. Preserve late camera activation, resize, removal, multiple views and resource replacement. Keep [Plan 39’s fade checks](archive/plan_00039_compute_camera_fade.md#39c-results--based-on-2f8c888) and the unmarked-camera allocation assertions.
-- [ ] Separate current shader and layout checks from superseded implementations. Keep reusable correctness references where they catch failures that image hashes alone miss. Preserve useful CPU-only tests in the ordinary suite.
-- [ ] Run each successor against the same inputs and expected results. Update exact test filters and supervisor callers. Keep private access narrow and avoid expanding the public renderer API for historical probes.
+- [x] Separate current shader and layout checks from superseded implementations. Keep reusable correctness references where they catch failures that image hashes alone miss. Preserve useful CPU-only tests in the ordinary suite.
+- [x] Run each successor against the same inputs and expected results. Update exact test filters and supervisor callers. Keep private access narrow and avoid expanding the public renderer API for historical probes.
 
-**Checkpoint B** — Review the old-to-new coverage map and parity results. Agree on the removal batches before deleting any remaining experiments.
+**Checkpoint B** — The coverage map and parity results were approved on 29 December 2026. Stage 4 is next.
 
 ### Stage 3A — Plugin regressions
 
@@ -754,7 +755,53 @@ All 34 deterministic records matched across builds on their respective backends.
 
 The 40 CPU supervisor and series tests passed with `python -B -m unittest discover -s tools/gpu-benchmark`. They include a simulated 553 MiB board increase after renderer exit, a one-byte process overrun and loss of the counter provider. Keep the whole-board limits for admission and live pressure.
 
-**3Z review.** Retain all five supervised controls through Checkpoint B. Next trace the mixed capture and resolve checks in the [inventory](ref/plan_00042_renderer_inventory.md), including shared shader consumers.
+**3Z review.** Retain all five supervised controls through Checkpoint B.
+
+### Stage 3AA — Mixed capture
+
+- [x] Trace the linked and peeled sample lists and their shared shader consumers at `dd55c89`.
+- [x] Extract capture decoding and corruption checks.
+- [x] Compare both capture controls on Vulkan and DX12.
+
+[Capture](../../crates/bevy_voxel_anim/src/render/surface/tests/oit/capture.rs) owns the pane and node layouts, depth peels and linked sample chains. The corruption test moved with the decoder. A new eight-layer comparison checks equal hit order, an extra peel and a ninth link. Keep the two historical shader validators beside the shared WGSL sources.
+
+### Stage 3AB — Tiled resolve and export
+
+- [x] Trace tile layout, admission and the Photographrwr export fixture at `dd55c89`.
+- [x] Extract the CPU references and export contract.
+- [x] Compare all 14 tile controls and the PNG round trip on Vulkan and DX12.
+
+[Tiles](../../crates/bevy_voxel_anim/src/render/surface/tests/oit/tiles.rs) owns the grid, sweep, stack and timestamp checks. [Capacity](../../crates/bevy_voxel_anim/src/render/surface/tests/oit/capacity.rs) uses the same [admission and lease logic](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/mixed.rs) as the live controls. All 14 capacity, resize and concurrency records matched the saved 3Z executable. [Export](../../crates/bevy_voxel_anim/src/render/surface/tests/oit/export.rs) checks the four-lane mean and hands the transparent result to Photographrwr. Keep the ignored entry point with the existing scene renderer so both supervisor commands stay valid.
+
+### Stage 3AC — Live mesh batching
+
+- [x] Trace live draw eligibility, tile bins and mesh capture at `dd55c89`.
+- [x] Extract participant and binning rules.
+- [x] Compare the four live controls on Vulkan and DX12.
+
+[Live mesh](../../crates/bevy_voxel_anim/src/render/surface/tests/oit/live.rs) keeps the material restrictions and compares sparse row-major triangle bins with the full scan, including empty, clipped and partial tiles. The trial still chooses the path and owns rendering. Keep the mesh shader validator with it.
+
+### Stage 3AD — Outline references
+
+- [x] Trace outline eligibility, distance, reuse and historical shader checks at `dd55c89`.
+- [x] Extract the CPU references for contour and effect behaviour.
+- [x] Compare the paired outline audit on Vulkan and DX12.
+
+[Outline references](../../crates/bevy_voxel_anim/src/render/surface/tests/outlines.rs) cover spacing, disk and square distance, projected width and fractional masks. [Jump checks](../../crates/bevy_voxel_anim/src/render/surface/tests/outlines/jumps.rs) cover reach, seed encoding and partial tiles. [Reuse checks](../../crates/bevy_voxel_anim/src/render/surface/tests/outlines/reuse.rs) separate field invalidation from paint changes. The classifier’s WGSL validation now runs separately from its CPU test. Keep the 13 shader-only checks with the experimental variants pending review.
+
+### Checkpoint B evidence · 3AA–3AD
+
+**Coverage.** Against `dd55c89`, 20 of 39 ordinary checks moved into shallow modules. The other 19 validate experimental shaders. Two additional tests cover linked versus peeled samples and the separated classifier validator. All 231 ignored names stayed identical, including the 21 controls in these families. The [inventory](ref/plan_00042_renderer_inventory.md#surfaces) and [Plan 37](archive/plan_00037_unified_transparency.md) link to the new locations. No production, shader or package version changes.
+
+**Automated checks.** Run `cargo test --locked -p bevy_voxel_anim --lib` with defaults (326 passed), `--features visibility-probe` (329) and `--release --features bevy/statically-linked-dxc` (326). The MSAA OIT library passed 21 tests. Workspace formatting and strict library Clippy passed. Test Clippy matched the previous 21 warnings by file, lint and message.
+
+**GPU comparison.** Repeat the [3Z setup](#stage-3z--native-winners-and-msaa-oit-routing) from `target/renderer-cleanup/dd55c89/{before,after}`. Each `result.json` records the command and case. Use `RWR_MESH_PATH=bins`. For the outline driver set `RWR_OUTLINE_CASE=pair`, `RWR_OUTLINE_HEIGHT=387`, `RWR_OUTLINE_PASS=audit` and `RWR_OUTLINE_MAP` to a fresh `coverage.bin`. Use `RWR_SURFACE_GPU=1` only for the tile cost control. Compare correctness and coverage, excluding variable timestamps and wait durations.
+
+- All 21 controls passed before and after on Vulkan and DX12. All 84 processes recovered. The 3,488 paired log rows matched within each backend. This covers one supervised case per filter, including the paired outline audit. Other outline variants remain available.
+- Both backends matched before and after for `coverage.bin` (SHA-256 `FA39E52630FBF3077B020B03925A93C36255C0BED0E88BB0EB5AC859628A417A`) and `mixed.rgba` (`D687572742B471863323324A2A444F7A609EB55664B8E91BAC0EB5D2343C6E2B`).
+- Set `RWR_MIXED_RGBA` to each readback and run `cargo test --locked -p animatrwr --lib mixed_transparency_png -- --ignored --nocapture`. The four round trips each returned 41,652 clear, 23,618 fractional and 266 opaque pixels.
+
+**Review proposal.** Start Stage 4 with isolated timing alternatives from the [archive candidates](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Recheck shared shaders and paired controls before each batch. Preserve the unresolved [3U](#stage-3u--sparse-surface-controls) two-character evidence and the current comparison paths. No experiment retired at this checkpoint.
 
 ## Stage 4 — Retire experiments in batches
 
@@ -779,5 +826,5 @@ The 40 CPU supervisor and series tests passed with `python -B -m unittest discov
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | A · Archive and inventory | `9e86b55` · [Coverage map](ref/plan_00042_renderer_inventory.md) · [Verified restore](#restoration-results) | Approved. Rescue the five plugin tests first. Leave unresolved cases in place. No removals before Checkpoint B. |
-| B · Regression coverage | | |
+| B · Regression coverage | [3AA–3AD results](#checkpoint-b-evidence--3aa3ad) and [inventory](ref/plan_00042_renderer_inventory.md) | Approved on 29 December 2026. Keep the unresolved 3U evidence. No experiments retired during Stage 3. |
 | C · Final verification | | |

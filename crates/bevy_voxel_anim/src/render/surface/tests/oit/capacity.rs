@@ -1,6 +1,22 @@
 //! Only mesh-specific storage is extra. The shared account already charges
 //! the camera, packed output, atlas, cloud tables, jobs and counter copy.
-use super::*;
+use super::super::{
+    overlap::SIZE,
+    visibility::{
+        WinnerFormat,
+        admission::{
+            mixed::MixedView,
+            workloads::{HD, MIB},
+        },
+        cases::SIZE_4K,
+    },
+};
+use super::{
+    capture::{Node, Pane},
+    tiles::Grid,
+};
+use crate::render::test_support::admission::SharedBudget;
+use bevy::{prelude::*, render::render_resource::WgpuLimits};
 
 fn reserve(
     account: &SharedBudget,
@@ -8,7 +24,7 @@ fn reserve(
     format: WinnerFormat,
     capacity: usize,
     limits: &WgpuLimits,
-) -> Option<motion::mixed::MixedView> {
+) -> Option<MixedView> {
     let binding = limits
         .max_storage_buffer_binding_size
         .min(limits.max_buffer_size);
@@ -26,13 +42,13 @@ fn reserve(
     account.mixed_view(UVec2::new(grid.width, grid.height), format, mesh, limits)
 }
 
-pub(super) fn budget(grid: Grid, capacity: usize, limits: &WgpuLimits) -> Option<u64> {
+pub fn budget(grid: Grid, capacity: usize, limits: &WgpuLimits) -> Option<u64> {
     let account = SharedBudget::mixed();
     let _view = reserve(&account, grid, WinnerFormat::DepthOwner, capacity, limits)?;
     Some(account.trial_peak().1)
 }
 
-pub(super) fn limits() -> WgpuLimits {
+fn limits() -> WgpuLimits {
     WgpuLimits {
         max_buffer_size: 2048 * MIB,
         max_storage_buffer_binding_size: 2048 * MIB,
@@ -41,7 +57,7 @@ pub(super) fn limits() -> WgpuLimits {
 }
 
 const QHD: UVec2 = UVec2::new(2560, 1440);
-const UHD: UVec2 = uhd::SIZE_4K;
+const UHD: UVec2 = SIZE_4K;
 const COMPACT: WinnerFormat = WinnerFormat::DepthOwner;
 const SHADED: WinnerFormat = WinnerFormat::Shaded;
 
@@ -50,7 +66,7 @@ fn view(
     size: UVec2,
     format: WinnerFormat,
     divisor: usize,
-) -> Option<motion::mixed::MixedView> {
+) -> Option<MixedView> {
     let grid = Grid::new(size.x, size.y);
     reserve(account, grid, format, grid.samples / divisor, &limits())
 }
@@ -119,4 +135,21 @@ fn simultaneous_views_respect_winner_limit() {
     let _first = view(&account, UHD, SHADED, 4).unwrap();
     assert!(view(&account, UHD, SHADED, 4).is_none());
     let _second = view(&account, UHD, COMPACT, 4).unwrap();
+}
+
+#[test]
+fn mixed_limits() {
+    for size in [UVec2::splat(SIZE), HD, UHD] {
+        let grid = Grid::new(size.x, size.y);
+        assert_eq!(grid.count * 256, grid.samples);
+        let mut restricted = limits();
+        let bytes = budget(grid, grid.samples, &restricted).unwrap();
+        restricted.max_storage_buffer_binding_size = grid.samples as u64 * 32 - 1;
+        assert!(budget(grid, grid.samples, &restricted).is_none());
+        assert_eq!(bytes + grid.bytes > 3072 * MIB, size == UHD);
+        assert_eq!(
+            budget(grid, 2 * grid.samples, &limits()).is_none(),
+            size == UHD
+        );
+    }
 }

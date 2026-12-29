@@ -2,7 +2,6 @@
 //! Accept the private offscreen target only after checking the reservation count.
 mod continuous;
 pub(super) use continuous::compare_overlay;
-pub(super) mod mixed;
 mod overlap;
 use super::*;
 use crate::render::test_support::admission::{self as shared, BudgetPolicy};

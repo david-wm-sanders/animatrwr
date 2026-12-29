@@ -6,8 +6,8 @@ mod relative;
 mod reuse;
 mod tiles;
 
-const STEPS: [u32; 6] = [0, 16, 8, 4, 2, 1];
 use super::*;
+use crate::render::surface::tests::outlines::jumps::STEPS;
 use std::io::Write;
 
 const NAMES: [&str; 4] = ["nearest", "weighted", "two", "four"];

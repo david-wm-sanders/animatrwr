@@ -10,13 +10,22 @@ use bevy::{
 };
 use std::sync::atomic::{AtomicU32, Ordering};
 
-mod binning;
+use crate::render::surface::tests::oit::live as binning;
 mod checks;
 pub(super) mod uploads;
-use binning::Pathway;
+use binning::{Pathway, TILE, eligible};
 mod cost;
 
-const TILE: u32 = 16;
+impl Pathway {
+    fn selected() -> Self {
+        match std::env::var("RWR_MESH_PATH").as_deref() {
+            Ok("scan") => Self::Scan,
+            Ok("bins") | Err(_) => Self::Bins,
+            Ok("reuse") => Self::Reuse,
+            _ => panic!("expected scan, bins or reuse"),
+        }
+    }
+}
 const LAYER: usize = 1;
 
 pub(super) fn shader(side: u32) -> String {
@@ -39,25 +48,6 @@ struct Participant(u32);
 
 #[derive(Resource, Default)]
 struct Geometry(Vec<Pane>);
-
-fn eligible(m: &StandardMaterial) -> Result<(), &'static str> {
-    if !m.unlit || m.alpha_mode != AlphaMode::Blend {
-        return Err("expected unlit alpha blend");
-    }
-    if m.specular_transmission != 0. || m.diffuse_transmission != 0. || m.depth_bias != 0. {
-        return Err("transmission or depth bias");
-    }
-    if m.base_color_texture.is_some()
-        || m.emissive_texture.is_some()
-        || m.normal_map_texture.is_some()
-        || m.metallic_roughness_texture.is_some()
-        || m.occlusion_texture.is_some()
-        || m.depth_map.is_some()
-    {
-        return Err("textured material");
-    }
-    Ok(())
-}
 
 type ParticipantData = (
     &'static Participant,

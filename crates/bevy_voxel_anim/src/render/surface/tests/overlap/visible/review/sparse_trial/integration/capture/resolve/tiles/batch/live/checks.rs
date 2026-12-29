@@ -427,24 +427,3 @@ fn mesh_in_deep_stack() {
     disable(&mut app);
     driver::summary(&mut app, &label).unwrap();
 }
-
-#[test]
-fn reject_unsupported_participants() {
-    let mut m = StandardMaterial {
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        ..default()
-    };
-    assert!(eligible(&m).is_ok());
-    m.unlit = false;
-    assert!(eligible(&m).is_err());
-    m.unlit = true;
-    m.alpha_mode = AlphaMode::Add;
-    assert!(eligible(&m).is_err());
-    m.alpha_mode = AlphaMode::Blend;
-    m.specular_transmission = 0.25;
-    assert!(eligible(&m).is_err());
-    m.specular_transmission = 0.;
-    m.base_color_texture = Some(default());
-    assert!(eligible(&m).is_err());
-}

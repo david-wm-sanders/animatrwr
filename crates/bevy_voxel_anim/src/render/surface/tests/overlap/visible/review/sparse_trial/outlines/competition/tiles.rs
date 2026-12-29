@@ -3,9 +3,7 @@
 use super::*;
 
 const CLASSIFIER: &str = include_str!("classify.wgsl");
-const TILE_EDGE: u32 = 8;
-const REACH: u32 = 16 + 8 + 4 + 2 + 1;
-const HALO: u32 = REACH.div_ceil(TILE_EDGE);
+use crate::render::surface::tests::outlines::jumps::{TILE_EDGE, expanded};
 
 struct Work {
     grid: UVec2,
@@ -130,7 +128,7 @@ impl Work {
         let masks = read::<u32>(world, &self.masks, self.masks.size());
         let args = read::<u32>(world, &self.args, self.args.size());
         let lists = read::<u32>(world, &self.lists, self.lists.size());
-        let expected = expanded(scene);
+        let expected = expanded(scene.size, &scene.layers);
         assert_eq!(masks.len(), expected.len());
         let mut counts = [0; 4];
         for (i, (&actual, want)) in masks.iter().zip(expected).enumerate() {
@@ -158,33 +156,6 @@ impl Work {
 }
 
 // CPU scatter is deliberately independent of the GPU's neighbourhood gather.
-fn expanded(scene: &Scene) -> Vec<u32> {
-    let stride = scene.size.x as usize;
-    let w = stride.div_ceil(8);
-    let h = (scene.size.y as usize).div_ceil(8);
-    let mut masks = vec![0; w * h];
-    let pad = HALO as usize;
-    for (owner, layer) in scene.layers.iter().enumerate() {
-        let mut marked = vec![false; w * h];
-        for (i, hit) in layer.iter().enumerate() {
-            if hit[0] == 0 {
-                continue;
-            }
-            let x = i / 4 % stride / 8;
-            let y = i / 4 / stride / 8;
-            if std::mem::replace(&mut marked[y * w + x], true) {
-                continue;
-            }
-            for row in y.saturating_sub(pad)..=(y + pad).min(h - 1) {
-                for col in x.saturating_sub(pad)..=(x + pad).min(w - 1) {
-                    masks[row * w + col] |= 1 << owner;
-                }
-            }
-        }
-    }
-    masks
-}
-
 // Run the dense reference and the classifier on exactly the same frozen input.
 // Clear to zero (a valid red seed) before replay so skipped tiles must actively
 // remove stale values. No readback or validation enters a measured interval.
@@ -292,8 +263,7 @@ pub(super) fn run(world: &World, scene: &Scene, timing: bool) -> Vec<u32> {
 }
 
 #[test]
-fn classifier_covers_last_jump_and_partial_tiles() {
-    assert_eq!(REACH, STEPS.iter().sum::<u32>());
+fn classifier_shader_validates() {
     let module = naga::front::wgsl::parse_str(CLASSIFIER).unwrap();
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -301,13 +271,4 @@ fn classifier_covers_last_jump_and_partial_tiles() {
     )
     .validate(&module)
     .unwrap();
-    let mut scene = Scene {
-        size: UVec2::new(41, 1),
-        layers: vec![vec![[0; 3]; 41 * 4]; 3],
-        wall: vec![0; 41 * 4],
-    };
-    scene.layers[0][7 * 4 + 3][0] = 1;
-    scene.layers[1][40 * 4][0] = 1;
-    scene.layers[2][40 * 4 + 1][0] = 1;
-    assert_eq!(expanded(&scene), [1, 7, 7, 7, 7, 6]);
 }

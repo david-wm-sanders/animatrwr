@@ -3,12 +3,8 @@
 use super::*;
 use crate::{SkinnedUniforms, components::VoxelModelRef};
 
-#[derive(Clone, Copy)]
-struct Projection {
-    height: f32,
-    point: f32,
-    depth: f32,
-}
+pub(in super::super::super::super) use crate::render::surface::tests::outlines::coverage;
+use crate::render::surface::tests::outlines::{Projection, Rule, shell};
 
 impl Projection {
     fn measure(app: &App, view: &ExtractedView, draw: Entity) -> Self {
@@ -53,38 +49,6 @@ impl Projection {
             depth,
         }
     }
-}
-
-#[derive(Clone, Copy)]
-enum Rule {
-    Height,
-    Point,
-}
-
-impl Rule {
-    fn widths(self, p: Projection) -> [f32; 2] {
-        let outer = match self {
-            Self::Height => (0.006 * p.height).clamp(1., 4.),
-            Self::Point => crate::render::standard::outline_width(p.point),
-        };
-        [outer * 0.5, outer]
-    }
-}
-
-// Interpolate the two complete masks bracketing the requested radius.
-// The first shell of the interior is a 3x3 square (including diagonals).
-fn shell(inside: bool, d2: u32) -> Option<u32> {
-    match (inside, d2) {
-        (true, 1..=2) | (false, 1) => Some(1),
-        (true, 3..=8) | (false, 2..=4) => Some(2),
-        (false, 5..=9) => Some(3),
-        (false, 10..=16) => Some(4),
-        _ => None,
-    }
-}
-
-pub(in super::super::super::super) fn coverage(width: f32, radius: u32) -> f32 {
-    (width + 1. - f32::from(u8::try_from(radius).unwrap())).clamp(0., 1.)
 }
 
 type Tap = [u32; 4]; // screen sample, draw, internal/external, shell
@@ -225,32 +189,4 @@ pub(super) fn review(app: &App, surface: &Surface, reference: &Reference) {
         let widths: Vec<_> = projections.iter().map(|&p| rule.widths(p)).collect();
         compare(world, size, &native, &taps, name, &widths);
     }
-}
-
-#[test]
-fn fractional_lines_preserve_integer_masks_and_the_far_floor() {
-    assert_eq!(shell(true, 2), Some(1));
-    assert_eq!(shell(false, 2), Some(2));
-    assert_eq!(shell(false, 16), Some(4));
-    assert_eq!(shell(false, 17), None);
-    assert_eq!(coverage(1., 2), 0.);
-    assert_eq!(coverage(2., 2), 1.);
-    let mut pose = Projection {
-        height: 10.,
-        point: 0.3,
-        depth: 1000.,
-    };
-    for rule in [Rule::Height, Rule::Point] {
-        let [inner, outer] = rule.widths(pose);
-        assert_eq!([inner, outer], [0.5, 1.]);
-        assert_eq!(coverage(inner, 1), 0.5);
-        assert_eq!(coverage(outer, 1), 1.);
-        assert_eq!(coverage(outer, 2), 0.);
-    }
-    pose.point = 5.;
-    assert_eq!(coverage(Rule::Point.widths(pose)[1], 2), 0.25);
-    pose.height = 750.;
-    pose.point = 12.;
-    assert_eq!(Rule::Height.widths(pose), [2., 4.]);
-    assert_eq!(Rule::Point.widths(pose), [1.5, 3.]);
 }

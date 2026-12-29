@@ -104,12 +104,7 @@ fn validate_batch_shaders() {
     }
 }
 
-struct Tile {
-    x: u32,
-    y: u32,
-    clouds: u32,
-    draws: Vec<u32>,
-}
+use crate::render::surface::tests::oit::live::Tile;
 
 // Projected bounds conservatively include both triangles of a pane.
 // Scissoring preserves the viewport's subpixel sample positions.

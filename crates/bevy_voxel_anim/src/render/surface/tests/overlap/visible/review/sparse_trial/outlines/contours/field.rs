@@ -205,12 +205,7 @@ impl Field {
     }
 }
 
-fn distance(a: u32, b: u32, width: u32, square: bool) -> (u32, u32) {
-    let x = (a % width).abs_diff(b % width);
-    let y = (a / width).abs_diff(b / width);
-    let d2 = x * x + y * y;
-    (if square { x.max(y).pow(2) } else { d2 }, d2)
-}
+use crate::render::surface::tests::outlines::distance;
 
 // No seed extraction or tiling in the CPU oracle. Break ties first by
 // Euclidean distance, then screen order, independently for each lane.
@@ -340,11 +335,4 @@ fn field_shader_validates() {
     )
     .validate(&module)
     .unwrap();
-}
-
-#[test]
-fn square_distance_prefers_the_closest_face_over_a_corner() {
-    assert_eq!(distance(0, 22, 10, true), (4, 8));
-    assert_eq!(distance(0, 22, 10, false), (8, 8));
-    assert!(distance(0, 20, 10, true) < distance(0, 22, 10, true));
 }

@@ -16,41 +16,9 @@ const LAYERS: [(f32, Vec3); 8] = [
     (0.008, Vec3::ONE),
 ];
 
-struct Stack {
-    grid: Grid,
-    border: u16,
-    depths: &'static [usize],
-    per_layer: usize,
-}
+use crate::render::surface::tests::oit::tiles::Stack;
 
 impl Stack {
-    fn parse(label: &str) -> Self {
-        let (name, _) = label.split_once(',').unwrap();
-        let mut grid = Grid::parse(label, name).unwrap();
-        let name = name
-            .strip_suffix("-desc-cost")
-            .or_else(|| name.strip_suffix("-cost"))
-            .unwrap_or(name);
-        let (border, depths): (u16, &[usize]) = match (name, grid.width) {
-            ("sparse", 256 | 512) => (4, &[1, 2, 4, 8]),
-            ("sparse", 1024) => (4, &[1, 2, 4]),
-            ("wide", 512) => (44, &[1, 2, 4]),
-            _ => panic!("use sparse[-cost],256|512|1024 or wide[-cost],512"),
-        };
-        // Area of sides, bottom, split top and central patch in logical pixels.
-        // All edges are integral and all four lanes pass opaque depth.
-        let w = usize::from(border);
-        let area = 512 * w + (256 - 2 * w) * w + (192 - 2 * w) * w + 112 * 112;
-        let per_layer = area * (grid.scale as usize).pow(2) * 4;
-        grid.nodes = per_layer * depths.last().unwrap();
-        Self {
-            grid,
-            border,
-            depths,
-            per_layer,
-        }
-    }
-
     fn panes(&self, depth: usize) -> Vec<Pane> {
         LAYERS[..depth]
             .iter()
@@ -59,20 +27,6 @@ impl Stack {
                     .map(|rect| Pane::new(rect, [z; 2], colour.extend(0.5)))
             })
             .collect()
-    }
-}
-
-#[test]
-fn stack_capacity_stays_within_the_verified_binding_limit() {
-    for label in ["sparse,256", "sparse,512", "wide,512", "sparse,1024"] {
-        let stack = Stack::parse(label);
-        let grid = stack.grid;
-        assert!(grid.nodes * size_of::<Node>() <= 128 * 1024 * 1024);
-        assert_eq!(grid.nodes, stack.per_layer * stack.depths.last().unwrap());
-        assert_eq!(
-            stack.per_layer,
-            if stack.border == 4 { 16320 } else { 47040 } * (grid.scale as usize).pow(2) * 4
-        );
     }
 }
 

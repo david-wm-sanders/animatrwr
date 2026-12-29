@@ -2,6 +2,7 @@
 //! decide whether a frame fits. The trial owns allocation and submission.
 mod handover;
 mod limits;
+pub mod mixed;
 pub mod policy;
 mod recovery;
 mod shared;

@@ -6,61 +6,7 @@ mod jumps;
 pub(super) use jumps::profile_jumps;
 
 const SHADE: &str = include_str!("reuse.wgsl");
-const REACH: u32 = 16;
-
-// These revisions are supplied by the fixture, not inferred by reading
-// GPU data or from "paused". A live view must track each dependency or
-// conservatively rebuild. A new view/size allocates its own replay.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Revisions {
-    pose: u32,
-    projection: u32,
-    viewport: u32,
-    depth: u32,
-    sample_layout: u32,
-    coverage: u32,
-    ownership: u32,
-}
-
-#[derive(Clone, Copy)]
-struct Style {
-    tint: [f32; 3],
-    opacity: f32,
-    intensity: f32,
-    width: u32,
-}
-
-const BASE: Style = Style {
-    tint: [1., 0.1, 0.1],
-    opacity: 1.,
-    intensity: 1.,
-    width: 2,
-};
-const FLASH: Style = Style {
-    tint: [0.2, 1., 0.3],
-    opacity: 0.6,
-    intensity: 0.75,
-    width: 12,
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Key {
-    revisions: Revisions,
-    eligible: bool,
-    weight: Option<u32>,
-}
-
-impl Key {
-    fn new(revisions: Revisions, style: Style, weighted: bool) -> Option<Self> {
-        // Owner zero is the only changing row. The other owners and the
-        // candidate budget stay fixed for the lifetime of this trial.
-        (style.width <= REACH).then_some(Self {
-            revisions,
-            eligible: style.opacity > 0.,
-            weight: weighted.then_some(style.width),
-        })
-    }
-}
+use crate::render::surface::tests::outlines::reuse::{BASE, FLASH, Key, Revisions, Style};
 
 struct Field {
     seeds: [Buffer; 2],
@@ -409,57 +355,6 @@ pub(super) fn run(world: &World, mut scene: Scene, timing: bool) {
         assert!(changed > 0);
     }
     eprintln!("weighted_changes,{changed}");
-}
-
-#[test]
-fn field_key_separates_appearance_from_geometry() {
-    let rev = Revisions::default();
-    let base = Key::new(rev, BASE, false);
-    assert_eq!(base, Key::new(rev, FLASH, false));
-    assert_ne!(
-        base,
-        Key::new(
-            rev,
-            Style {
-                opacity: 0.,
-                ..BASE
-            },
-            false
-        )
-    );
-    assert_ne!(base, Key::new(rev, BASE, true));
-    assert_ne!(Key::new(rev, BASE, true), Key::new(rev, FLASH, true));
-    assert!(
-        Key::new(
-            rev,
-            Style {
-                width: REACH + 1,
-                ..BASE
-            },
-            false
-        )
-        .is_none()
-    );
-    for change in [
-        Revisions { pose: 1, ..rev },
-        Revisions {
-            projection: 1,
-            ..rev
-        },
-        Revisions { viewport: 1, ..rev },
-        Revisions { depth: 1, ..rev },
-        Revisions {
-            sample_layout: 1,
-            ..rev
-        },
-        Revisions { coverage: 1, ..rev },
-        Revisions {
-            ownership: 1,
-            ..rev
-        },
-    ] {
-        assert_ne!(base, Key::new(change, BASE, false));
-    }
 }
 
 #[test]

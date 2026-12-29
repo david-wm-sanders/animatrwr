@@ -2,38 +2,8 @@
 //! arrangement adds sort work without changing the union of occupied tiles.
 use super::*;
 
-// Coordinates in the original 256² projection. Multiples of four align to
-// whole 8 × 8 tiles at both test scales. Leave a gap for the raised arm.
-const WIDTHS: [u16; 5] = [4, 12, 24, 36, 48];
-// At 1024², two logical pixels form a whole tile. Resolve the interval
-// between the last two widths in a separate supervised process.
-const FINE: [u16; 5] = [38, 40, 42, 44, 46];
-
-pub(super) fn rectangles(width: u16) -> [Rect; 6] {
-    let w = f32::from(width);
-    let far = 256. - w;
-    [
-        Rect::new(0., 0., w, 256.),
-        Rect::new(far, 0., 256., 256.),
-        Rect::new(w, far, far, 256.),
-        Rect::new(w, 0., 96., w),
-        Rect::new(160., 0., far, w),
-        Rect::new(72., 72., 184., 184.),
-    ]
-}
-
-#[test]
-fn sweep_fits_one_mesh_node_per_sample() {
-    for width in WIDTHS.into_iter().chain(FINE) {
-        let bounds = rectangles(width);
-        for (i, rect) in bounds.iter().enumerate() {
-            assert!(!rect.is_empty());
-            for other in &bounds[..i] {
-                assert!(rect.intersect(*other).is_empty());
-            }
-        }
-    }
-}
+pub(super) use crate::render::surface::tests::oit::tiles::rectangles;
+use crate::render::surface::tests::oit::tiles::{FINE, WIDTHS};
 
 #[test]
 #[ignore = "supervised HDR coverage sweep, release only for timings"]

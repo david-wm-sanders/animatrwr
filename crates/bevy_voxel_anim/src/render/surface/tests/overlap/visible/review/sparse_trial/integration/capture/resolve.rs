@@ -4,7 +4,7 @@ mod tiles;
 use super::*;
 use reference::clouds;
 
-pub(super) const SIDE: u32 = 8;
+pub(super) use crate::render::surface::tests::oit::SIDE;
 const OUTPUT_BYTES: u64 = LANES as u64 * 8;
 
 const FLOAT_READER: &str = include_str!("read_float.wgsl");

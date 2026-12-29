@@ -1,11 +1,7 @@
 //! Serial mixed views share one packed output with the dense control.
 //! Verify the camera resolve before reusing its buffers. No timing here.
 use super::*;
-mod capacity;
-use capacity::budget;
-
-const MIB: u64 = 1024 * 1024;
-const HD: UVec2 = UVec2::new(1920, 1080);
+use crate::render::surface::tests::{oit::capacity::budget, visibility::admission::workloads::HD};
 
 #[derive(Debug, Clone, Copy)]
 enum Coverage {
@@ -56,23 +52,6 @@ impl Coverage {
 // pane upload (one strip per 32 pixels). Readback staging is separate.
 fn transient_bytes(width: u32) -> u64 {
     2 * size_of::<gather::Job>() as u64 + 32 + 4 + u64::from(width / 32) * size_of::<Pane>() as u64
-}
-
-#[test]
-fn mixed_limits() {
-    for size in [UVec2::splat(SIZE), HD, uhd::SIZE_4K] {
-        let grid = Grid::new(size.x, size.y);
-        assert_eq!(grid.count * 256, grid.samples);
-        let mut limits = capacity::limits();
-        let bytes = budget(grid, grid.samples, &limits).unwrap();
-        limits.max_storage_buffer_binding_size = grid.samples as u64 * 32 - 1;
-        assert!(budget(grid, grid.samples, &limits).is_none());
-        assert_eq!(bytes + grid.bytes > 3072 * MIB, size == uhd::SIZE_4K);
-        assert_eq!(
-            budget(grid, 2 * grid.samples, &capacity::limits()).is_none(),
-            size == uhd::SIZE_4K
-        );
-    }
 }
 
 fn verify(

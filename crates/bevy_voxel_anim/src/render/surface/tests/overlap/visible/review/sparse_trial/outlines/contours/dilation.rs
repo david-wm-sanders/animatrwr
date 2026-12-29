@@ -167,9 +167,7 @@ impl Trial {
     }
 }
 
-fn distance2(a: u32, b: u32, width: u32) -> u32 {
-    (a % width).abs_diff(b % width).pow(2) + (a / width).abs_diff(b / width).pow(2)
-}
+use crate::render::surface::tests::outlines::distance2;
 
 // The disk is nested, so the closest Stage 3 source also wins for smaller
 // radii whenever it is still inside. For a square the row maximum preserves
@@ -497,15 +495,4 @@ fn dilation_shaders_validate() {
     )
     .validate(&module)
     .unwrap();
-}
-
-#[test]
-fn one_row_winner_can_hide_a_valid_disk_edge() {
-    // At radius two, the closest-in-depth seed (2,1) hides (1,1)
-    // in the same horizontal row. Only the latter lies in the disk.
-    let seeds = [(1, 3), (2, 4)];
-    let d2 = |x: i32| x * x + 1;
-    let (winner, _) = seeds.into_iter().max_by_key(|s| s.1).unwrap();
-    assert!(d2(winner) > 4);
-    assert!(seeds.into_iter().any(|(x, _)| d2(x) <= 4));
 }
