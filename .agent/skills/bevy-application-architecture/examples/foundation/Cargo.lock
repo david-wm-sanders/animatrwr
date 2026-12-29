@@ -2317,6 +2317,12 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0cbd7cbc7229d890d8278fba86b465be77781d88a0039e6e9c908ae68b1d790b"
 dependencies = [
+ "fluent-syntax",
+ "fluent-typed",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
  "toml_edit",
 ]
 
@@ -3643,6 +3649,7 @@ dependencies = [
  "bevy_enhanced_input",
  "bevy_fluent_typed",
  "simulation",
+ "sys-locale",
 ]
 
 [[package]]
@@ -3746,6 +3753,16 @@ name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
+
+[[package]]
+name = "prettyplease"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
+dependencies = [
+ "proc-macro2",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "proc-macro-crate"

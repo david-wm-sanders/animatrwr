@@ -1,16 +1,16 @@
 # Portable Bevy application architecture for agents
 
-**Status** — [Stage 3 complete](#stage-3-results) · [Stage 4](#stage-4--input-ui-and-localisation) next · Local draft, distribution pending
+**Status** — [Stage 4 complete](#stage-4-results) · Checkpoint B awaiting review · Local draft, distribution pending
 
 Can an agent start in an empty directory and build a small, localised Bevy application with coherent controls, focus and persistent preferences? Give it a short entry point, working examples and a way to verify each integration independently.
 
 ## Handover
 
-- **Resume** — [Stage 4](#stage-4--input-ui-and-localisation). Wire the input, UI and translation path.
-- **Last verified** — [Stage 3 checks](#stage-3-results) based on `b3e97af`. The independent desktop build linked and four headless tests passed.
-- **Review** — None pending here. Stop at this plan's Checkpoint B after Stage 4 for review of the workspace, plugin contracts and interaction trace.
-- **Next action** — Extend the [standalone host](../skills/bevy-application-architecture/examples/foundation/src/main.rs) with Space and a Feathers button. Route both through the same Enhanced Input action and revalidate before `PauseSet::Apply`.
-- **Limit** — Tests inject accepted commands. Focus, translation and interactive behaviour remain unverified. Keep the example independent of this checkout and personal editor settings.
+- **Resume** — [Checkpoint B](#stage-4-results). Review the workspace choice, agent templates and one action from input to translated feedback.
+- **Last verified** — [Stage 4 checks](#stage-4-results) based on `259fd60`. Ten tests passed with desktop features. Six also ran from an empty directory.
+- **Review** — Awaiting approval of the integration guide before Stage 5.
+- **Next action** — After approval, [introduce editable speed and settings](#stage-5--settings-errors-and-testing) alongside the immediate command example.
+- **Limit** — Headless tests exercise the real input schedule and mounted widgets. Visual layout, pointer hit testing, Tab traversal and release packaging still need verification.
 
 ## Progress
 
@@ -19,7 +19,7 @@ Can an agent start in an empty directory and build a small, localised Bevy appli
 | 1 | [Identify reusable conventions](#stage-1--identify-reusable-conventions) | [Complete](#stage-1-results) · Checkpoint A approved |
 | 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | [Complete](#stage-2-results) · [Workspace patterns](#choose-a-workspace-pattern) and [templates](#portable-agent-templates) |
 | 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | [Complete](#stage-3-results) |
-| 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | Next · Checkpoint B |
+| 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | [Complete](#stage-4-results) · Checkpoint B pending |
 | 5 | [Settings, errors and testing](#stage-5--settings-errors-and-testing) | Proposed |
 | 6 | [Build the reference application](#stage-6--build-the-reference-application) | Proposed · Checkpoint C |
 | 7 | [Distribution and maintenance](#stage-7--distribution-and-maintenance) | Proposed · Checkpoint D |
@@ -186,12 +186,22 @@ flowchart LR
     L[Active Fluent locale] --> U
 ```
 
-- [ ] **Enhanced Input.** Start with application and modal contexts. After picking and focus dispatch, stage widget inputs before `EnhancedInputSystems::Update`. Collect after `EnhancedInputSystems::Apply`. Revalidate after modal changes and before consuming commands. Demonstrate press, release and held input separately. Leave typing, clipboard and IME with the text widget.
-- [ ] **Feathers.** Build the layout with `bsn!`. Show reusable styling, keyboard traversal, focus restoration, pointer blocking, accessible names and hover or focus help. Exercise Space on a focused button without also activating the global shortcut. Keep decorative badge children from intercepting clicks.
-- [ ] **Fluent.** Include the Cargo metadata path, runtime `codegen` and build-only `build` dependencies, `build.rs`, catalogue configuration, generated accessors and embedded manifest. Group FTL messages by context and preserve typed variable comments. Include a parameterised message and a plural example.
-- [ ] **Language changes.** Demonstrate system selection, fallback, an explicit choice and a live switch. Keep the old language until the new catalogue is ready and recover from failure. Refresh existing widgets without resetting state. Include British English and a development-only expanded pseudo-locale, and explain how to add a release locale.
+- [x] **Enhanced Input.** Start with application and modal contexts. After picking and focus dispatch, stage widget inputs before `EnhancedInputSystems::Update`. Collect after `EnhancedInputSystems::Apply`. Revalidate after modal changes and before consuming commands. Demonstrate press, release and held input separately. Leave typing, clipboard and IME with the text widget.
+- [x] **Feathers.** Build the layout with `bsn!`. Show reusable styling, keyboard traversal, focus restoration, pointer blocking, accessible names and hover or focus help. Exercise Space on a focused button without also activating the global shortcut. Keep decorative badge children from intercepting clicks.
+- [x] **Fluent.** Include the Cargo metadata path, runtime `codegen` and build-only `build` dependencies, `build.rs`, catalogue configuration, generated accessors and embedded manifest. Group FTL messages by context and preserve typed variable comments. Include a parameterised message and a plural example.
+- [x] **Language changes.** Demonstrate system selection, fallback, an explicit choice and a live switch. Keep the old language until the new catalogue is ready and recover from failure. Refresh existing widgets without resetting state. Include British English and a development-only expanded pseudo-locale, and explain how to add a release locale.
 
-**Checkpoint B** — Review the workspace chooser, templates, plugin contracts and interaction trace. A reader should be able to explain why the cube uses B, predict what happens when Space is pressed while a dialog owns focus and trace a label change without changing the action.
+### Stage 4 results
+
+The [standalone example](../skills/bevy-application-architecture/examples/foundation/README.md) still uses [pattern B](../skills/bevy-application-architecture/references/workspace.md). The host owns input, focus and translations. The simulation exposes one operation that the [pause plugin](../skills/bevy-application-architecture/references/plugin-architecture.md) calls at most once per update.
+
+- [Input trace](../skills/bevy-application-architecture/references/enhanced-input.md#trace-one-frame) · Space on a focused button follows widget activation. Opening or closing Language cancels any pending gameplay request. Losing window focus discards physical and virtual edges.
+- [Feathers](../skills/bevy-application-architecture/references/feathers-ui.md) · The overlay blocks pointer hits, scopes Tab navigation and restores focus on dismissal. An initial regression left the disabled toolbar's accessible name in English during a switch. The [test](../skills/bevy-application-architecture/examples/foundation/src/tests.rs) now checks the existing button, visible caption, badge, accessible name and paused state together.
+- [Fluent](../skills/bevy-application-architecture/references/localisation.md) · The host embeds the generated manifest, matches release locales against system preferences and offers expanded English for development. A deliberately missing translation retained English and allowed recovery.
+
+Verified outside the checkout on Windows MSVC, based on `259fd60`. Used the example's own lockfile and `--offline`. The [documented commands](../skills/bevy-application-architecture/examples/foundation/README.md) passed formatting, desktop linking, four default tests and ten tests with `desktop`, including the original four. Both configurations passed strict Clippy. Desktop Rustdoc passed with warnings denied. Running the six desktop tests again from an empty working directory passed without loose catalogues. No interactive or release run was performed.
+
+**Checkpoint B** — Review the workspace chooser, [templates](#portable-agent-templates), plugin contracts and interaction trace. A reader should be able to explain why the cube uses B, predict what happens when Space is pressed while a dialog owns focus and trace a label change without changing the action.
 
 ## Stage 5 — Settings, errors and testing
 
@@ -234,6 +244,6 @@ flowchart LR
 | Scope · 29 December 2026 | [Plan 23](archive/plan_00023_agent_guidance.md) and `bdd522d` | Plan reusable Bevy guidance alongside project-specific workflow improvements. |
 | A · Portable scope | `a6b3e48` · [Two interaction traces](#two-interaction-traces) and [portable scope](#portable-scope) | Approved on 29 December 2026 with Plan 23. Teach immediate commands and editable values through the minimal cube application. |
 | Architecture refinement | `beba90a` · [Workspace patterns](#choose-a-workspace-pattern) | Use B for the cube, teach A and C as alternatives, include both agent templates and document useful public contracts and pure Rust test boundaries. |
-| B · Integration guide | | |
+| B · Integration guide | [Stage 4 results](#stage-4-results) based on `259fd60` | Awaiting review. |
 | C · Reference application | | |
 | D · Distribution | | |

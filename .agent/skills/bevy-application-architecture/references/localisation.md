@@ -1,6 +1,10 @@
 # Add a typed Fluent locale
 
-Inspect the source language, translation directory, build script and runtime catalogue registration together. Keep the simulation independent of the active language.
+## Trace the build
+
+1. The [host manifest](../examples/foundation/Cargo.toml) points `package.metadata.localization.catalog` at [localization.toml](../examples/foundation/assets/localizations/localization.toml). Its translation directory is relative to that file. The source and fallback are British English.
+2. The optional desktop feature enables `bevy_fluent_typed` twice. The runtime uses `codegen`. The build dependency disables defaults and selects only `build`. [build.rs](../examples/foundation/build.rs) calls the generator for desktop builds.
+3. [language.rs](../examples/foundation/src/language.rs) uses `translations!` to expose `Locale` and `Controls`, requests the controls scope and registers `texts::embed_manifest!()`. Rebuild after editing FTL. Leave generated files in Cargo's output directory.
 
 Example source in `translations/en-GB/controls.ftl`, relative to the catalogue directory
 
@@ -20,8 +24,16 @@ playback-pause = [ Pause rotation ]
 playback-resume = [ Resume rotation ]
 ```
 
-1. Include the locale in discovery or explicit registration as required by the host. Preserve variable names and selector semantics. Keep typed argument declarations attached to their source messages.
-2. Regenerate the typed accessors through the host build. Look for `msg_playback_pause()` and `msg_playback_resume()` in the controls module. The keys returned by [button_key](../examples/control.rs) illustrate selection. Use the generated methods in presentation.
-3. Keep the old language until the replacement loads. Refresh mounted labels and help together. Keep test catalogues out of release selection.
+See the [English source](../examples/foundation/assets/localizations/translations/en-GB/controls.ftl) for both argument types. Put `# $shortcut (String)` directly above its message. Pass the translated key name to `msg_playback_pause_help`. The `# $count (Number)` declaration lets `msg_playback_cubes` select a plural from a number. Preserve variable names in [expanded English](../examples/foundation/assets/localizations/translations/en-XA/controls.ftl). Each language can supply its own plural categories and must keep a default branch.
+
+## Switch a mounted control
+
+Startup tries system preferences in order, normalises underscores and accepts exact release tags ignoring case. Unknown tags fall back to `en-GB`. The language dialog allows an explicit session choice. Only debug builds and tests offer `en-XA`. Its data can still be embedded in a release build.
+
+`Switch::request` asks for the new locale and blocks duplicate requests while it loads. Keep reading the published `Controls` resource. On failure, show the error in the old language and allow another choice. On success [presentation](../examples/foundation/src/ui.rs) reads `Playback::paused()` and calls `msg_playback_resume()` or `msg_playback_pause()` on the new resource. Neither the button entity nor the action binding changes.
+
+## Add a release locale
+
+Copy the source module into a sibling language directory such as `translations/fr-FR/`. Translate its values, then rebuild. Add the generated locale's native name to `caption` so it is recognisable before switching. Extend the release choices test and exercise system selection, explicit switching and the relevant plural cases. Only the pseudo-locale is filtered from release choices.
 
 **First check.** Run [button_offers_next_action](testing.md#run-the-example). Then pause and switch languages in the host. Expect the expanded Resume label without resuming motion. If the key compiles but the text stays unchanged, check the selected bundle and refresh trigger. If it works only in the source directory, check packaging and embedding.

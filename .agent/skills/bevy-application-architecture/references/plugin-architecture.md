@@ -4,16 +4,17 @@ For the [layered pattern](workspace.md), wrap the simulation in a host resource.
 
 ## Follow one update
 
-The [desktop host](../examples/foundation/src/main.rs) installs `DefaultPlugins` before Feathers and Enhanced Input, then selects a theme before startup. The [pause plugin](../examples/foundation/src/lib.rs) needs only basic scheduling. Its tests substitute `MinimalPlugins` and supply requests directly.
+The [desktop host](../examples/foundation/src/main.rs) installs `DefaultPlugins` before Feathers and Enhanced Input, then registers the language, controller and UI with a theme before startup. The [pause plugin](../examples/foundation/src/lib.rs) needs only basic scheduling. Its ordering tests substitute `MinimalPlugins` and supply requests directly.
 
 ```mermaid
 flowchart TD
     Host[Host installs plugins] --> Pause[PausePlugin registers Playback, TogglePause and PauseSet]
-    Pause --> Startup[Startup · desktop spawns camera, light, rotor and label]
-    Startup --> Input[Update · host writes accepted requests]
+    Pause --> Startup[Startup · desktop spawns scene, controller and UI]
+    Startup --> Collect[PreUpdate · stage and collect input]
+    Collect --> Input[Update · menu settles then host writes accepted requests]
     Input --> Apply[PauseSet::Apply · consume all and toggle at most once]
     Apply --> Read[Update · rotate or observe current Playback]
-    Read --> Input
+    Read --> Collect
 ```
 
 | Boundary | Owner and timing | What a reader sees |
@@ -26,7 +27,7 @@ Registration order matters when a plugin looks up a prerequisite during construc
 
 **First check.** Run `cargo test --locked --test ordering` in the [standalone workspace](../examples/foundation/README.md). The [first test](../examples/foundation/tests/ordering.rs) deliberately registers the reader first. It expects `[true, true]` after two requests and an idle update. Toggling per message produces `[false, false]`. A one-frame lag would give `[false, true]`.
 
-When adding [real input](enhanced-input.md#trace-one-frame), collect press edges in `PreUpdate`, recheck availability after modal changes in `Update` and write only accepted requests. Order the label after the same set as rotation and check that it offers Resume immediately. The [plain Rust tests](testing.md#run-the-example) cover the next-action rule separately.
+Trace [real input](enhanced-input.md#trace-one-frame) through the same contract. The label follows the same set as rotation and should offer Resume immediately. The [plain Rust tests](testing.md#run-the-example) cover the next-action rule separately.
 
 Keep systems private. Use `pub(super)` for a parent module or `pub(crate)` for collaborators inside one crate. Reserve `pub` for the documented host contract. Here the registration type, message, read API and set suffice. Consumers never import `apply` or access the wrapped simulation directly.
 

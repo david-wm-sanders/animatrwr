@@ -1,20 +1,13 @@
 # Present an action with Feathers
 
-Assume a host with Feathers, UI rendering, picking, focus traversal and a font. Use one focusable button for the action. Put its translated label and key badge inside the caption. Give the button a translated accessible name.
+Start with the [desktop host](../examples/foundation/src/main.rs) and [mounted controls](../examples/foundation/src/ui.rs). Install `FeathersPlugins` after the window, picking, focus and UI plugins. Choose a theme once. Reuse `button(control)` for consistent sizing and `text(part)` for a non-interactive caption or badge.
 
-In `src/ui/playback.rs`, insert a decorative scene with `@badge()` in the caption. This illustrative fragment assumes the Bevy prelude and scene notation. Substitute the effective binding when shortcuts are configurable.
+Each `bsn!` button scene assigns `Control` to the Feathers button. Its caption contains the next action and an optional key badge. Keep `Pickable::IGNORE` on both children so a click targets the button. The example localises the display name for a fixed Space binding. If bindings are editable, derive the badge from the active binding.
 
-```rust
-fn badge() -> impl Scene {
-    bsn! {
-        Text::new("Space")
-        Pickable::IGNORE
-    }
-}
-```
-
-An `Activate` observer should accept only enabled buttons and forward the intent through [the input route](enhanced-input.md). Derive the label, tooltip and enabled state from the result. Keep keyboard focus when refreshing existing text.
+| Responsibility | Where to look |
+| --- | --- |
+| Mouse and keyboard | `FeathersButton` supplies a tab stop. Tab and Shift+Tab traverse its group. The [activation observer](../examples/foundation/src/input.rs) forwards enabled presses into the [input route](enhanced-input.md). |
+| Modal ownership | `menu` remembers focus and moves it to Close inside `TabGroup::modal()`. The full-screen overlay blocks pointer hits. `availability` disables the toolbar. Close or Esc restores a surviving focus target. |
+| Presentation | `present` updates text and accessible names in place, including disabled controls during a language change. Only enabled buttons offer help. Hover takes priority over keyboard focus. |
 
 **First check.** [button_offers_next_action](testing.md#run-the-example) starts with Pause and expects Resume after one change. In the host, click the badge, then Tab to the button and press Space. Each gesture should toggle once. A dead badge area suggests a child picking target. A double toggle suggests a second handler. Test disabled activation with a widget event as well as the pointer.
-
-On modal open, remember focus, move it inside and block underlying controls. On close, restore the previous target if still valid. Revalidate queued actions in the same update.

@@ -24,6 +24,8 @@ Expect five passing tests. Pass a test name to the executable to isolate one dec
 
 ## Widen the check
 
+Run the [standalone workspace checks](../examples/foundation/README.md) for the actual schedules. The [desktop tests](../examples/foundation/src/tests.rs) use a primary window entity, real keyboard dispatch, Feathers scenes and widget activation. They can catch stale accessible names and lost input edges. Physical hit testing, tab traversal and visible layout still require an interactive check.
+
 | Level | Check |
 | --- | --- |
 | Pure Rust | Verify that equivalent requests produce one change and that discarding a draft restores the original rate. |
