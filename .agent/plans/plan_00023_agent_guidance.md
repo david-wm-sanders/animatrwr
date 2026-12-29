@@ -1,13 +1,13 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results) · [Local guide trial](#2a--trial-local-agent-guides) next · Baseline `a6b3e48`
+**Status** — [Local guide trial complete](#2a-results) · [Public contracts](#2b--inventory-public-contracts) next · Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results)
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Last verified** — [Stage 1 results](#stage-1-results) at `a6b3e48`. The source and documentation review used tracked files and the published archive tag.
-- **Next action** — [2A](#2a--trial-local-agent-guides). Record two lookup baselines, then trial `AGENTS.md` in the animation crate and viewer directory, starting with the crate.
+- **Last verified** — [2A results](#2a-results) against `941a55d`. Both local guides passed the lookup trial and all seven focused tests passed.
+- **Next action** — [2B](#2b--inventory-public-contracts). Start with the animation crate's public exports and trace `AnimationFinished` into a host.
 - **Next review** — Checkpoint B after Stage 4 covers the local guides, public contracts, decision entries, verification routes and handovers.
 - **Known issue** — An archived plan can contain unchecked historical tasks. Follow its review log and active successor.
 
@@ -16,7 +16,7 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Map existing guidance](#stage-1--map-existing-guidance) | [Complete](#stage-1-results) · Checkpoint A approved |
-| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | [2A · Local guides](#2a--trial-local-agent-guides) next · [2B · Public contracts](#2b--inventory-public-contracts) · [2C · Decisions](#2c--explain-decisions) |
+| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | [2A complete](#2a-results) · [2B · Public contracts](#2b--inventory-public-contracts) next · [2C · Decisions](#2c--explain-decisions) |
 | 3 | [Verification matrix](#stage-3--verification-matrix) | Proposed |
 | 4 | [Handover convention](#stage-4--handover-convention) | Proposed · Checkpoint B |
 | 5 | [Research lifecycle](#stage-5--research-lifecycle) | Proposed |
@@ -82,12 +82,34 @@ Start with the most useful idea from the [workspace architecture advice](https:/
 | 2 · `src/plugins/viewer/AGENTS.md` | Input ownership, Feathers and `bsn!`, typed translations, draft versus autosave, and user-owned interactive checks. Link the [viewer guide](../../docs/viewer-development.md). | Trace C and the colour button to a saved preference. Identify the tests for a disabled click and simultaneous key and button activation. |
 | Conditional · `crates/bevy_msaa_oit/AGENTS.md` | Consider only if the [existing crate entry point](../../crates/bevy_msaa_oit/src/lib.rs) leaves recurring questions about participation, sample ownership or diagnostics. | Can a contributor find the registration requirements and distinguish supported from experimental APIs without an extra guide? |
 
-- [ ] Before adding files, run the first two lookups from the root and record the baseline at a named revision. Record the documents and source files opened, approximate lines read including instructions, unnecessary detours and any missing owner, consumer, ordering constraint or test.
-- [ ] Draft the first two guides in order. Aim for 40–70 lines or fewer. Include a small module map, local invariants, focused commands with their working directory and escalation conditions. Link shared rules, skills and API documentation. Avoid repeating the root agreement or plan status.
-- [ ] Check instruction discovery in fresh Codex and Zed sessions where available, starting at the repository root and inside each trial directory. Record which instructions actually arrive, whether a sibling guide leaks into scope and whether an explicit link is needed. Give root-started agents a reliable route to the applicable guide even when automatic loading varies.
-- [ ] Repeat the same tasks with the guides. Count the full reading cost including the guide itself. Keep a guide only if it shortens a correct lookup or prevents a concrete mistake. Record unavailable environments and distinguish a manual walkthrough from a fresh-session test.
+- [x] Before adding files, run the first two lookups from the root and record the baseline at a named revision. Record the documents and source files opened, approximate lines read including instructions, unnecessary detours and any missing owner, consumer, ordering constraint or test.
+- [x] Draft the first two guides in order. Aim for 40–70 lines or fewer. Include a small module map, local invariants, focused commands with their working directory and escalation conditions. Link shared rules, skills and API documentation. Avoid repeating the root agreement or plan status.
+- [x] Check instruction discovery in fresh Codex and Zed sessions where available, starting at the repository root and inside each trial directory. Record which instructions actually arrive, whether a sibling guide leaks into scope and whether an explicit link is needed. Give root-started agents a reliable route to the applicable guide even when automatic loading varies.
+- [x] Repeat the same tasks with the guides. Count the full reading cost including the guide itself. Keep a guide only if it shortens a correct lookup or prevents a concrete mistake. Record unavailable environments and distinguish a manual walkthrough from a fresh-session test.
 
 **Acceptance** — Both tasks reach the right owner, downstream effects and smallest meaningful check. Treat files and lines read as rough indicators. Never cap the search when a dependency or consumer still needs checking.
+
+#### 2A baseline · `941a55d`
+
+Manual lookups from the workspace root. Count the whole root guide (35 lines), then the selected passages below, including blank lines. Count each file once per task. Exclude search results and the separate guide-writing review. These are reading estimates.
+
+- **Playback · 8 files, about 352 lines.** From the root, read the renderer introduction (1–16), `examples/playback.rs` and [migration](../../docs/workspace-migration.md#schedule-character-systems) (281–292). In the animation crate check `src/lib.rs` (1–13, 113–130), `src/schedule.rs` (32–60), `src/plugin_tests.rs` (18–77, 133–157, 216–242) and `tests/playback.rs` (45–99). The renderer introduction and the no-render-state test were detours. The example reads after an update. Finding an in-schedule consumer required the integration test.
+- **Colour toggle · 10 files, about 512 lines.** From the root, read [viewer development](../../docs/viewer-development.md) (1–26, 28–45, 55–64). Under the viewer, follow `input.rs` (162, 313–371, 505, 584–647, 681–770), `ui/tools/layout.rs` (143), `ui/tools.rs` (262–270), `ui/tools/presentation.rs` (131–144) and `settings/autosave.rs` (84–133). Check `tests.rs` (744–811), `ui/tools/tests.rs` (130–149) and `ui/tools/menu/settings/tests.rs` (455–500). The draft editor was a detour. The input tests inject messages, so they alone cannot establish widget disabling or persistence across restarts.
+
+#### 2A results
+
+**Keep both guides.** Repeated the manual lookups from the root, counting all 36 root lines and the full local guide. A Python line count compared the passages in `git show 941a55d:<path>` with the working tree. Familiarity can shorten a repeat lookup. These figures describe two routes, without measuring agent speed or accuracy.
+
+| Task | Before | With guide | Route changes from the baseline above |
+| --- | --- | --- | --- |
+| [Playback](../../crates/bevy_voxel_anim/AGENTS.md) | 8 files · 352 lines | 6 files · 205 lines | Read the 29-line guide, `src/lib.rs` (113–130), schedule, `src/plugin_tests.rs` (133–157, 230–242) and the same integration test. |
+| [Colour toggle](../../src/plugins/viewer/AGENTS.md) | 10 files · 512 lines | 10 files · 421 lines | Use the 28-line guide in place of the general viewer page. Narrow `input.rs` to 162, 330–370, 505, 631–646 and 681–770. Keep all other source and test checks. |
+
+- **Playback.** Install `VoxelPlaybackPlugin` after `MinimalPlugins` and `AssetPlugin`. Read the root's `SkeletonData` and completion messages in `Update` after `VoxelAnimSet::Animate`. The [standalone trace](../../crates/bevy_voxel_anim/src/plugin_tests.rs) checks the result after each update. The [ordering regression](../../crates/bevy_voxel_anim/tests/playback.rs) observes the pose inside `DebugDraw` with the full plugin. Neither test installs a standalone in-schedule reader.
+- **Viewer.** C and an enabled button feed one action. Collection deduplicates and revalidation precedes `toggle_colours`. Only a deliberate toggle queues `Remember::BoneColours`. The input tests cover merged edges and unavailable requests. The focus test checks `InteractionDisabled` when hidden. The [settings test](../../src/plugins/viewer/ui/tools/menu/settings/tests.rs) verifies the saved choice after restart. The disabled observer filter was checked in source.
+- **Checks.** Ran the [animation commands](../../crates/bevy_voxel_anim/AGENTS.md#first-checks-from-the-workspace-root) and [viewer commands](../../src/plugins/viewer/AGENTS.md#first-checks-from-the-workspace-root) from the root. Three animation and four viewer tests passed. No GPU or interactive checks were needed.
+- **Discovery.** Ran Zed's bundled Codex CLI 0.177.4 in four fresh processes using `codex debug prompt-input`. All included the root guide. The animation and viewer directories each included only their own additional guide. The root and `crates/bevy_msaa_oit` included neither. Keep the [explicit root links](../../AGENTS.md#working-agreements) for root-started tasks. This checked generated prompt content. A fresh interactive Zed session remains unverified.
+- **No OIT guide.** The [crate entry point](../../crates/bevy_msaa_oit/src/lib.rs) already identifies camera and mesh opt-in, host-owned four-sample HDR setup, diagnostics after `PostUpdate` and the experimental provider boundary.
 
 ### 2B — Inventory public contracts
 
