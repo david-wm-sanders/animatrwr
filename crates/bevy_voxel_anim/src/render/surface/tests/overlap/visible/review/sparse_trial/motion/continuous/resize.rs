@@ -4,8 +4,7 @@
 use super::*;
 use returns::Shot;
 
-const ODD: UVec2 = UVec2::new(513, 387);
-const HD: UVec2 = UVec2::new(1920, 1080);
+use visibility::admission::workloads::{HD, ResizeTrial, SMALL, resize_trial};
 
 fn allocated(app: &App, size: UVec2, phase: &str) {
     let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
@@ -67,35 +66,10 @@ fn report(app: &App, pool: &ViewPool, size: UVec2, poses: usize) {
     assert!(pool.retries > 0);
 }
 
-// The caller validates case names. Legacy resize labels can omit the scan prefix.
-fn resize_trial(label: &str) -> (BudgetPolicy, [UVec2; 3]) {
-    match label.split(',').nth(1) {
-        Some("tiered4k") => (BudgetPolicy::ResolutionAware, [HD, uhd::SIZE_4K, HD]),
-        Some("resize4k") => (BudgetPolicy::Fixed, [HD, uhd::SIZE_4K, HD]),
-        _ => (BudgetPolicy::Fixed, [ODD, HD, ODD]),
-    }
-}
-
-#[test]
-fn larger_budget_requires_explicit_opt_in() {
-    for label in ["resize,single,8", "masked,resize,full,4"] {
-        let (policy, sizes) = resize_trial(label);
-        assert_eq!(sizes, [ODD, HD, ODD]);
-        assert_eq!(policy.pool_bytes(uhd::SIZE_4K), FIXED_POOL_BYTES);
-    }
-    let (control, sizes) = resize_trial("region,resize4k,single,8");
-    let (tiered, trial) = resize_trial("region,tiered4k,single,8");
-    assert_eq!(sizes, [HD, uhd::SIZE_4K, HD]);
-    assert_eq!(trial, sizes);
-    assert_eq!(control.pool_bytes(sizes[1]), FIXED_POOL_BYTES);
-    assert_eq!(tiered.pool_bytes(trial[1]), 4 * FIXED_POOL_BYTES);
-}
-
-fn grid(label: &str, scene_kind: Scene, side: u32) {
+fn grid(label: &str, scene_kind: Scene, side: u32, budget: BudgetPolicy, sizes: [UVec2; 3]) {
     let (mut app, camera, _) = scene(Path::Trial, false, scene_kind);
     let mut pool = ViewPool::new(&app, side);
     let mut players = app.world_mut().query::<&mut AnimationPlayer>();
-    let (budget, sizes) = resize_trial(label);
     pool.budget = budget;
     for size in sizes {
         let pipes = replace(&mut app, camera, size, &mut pool, label);
@@ -128,8 +102,8 @@ fn grid(label: &str, scene_kind: Scene, side: u32) {
 fn overlap(label: &str) {
     let (mut app, actors, first, mut pool, zoom) = opening("overlap,513,387,8");
     drop(first);
-    report(&app, &pool, ODD, 20);
-    for size in [HD, ODD] {
+    report(&app, &pool, SMALL, 20);
+    for size in [HD, SMALL] {
         let pipes = replace(&mut app, zoom.camera, size, &mut pool, label);
         // The second actor was replaced in the opening. Synchronise it for
         // the equal-depth crossing, then hide it during each near-plane cut.
@@ -160,26 +134,13 @@ fn overlap(label: &str) {
 #[ignore = "supervised round-trip resize through 1080p or 4K with vanilla assets"]
 fn resize_parity() {
     let label = supervised_case();
-    match label.as_str() {
-        "region,resize4k,single,8" | "region,tiered4k,single,8" => {
-            return grid(&label, Scene::Single, 8);
-        }
-        "masked,resize4k,full,4" | "masked,tiered4k,full,4" => return grid(&label, Scene::Full, 4),
-        "masked,resize4k,partial,8" | "masked,tiered4k,partial,8" => {
-            return grid(&label, Scene::Partial, 8);
-        }
-        _ => {}
-    }
-    match label
-        .strip_prefix("region,")
-        .or_else(|| label.strip_prefix("listed,"))
-        .or_else(|| label.strip_prefix("masked,"))
-        .unwrap_or(&label)
-    {
-        "resize,single,8" => grid(&label, Scene::Single, 8),
-        "resize,partial,8" => grid(&label, Scene::Partial, 8),
-        "resize,full,4" => grid(&label, Scene::Full, 4),
-        "resize,overlap,8" => overlap(&label),
-        _ => panic!("expected a 3E.5B resize case"),
+    match resize_trial(&label).expect("expected a 3E.5B resize case") {
+        ResizeTrial::Grid {
+            scene,
+            side,
+            budget,
+            sizes,
+        } => grid(&label, scene, side, budget, sizes),
+        ResizeTrial::Overlap => overlap(&label),
     }
 }

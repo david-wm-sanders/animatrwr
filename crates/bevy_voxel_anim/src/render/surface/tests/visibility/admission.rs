@@ -1,9 +1,11 @@
 //! Sparse surface admission and one-retry planning. No device is needed to
 //! decide whether a frame fits. The trial owns allocation and submission.
+mod handover;
 mod limits;
 pub mod policy;
 mod recovery;
 mod shared;
+pub mod workloads;
 
 use super::{
     Layout, WinnerFormat, cases, gather, output::OutputLayout, pack, pack_for, sparse, tiles::Scan,
@@ -66,7 +68,7 @@ pub fn dense_storage(bytes: u64, limit: u64, limits: &WgpuLimits) -> Option<Stor
         .then_some(Storage::Dense)
 }
 
-pub fn grow(used: u32) -> u32 {
+fn grow(used: u32) -> u32 {
     used.saturating_add(used.div_ceil(10))
 }
 

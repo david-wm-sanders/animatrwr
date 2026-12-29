@@ -2,10 +2,6 @@
 //! render-world limits as continuous playback. No allocation on the GPU.
 use super::*;
 
-pub(super) use crate::render::test_support::admission::{
-    MIXED_TOTAL_MIB as TOTAL_MIB, MIXED_WINNER_MIB as WINNER_MIB,
-};
-
 pub(crate) struct MixedView {
     targets: MixedTargets,
     _clouds: shared::Grant,

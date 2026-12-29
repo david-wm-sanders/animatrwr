@@ -2,6 +2,7 @@
 //! The Bevy diagnostic scope ends before either submission. Keep all query
 //! resolves and CPU maps after the final frame of each block.
 use super::*;
+use visibility::admission::workloads::{order_options, tile_capacity, workload};
 
 const WARMUP: u8 = 12;
 const SAMPLES: u8 = 48;
@@ -154,21 +155,6 @@ fn unix_ms() -> u128 {
         .as_millis()
 }
 
-fn tile_capacity(bytes: u64, format: WinnerFormat) -> u32 {
-    let stride = u64::from(SIDE * SIDE) * 4 * format.stride();
-    assert!(bytes > 0 && bytes.is_multiple_of(stride));
-    u32::try_from(bytes / stride).unwrap()
-}
-
-#[test]
-fn two_hd_layers_share_capacity_without_spare_tiles() {
-    let shaded = tile_capacity(265_420_800, WinnerFormat::Shaded);
-    let compact = tile_capacity(145_981_440, WinnerFormat::DepthOwner);
-    assert_eq!(shaded, 64_800);
-    assert_eq!(compact, grow(shaded));
-    assert_eq!(shaded.min(compact), 2 * (1920 / SIDE) * (1080 / SIDE));
-}
-
 // Equal byte limits in verification. In timing, compare actual reserved
 // slots and demand on every update. A dense fallback invalidates the pair.
 #[test]
@@ -252,18 +238,6 @@ fn matched_slots() {
     driver::summary(&mut app, &label).unwrap();
 }
 
-fn options(label: &str) -> Option<(UVec2, bool, bool)> {
-    let (order, size) = label.strip_prefix("order,")?.split_once(',')?;
-    let (reverse, local) = match order {
-        "forward" => (false, true),
-        "reverse" => (true, true),
-        "exact" => (true, false),
-        _ => return None,
-    };
-    let (_, size) = case(&format!("budget,grid,{size}"))?;
-    Some((size, reverse, local))
-}
-
 #[test]
 #[ignore = "supervised Vulkan format order and pass isolation"]
 fn investigate_order() {
@@ -276,7 +250,7 @@ fn investigate_order() {
         _ => panic!("expected order, resized or reuse"),
     };
     let (size, reverse, local) =
-        options(&format!("order,{base}")).expect("forward|reverse|exact,small|1080|1440|4k");
+        order_options(&format!("order,{base}")).expect("forward|reverse|exact,small|1080|1440|4k");
     let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
     let (mut app, camera) = scenario(Workload::Grid);
     supervision::admit(&mut app, &label).unwrap();
@@ -352,13 +326,4 @@ fn investigate_order() {
     app.sub_app_mut(RenderApp).insert_resource(guard);
     memory_readings(&mut app, "after");
     driver::summary(&mut app, &label).unwrap();
-}
-
-#[test]
-fn order_changes_only_the_requested_variable() {
-    let size = UVec2::new(2560, 1440);
-    assert_eq!(options("order,forward,1440"), Some((size, false, true)));
-    assert_eq!(options("order,reverse,1440"), Some((size, true, true)));
-    assert_eq!(options("order,exact,1440"), Some((size, true, false)));
-    assert!(options("order,reverse,8k").is_none());
 }

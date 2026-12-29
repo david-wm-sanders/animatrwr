@@ -5,10 +5,10 @@ pub(super) use continuous::compare_overlay;
 pub(super) mod mixed;
 mod overlap;
 use super::*;
-use crate::render::test_support::admission::{self as shared, BudgetPolicy, FIXED_POOL_BYTES};
+use crate::render::test_support::admission::{self as shared, BudgetPolicy};
 use std::sync::{Arc, OnceLock};
 use visibility::admission::{
-    Attempt, FrameError, Recovery, Retained, Storage, ViewPool, Work, dense_storage, grow, policy,
+    Attempt, FrameError, Recovery, Retained, Storage, ViewPool, Work, dense_storage, policy,
 };
 
 // Share the encoder and the harness's existing submission-completion wait.

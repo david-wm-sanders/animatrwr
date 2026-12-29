@@ -2066,7 +2066,7 @@ The [compact order kernel](../../../crates/bevy_voxel_anim/src/render/surface/te
 
 #### Capacity and projected mixed storage
 
-The original [CPU checks](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/budgets/handover.rs) reproduced all six 7C pair charges byte for byte. The current checks use the [shared output](#shared-output) and per-sample lists. With 2 GiB synthetic buffer and binding limits, the approved budgets admit two shaded or four compact aligned full layers at each size. Only 1440p retains the full 10% spare capacity at that maximum. GPU qualification still covers two layers.
+The original [CPU checks](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/handover.rs) reproduced all six 7C pair charges byte for byte. The current checks use the [shared output](#shared-output) and per-sample lists. With 2 GiB synthetic buffer and binding limits, the approved budgets admit two shaded or four compact aligned full layers at each size. Only 1440p retains the full 10% spare capacity at that maximum. GPU qualification still covers two layers.
 
 **Two-output baseline in MiB including two full cloud layers.** The B2 projection is retained for historical comparison. Coverage masks and depth reconstruction are deferred. The first column uses 7C playback accounting. The remaining columns project a single mesh layer. They exclude verification, multiple views and resize overlap. The shared total cap is 3,072 MiB.
 

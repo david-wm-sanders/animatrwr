@@ -14,7 +14,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits) and [3W](#stage-3w--streaming-surface-readback) complete · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits), [3W](#stage-3w--streaming-surface-readback) and [3X](#stage-3x--motion-budgets-ordering-and-resize) complete · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -676,6 +676,32 @@ All 12 valid supervised runs passed and recovered. Peak board growth was 477 MiB
 **Historical comparisons.** Before extraction, the Vulkan motion baseline matched all 40 packed overlays from `target/gpu-benchmark/readback-005da2e/`. The winner hashes differed only at steps 0–7 in both sizes, before the second actor leaves at step 8. Against `order-ee56273-final/`, single and four-draw overlays matched on both backends, while half the pair overlays and all stack overlays differed. Some decoded winners also differed. Keep those logs and check draw order and fixture inputs before attributing any drift to the [3U comparison](#stage-3u--sparse-surface-controls).
 
 **3W review.** Keep the 12 supervised motion controls until Checkpoint B. Next review the seven remaining ordinary checks for budget selection, handover, ordering and resize.
+
+**3W review approved.** Keep the streaming comparisons alongside the bounded reader.
+
+### Stage 3X — Motion budgets, ordering and resize
+
+- [x] Trace the seven remaining ordinary motion checks and their supervised callers. Record the six handover estimates.
+- [x] Capture budget, matched capacity, shared output and resize baselines on both backends.
+- [x] Extract the CPU workload rules and handover estimates. Preserve the supervised cases and their exact filters.
+- [x] Compare inventories, byte estimates, hash outputs, allocation counts and recovery. Reconcile the original 45 motion checks.
+
+**Scope · based on `0c13f24`.** [Workload selection](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/workloads.rs) now covers the four original checks for budgets, ordering, tile capacity and resize. A new test rejects unsupported resize combinations before GPU setup. [Handover](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/handover.rs) owns the three CPU checks for sharing output with the mesh compositor. Device creation, driver readings and timing stay with the supervised fixtures.
+
+**Reproduction.** Run `cargo test --locked -p bevy_voxel_anim --lib -- visibility::admission::workloads visibility::admission::handover --nocapture`. Use the [3W setup](#stage-3w--streaming-surface-readback) and filter prefix, allowing 2,048 MiB for both resize cases and 256 MiB otherwise. Use timing windows as smoke checks only.
+
+| Filter | Cases | Matched per backend before and after |
+| --- | --- | --- |
+| `budgets::compare_budgets` | `budget,layers,small` | Eight overlay hashes across four budgets and two strides |
+| `budgets::order::matched_slots` | `matched,stack,small` | Two overlay hashes at matched capacity |
+| `budgets::handover::shared_output_replay` | `shared-output` | Two hashes through refusal, clearing and restoration |
+| `resize::resize_parity` | `region,resize,single,8`, `masked,resize,overlap,8` | 11 and 61 comparisons including retries, with matching winners and overlays |
+
+**Verification.** All six handover estimates matched byte for byte at 1080p, 1440p and 4K. All 312 hash comparisons matched, as did allocation and replay counts. All 20 supervised processes recovered on Vulkan and DX12 with peak board growth of 1,009 MiB. The 4K limits were checked on the CPU. The `investigate_order` GPU trial requires exactly 266 models and stays deferred with 274 installed. See `target/renderer-cleanup/0c13f24/`.
+
+Default and static-DXC release passed 322 tests each, `visibility-probe` passed 325 and MSAA OIT passed 21. All three inventories matched after seven moves and one addition. All 231 ignored filters are unchanged. Workspace formatting and strict renderer library Clippy passed. Test Clippy retained 21 warnings.
+
+**3X review.** All 45 original CPU motion checks are accounted for across 3B (3), 3V (32), 3W (3) and 3X (7). Keep all 12 supervised motion controls until Checkpoint B. Review the [integration family](ref/plan_00042_renderer_inventory.md) next, starting with the two ordinary checks and four controls for mesh intersections, MSAA and depth ties.
 
 ## Stage 4 — Retire experiments in batches
 

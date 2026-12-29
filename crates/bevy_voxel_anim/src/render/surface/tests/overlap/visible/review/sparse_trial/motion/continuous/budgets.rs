@@ -4,62 +4,8 @@ use super::*;
 mod handover;
 mod order;
 
-const MIB: u64 = 1 << 20;
-// Checkpoint D: use compact storage in new offscreen trials. Keep the
-// shaded path explicit in controls and matched comparison schedules.
-const PREFERRED: WinnerFormat = WinnerFormat::DepthOwner;
-const SIDE: u32 = 8;
-const SCAN: Scan = Scan::Tile16;
-const SMALL: UVec2 = UVec2::new(513, 387);
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Workload {
-    Grid,
-    Single,
-    Full,
-    Layers,
-    Stack,
-}
-
-fn case(label: &str) -> Option<(Workload, UVec2)> {
-    let (subject, size) = label.strip_prefix("budget,")?.split_once(',')?;
-    workload(subject, size).filter(|(w, _)| !matches!(w, Workload::Single | Workload::Full))
-}
-
-fn workload(subject: &str, size: &str) -> Option<(Workload, UVec2)> {
-    let size = match size {
-        "small" => SMALL,
-        "1080" => UVec2::new(1920, 1080),
-        "1440" => UVec2::new(2560, 1440),
-        "4k" => uhd::SIZE_4K,
-        _ => return None,
-    };
-    let scene = match subject {
-        "grid" => Workload::Grid,
-        "single" => Workload::Single,
-        "full" => Workload::Full,
-        "layers" => Workload::Layers,
-        "stack" if size == SMALL => Workload::Stack,
-        _ => return None,
-    };
-    Some((scene, size))
-}
-
-#[derive(Clone, Copy)]
-struct Variant {
-    name: &'static str,
-    policy: BudgetPolicy,
-    winners: u64,
-    total: u64,
-}
-
-// Checkpoint C selected this single-view budget for 7C. Keep the original
-// case labels and run order so the 6D measurements remain comparable.
-const APPROVED: Variant = Variant {
-    name: "middle",
-    policy: BudgetPolicy::ResolutionAware,
-    winners: mixed::WINNER_MIB,
-    total: mixed::TOTAL_MIB,
+use visibility::admission::workloads::{
+    APPROVED, MIB, PREFERRED, SCAN, SIDE, SMALL, Variant, Workload, budget_case,
 };
 
 const VARIANTS: [Variant; 4] = [
@@ -452,7 +398,7 @@ fn round_trip(
 #[ignore = "supervised serial winner budgets, one scene and resolution per process"]
 fn compare_budgets() {
     let label = supervised_case();
-    let (subject, size) = case(&label).expect("unsupported budget trial");
+    let (subject, size) = budget_case(&label).expect("unsupported budget trial");
     assert!(std::env::var_os("RWR_SURFACE_GPU").is_none());
     let (mut app, camera) = scenario(subject);
     supervision::admit(&mut app, &label).unwrap();
@@ -510,15 +456,4 @@ fn compare_budgets() {
     app.sub_app_mut(RenderApp).insert_resource(guard);
     memory_readings(&mut app, "after");
     driver::summary(&mut app, &label).unwrap();
-}
-
-#[test]
-fn constrain_supervised_budget_cases() {
-    assert_eq!(
-        case("budget,grid,1440"),
-        Some((Workload::Grid, UVec2::new(2560, 1440)))
-    );
-    assert!(case("budget,stack,4k").is_none());
-    assert!(case("budget,layers,8k").is_none());
-    assert!(case("budget,grid,1080,4k").is_none());
 }
