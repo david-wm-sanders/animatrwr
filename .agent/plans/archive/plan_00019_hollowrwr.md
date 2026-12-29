@@ -18,7 +18,7 @@ Give RWR model authors a standalone Rust CLI to inspect interior voxels and writ
 
 The [workspace binary](../../../tools/hollowrwr/) inherits the shared lint policy and uses [rwr_data](../../../crates/rwr_data/) for parsing and validation. The selection algorithm and XML writer live in the tool. No Bevy, Steam installation, GPU or catalogue discovery is needed. The viewer, loaders and animation plugin have no dependency on the tool.
 
-The [rendering plan](../plan_00018_voxel_rendering.md) can remove the runtime implementation and proceed with pooling independently. The original filter and tests remain available in Git.
+The [rendering plan](plan_00018_voxel_rendering.md) can remove the runtime implementation and proceed with pooling independently. The original filter and tests remain available in Git.
 
 ```powershell
 git show 1256e24:crates/bevy_voxel_anim/src/point_cloud.rs

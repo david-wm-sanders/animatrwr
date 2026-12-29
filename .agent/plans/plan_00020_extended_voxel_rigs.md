@@ -1,8 +1,8 @@
 # animatrwr — Separate 17- and 32-matrix pose tables
 
-**Status** — Design agreed · Implementation deferred · Independent of [compute skinning](plan_00018_voxel_rendering.md#stage-7b--compute-skinning)
+**Status** — Design agreed · Implementation deferred · Independent of [compute skinning](archive/plan_00018_voxel_rendering.md#stage-7b--compute-skinning)
 
-**Decision** — Support up to 32 bones in `bevy_voxel_anim` using two pose tables. Keep the current 17-matrix rows for vanilla characters. Allocate a separate table with 32-matrix rows only when a larger rig needs it. Both use the same 8-byte voxel points, pooled point pages and shared index buffer. Keep the default RWR loading policy and the [6C direct renderer](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as controls.
+**Decision** — Support up to 32 bones in `bevy_voxel_anim` using two pose tables. Keep the current 17-matrix rows for vanilla characters. Allocate a separate table with 32-matrix rows only when a larger rig needs it. Both use the same 8-byte voxel points, pooled point pages and shared index buffer. Keep the default RWR loading policy and the [6C direct renderer](archive/plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as controls.
 
 ## Progress
 
@@ -28,7 +28,7 @@ The [vanilla shader investigation](archive/plan_00016_investigate_bone_rotationa
 
 ## Keep the 8-byte point format
 
-The [5.1 audit](plan_00018_voxel_rendering.md#51--audit-voxel-data) found binding indices 0–16 across 826 model files. The five existing bone bits cover **0–31**, so the plugin can support 32 bones while preserving the full coordinate range of −256…255 and fractional point alpha.
+The [5.1 audit](archive/plan_00018_voxel_rendering.md#51--audit-voxel-data) found binding indices 0–16 across 826 model files. The five existing bone bits cover **0–31**, so the plugin can support 32 bones while preserving the full coordinate range of −256…255 and fractional point alpha.
 
 | Word | Bits | Meaning |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ A single 32-matrix table would add 960 bytes per vanilla pose. Separate tables p
 - [ ] Allocate, grow, upload and release each table independently. Verify a vanilla-only scene never allocates the extended table. Test device limits and slot reuse in each table.
 - [ ] Pair the bound pose buffer with the correct shader stride. Test slots zero and one in both tables simultaneously to expose cross-table aliasing and stride errors. Preserve both billboard layers and one direct draw per character.
 - [ ] Check that changing one table leaves the other untouched. Record allocated and uploaded bytes, paused updates, binding changes and draw groups in vanilla-only, extended-only and mixed scenes.
-- [ ] If [7B](plan_00018_voxel_rendering.md#stage-7b--compute-skinning) exists by then, verify identical pose addressing in direct and compute paths. Measure the table change independently of compute skinning.
+- [ ] If [7B](archive/plan_00018_voxel_rendering.md#stage-7b--compute-skinning) exists by then, verify identical pose addressing in direct and compute paths. Measure the table change independently of compute skinning.
 
 **Checkpoint B** — Confirm independent slot ownership, correct addressing and unchanged vanilla point and pose payloads.
 
@@ -87,6 +87,6 @@ A single 32-matrix table would add 960 bytes per vanilla pose. Separate tables p
 
 ## Future possibilities
 
-If [GPU pose evaluation](plan_00018_voxel_rendering.md#compare-gpu-pose-evaluation-and-fusion) proceeds, check that its output targets the correct 17- or 32-matrix table and slot. Size particle work separately from the stick count. Test both strides with mixed rigs before comparing fused workgroup storage. Keep the CPU reference available for bounds and plugin callers.
+If [GPU pose evaluation](plan_00043_voxel_renderer_follow_ups.md#stage-4--evaluate-poses-on-the-gpu) proceeds, check that its output targets the correct 17- or 32-matrix table and slot. Size particle work separately from the stick count. Test both strides with mixed rigs before comparing fused workgroup storage. Keep the CPU reference available for bounds and plugin callers.
 
 Defer rigs above 32 bones. A 64-bone rig would require six bone bits, taking the full coordinate and RGBA8 payload to 65 bits. Revisit a separate high-bit array or wider records only if a concrete use case justifies changing point storage.

@@ -22,7 +22,7 @@ Extend the [cleaning skill](../../skills/smart-cargo-target-dir-cleaning-strateg
 - [x] Check Cargo metadata, aliases, worktrees, workspace targets and current experiments.
 - [x] Measure logical sizes, file identities, link counts and the newest write anywhere in each incremental variant.
 
-Read-only survey on Windows at `619790f`, 17 December 2026. One worktree, six packages, shared target and build directory at `./target`. The [dev alias](../../../.cargo/config.toml) runs with `bevy/dynamic_linking`. The [compute skinning comparison](../plan_00018_voxel_rendering.md) needs both renderer configurations and its saved evidence.
+Read-only survey on Windows at `619790f`, 17 December 2026. One worktree, six packages, shared target and build directory at `./target`. The [dev alias](../../../.cargo/config.toml) runs with `bevy/dynamic_linking`. The [compute skinning comparison](plan_00018_voxel_rendering.md) needs both renderer configurations and its saved evidence.
 
 | Area | Logical GiB | Finding |
 | --- | ---: | --- |

@@ -51,7 +51,7 @@ The [offscreen test](../../../crates/bevy_voxel_anim/src/render/surface/tests/pr
 | Vertex direct | Vulkan and DX12 | 0, 4, 8, 12, 16 | All pixels matched the expected control and removing the marker restored the opaque frame. |
 | GPU-counted indirect | Vulkan | 0, 4, 8, 12, 16 | Same checks passed with GPU submission active. |
 
-All ten Vulkan image hashes matched their respective pilot runs. DX12 GPU-counted submission remains excluded under [Plan 18](../plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). No performance claim or interactive grain assessment yet. The CLI and F10 restrictions remain until 39D.
+All ten Vulkan image hashes matched their respective pilot runs. DX12 GPU-counted submission remains excluded under [Plan 18](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). No performance claim or interactive grain assessment yet. The CLI and F10 restrictions remain until 39D.
 
 `cargo test --locked -p bevy_voxel_anim --lib` passed 295 tests with 220 ignored. Workspace formatting, the plugin's compute-rasterisation test build check and strict library Clippy passed. Strict all-target Clippy still reports 41 findings in unchanged test code.
 
@@ -59,7 +59,7 @@ All ten Vulkan image hashes matched their respective pilot runs. DX12 GPU-counte
 
 - [x] Replay a short approach, sideways crossing and retreat on each route. Use a unit-scale rear actor. Check body and ink against rear-only and opaque controls at the endpoints. Use the existing linear blend check for smooth fades and spatial coverage for dithering. Verify the active path, including GPU-counted submission where supported.
 - [x] Exercise an all-hidden view, restored visibility, and two cameras with different distances to the same actor. Check stale winners, depth, occluders and duplicate submissions. Retain shared work needed by the second camera.
-- [x] Force two simultaneous partial actors, a budget refusal, renderer fallback and recovery. Check that every visible actor appears once. Exercise F8 with proximity on Medium direct and confirm a single application of the distance factor. Keep the [known DX12 GPU-counted issue](../plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) separate from verified results.
+- [x] Force two simultaneous partial actors, a budget refusal, renderer fallback and recovery. Check that every visible actor appears once. Exercise F8 with proximity on Medium direct and confirm a single application of the distance factor. Keep the [known DX12 GPU-counted issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) separate from verified results.
 
 ### 39C results · Based on `2f8c888`
 
@@ -126,7 +126,7 @@ Each round alternates the order of the solo and paired scenes. Run fade off, on,
 
 ### 39E results · Based on `0e9c35f`
 
-**28 December 2026 · RTX 5070 Ti · driver 617.42.** All 11 supported route/API combinations reproduced their 39C hashes and both sets of 800 × 600 controls. The cowboy alone disappeared completely. With the panda present, the hidden frame matched the panda alone. All successful runs reached both sampling boundaries, completed 6,976 updates between them including warm-up, and recovered. The supervisor allowed 3,072 MiB peak plus 256 MiB for replacement and reserved 2,048 MiB. Whole-board peak growth ranged from 180 to 573 MiB. DX12 GPU-counted indirect remains excluded under [Plan 18](../plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity).
+**28 December 2026 · RTX 5070 Ti · driver 617.42.** All 11 supported route/API combinations reproduced their 39C hashes and both sets of 800 × 600 controls. The cowboy alone disappeared completely. With the panda present, the hidden frame matched the panda alone. All successful runs reached both sampling boundaries, completed 6,976 updates between them including warm-up, and recovered. The supervisor allowed 3,072 MiB peak plus 256 MiB for replacement and reserved 2,048 MiB. Whole-board peak growth ranged from 180 to 573 MiB. DX12 GPU-counted indirect remains excluded under [Plan 18](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity).
 
 **Two characters at 22.5 units.** The cowboy is half visible over the opaque panda. Times are milliseconds per drained update. Off and On are stationary medians. Δ is the median of eight paired differences, with the median relative change and count of slower pairs. Noise is the median absolute difference between the two Off medians in each round. Entry shows median first-frame time at 29.5 units, off → on.
 
@@ -167,7 +167,7 @@ The original compute investigation below records the opt-in behaviour at the tes
 
 - The original review command enabled Medium compute rasterisation. Without the proximity flag the camera can cross individual billboards abruptly. The [F8 opacity preview](../../../src/plugins/viewer/opacity.rs) is a separate single-view effect. It cannot exercise LAB BENCH proximity.
 - The [viewer](../../../src/main.rs) installs `VoxelCameraFade` on request. [Raster extraction](../../../crates/bevy_voxel_anim/src/render/raster.rs) at that revision excluded the camera whenever the marker is present, even when no actor is close. The [billboard implementation](../../../crates/bevy_voxel_anim/src/render/surface.rs) already computes per-view factors. Testing the flag alone cannot prove that compute performed the fade.
-- [Plan 18 · 7C.7E](../plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) established the distance curve. [Plan 25 · 9.3](../plan_00025_compute_rasterisation.md#93-results) proved a single private compute surface in a test adapter. That renderer used one shared opaque winner per sample. Applying alpha after that selection would lose the rear character.
+- [Plan 18 · 7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) established the distance curve. [Plan 25 · 9.3](../plan_00025_compute_rasterisation.md#93-results) proved a single private compute surface in a test adapter. That renderer used one shared opaque winner per sample. Applying alpha after that selection would lose the rear character.
 
 ## Plan 27 integration
 

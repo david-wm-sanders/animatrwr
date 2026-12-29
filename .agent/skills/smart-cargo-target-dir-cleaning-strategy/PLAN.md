@@ -80,7 +80,7 @@ The 95-line skill guide covers hash comparison and retired executable/symbol cle
 
 Ran `python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-strategy` on Windows with Python 3.14.2. All 54 tests passed. The new path test checks both slash styles in plans and forward-slash keys in JSON. Ruff formatting, lint checks including C408 and skill validation passed. Checked the Markdown links and parsed the CLI examples without running the destructive commands.
 
-Used the saved Stage 2 Vulkan baseline for the [Plan 18 surface opacity comparison](../../plans/plan_00018_voxel_rendering.md#7c7b4--verify-image-parity). Both backend trees were subsequently archived together. To repeat the dry run, follow the linked restore instructions first and use `$tool` from the skill.
+Used the saved Stage 2 Vulkan baseline for the [Plan 18 surface opacity comparison](../../plans/archive/plan_00018_voxel_rendering.md#7c7b4--verify-image-parity). Both backend trees were subsequently archived together. To repeat the dry run, follow the linked restore instructions first and use `$tool` from the skill.
 
 ```powershell
 $run = 'target/voxel-rendering/f8f2f3d/7c7b-restored'
@@ -223,7 +223,7 @@ Ran `python -B experiments/cargo-cleanup/6c08c12/record.py <run>` on Windows wit
 | Local run | Passed | Evidence |
 | --- | ---: | --- |
 | `stage8-plans` | 61 | Ripgrep and the Python fallback produced identical reports for all four plan statuses. Incomplete searches still fell back to Python. |
-| `stage8-captures` | 61 | Loaded two Stage 5 manifests and both [Plan 18 backend manifests](../../plans/plan_00018_voxel_rendering.md#7c7b4--verify-image-parity) unchanged. All 519 corresponding hashes matched across backends. The comparison flagged the different settings for all 519 cases. This check used recorded hashes only. |
+| `stage8-captures` | 61 | Loaded two Stage 5 manifests and both [Plan 18 backend manifests](../../plans/archive/plan_00018_voxel_rendering.md#7c7b4--verify-image-parity) unchanged. All 519 corresponding hashes matched across backends. The comparison flagged the different settings for all 519 cases. This check used recorded hashes only. |
 | `stage8-duplicates` | 62 | A new [read-only probe test](tests/test_captures.py) compared the entire fixture inventory before and after finding two copies. Shared survivors, changes during apply and interrupted removal passed. |
 | `stage8-inventory` | 62 | Ran both versions against one disposable tree with all four plan statuses. The complete reports and membership matched for five ordinary groups and four duplicate groups. |
 
@@ -283,7 +283,7 @@ The public script now imports and calls `main`. Each of the ten subcommands sele
 
 ## 11. Archive captures losslessly
 
-The [Plan 18 surface opacity archive](../../plans/plan_00018_voxel_rendering.md#7c7b4--verify-image-parity) preserved 519 independently named captures per backend. The 1,038 MiB of raw data compressed to about 10.22 MiB. Preserve every path even when multiple files have the same digest.
+The [Plan 18 surface opacity archive](../../plans/archive/plan_00018_voxel_rendering.md#7c7b4--verify-image-parity) preserved 519 independently named captures per backend. The 1,038 MiB of raw data compressed to about 10.22 MiB. Preserve every path even when multiple files have the same digest.
 
 - [x] Implement `archive-captures`, `verify-archive` and `restore-captures`. Use `zipfile` with Deflate, initially level 6. Keep manifests and contexts both inside the ZIP and alongside it so routine comparisons need no extraction.
 - [x] Write a fresh temporary archive outside the source and target trees. Check member names, sizes, CRCs and every SHA-256 against the source manifests. Restore to a fresh directory and verify both inventories before publishing. Never delete inputs or overwrite existing evidence.

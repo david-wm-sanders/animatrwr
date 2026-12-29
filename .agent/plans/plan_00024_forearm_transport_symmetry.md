@@ -65,7 +65,7 @@ flowchart TD
     F --> G
 ```
 
-[Plan 00018 · 7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) recorded 21 matching PNGs on both builds. Its sample covered running and salute. The new report still needs a matched comparison at the affected times.
+[Plan 00018 · 7B.2](archive/plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) recorded 21 matching PNGs on both builds. Its sample covered running and salute. The new report still needs a matched comparison at the affected times.
 
 ## Stage 1 — Identify the motion and rendering path
 
@@ -153,7 +153,7 @@ Can we approximate [corrected SLERP](../../crates/bevy_voxel_anim/src/rotation.r
 - [ ] Check the pinned quaternion implementation for an existing small-angle shortcut. Measure the distribution of **rotation differences between neighbouring keys**. The transport range measures swing from bind and serves a different purpose.
 - [ ] Choose once per stick and key interval. For unit quaternions, negate the second when the dot product is negative. Use normalised linear interpolation when the absolute dot is at least `cos(θ / 2)` for a trial rotation threshold θ, and SLERP otherwise. Precompute the cutoff. Apply the same final alignment to the sampled stick direction in both branches.
 - [ ] Compare against corrected SLERP and corrected NLERP at matched times, including quarter intervals where timing differs, both sides of each cutoff, loop seams and cross-fades. Measure angular deviation, roll steps, axis error and off-axis voxel movement. Inspect the Stage 1 cases and clip 145. Interpolating identical keys cannot resolve a stationary paw's heading.
-- [ ] Choose the cutoff from measured error and release-build pose timings. Keep corrected SLERP if the saving is negligible or the motion visibly degrades. If [GPU pose evaluation](plan_00018_voxel_rendering.md#compare-gpu-pose-evaluation-and-fusion) proceeds, measure mixed-branch cost separately on the GPU.
+- [ ] Choose the cutoff from measured error and release-build pose timings. Keep corrected SLERP if the saving is negligible or the motion visibly degrades. If [GPU pose evaluation](plan_00043_voxel_renderer_follow_ups.md#stage-4--evaluate-poses-on-the-gpu) proceeds, measure mixed-branch cost separately on the GPU.
 
 **Checkpoint B — Visual comparison.** Review fixed poses alongside normal-speed and slow-motion pairs, traces and unaffected controls. Select at most one candidate per question for broader verification. Test each independently before considering a combined trial.
 

@@ -2,7 +2,7 @@
 
 **Status** — Archived · 17 December 2026 · No noticeable delay during interactive grid switches
 
-The user reports that switching into and out of LAB BENCH with X no longer produces any noticeable delay since the [voxel rendering pipeline overhaul](../plan_00018_voxel_rendering.md). Close the investigation unless the symptom returns.
+The user reports that switching into and out of LAB BENCH with X no longer produces any noticeable delay since the [voxel rendering pipeline overhaul](plan_00018_voxel_rendering.md). Close the investigation unless the symptom returns.
 
 The original **+5.180 ms across five frames** on warm entry remains a historical measurement. No matched benchmark was rerun for closure, so the current timing difference and the original cause remain unknown. The unchecked stages below preserve the original investigation proposal.
 

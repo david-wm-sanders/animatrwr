@@ -4,7 +4,7 @@
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
-**First consumer** — [Plan 18, 6D.5](../plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) compares direct and multi-draw indirect submission with compute skinning on both sides. Resume that experiment after Checkpoint D. Explore GPU timings before designing the comparison report. Keep wall-clock comparisons available on every supported adapter.
+**First consumer** — [Plan 18, 6D.5](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) compares direct and multi-draw indirect submission with compute skinning on both sides. Resume that experiment after Checkpoint D. Explore GPU timings before designing the comparison report. Keep wall-clock comparisons available on every supported adapter.
 
 ## Progress
 
@@ -321,7 +321,7 @@ Local evidence under `target/headless-review/4901c45/` includes a one-pair Stand
 
 Build and save A before building B, since both produce the same executable name. Use the [submission fixture](../../../tests/voxel_submission.rs) for correctness. Confirm the paths on the actual release binaries outside timing and report any fallback during sampling. Exclude fallback runs from the intended comparison. Keep the default vertex renderer as a separate reference.
 
-**Checkpoint D** — Demonstrate the A/A report and rejection of a mismatched pair. Agree on the calibrated workloads and hand the performance comparison back to [Plan 18](../plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect). Stages 5–6 can proceed independently.
+**Checkpoint D** — Demonstrate the A/A report and rejection of a mismatched pair. Agree on the calibrated workloads and hand the performance comparison back to [Plan 18](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect). Stages 5–6 can proceed independently.
 
 ### Stage 5 — Extend visual regression checks
 
@@ -417,5 +417,5 @@ Use the [outline commands](../../../README.md#rendering-checklist) and [benchmar
 
 ## Future workloads
 
-- For [pose evaluation](../plan_00018_voxel_rendering.md#parallel-cpu-and-gpu-pose-evaluation), measure CPU-only sampling separately from end-to-end frame times. Record clip and clock distribution, paused fraction, character and point counts, features, worker count and active paths. Keep Quick and Standard unchanged.
+- For [pose evaluation](plan_00018_voxel_rendering.md#parallel-cpu-and-gpu-pose-evaluation), measure CPU-only sampling separately from end-to-end frame times. Record clip and clock distribution, paused fraction, character and point counts, features, worker count and active paths. Keep Quick and Standard unchanged.
 - If the [archived grid transition regression](plan_00013_lab_bench_transition_regression.md) returns, verify it with matched visible runs and interactive X switches. The historical **+5.180 ms** warm-entry result was windowed.

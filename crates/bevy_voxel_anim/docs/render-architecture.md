@@ -133,7 +133,7 @@ With `VoxelCameraFade`, both Standard producers exclude fully hidden characters 
 
 The [billboard implementation](../src/render/surface.rs) supports one manual fade per full-viewport 4× MSAA camera on compute/direct. Insert `VoxelSurfaceOpacity::uniform(character, 0.5)` on the camera using the character root entity. For a bottom-up reveal, set its `fade` to `SurfaceFade::Sweep` and drive progress from the host. The [composite](../src/surface_composite.wesl) reads the winning point's posed local height for both fill and outline. Removing the component ends the manual effect. `VoxelCameraFade` independently uses [distance to the character’s bind-pose axis](../src/proximity.rs) to fade the body and outline together. Unsupported or pending effects leave the character opaque.
 
-Exact ordering of overlapping fades remains [planned work](../../../.agent/plans/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/archive/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
+Exact ordering of overlapping fades remains [planned work](../../../.agent/plans/archive/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/archive/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
 
 ## Where skinning runs
 

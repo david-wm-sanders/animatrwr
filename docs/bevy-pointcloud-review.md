@@ -8,7 +8,7 @@ This review draws on source code and examples. We did not run the plugin or comp
 
 ## Batch across characters
 
-The plugin [builds indexed arguments on the CPU](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/pipeline.rs#L570-L615), [groups them per view](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/render_phase/batching.rs#L69-L245) and [selects a direct or multi-draw command](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/draw.rs#L473-L525). The indirect path takes a CPU-supplied command count. That makes it particularly relevant to [Plan 00018, Stage 6D](../.agent/plans/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect).
+The plugin [builds indexed arguments on the CPU](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/pipeline.rs#L570-L615), [groups them per view](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/render_phase/batching.rs#L69-L245) and [selects a direct or multi-draw command](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/draw.rs#L473-L525). The indirect path takes a CPU-supplied command count. That makes it particularly relevant to [Plan 00018, Stage 6D](../.agent/plans/archive/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect).
 
 The key difference is what an instance represents.
 
@@ -21,7 +21,7 @@ The key difference is what an instance represents.
 
 Upstream includes the [parent cloud in its batch key](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/phase.rs#L129-L153). Using a character ID in our equivalent key would separate the very draws we want to combine. Our [billboard shader](../crates/bevy_voxel_anim/src/skinned_billboard.wesl) already recovers the character slot and layer from the instance index.
 
-**Experiment** — Group consecutive draws that share the pipeline, index format and bound buffers. Preserve slot IDs even when culling leaves gaps. Compare against direct draws with the same compute-skinned centres. Check that two characters sharing a model can play different poses in one batch. Measure native and emulated multi-draw separately and retain a direct path for [less capable hardware](../.agent/plans/plan_00018_voxel_rendering.md#hardware-coverage-and-fallback).
+**Experiment** — Group consecutive draws that share the pipeline, index format and bound buffers. Preserve slot IDs even when culling leaves gaps. Compare against direct draws with the same compute-skinned centres. Check that two characters sharing a model can play different poses in one batch. Measure native and emulated multi-draw separately and retain a direct path for [less capable hardware](../.agent/plans/archive/plan_00018_voxel_rendering.md#hardware-coverage-and-fallback).
 
 ## Fit voxel composition into Bevy
 

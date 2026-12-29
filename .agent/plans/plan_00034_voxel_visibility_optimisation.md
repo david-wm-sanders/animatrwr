@@ -1,6 +1,6 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Keep 16 px · Promote High in Plan 18 first · Adaptive bypass and caching deferred
+**Status** — Keep 16 px · High promoted · Adaptive bypass and caching deferred
 
 When is it cheaper to identify hidden voxels than to draw them all? Keep the distant grid’s GPU savings, avoid paying for expensive close-up visibility tests and preserve every visible main and outline sample.
 
@@ -9,19 +9,19 @@ When is it cheaper to identify hidden voxels than to draw them all? Keep the dis
 | Stage | Experiment | Status |
 | --- | --- | --- |
 | 1 | [Measure the work](#stage-1--measure-the-work) | [Sweep results](#controlled-camera-sweep) ready · Live checks remain |
-| 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Plan 18, 7C.6 · A |
-| 3 | [Test both layers together](#stage-3--test-both-layers-together) | After [High promotion](plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) |
+| 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · [Plan 43](plan_00043_voxel_renderer_follow_ups.md#stage-5--check-visibility-and-sample-costs) · A |
+| 3 | [Test both layers together](#stage-3--test-both-layers-together) | Ready after [High promotion](archive/plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Proposed · B |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
 | 6 | [Reduce competing atomic writes](#stage-6--reduce-competing-atomic-writes) | Proposed · C |
 | 7 | [Give each tile one owner](#stage-7--give-each-tile-one-owner) | Conditional |
 | 8 | [Fuse the mask and compaction](#stage-8--fuse-the-mask-and-compaction) | Conditional · D |
 
-Use [Plan 18’s promotion checkpoint](plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) to establish the standard-build High baseline. Recheck the active path and 16 px cutoff before comparing shader changes. Keep Medium indirect as the unfiltered control. Stop at each lettered checkpoint and revise the shortlist together. The later experiments can proceed independently of [surface opacity](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer).
+Start from [High with Standard contours](plan_00027_point_cloud_render_strategies.md#25b--give-high-standard-contours). [Plan 18’s promotion checkpoint](archive/plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) predates this change. Distinguish the historical two-layer control from the current main-only Standard draw. Recheck the active path and 16 px cutoff before comparing shader changes. Keep Medium indirect as the unfiltered control. Stop at each lettered checkpoint and revise the shortlist together. The later experiments can proceed independently of [surface opacity](archive/plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer).
 
 ## Why start with visibility?
 
-Historical [7C.2c.4C measurements](plan_00018_voxel_rendering.md#7c2c4--verify-parity-and-measure-the-hybrid-path) during playback at 800 × 600 with 4× MSAA. These are headless GPU timings from before interactive High. Remeasure on the experiment revision.
+Historical [7C.2c.4C measurements](archive/plan_00018_voxel_rendering.md#7c2c4--verify-parity-and-measure-the-hybrid-path) during playback at 800 × 600 with 4× MSAA. These are headless GPU timings from before interactive High. Remeasure on the experiment revision.
 
 | Work | Full grid | Closer partial grid |
 | --- | ---: | ---: |
@@ -59,7 +59,7 @@ Reuse and cost-based bypass are proposed additions to the [current submission pa
 
 ## Stage 1 — Measure the work
 
-- [x] Compare the running pink cowboy interactively. The [7C.4 user review](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer) found roughly 400 → 30 FPS on High while Medium indirect stayed fast at close range. Exact Medium timings were not recorded.
+- [x] Compare the running pink cowboy interactively. The [7C.4 user review](archive/plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer) found roughly 400 → 30 FPS on High while Medium indirect stayed fast at close range. Exact Medium timings were not recorded.
 - [x] Try a 64 px per-layer cutoff before timing. In the [visibility shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl), keep a point if either layer exceeds 64 px along either axis. Skip that layer’s depth and mask traversal. Preserve the 127 px arithmetic guard and both hardware layers. Based on `a5f0ca2`, all 12 paired RGBA shots matched Medium indirect, including two closer views at 421 × 613. Verified with `cargo test --locked --features visibility-probe --test voxel_submission high_matches_medium_through_camera_and_grid_changes -- --ignored --test-threads=1`.
 - [x] Repeat the interactive zoom with High. The user observed a slowdown followed by recovery at extreme zoom. See the [64 px trial](#64-px-trial).
 - [x] Try [16 px](#16-px-trial) next and verify image parity across the transition.
@@ -67,7 +67,7 @@ Reuse and cost-based bypass are proposed additions to the [current submission pa
 - [ ] Compare High and Medium indirect at the same extreme close-up and inside the model. Check outlines and clipping in both zoom directions. Distinguish a visibility mismatch from the camera intersecting the geometry before changing how it renders.
 - [x] Replay a fixed camera sweep in release with Medium indirect, original High (127 px) and the 64 px and 16 px trials, then hold identical close poses. Record physical viewport size, active path, estimated widths at the target, depth and mask times and frame times. Look for a crossover independently of the safety limit.
 - [x] Add an [offscreen camera sweep](../../tools/voxel-visibility/README.md#sweep-camera-distance) with separate frame, GPU and work counter modes. Verify that every sampled view used native indirect drawing and the requested compaction path.
-- [x] Reconcile the sweep with [7C.5 live statistics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility). The 800 × 600 full and partial grid counts matched the separate atomic counters. The live counts measure retained points across both layers. Use the offline probe for true winners.
+- [x] Reconcile the sweep with [7C.5 live statistics](archive/plan_00018_voxel_rendering.md#7c5--inspect-live-visibility). The 800 × 600 full and partial grid counts matched the separate atomic counters. The live counts measure retained points across both layers. Use the offline probe for true winners.
 - [x] Reproduce full and partial grids and move the camera towards a single paused character with a fixed submitted roster. Hold each camera still at 800 × 600 and 1920 × 1080.
 - [ ] Compare a continuous camera pan with a stationary pause at fixed roster to evaluate reuse.
 - [ ] Count depth updates and mask writes per layer and bin by actual projected width before testing contention. The sweep records depth bounding pixels and mask exits by layer, total sample visits per pass, on-screen skips by layer and offscreen bounds separately.
@@ -94,12 +94,12 @@ Working tree based on `a5f0ca2`. High and compacted benchmarks use a 16 px per-l
 
 **User review.** The 16 px trial resolved the reported slowdown during interactive zoom. These are development-build observations. No matched release timings or separate grid timings were recorded. The user still saw unusual results very close to or inside a model. The cutoff retains oversized points for drawing, so it does not limit their apparent size.
 
-**Decision · [Option D, uniform capsule fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Keep the effect off during cutoff measurements. Evaluate camera distance to each character’s capsule axis once per view. The fade is independent of projected width, screen resolution and the 16 px cutoff.
+**Decision · [Option D, uniform capsule fade](archive/plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Keep the effect off during cutoff measurements. Evaluate camera distance to each character’s capsule axis once per view. The fade is independent of projected width, screen resolution and the 16 px cutoff.
 
 - [x] Exclude partially faded characters from opaque occluders and skip fully hidden characters for that view. Restore ordinary eligibility at full proximity opacity, respecting other effects. Invalidate cached visibility when occluder membership changes.
 - [x] Check background winners against unfiltered drawing with the same fade. Cross the fade range and 16 px cutoff independently in both directions. Verify that a second view keeps its own occluders.
 
-**Original 8–20 unit opt-in check · `a308fa7` plus [7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** The renderer rebuilds indirect membership before compaction every frame. No cached occluders survive a change. The [camera case](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity.rs) crossed 20 → 14 → 8 → 14 → 20 units at 45°, 10° and 45° vertical FOV. At the midpoint the rear panda’s central billboards project to roughly 4 → 21 → 4 px. High compacted both opaque draws at 20 and only the panda at 14 and 8. All captures matched unfiltered Medium direct and indirect on both backends. A second camera restored ordinary indirect submission in both views and retained its own opaque cowboy. The independent 16 px limit is unchanged.
+**Original 8–20 unit opt-in check · `a308fa7` plus [7C.7E](archive/plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** The renderer rebuilds indirect membership before compaction every frame. No cached occluders survive a change. The [camera case](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity.rs) crossed 20 → 14 → 8 → 14 → 20 units at 45°, 10° and 45° vertical FOV. At the midpoint the rear panda’s central billboards project to roughly 4 → 21 → 4 px. High compacted both opaque draws at 20 and only the panda at 14 and 8. All captures matched unfiltered Medium direct and indirect on both backends. A second camera restored ordinary indirect submission in both views and retained its own opaque cowboy. The independent 16 px limit is unchanged.
 
 **12.5–25 unit trial.** Repeated the 45° → 10° → 45° check at 25 → 18.75 → 12.5 → 18.75 → 25 units. All 20 camera hashes matched across the same six paths. The 16 px cutoff remains independent.
 
@@ -140,11 +140,11 @@ python tools/voxel-visibility/sweep/sweep.py --output target/voxel-visibility/21
 
 ## Stage 2 — Reuse or bypass visibility
 
-**Decision after the sweep.** Keep 16 px. Defer 32 px, adaptive bypass and caching. Use [7C.5 live diagnostics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility) to inform shader experiments first. Reassess thresholds only after measuring the revised workload.
+**Decision after the sweep.** Keep 16 px. Defer 32 px, adaptive bypass and caching. Use [7C.5 live diagnostics](archive/plan_00018_voxel_rendering.md#7c5--inspect-live-visibility) to inform shader experiments first. Reassess thresholds only after measuring the revised workload.
 
 - [ ] **Adaptive bypass first.** Estimate work before dispatch from submitted point counts and projected main and outline areas. Use CPU-side inputs without GPU readback. When unfiltered drawing wins, skip the visibility clear, depth, mask and compaction passes for the entire view. Keep High selected.
 - [ ] Sweep in both directions with separate enter and exit thresholds. Check that close-up frame times approach Medium indirect within measured noise, the distant grid still compacts and neither transition flickers or reuses stale commands. Record prediction cost and bypass frequency.
-- [ ] Follow [7C.6](plan_00018_voxel_rendering.md#7c6--reuse-or-bypass-compaction) and its [invalidation checklist](plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint). On an exact per-view hit reuse the remap and commands, skip visibility and compaction, and still draw. Compare with forced recomputation after camera motion, pose changes, slot reuse, resize and buffer replacement.
+- [ ] Follow [7C.6](archive/plan_00018_voxel_rendering.md#7c6--reuse-or-bypass-compaction) and its [invalidation checklist](archive/plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint). On an exact per-view hit reuse the remap and commands, skip visibility and compaction, and still draw. Compare with forced recomputation after camera motion, pose changes, slot reuse, resize and buffer replacement.
 - [ ] Invalidate the whole view when an occluder moves. Test a stationary character emerging behind it. Consider caching static depth separately only if measurements justify retesting affected masks.
 - [ ] **Optional mixed submission.** If one large foreground character makes whole-view bypass wasteful, draw large characters unfiltered and compact distant ones. Preserve draw order. Omitting a bypassed occluder from depth may keep extra points. Verify no contributor disappears and count extra draw calls.
 
@@ -164,7 +164,7 @@ python tools/voxel-visibility/sweep/sweep.py --output target/voxel-visibility/21
 
 ## Stage 5 — Try reduced-resolution depth
 
-Keep 4× MSAA fixed for this experiment. [Plan 18’s deferred 2× versus 4× comparison](plan_00018_voxel_rendering.md#compare-2x-and-4x-msaa) changes the sample count at full resolution separately.
+Keep 4× MSAA fixed for this experiment. [Plan 43’s deferred 2× versus 4× comparison](plan_00043_voxel_renderer_follow_ups.md#stage-5--check-visibility-and-sample-costs) changes the sample count at full resolution separately.
 
 Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as many cells does not guarantee a fourfold speedup. Keep the hardware draw at full resolution.
 
@@ -197,7 +197,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 - [ ] Keep depth generation separate so all occluders are complete before testing. Compare the [existing ordered scan](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) with testing points and scanning local survivor bits in the same workgroup. Preserve character-local order across batches and write the indirect command once.
 - [ ] Test empty commands, partial workgroups and large models. Measure saved mask traffic and dispatch cost against synchronisation, occupancy and lost parallelism. Recheck the best combination against both original baselines with normal cache and bypass policies.
 
-**Checkpoint D** — Recommend what to keep, defer or discard. Report negative results too. Return adoption decisions to [Plan 18, Stage 8](plan_00018_voxel_rendering.md#stage-8--verify-and-decide) and any portability constraints to [Plan 27](plan_00027_point_cloud_render_strategies.md#opt-in-high).
+**Checkpoint D** — Recommend what to keep, defer or discard. Report negative results too. Return adoption decisions to [Plan 43, Stage 6](plan_00043_voxel_renderer_follow_ups.md#stage-6--verify-and-decide) and any portability constraints to [Plan 27](plan_00027_point_cloud_render_strategies.md#opt-in-high).
 
 ## Review log
 

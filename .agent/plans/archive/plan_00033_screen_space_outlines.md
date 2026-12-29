@@ -49,7 +49,7 @@ Low can supply the surface from vertex-skinned geometry. Check the outline pass'
 
 | Prior evidence | What to reuse |
 | --- | --- |
-| [Plan 18 · Visibility audit](../plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) | In the paused full grid, 5,829 points at 800 × 600 and 7,924 at 1920 × 1080 won only through the outline layer. Use these views to find lost silhouettes and gaps. Each point may cover several samples. |
+| [Plan 18 · Visibility audit](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) | In the paused full grid, 5,829 points at 800 × 600 and 7,924 at 1920 × 1080 won only through the outline layer. Use these views to find lost silhouettes and gaps. Each point may cover several samples. |
 | [Plan 35 · Compact winners](../archive/plan_00035_surface_storage.md#cloud-input-for-plan-37) | Start with the experimental 8-byte depth and owner record per cloud and sample, addressed through an 8 × 8 tile directory. Reuse the [shared output](../archive/plan_00035_surface_storage.md#shared-output) for comparisons. Keep the information needed by contours available before colour resolve. |
 | [Plan 37 · Fragment provider](../archive/plan_00037_unified_transparency.md#5e-results) | Test intersecting transparent meshes later with the opt-in provider. The [5J.4 settings](../archive/plan_00037_unified_transparency.md#5j4-results) apply to mesh capture. Choose contour workgroup sizes independently. The viewer and exports still run without this plugin. |
 
@@ -85,7 +85,7 @@ flowchart TD
 
 ### 1A · Capture current outlines
 
-- [x] Record the actual revision, backend, camera, graphics path, compaction state and clip time. Start with the paused [7C.1 views](../plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) using `running` at 0.35 s of clip time. Use the [hash comparison workflow](../../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) for matched controls. Establish new references where inputs differ.
+- [x] Record the actual revision, backend, camera, graphics path, compaction state and clip time. Start with the paused [7C.1 views](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) using `running` at 0.35 s of clip time. Use the [hash comparison workflow](../../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) for matched controls. Establish new references where inputs differ.
 - [x] Use the [existing outline views](../../../docs/outline-baseline/README.md) and capture fresh controls with the current [billboard shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Record both widths, depth bias, pose, projection, viewport and sample count.
 - [x] Include arms over torsos, crossed legs, sloping shoulders, hat brims, gaps between boots, two overlapping characters in both orders and a foreground wall. Include poses where an internal line should be absent.
 - [x] Compare single, full and partial grids at 800 × 600 and 1920 × 1080. Include a slow orbit, zoom, playback and a pause. Track outline width in pixels and visible gaps at distance. Mark representative crops and record the expected internal and external edges before tuning either method.
@@ -172,9 +172,9 @@ Use the [hardware visibility experiment](../archive/plan_00035_surface_storage.m
 
 **2D · GPU cost and memory**
 
-- [x] Measure the cost of producing and reading winners against the current path before adding contour work. Include directory, winner and output allocations. Compare shared gathering with [D.6](../plan_00018_voxel_rendering.md#7c7d6-results) only under matched conditions.
+- [x] Measure the cost of producing and reading winners against the current path before adding contour work. Include directory, winner and output allocations. Compare shared gathering with [D.6](plan_00018_voxel_rendering.md#7c7d6-results) only under matched conditions.
 
-**Checkpoint A** — Review the sample data, main-only parity, lost outline coverage and memory budget. Agree which differences the contours should recover. Keep [surface opacity](../plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) independent of compaction.
+**Checkpoint A** — Review the sample data, main-only parity, lost outline coverage and memory budget. Agree which differences the contours should recover. Keep [surface opacity](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) independent of compaction.
 
 ### Stage 2 results
 
@@ -501,7 +501,7 @@ The [shader](https://github.com/david-wm-sanders/animatrwr/blob/8a0f4b241a7af718
 - [x] Resolve a fading character's surface before applying opacity once per sample. Fade its outlines with their owner. Keep the background available and check for black remnants at zero opacity. Verify the [surface opacity contract](../../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) against opaque scene depth.
 - [x] After cloud-only checks pass, try the [Plan 37 crossing](../archive/plan_00037_unified_transparency.md#5c4-shared-composition-results) with a pane in front of, behind and cutting through a contour. Supply generated edges at the owning surface depth with stable ties. Check that expanded bounds include outline-only tiles and that overflow rejects the whole mixed result. Keep this experimental check separate from the normal viewer and capture paths.
 - [x] Test [two overlapping ghosts](../archive/plan_00035_surface_storage.md#stage-2--establish-the-overlap-reference) whose bodies are disjoint but expanded outlines overlap. Include animated width and halo extent in tile bounds. Where both contribute, preserve both owners through expansion and composition.
-- [x] For [near-camera fading](../plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade), derive internal and external contour opacity from the owning point’s unbiased view depth. Test an expanded edge over a distant character. The background depth at the outline pixel must not control its fade.
+- [x] For [near-camera fading](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade), derive internal and external contour opacity from the owning point’s unbiased view depth. Test an expanded edge over a distant character. The background depth at the outline pixel must not control its fade.
 
 ### Stage 7 results
 

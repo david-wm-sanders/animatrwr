@@ -34,8 +34,8 @@ Compare a short table in the [README development section](../../README.md#develo
 
 | Candidate question | Evidence to review |
 | --- | --- |
-| Why share an index buffer and pack voxel points into eight bytes? | [Shared index buffer](plan_00018_voxel_rendering.md#pre-stage-5--make-the-shared-index-buffer-permanent) and [point records](plan_00018_voxel_rendering.md#stage-5--compact-point-records) |
-| How does a shared GPU pose buffer accommodate independently animated characters? | [Pose storage](plan_00018_voxel_rendering.md#d2--one-shared-pose-buffer) and [character table](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) |
+| Why share an index buffer and pack voxel points into eight bytes? | [Shared index buffer](archive/plan_00018_voxel_rendering.md#pre-stage-5--make-the-shared-index-buffer-permanent) and [point records](archive/plan_00018_voxel_rendering.md#stage-5--compact-point-records) |
+| How does a shared GPU pose buffer accommodate independently animated characters? | [Pose storage](archive/plan_00018_voxel_rendering.md#d2--one-shared-pose-buffer) and [character table](archive/plan_00018_voxel_rendering.md#6c4d--compare-and-decide) |
 | Why optimise a copy of a model outside the viewer? | [hollowrwr ownership](archive/plan_00019_hollowrwr.md#scope-and-ownership) |
 | Why does local transport use a 150°–175° range by default? | [Rotation decision](archive/plan_00017_forearm_rotation_continuity.md#local-transport-angle-range) |
 | How could larger rigs retain the existing point format? | [Deferred 17- and 32-matrix tables](plan_00020_extended_voxel_rigs.md) |
@@ -66,7 +66,7 @@ Compare a compact routing table in the root guide with a linked section in the R
 
 Start with the [suggested tasks table](../../AGENTS.md#suggested-next-tasks). Compare maintaining the table alone with adding a short handover block inside the active plan. A central table is easy to scan. A plan-local block can capture a pending decision without frequent edits to the root guide.
 
-- [ ] Trial the following fields against [Fluent Stage 4](archive/plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification) and [CPU-built multi-draw indirect 6D](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect).
+- [ ] Trial the following fields against [Fluent Stage 4](archive/plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification) and [CPU-built multi-draw indirect 6D](archive/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect).
 
 | Field | What the next agent needs |
 | --- | --- |

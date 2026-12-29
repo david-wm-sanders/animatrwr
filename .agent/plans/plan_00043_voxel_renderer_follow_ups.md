@@ -1,0 +1,87 @@
+# animatrwr — Voxel renderer follow-ups
+
+**Status** — Deferred research · Transferred from [Plan 18](archive/plan_00018_voxel_rendering.md) on 29 December 2026 · No experiments started
+
+Use this plan to pick up an unanswered question without replaying the renderer's development history. [Plan 18](archive/plan_00018_voxel_rendering.md#review-log) preserves the original comparisons. The [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) describes the current paths. Keep Auto on Low and ECS playback serial until separately reviewed.
+
+## Progress
+
+| Stage | Question | Status |
+| --- | --- | --- |
+| [1](#stage-1--qualify-billboard-rendering) | Can we explain the DX12 failure and trust fallback and reporting? | Proposed first · Review A |
+| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | Deferred · Review B |
+| [3](#stage-3--reduce-pose-and-upload-work) | Can we avoid or accelerate the remaining CPU work? | Conditional |
+| [4](#stage-4--evaluate-poses-on-the-gpu) | Would GPU sampling pay for the extra data and consumers? | Conditional |
+| [5](#stage-5--check-visibility-and-sample-costs) | Can High do less work without losing coverage? | Deferred · Coordinate with Plan 34 |
+| [6](#stage-6--verify-and-decide) | Which changes deserve adoption? | Open · Plan 18 Stage 8 and Checkpoint C |
+
+The tracks can run independently. Apply Stage 6 to each candidate before adoption. The [optional comparisons](#optional-comparisons) need a concrete use case.
+
+## Stage 1 — Qualify billboard rendering
+
+- [ ] **DX12 GPU-counted indirect.** Reproduce the [moving-grid failure](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) on the current build. At 800 × 600, 100,172 of 101,478 foreground pixels became background. Run the ignored [voxel submission test](../../tests/voxel_submission.rs) `gpu_visibility_matches_moving_grid_and_secondary_cameras` under supervision on DX12 and Vulkan. Isolate one camera before adding secondary views. Compare GPU counts, argument contents, view offsets and actual draws. Keep this separate from High's CPU-counted submission and the historical DX12 colour discrepancy.
+- [ ] **Fallback.** Exercise missing indirect counts, first-instance support, compute, centre storage and base storage limits. Check the actual path and reason at each step from GPU-counted through CPU-counted, compute direct and vertex direct. Check insufficient resources and recovery. On lower-end or integrated hardware, compare native and emulated multi-draw, memory pressure, frame p95 and capture parity. Record simulated limits separately.
+- [ ] **Strict High.** Check whether permanently unsupported runs already fail early. Require a specific reason, non-zero exit and no timings. Keep the readiness timeout for transient compilation and interactive fallback. Include a cold Vulkan start and a 1× MSAA refusal.
+- [ ] **F7.** Build on [Plan 27's signed-off fixes](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review). Cycle twice from cold through Off, Counts, point colours and depth. Distinguish queued compilation, genuine fallback and shader errors. Check partial grids in motion, fading exclusions, resizing, F1 and normal F12. Consider debug-level preparation logs and prewarming the three High variants only if the first switch warrants the startup cost.
+
+**Review A** — Record reproducible failures, device coverage and the smallest reliable set of paths. Keep DX12 GPU-counted submission out of recommendations until it passes.
+
+## Stage 2 — Find the ECS crossover
+
+The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) showed no parallel frame-time win. The 500–5,000 actor standalone fixtures benefited from parallel ranges. Those workloads differ. **512 actors is a test point**, and the switching threshold remains unknown.
+
+- [ ] Measure full ECS frames at 274, 512 and 1,024 evaluated actors, including off-camera actors. Narrow any crossover with intermediate counts. Compare synchronised and independent clocks, mixed rigs, pause, clip changes and cold transport guides.
+- [ ] Compare serial playback with Bevy workers in 16-actor batches, worker-computed bounds and same-frame guide sharing. Hold worker count, renderer and uploader fixed. Measure 64-row staging separately. Reuse the [retained pose checks](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) for parity. The retired `profile_pose_scale` harness is available at `renderer-research-8a0f4b2` if needed.
+- [ ] If a crossover repeats beyond A/A variation, grow and shrink the population. Compare separate entry and exit thresholds. Check p95, guide lifetime, completion order, bounds, pose hashes and visible results.
+
+**Review B** — Keep serial playback unless matched full frames justify switching. Stop further pose work if sampling and uploads are already negligible.
+
+## Stage 3 — Reduce pose and upload work
+
+- [ ] Compare skipping unchanged poses with sampling a single clip outside blends. Invalidate on initial use, reload, clip, time, looping, transition and rotation changes. Preserve seeks, reverse playback, completion events and transitions during pause.
+- [ ] Share evaluations only for equivalent rig, clip, time, blend, loop and rotation inputs. Retain individual clocks and events. Include grouping, invalidation and scatter costs when every pose differs.
+- [ ] Compare Rayon `par_chunks_mut` with Bevy workers at the same thread budget, including ECS extraction and writeback. Avoid oversubscription. Check compiler and glam vectorisation before trying SIMD across compatible characters. Compare scalar, SIMD, workers and both together, including packing, tails, transport branches and cross-fades. Require a portable fallback.
+- [ ] Revisit [sparse character uploads](archive/plan_00018_voxel_rendering.md#6c4c-results--04270cd) only if they matter at scale. Compare the retained one-row gap and eight-write cap with gaps alone (128 and 256 rows), adaptive budgets and a single first-to-last dirty span when over budget. Include clustered and widely separated edits. Count clean bytes resent, writes, planning and total frame cost.
+
+## Stage 4 — Evaluate poses on the GPU
+
+- [ ] Compare the best verified CPU path with [particle sampling in compute](archive/plan_00018_voxel_rendering.md#compare-gpu-pose-evaluation-and-fusion). Keep CPU clocks, selection and events. Upload immutable keys, rigs, inverse binds and guides. Trial 32 bytes of changing inputs per actor. Account for residency and actual writes.
+- [ ] Start with one workgroup per character. Interpolate particles and blend clips, synchronise, then derive stick rotations and matrices. Compare a reusable pose table with fused skinning in workgroup memory. Measure barriers, occupancy, repeated work across chunks and reuse across views. Hold [rasterisation fusion](plan_00025_compute_rasterisation.md#stage-6--fuse-skinning-and-rasterisation) fixed.
+- [ ] Compare pose-derived bounds with conservative clip bounds for early culling. Include newly visible actors, blends and outlines. Preserve CPU access for plugin clients, debug overlays, camera fitting and frozen captures. Cost selective resampling and a full CPU fallback without synchronous readback.
+- [ ] Verify positions, rotations, matrices, bounds and images across all rotation methods, 150°–175° transport, [mirrored limbs](plan_00024_forearm_transport_symmetry.md), reversals, seams, seeks, reloads, blends and precision thresholds. Include [17- and 32-matrix rigs](plan_00020_extended_voxel_rigs.md) when available. Report the break-even population.
+
+## Stage 5 — Check visibility and sample costs
+
+- [ ] **Standard on High.** [Plan 27](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) delivered the hardware path. Finish [7C.7F's remaining checks](archive/plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) for exact per-sample identity and depth across ties, pages and indirect runs. Compare filtered and unfiltered Standard at identical settings. Cover outline-only bounds, walls, overlapping characters, partial fades, F7, 16 px bypass, resize and view removal. Isolate capture, conversion, contour, presentation and peak storage against Classic and Ultra.
+- [ ] **Visibility.** Keep [Plan 34](plan_00034_voxel_visibility_optimisation.md#stage-2--reuse-or-bypass-visibility) as the implementation plan for 7C.6. Remeasure with the 16 px limit. Compare whole-view bypass with hysteresis first, then exact reuse of per-view remaps and commands. Preserve draw order and invalidate on any relevant change, including a moving occluder. Check the [original invalidation list](archive/plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint). Evaluate analytic interiors, combined layer tests, coarse depth, tile ownership, contention and scan fusion independently.
+- [ ] **2× versus 4× MSAA.** Confirm actual pipeline support on each API. Compare matching scene, ID, depth and composite sample counts on Medium then High. Each compacted path needs its own same-sample unfiltered control. Check sample positions, depth loops, thin limbs, distant contours, motion shimmer and half opacity. Hold resolution and cutoff fixed. Measure retained points, frame and pass times and actual memory. The [original private pair](archive/plan_00018_voxel_rendering.md#compare-2x-and-4x-msaa) alone would fall from 63.3 to 31.6 MiB at 1080p. Account for additional current attachments separately.
+
+Keep [smooth GPU-indirect and model-specific fades](plan_00041_smooth_gpu_indirect_and_model_fades.md) and [compute rasterisation](plan_00025_compute_rasterisation.md) in their own plans. Review interactive surface opacity separately from visibility. Check the nearest sample per actor and preserve transparency between overlapping actors.
+
+## Optional comparisons
+
+| Plan 18 work | Reopen only to answer this question |
+| --- | --- |
+| [Stage 4](archive/plan_00018_voxel_rendering.md#stage-4--compare-billboard-strategies) | Did C3 improve on A + D2 beyond geometry savings? Use both builds from `569c0b0`, 32-byte points and the original 267-model roster if recoverable. Record vertex invocations, memory, draw and binding counts and independent playback. |
+| [6A.6–7](archive/plan_00018_voxel_rendering.md#6a6--measure-c-against-b-and-e1) | What did custom bindings save over E1 and shared materials? Keep two children at `b9eacfe`. Stress page churn, device recreation, retained memory and concurrent capture. |
+| [6B.3–4](archive/plan_00018_voxel_rendering.md#6b3--verify-visual-parity-and-visibility) | What changed between two draws and one two-instance draw at `e336454`? Match layer order, depth ties, edge culling, 16,384-quad boundaries, playback and capture before timing. |
+| [Geometry](archive/plan_00018_voxel_rendering.md#other-rendering-experiments) | Compare indexed instancing B with strip C1, generated list C2 with indexed C3, then C1 with C2. Consider distant one-pixel points, native point sprites or mesh shaders only with coverage and portability checks. |
+| [Batching](archive/plan_00018_voxel_rendering.md#batching-across-characters) | Compare same-model instances, point-count buckets, 32–256-point blocks and render bundles against CPU-built indirect. Measure tail waste, safe indexing and invalidation with mixed clocks. |
+| [Stencil-assisted Classic](archive/plan_00018_voxel_rendering.md#other-rendering-experiments) | Can a masked expansion or screen-space edge pass retain sharp boundaries? Include exterior generation, internal edges, ownership, depth, MSAA, fades and export alpha. |
+
+Pre-6.1's runtime hollowing comparison was deliberately skipped. Keep [hollowrwr](archive/plan_00019_hollowrwr.md) offline. Historical measurements require matching inputs and revisions. Record unavailable controls explicitly.
+
+## Stage 6 — Verify and decide
+
+- [ ] Use the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) and [hash-first comparison](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Compare fixed-pose [Photographrwr](../skills/photographrwr/SKILL.md) and F12 captures with approved references. Investigate changed silhouettes, contours, motion, depth and alpha before replacing any evidence.
+- [ ] Check single view, full and partial grids, rotation methods, skinning bypass, bone colours, sticks, transitions, embedded fallback, standalone use and resource cleanup. Distinguish automated checks from user review.
+- [ ] Alternate at least three matched Standard release runs per finalist and baseline. Compare playing and paused median and p95, the original 16.67 ms playing target, cold entry, warm transitions, memory and variation. Use headless results only for calibrated workloads. Keep diagnostic counters outside timing.
+- [ ] Run formatting, locked workspace checks, tests and both strict Clippy checks. Record device support, skipped controls, regressions, API and migration implications for geometry, bindings, cache statistics and capture.
+
+**Review C** — Decide what to retain, defer or reject. Send profile and Auto decisions to [Plan 27](plan_00027_point_cloud_render_strategies.md), visibility findings to Plan 34 and rasterisation evidence to Plan 25. Archiving Plan 18 did not approve a renderer change.
+
+## Review log
+
+| Decision | Evidence | Outcome |
+| --- | --- | --- |
+| Handover · 29 December 2026 | [Plan 18](archive/plan_00018_voxel_rendering.md) · [Plan 42](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) | Open questions transferred. Keep the existing runtime defaults and known regression references. |

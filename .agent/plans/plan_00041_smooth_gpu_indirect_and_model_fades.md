@@ -23,7 +23,7 @@ Keep the signed-off viewer defaults until each experiment earns adoption. Either
 
 ## Stage 2 — Smooth GPU-built indirect fading
 
-Hold the [shared distance curve](../../crates/bevy_voxel_anim/src/proximity.rs) at 15–30 world units. Start with one partial actor on Vulkan. Keep the [DX12 GPU-counted issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) separate. Leave Low on ordered coverage.
+Hold the [shared distance curve](../../crates/bevy_voxel_anim/src/proximity.rs) at 15–30 world units. Start with one partial actor on Vulkan. Keep the [DX12 GPU-counted issue](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) separate. Leave Low on ordered coverage.
 
 - [ ] Trace [GPU run collection](../../crates/bevy_voxel_anim/src/render/indirect/gpu.rs), [command compaction](../../crates/bevy_voxel_anim/src/voxel_commands.wesl) and [surface ownership](../../crates/bevy_voxel_anim/src/render/surface/ownership.rs). Identify when the private draw is ready relative to command construction and direct fallback.
 - [ ] Prototype a per-view exclusion mask at command compaction. Keep the original visibility data for shared skinning and other cameras. Compare filtering during CPU run collection if the extra binding or upload is costly. Preserve binding runs, tie order and membership accounting.

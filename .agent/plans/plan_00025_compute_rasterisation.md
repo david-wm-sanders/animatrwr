@@ -70,10 +70,10 @@ Pause at each lettered checkpoint. Record the evidence and adjust the remaining 
 ## Relationship to Plan 00018
 
 - [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the default and fallback. Use its two layers as the hardware baseline. Revisit Standard and Enhanced once the compute path can supply per-character surfaces. Keep the same shading and composition when comparing rasterisers.
-- Reuse [compute skinning](plan_00018_voxel_rendering.md#7b3--measure-and-review), [runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [submission research](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts). Preserve [conventional rendering on less capable hardware](plan_00018_voxel_rendering.md#hardware-coverage-and-fallback). The compute prototype can start with CPU-visible characters and needs no multi-draw support.
+- Reuse [compute skinning](archive/plan_00018_voxel_rendering.md#7b3--measure-and-review), [runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [submission research](archive/plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts). Preserve [conventional rendering on less capable hardware](plan_00043_voxel_renderer_follow_ups.md#stage-1--qualify-billboard-rendering). The compute prototype can start with CPU-visible characters and needs no multi-draw support.
 
-- Share one [7C.1 visibility audit](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) with Stage 1. Use [7C.2](plan_00018_voxel_rendering.md#7c2--compare-compute-visibility-paths) for the hybrid alternative that draws surviving billboards. This plan develops the path that colours winning samples directly. Link results across plans instead of repeating runs.
-- Keep [6C direct billboards](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. [High](plan_00027_point_cloud_render_strategies.md#opt-in-high) keeps possible contributors for hardware rasterisation. Ultra must resolve the actual winning samples in compute. Compare at matched camera distances and record whether High compacted, reused or bypassed. Evaluate Ultra independently of indirect submission.
+- Share one [7C.1 visibility audit](archive/plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) with Stage 1. Use [7C.2](archive/plan_00018_voxel_rendering.md#7c2--compare-compute-visibility-paths) for the hybrid alternative that draws surviving billboards. This plan develops the path that colours winning samples directly. Link results across plans instead of repeating runs.
+- Keep [6C direct billboards](archive/plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](archive/plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. [High](plan_00027_point_cloud_render_strategies.md#opt-in-high) keeps possible contributors for hardware rasterisation. Ultra must resolve the actual winning samples in compute. Compare at matched camera distances and record whether High compacted, reused or bypassed. Evaluate Ultra independently of indirect submission.
 
 ## Two ways to reach the same image
 
@@ -193,7 +193,7 @@ Run `hardware_outlines` with `RWR_CAMERA_PASS=visual`, `RWR_OUTLINE_MODE=referen
 - [x] Record final sample ownership with integer IDs in the reference renderer. Distinguish character, local point and main or outline layer. Count fully hidden points separately from clipped points and those covering no samples. Measure footprint sizes, overdraw and changes between frames.
 - [x] Define the scale target before tuning. Start with 1920 × 1080, 4× MSAA, both layers, all character bounds in view, independent playback and no point reduction. Retain 800 × 600 for historical LAB BENCH comparisons. Record actual point coverage in both.
 
-**Controls.** Reuse the [verified 0C captures](#0c--verify-parity) for the Plan 33 cameras and poses. Their RGBA images and classification maps cannot recover every individual sample ID. Capture that missing evidence separately, retaining both layers and main only. [Plan 18 · 7C.1](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) used the older 266-character roster. Compare its method only. The scale target is 1920 × 1080 at 4× MSAA, with 800 × 600 as a historical size, all points, independent animation clocks and the entire current grid visible.
+**Controls.** Reuse the [verified 0C captures](#0c--verify-parity) for the Plan 33 cameras and poses. Their RGBA images and classification maps cannot recover every individual sample ID. Capture that missing evidence separately, retaining both layers and main only. [Plan 18 · 7C.1](archive/plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) used the older 266-character roster. Compare its method only. The scale target is 1920 × 1080 at 4× MSAA, with 800 × 600 as a historical size, all points, independent animation clocks and the entire current grid visible.
 
 **Pilot correction.** The first 800 × 600 attempt confirmed 274 models and 577,013 points. The supervisor rejected a timing-only memory boundary before readback and reported successful recovery. Use ordinary admission for each untimed capture.
 
@@ -256,7 +256,7 @@ The near agent used Stage 1’s `soldier_agent_female`, `running` at 0.35 s, 2,0
 | 800 × 600 | 1,916 | 2 ULP | `20f1afd94215296281506d667c579702e492e612d2c6c5727a7f65ef72107ccb` |
 | 1920 × 1080 | 1,966 | 2 ULP | `c5a4d5682bae8314b8df9227f375b8a330623891feed3b96d9ba5a641204caf3` |
 
-**Reproduce.** Set `RWR_DIR` to the game installation. Build the test binary below and run the [Plan 42 coverage checks](plan_00042_renderer_research_cleanup.md#stage-3d--raster-coverage-and-depth-priority) individually through the supervisor on Vulkan and DX12. The WESL layout check runs without a device.
+**Reproduce.** Set `RWR_DIR` to the game installation. Build the test binary below and run the [Plan 42 coverage checks](archive/plan_00042_renderer_research_cleanup.md#stage-3d--raster-coverage-and-depth-priority) individually through the supervisor on Vulkan and DX12. The WESL layout check runs without a device.
 
 ```powershell
 cargo test --release --locked -p bevy_voxel_anim --features bevy/statically-linked-dxc --lib --no-run
@@ -485,7 +485,7 @@ GPU time in µs, median per run in forward / reverse backend order. Each method 
 
 ### Coarse visibility and atomic contention
 
-Use the [Plan 18 footprint measurements and cache experiments](plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint) to guide Stages 3–4. The following are research options. A hybrid draw can keep extra points for hardware to resolve. A compute rasteriser that supplies final colour must still resolve the actual winning samples at full resolution.
+Use the [Plan 18 footprint measurements and cache experiments](archive/plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint) to guide Stages 3–4. The following are research options. A hybrid draw can keep extra points for hardware to resolve. A compute rasteriser that supplies final colour must still resolve the actual winning samples at full resolution.
 
 **Can we test visibility at half width and height?** Try 400 × 300 for an 800 × 600 output. That gives a quarter as many cells. Sampling just the centre can hide a visible outline or fill a gap. Compare two conservative designs.
 
@@ -607,7 +607,7 @@ Peak includes spare capacity and counts shared buffers once. The second level re
 
 For an isolated axis-aligned square, intersect its projected bounds with the unit pixel. The horizontal overlap length multiplied by the vertical overlap length gives the exact fraction of the pixel covered. Test whether this improves moving edges or reduces storage at comparable quality.
 
-- [ ] Start with isolated squares, subpixel motion, corners and clipped edges. Compare against a densely supersampled reference and reuse [Plan 18’s 2× and 4× comparisons](plan_00018_voxel_rendering.md#compare-2x-and-4x-msaa). Check the projected footprint before assuming axis alignment.
+- [ ] Start with isolated squares, subpixel motion, corners and clipped edges. Compare against a densely supersampled reference and reuse [Plan 43’s 2× and 4× comparisons](plan_00043_voxel_renderer_follow_ups.md#stage-5--check-visibility-and-sample-costs). Check the projected footprint before assuming axis alignment.
 - [ ] Test adjacent and overlapping points, biased outlines and opaque blockers. Two half-covered squares may cover the same half of a pixel or opposite halves. A scalar coverage fraction alone cannot distinguish those cases. Compare exact visible subregions with a fallback to sampled ownership in ambiguous pixels.
 - [ ] Keep geometric coverage separate from authored opacity. Preserve [independent cloud winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) and verify composition against scene depth. Measure edge stability, GPU time, scratch storage and the fraction of pixels needing fallback before considering integration.
 
@@ -616,9 +616,9 @@ For an isolated axis-aligned square, intersect its projected bounds with the uni
 Use [Plan 33](archive/plan_00033_screen_space_outlines.md) as a separate comparison. Feed the same surface IDs, coverage and depth from hardware and compute rasterisation into its outline stages. First compare the producers at matching main-only sample ownership and depth, then feed both through the same accepted contour passes. Use Classic as the two-layer visual target and keep main-only comparisons diagnostic. Test mixed meshes separately using the [Plan 37 provider](archive/plan_00037_unified_transparency.md#5e-results).
 
 - [x] Match both precomputed widths and the outline's depth adjustment without shrinking its projected square. Keep outline-only contributors. Compare [reference contours](../../docs/outline-baseline/README.md) at wrists, shoulders and overlapping characters. Report this compatibility comparison separately from the cost of screen-space effects.
-- [x] Reuse [7C.3’s opacity references](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) and [7C.7’s viewer cases](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.
+- [x] Reuse [7C.3’s opacity references](archive/plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) and [7C.7’s viewer cases](archive/plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.
 - [x] Sweep a soft height mask from boots to hat and back. Fade the owning outline too. Compare thin and thick regions at 50%, verify both endpoints and inspect transparent PNGs over light and dark backgrounds.
-- [x] Test the original per-voxel baseline for [Plan 18’s near-camera surface fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade). Keep the winning point’s unbiased view depth available or reconstruct it from its posed centre. Verify the same opacity with separate and fused skinning. Resolve self-occlusion before fading so deeper voxels never fill a transparent surface.
+- [x] Test the original per-voxel baseline for [Plan 18’s near-camera surface fade](archive/plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade). Keep the winning point’s unbiased view depth available or reconstruct it from its posed centre. Verify the same opacity with separate and fused skinning. Resolve self-occlusion before fading so deeper voxels never fill a transparent surface.
 
 ### Stage 5 results
 
@@ -650,7 +650,7 @@ Use [Plan 33](archive/plan_00033_screen_space_outlines.md) as a separate compari
 | Largest depth difference with the same owner | 4 ULP | 4 ULP |
 
 - On frames 91 and 226 the APIs disagreed at x = 166–169, y = 105. Hardware and compute agreed **within** each API on those samples. Vulkan selected more black outline samples (ID 3295) where DX12 selected pink (ID 1310). The discrepancy already exists before the fade. Those eight pixels were the only RGBA8 changes between the two compute sweeps.
-- **Original per-voxel issue · resolved by the [capsule trial](#stage-5-follow-up--capsule-fade).** In [frames 44–51](../../target/compute-rasterisation/e28de2d/review/inside.png), a large pink patch briefly appears again over the panda. At frame 47 zero foreground samples had a winning centre beyond two units. At frame 48 there were 55,739. The nearest eligible surface can change abruptly. The capsule removes this dependence on the winning centre. Keep [7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) experimental.
+- **Original per-voxel issue · resolved by the [capsule trial](#stage-5-follow-up--capsule-fade).** In [frames 44–51](../../target/compute-rasterisation/e28de2d/review/inside.png), a large pink patch briefly appears again over the panda. At frame 47 zero foreground samples had a winning centre beyond two units. At frame 48 there were 55,739. The nearest eligible surface can change abruptly. The capsule removes this dependence on the winning centre. Keep [7C.7E](archive/plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) experimental.
 
 **Reproduction.** Build with `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib`. Set `RWR_DIR` to the installation, `RWR_SURFACE_OUTPUT` to a fresh empty directory and `$exe` to the emitted test binary. Run once per API, setting `$api` to `vulkan` or `dx12` and `$run` to a fresh guard path.
 
@@ -664,7 +664,7 @@ Read straight RGBA8 with FFmpeg using `-f rawvideo -pixel_format rgba -video_siz
 
 ### Stage 5 follow-up — Capsule fade
 
-**Approved direction · [Plan 18, 7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Replace the per-voxel proximity curve with one uniform factor per character per camera. Keep the measured Stage 5 flight as the control. Use the existing uniform opacity path. Camera proximity alone should require no per-winner centre reconstruction or additional sample storage.
+**Approved direction · [Plan 18, 7C.7E](archive/plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Replace the per-voxel proximity curve with one uniform factor per character per camera. Keep the measured Stage 5 flight as the control. Use the existing uniform opacity path. Camera proximity alone should require no per-winner centre reconstruction or additional sample storage.
 
 - [x] Replay the same 90 frames at 192 × 192, 30 FPS and 4× MSAA with the same poses, paths and draw order on Vulkan and DX12. Compare the original flight and capsule side by side. Start with the 8–20 unit centre-line range. Record the local endpoints, camera distance and factor for each character per frame.
 - [x] Inspect frames 44–51 and the full approach and exit. While the cowboy is inside the invisible radius, require the image to match a panda-only control at the same pose and camera. Check the reveal on exit, including outline-only samples. Outside the outer radius require the original no-proximity-fade image.
@@ -674,7 +674,7 @@ Read straight RGBA8 with FFmpeg using `-f rawvideo -pixel_format rgba -video_siz
 
 [Side-by-side flight](../../target/compute-rasterisation/a308fa7/flight.webp) and [frames 44–51](../../target/compute-rasterisation/a308fa7/inside.png) show the original on the left and the capsule on the right. Repeat the Stage 5 command with `profile_capsule_flight` and a fresh output directory. Logs under `target/compute-rasterisation/a308fa7/capsule-{vulkan,dx12}/` include each distance and opacity. Both original 50-file manifests matched before comparison.
 
-**12.5–25 unit trial.** On both APIs 56 of 90 frames matched the panda-only control inside the capsule, up from 36. The flight reaches only 20.56 units, so the [viewer camera checks](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) cover the new 25-unit boundary. Compare [both ranges](../../target/compute-rasterisation/a308fa7/fade-ranges.webp) at the same speed, with the new trial on the right.
+**12.5–25 unit trial.** On both APIs 56 of 90 frames matched the panda-only control inside the capsule, up from 36. The flight reaches only 20.56 units, so the [viewer camera checks](archive/plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) cover the new 25-unit boundary. Compare [both ranges](../../target/compute-rasterisation/a308fa7/fade-ranges.webp) at the same speed, with the new trial on the right.
 
 **Checkpoint B approved · 23 December 2026.** Retain 4× MSAA and per-character composition for Stage 6. Accept the following [Stage 5 results](#stage-5-results) as regression baselines for these fixtures.
 
@@ -687,7 +687,7 @@ Keep the 12.5–25 unit capsule fade opt-in. Reopen the [deferred investigations
 
 Can we remove the posed centre buffer without losing the [approved Stage 5 appearance](#stage-5-results), and when is it faster to recompute a centre than to reuse one?
 
-Keep CPU-evaluated matrices, the 8-byte source points, Classic outlines, 4× MSAA and independent character surfaces fixed. [Plan 18’s GPU pose experiment](plan_00018_voxel_rendering.md#compare-gpu-pose-evaluation-and-fusion) covers constructing matrices on the GPU. Measure the combination separately if both approaches prove useful.
+Keep CPU-evaluated matrices, the 8-byte source points, Classic outlines, 4× MSAA and independent character surfaces fixed. [Plan 43’s GPU pose experiment](plan_00043_voxel_renderer_follow_ups.md#stage-4--evaluate-poses-on-the-gpu) covers constructing matrices on the GPU. Measure the combination separately if both approaches prove useful.
 
 ### 6A — Audit allocations and establish the staged baseline
 
@@ -944,7 +944,7 @@ Start with 7A alone. Enable one additional test at a time and keep a switch to b
 
 ### 7A — Cull whole characters
 
-- [x] Reuse [Plan 18’s visibility masks](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts), [frustum tests](../../crates/bevy_voxel_anim/src/voxel_visibility.wesl) and [masked skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl). Trace eligibility, the four side planes and near plane, outline padding, per-view bits and the shared union. Keep the uncullable fallback.
+- [x] Reuse [Plan 18’s visibility masks](archive/plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts), [frustum tests](../../crates/bevy_voxel_anim/src/voxel_visibility.wesl) and [masked skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl). Trace eligibility, the four side planes and near plane, outline padding, per-view bits and the shared union. Keep the uncullable fallback.
 - [x] Build the unculled control from the **full eligible roster** for both grid cameras. The [6D partial replay](#6d-results) already submits 211 of 274 characters. Use that list to cross-check the fixed reference pose, never as the input to the culler. Preserve original draw order and include empty and fully visible views.
 - [x] Compare unculled, existing CPU selection and GPU masks. Skip projection per view. Skip staged skinning only when no consuming view needs the same source and pose. A frozen capture with a different pose needs its own centres.
 - [x] Pan a paused grid across a frustum edge. Test rapid turns, disjoint cameras, a changed pose, slot reuse and an outline alone entering the frame. On the first visible frame, initialise any previously skipped centres before reading them.
@@ -1361,7 +1361,7 @@ Follow the [approved 8A settings](#8a-review-proposal). Work in the standalone c
 #### 8B.3 — Generate and animate matched workloads
 
 - [x] Populate the [8A descriptors](#8a-results) with complete point data. Compare five dense actors and 500 smaller actors at equal point count and comparable coverage. Include unique geometry, repeated geometry with independent clip phases, synchronised playback and a vanilla reference.
-- [x] Use [Plan 18’s pose workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference). Record the evaluator, actual projected widths, changing bounds, retained tile counts and overlap. Preflight measured capacities and transient allocations before admitting the next case.
+- [x] Use [Plan 18’s pose workloads](archive/plan_00018_voxel_rendering.md#establish-the-cpu-reference). Record the evaluator, actual projected widths, changing bounds, retained tile counts and overlap. Preflight measured capacities and transient allocations before admitting the next case.
 
 ##### 8B.3 results
 
@@ -1767,7 +1767,7 @@ Medians with posed culling. The layout also changes projection strategy. Compare
 
 **CPU verification · `1d7524a` plus profiling changes.** The release test `verify_pose_batches` found byte-identical matrices for the pink cowboy and female agent running at four phases. For each rig it compared one unmodified pose and a 5,000-pose synthetic batch against the original interleaved loop.
 
-**Review the profile.** If independent poses dominate CPU work, investigate [Bevy worker batches](plan_00018_voxel_rendering.md#establish-the-cpu-reference) separately. Freeze the CPU path for the outline comparison. Even if count or scatter dominates binning, run 8D.3.6 before optimising shared Classic references. Smaller tiles can increase binning cost even when shading gets cheaper.
+**Review the profile.** If independent poses dominate CPU work, investigate [Bevy worker batches](archive/plan_00018_voxel_rendering.md#establish-the-cpu-reference) separately. Freeze the CPU path for the outline comparison. Even if count or scatter dominates binning, run 8D.3.6 before optimising shared Classic references. Smaller tiles can increase binning cost even when shading gets cheaper.
 
 ##### 8D.3.5 results
 
@@ -1941,7 +1941,7 @@ The partial grid has fewer points than the full grid but covers 1,246,263 main s
 
 **Limits and handover.** The half-resolution blur uses the nearest contributing depth for the halo. Treat mixed-depth glow edges as an approximation. These are isolated tests with no viewer or production changes. Release verification passed 232 tests with 147 ignored, formatting and the two supervised tile controls. Release Clippy completed with 45 existing warnings. Peak measured board growth in the timing series was 595 MiB. Scale, grid and cowboy runs used successive builds as the scene controls were added. The final build repeated the one-million-point Dense hashes for all four styles on both backends.
 
-**Approved.** Use Standard as the primary one-footprint research path. Reserve Enhanced for selective effects and retain Classic as the fallback and sharpness reference. Defer shared Classic binning while investigating contour cost. The production renderer stays unchanged. A possible [stencil-assisted approximation](plan_00018_voxel_rendering.md#other-rendering-experiments) requires separate evidence.
+**Approved.** Use Standard as the primary one-footprint research path. Reserve Enhanced for selective effects and retain Classic as the fallback and sharpness reference. Defer shared Classic binning while investigating contour cost. The production renderer stays unchanged. A possible [stencil-assisted approximation](archive/plan_00018_voxel_rendering.md#other-rendering-experiments) requires separate evidence.
 
 #### 8D.3.7 — Restrict contour dispatch
 
@@ -2538,7 +2538,7 @@ Whole GPU changes in µs, Vulkan / DX12. The first two timing columns use the or
 
 - [x] After tile selection, reproduce the original 8 × 8 case and compare the retained layout at 1080p. Hold Standard contours and traversal fixed. Alternate absolute and block-relative offsets on the partial grid, with the full grid and Vulkan as controls.
 - [x] Isolate the [block-base read](../../crates/bevy_voxel_anim/src/shaders/raster/compact.wesl#L105) from the saved offset dispatch. Inspect generated DXIL where available. Compare ordinary reads with a single load broadcast per wave if the compiler has not already shared the work.
-- [x] Report shading, scatter and whole-frame deltas against A/A variation before choosing any runtime policy. Keep this separate from [Plan 18’s GPU-counted submission issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity).
+- [x] Report shading, scatter and whole-frame deltas against A/A variation before choosing any runtime policy. Keep this separate from [Plan 18’s GPU-counted submission issue](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity).
 
 ##### DX12 offset results
 
@@ -2661,7 +2661,7 @@ Based on `8dea61b` with the [standalone scale replay](https://github.com/david-w
 - All 496 page and phase combinations agreed across full-neighbourhood reference, nearest-first posed and nearest-first all-visible pilots, including exact winner depths, IDs and reference counts. All 960 timed-series warm-up image checks matched the pilots. The 1080p images also matched [historical Standard](ref/plan_00025_contour_trials.csv) per API and all 16 one-million-point winner hashes matched [Plan 38](ref/plan_00038_contour_parity.csv).
 - Both APIs passed `verify_actor_tiles` including ties and outline-only coverage. Separate `profile_shading_waves` pilots with `RWR_TIER_ORDER=r` and `RWR_CONTOUR_SCENE=cross-pages` matched [overlapping fading actors](ref/plan_00025_reject_cross.csv) across 64 images and 128 winner hashes. The locked release library suite passed 265 tests with 174 ignored. Clippy reported 45 existing warnings.
 
-**Decision.** Retain the [8D compute rasterisation strategy](#8d-review-setup). [Stage C](plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) retained serial ECS playback and parallel evaluation for large standalone fixtures. Return to [8F](#8f--verify-and-review) for Checkpoint D without requiring higher tiers.
+**Decision.** Retain the [8D compute rasterisation strategy](#8d-review-setup). [Stage C](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) retained serial ECS playback and parallel evaluation for large standalone fixtures. Return to [8F](#8f--verify-and-review) for Checkpoint D without requiring higher tiers.
 
 ### 8E — Probe higher tiers where safe
 
@@ -2672,7 +2672,7 @@ Based on `8dea61b` with the [standalone scale replay](https://github.com/david-w
 
 ### 8F — Verify and review
 
-[Plan 18 Stage C](plan_00018_voxel_rendering.md#playback-and-renderer-results) compares the same 8D Standard renderer with serial and parallel host preparation. With 10 million points on 5,000 actors, 1080p parallel wall p95 was 12.63 ms on Vulkan and 13.37 ms on DX12. At 5,376 × 3,024 both APIs missed the target. These are synthetic results with fixture adaptation and no presentation. Keep Checkpoint D separate from the CPU review.
+[Plan 18 Stage C](archive/plan_00018_voxel_rendering.md#playback-and-renderer-results) compares the same 8D Standard renderer with serial and parallel host preparation. With 10 million points on 5,000 actors, 1080p parallel wall p95 was 12.63 ms on Vulkan and 13.37 ms on DX12. At 5,376 × 3,024 both APIs missed the target. These are synthetic results with fixture adaptation and no presentation. Keep Checkpoint D separate from the CPU review.
 
 - [x] Follow [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) for supervised release runs. Measure A/A variation and alternate at least three matched pairs. Report median and p95 frame intervals, CPU pose time, GPU pass timings, peak memory and variability. Keep readbacks outside timing.
 - [x] Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) for image regressions. Use [headless measurements](archive/plan_00014_headless_benchmarking.md) for performance claims only after calibration. Identify any incomplete rendering stages.
@@ -2681,7 +2681,7 @@ Based on `8dea61b` with the [standalone scale replay](https://github.com/david-w
 
 #### 8F results
 
-**Checkpoint D approved · `acd40fd`.** Proceed to [9.1](#91--establish-per-view-ownership-and-scheduling) with [8D Standard](#8d-review-setup) as the primary research path. Keep production ECS serial and the current renderer available throughout integration. Keep Enhanced for selective effects, Classic for fallback and sharpness comparisons. The 10 million point goal is met at 1080p in the standalone harness with the [reviewed pose policy](plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation). No production setting changes or Stage 9 work are included.
+**Checkpoint D approved · `acd40fd`.** Proceed to [9.1](#91--establish-per-view-ownership-and-scheduling) with [8D Standard](#8d-review-setup) as the primary research path. Keep production ECS serial and the current renderer available throughout integration. Keep Enhanced for selective effects, Classic for fallback and sharpness comparisons. The 10 million point goal is met at 1080p in the standalone harness with the [reviewed pose policy](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation). No production setting changes or Stage 9 work are included.
 
 **[Matched results](ref/plan_00025_checkpoint_d.csv).** RTX 5070 Ti, driver 617.42, 1,920 × 1,080, 4× MSAA, Standard outlines, packed B and strategy A. Each cell below gives median / nearest-rank p95 in ms on the retained variant. Wall time runs from host pose preparation through synchronous GPU completion. GPU time covers only the staged GPU work. This is an offscreen research harness with empty scene depth. It excludes Bevy presentation, UI and scene integration.
 
@@ -2693,7 +2693,7 @@ Based on `8dea61b` with the [standalone scale replay](https://github.com/david-w
 | 10M · 50 actors · serial | 5.02 / 5.94 | 4.94 / 5.81 | 3.19 / 4.20 | 3.65 / 4.62 |
 | 10M · 5,000 actors · parallel | 12.16 / 13.41 | 12.79 / 13.86 | 4.24 / 5.24 | 4.82 / 5.84 |
 
-**Gameplay views.** All previous Standard image and winner hashes matched. The near scene plays the cowboy. The grid harness copies captured matrices, so the 7–10 µs grid pose medians measure replay. Use the separate [calibrated LAB BENCH comparison](plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) for actual ECS playback. No new viewer quality judgement or displayed FPS claim.
+**Gameplay views.** All previous Standard image and winner hashes matched. The near scene plays the cowboy. The grid harness copies captured matrices, so the 7–10 µs grid pose medians measure replay. Use the separate [calibrated LAB BENCH comparison](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) for actual ECS playback. No new viewer quality judgement or displayed FPS claim.
 
 - A surface point wins at least one sample within its own actor, before cross-actor composition. The near view had 770 of 1,923 such points. The partial grid submitted fewer points than the full grid (436,478 vs 577,013) but produced more surface points (129,999 vs 106,740). Both built about 702,000 tile references.
 - In the partial grid the largest measured GPU intervals were contour delivery (0.42 / 0.89 ms Vulkan / DX12) and shading (0.31 / 0.54 ms). Nearest-first search saved 0.32 / 0.42 ms paired wall time against the original search, beyond 0.16 / 0.15 ms maximum A/A variation. All four pairs on each API improved. Near and full-grid wall changes stayed within noise.
@@ -2706,7 +2706,7 @@ Based on `8dea61b` with the [standalone scale replay](https://github.com/david-w
 
 #### 8F verification record
 
-- Use the [Stage C release build](plan_00018_voxel_rendering.md#playback-and-renderer-results) (`5eb4dab2`, confirmed by locked Cargo build and SHA-256). Local evidence lives under `target/compute-rasterisation/acd40fd/review/`. Preflight with `preflight_contour_search`. Run [supervised](../../tools/gpu-benchmark/supervise.py) with 2,048 MiB peak growth, zero resize overlap, 2,048 MiB reserve and 300 s deadline. All 24 qualifying processes recovered. Peak sampled growth was 491 MiB, compared with 1,531 MiB in the broader Stage C sweep.
+- Use the [Stage C release build](archive/plan_00018_voxel_rendering.md#playback-and-renderer-results) (`5eb4dab2`, confirmed by locked Cargo build and SHA-256). Local evidence lives under `target/compute-rasterisation/acd40fd/review/`. Preflight with `preflight_contour_search`. Run [supervised](../../tools/gpu-benchmark/supervise.py) with 2,048 MiB peak growth, zero resize overlap, 2,048 MiB reserve and 300 s deadline. All 24 qualifying processes recovered. Peak sampled growth was 491 MiB, compared with 1,531 MiB in the broader Stage C sweep.
 - Repeat [Plan 38 gameplay controls](archive/plan_00038_subgroup_and_wave_research.md#7c-whole-view-results) with the [7A scene variables](archive/plan_00038_subgroup_and_wave_research.md#7a-results--standard-contours), omitting `RWR_CONTOUR_COST`. Run `profile_contour_compare` with `RWR_CONTOUR_COMPARE=search`, `RWR_TIER_ORDER=r`, `near`, `full-main` and `partial-main`. Use four A/A pairs then AB, BA, BA, AB (original / nearest-first). For [8D scale](#8d-review-results) set `RWR_PAGES=10`, `RWR_TIER_ORDER=R`, `RWR_POSE_WORKERS=12`, `RWR_POSE_BATCH=16` and run `profile_pose_scale` with Dense and Many. Use three A/A pairs then AB, BA, AB (serial / parallel). Each trial warms 12 frames, measures 36 and profiles passes on 36 separate frames. The CSV retains both sides, maximum absolute A/A median differences, trial median ranges and paired deltas.
 - Use `RWR_FUSION_PILOT=1` before timing, then unset it. Check warm-up images outside the clock. [Gameplay](ref/plan_00038_contour_qualification.csv), [scale](ref/plan_00025_review_hashes.csv) and [overlapping fading actors](ref/plan_00025_reject_cross.csv) matched 784 image and 704 winner hash comparisons including repeats, separately per backend. Repeated `verify_actor_tiles` and `profile_shading_waves` with the [8D cross-page settings](#8d-review-results). Four misdirected one-million-point runs were excluded and the dedicated tests rerun.
 - Rechecked 80 earlier supervision records and all 496 page/phase references on each 8D and Stage C scale series. Recomputed all 20 Stage C timing rows from raw logs. These hashes verify repeatability against compute references. The [Classic edge exceptions](#stage-5-results) remain. Live scene occlusion, hardware coverage parity, mixed transparency, camera targets, scheduling, fallback and presentation still need integration checks.
@@ -3828,7 +3828,7 @@ The initial Vulkan pilot failed parity before timing. The stored contour kernel 
 
 **[Plan 35 · 5C](archive/plan_00035_surface_storage.md#5c-results) provides a hardware comparison.** A tilted opaque mesh correctly blocked two fading arms from both camera directions. The same mesh with ordinary alpha blending appeared behind both arms everywhere. Reuse the front, middle and rear probes when evaluating compute composition. Require the correct linear colour at all three positions in both directions before claiming support for intersecting transparent meshes.
 
-**[D.6 cost reference](plan_00018_voxel_rendering.md#7c7d6-results).** The full-grid hardware trial spends more GPU time gathering winners and scanning rectangles than drawing owners on both backends. Time the tile directory, batched gather and rasteriser independently. A faster compositor could benefit both approaches. Compare rasterisers with the same candidate lists, sample order and composition rules so changes in those costs stay visible.
+**[D.6 cost reference](archive/plan_00018_voxel_rendering.md#7c7d6-results).** The full-grid hardware trial spends more GPU time gathering winners and scanning rectangles than drawing owners on both backends. Time the tile directory, batched gather and rasteriser independently. A faster compositor could benefit both approaches. Compare rasterisers with the same candidate lists, sample order and composition rules so changes in those costs stay visible.
 
 **Hardware reference.** Use [High's hardware atlas and compute compositor](archive/plan_00035_surface_storage.md#stage-2a--pack-hardware-surfaces-into-an-atlas) as the comparison for fully tiled compute. Replace hardware winner selection first, keeping the same composition rules. Compare per-sample owners, depths and colours before considering fusion inside a workgroup.
 
@@ -4113,7 +4113,7 @@ The camera looks from (0, 0, 100) towards the pink cowboy paused at the start of
 
 ###### 9.6B.3D — Connect the standalone plugin
 
-For current builds use [Plan 42’s plugin filters and feature selection](plan_00042_renderer_research_cleanup.md#stage-3a--plugin-regressions) for 3D and 3E. The original commands below describe the feature-gated builds.
+For current builds use [Plan 42’s plugin filters and feature selection](archive/plan_00042_renderer_research_cleanup.md#stage-3a--plugin-regressions) for 3D and 3E. The original commands below describe the feature-gated builds.
 
 - [x] Extract the minimum approved kernels and view state from the test-only adapter. Use the host device, shader registration and pipeline readiness. Keep fixture assets, environment switches, readback and benchmark dependencies outside the runtime path. Verify standalone rendering and asset-only startup without game discovery.
 - [x] Decide ownership before queueing direct or cached indirect work. Report requested and completed routes, member counts, fallback reason, camera, frame and device generation. Require proof of composition before accepting a strict sample. Preserve the ordinary build and existing billboard paths.
@@ -4206,7 +4206,7 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 **Profile qualification.** [Plan 27 · 2.5](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) reproduced the 46 historical Ultra hashes, exercised resize and zero-budget recovery, and compared offscreen costs. It also added [a single independent proximity surface](archive/plan_00039_compute_camera_fade.md#plan-27-integration). Keep F12 file verification and a timed Ultra CLI decision in 9.6C–D.
 
-**Profile handoff.** The 3F Medium command above reproduces the pre-migration build. After [Plan 27 · 2.5A](plan_00027_point_cloud_render_strategies.md#25a--give-ultra-its-own-request), use `--graphics ultra` with `compute-rasterisation` for the interactive compute camera. Keep Medium direct as the hardware reference. [High](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) supplies hardware winners to the same Standard filter. Ultra selects winners directly from projected tiles and skips High compaction.
+**Profile handoff.** The 3F Medium command above reproduces the pre-migration build. After [Plan 27 · 2.5A](plan_00027_point_cloud_render_strategies.md#25a--give-ultra-its-own-request), use `--graphics ultra` with `compute-rasterisation` for the interactive compute camera. Keep Medium direct as the hardware reference. [High](archive/plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) supplies hardware winners to the same Standard filter. Ultra selects winners directly from projected tiles and skips High compaction.
 
 - [ ] Verify capture routing independently of the live profile. Compare High and Ultra Standard silhouettes on frozen poses, especially when exterior ink overlaps another character. Record whether the capture uses the intended style or the existing compatibility path. Keep unsupported CLI export profiles unavailable until verified.
 
@@ -4254,7 +4254,7 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 | 8D.6b · Wave cooperation | [Measured](#8d6b-results) on `e0e4cf4` plus standalone changes · six scenes, two APIs, eight paths | Retain unsorted packed B. Defer shared candidate caching and investigate DX12 partial-grid shading. |
 | 8D · DX12 offsets | [Measured](#dx12-offset-results) on `5b01083` plus standalone controls · 528 trials | Retain ordinary block-relative headers. A zero table reproduced the DX12 partial-grid penalty. Explicit wave sharing cost more. |
 | 8D · Empty lists | [Measured](#empty-list-check) on `5b01083` plus standalone changes · 320 trials | Approved. Keep the empty-list check as a standalone comparison only. The small DX12 savings did not justify the Vulkan shading cost. |
-| 8D · Bottleneck review | [Standard scale](#8d-review-results) on `8dea61b` plus the test harness · 44 supervised processes | Strategy approved. Defer 8E and investigate [parallel CPU poses](plan_00018_voxel_rendering.md#establish-the-cpu-reference). Keep posed selection. CPU preparation limits the 5,000-actor 1080p case. Review query and storage limits before larger runs. |
+| 8D · Bottleneck review | [Standard scale](#8d-review-results) on `8dea61b` plus the test harness · 44 supervised processes | Strategy approved. Defer 8E and investigate [parallel CPU poses](archive/plan_00018_voxel_rendering.md#establish-the-cpu-reference). Keep posed selection. CPU preparation limits the 5,000-actor 1080p case. Review query and storage limits before larger runs. |
 | D · Scale and frame time | [8F](#8f-results) · `acd40fd` · 24 supervised processes and [timings](ref/plan_00025_checkpoint_d.csv) | Approved. Proceed to 9.1. Standard met the 1080p stress target with workload-specific CPU preparation. |
 | 9.5C · Conditional depth reduction | [Results](#95c-results) on `cb5ed05` · Vulkan and DX12 | Approved. Retain C. All 24 distant pairs saved GPU time through mask selection. Proceed to [9.6](#96--verify-integration-and-fallback). |
 | 9.6A · Integration audit | [Findings](#96a--integration-readiness-audit) at `6197354` · 22 focused tests passed | Approved the single-camera test for 9.6B. Production paths unchanged. |

@@ -10,7 +10,7 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 
 ## Starting point
 
-[Plan 18 · 7C.7A](../plan_00018_voxel_rendering.md#architecture-review) proposes the first live surface. These resources serve different purposes.
+[Plan 18 · 7C.7A](plan_00018_voxel_rendering.md#architecture-review) proposes the first live surface. These resources serve different purposes.
 
 | Resource | What survives at each sample? |
 | --- | --- |
@@ -21,18 +21,18 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 
 **Single-character baseline.** For 7C.7B use one viewport-sized pair for one fading character. Keep the opaque scene in Bevy’s attachments. Exclude the fading character from opaque depth and High’s shared occluders. A fully faded torso reveals the scene behind it. Its own deeper voxels stay hidden.
 
-**Multiple clouds · A → C.** [Plan 18 · 7C.7D](../plan_00018_voxel_rendering.md#7c7d--verify-high-and-measure-cost) starts with hardware depth and compute composition (A). Establish the reference first, then pack hardware attachments into an atlas. Later move winner selection into tiled compute (C). The original storage option D describes the sparse layout for that comparison. Keep the same instance, point, outline and depth semantics across both implementations.
+**Multiple clouds · A → C.** [Plan 18 · 7C.7D](plan_00018_voxel_rendering.md#7c7d--verify-high-and-measure-cost) starts with hardware depth and compute composition (A). Establish the reference first, then pack hardware attachments into an atlas. Later move winner selection into tiled compute (C). The original storage option D describes the sparse layout for that comparison. Keep the same instance, point, outline and depth semantics across both implementations.
 
 ## Research stages
 
 | Stage | Question | Status |
 | --- | --- | --- |
 | 1 | [Measure the shared surface](#stage-1--measure-the-shared-surface) | [1080p measured](#3e5c-results) · [4K measured](#3e5d-results) |
-| 2 | [Establish the overlap reference](#stage-2--establish-the-overlap-reference) | [Reference approved](../plan_00018_voxel_rendering.md#7c7d2-results) · [Slot reuse verified](#before-3a--verify-instance-identity) |
+| 2 | [Establish the overlap reference](#stage-2--establish-the-overlap-reference) | [Reference approved](plan_00018_voxel_rendering.md#7c7d2-results) · [Slot reuse verified](#before-3a--verify-instance-identity) |
 | Pre-3A | [Compare linear composition over opaque samples](#explicit-linear-composition-over-a-sampleable-background) | Experiment complete · Native DX12 discrepancy open |
 | Pre-3A | [Route the camera’s opaque draws](#sampleable-camera-colour) | Complete · Native blending into linear camera colour passed both backends |
 | Pre-3A | [Validate linear camera colour](#pre-3a--validate-linear-camera-colour) | [Adopted in 0.5.1](#camera-adoption-review) |
-| 2A | [Pack hardware surfaces into an atlas](#stage-2a--pack-hardware-surfaces-into-an-atlas) | [7C.7D.6 accepted as baseline](../plan_00018_voxel_rendering.md#7c7d6-results) |
+| 2A | [Pack hardware surfaces into an atlas](#stage-2a--pack-hardware-surfaces-into-an-atlas) | [7C.7D.6 accepted as baseline](plan_00018_voxel_rendering.md#7c7d6-results) |
 | 3 | [Prototype sparse tiled independent surfaces](#stage-3--prototype-sparse-tiled-independent-surfaces) | Complete |
 | 3A | [Batch winner gathering](#3a--batch-winner-gathering) | [Accepted as 3B baseline](#3a-results) |
 | 3B | [Index candidates by screen tile](#3b--index-candidates-by-screen-tile) | [16 × 16 for full-grid trials](#3b-results) |
@@ -59,7 +59,7 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 
 ## Stage 1 — Measure the shared surface
 
-- [x] Start from the [7C.7B single-character measurements](../plan_00018_voxel_rendering.md#7c7b--fade-one-character). During the atlas trial compare disabled effects, full-screen composition and a conservative screen-space scissor at 1080p and 4K. Include a distant cloud, a close-up and a busy grid. Verify that views outside the trial incur no extra passes.
+- [x] Start from the [7C.7B single-character measurements](plan_00018_voxel_rendering.md#7c7b--fade-one-character). During the atlas trial compare disabled effects, full-screen composition and a conservative screen-space scissor at 1080p and 4K. Include a distant cloud, a close-up and a busy grid. Verify that views outside the trial incur no extra passes.
 - [x] Report allocated bytes, sampled memory peaks during resize, clears, shading and resolve time separately. [Record the limits of the residency measurements](#3e5d-results). A scissor can reduce shading while the full allocation and resolve remain. Record High's scratch separately.
 
 At 4× MSAA the additional pair costs 32 bytes per pixel, about **63.3 MiB at 1080p** or **253.1 MiB at 4K** per affected view before allocation overhead. A shared pair has the same size for one or many participating clouds.
@@ -75,7 +75,7 @@ Keep the single-character baseline available for comparison. Record whether capa
 - [x] Preserve the original point and layer after compaction. The rectangle identifies the instance. The [shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) remaps the compacted ordinal to the original model-local point, then writes `1 + 2 × local_point + layer` (main 0, outline 1). The [D.5 audit](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/audit.rs) compared occupied samples against the unfiltered draw before sorting reused the owner word.
 - [x] Reserve zero for empty samples and reject unencodable point counts. The [boundary test](../../../crates/bevy_voxel_anim/src/render/surface/tests/owners.rs) checks zero, the last representable count and the first overflow. The [shared index buffer](../../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) has separate draw limits.
 
-**Checkpoint A approved** — Use the [two-ghost reference and captures](../plan_00018_voxel_rendering.md#7c7d2-results) to compare storage strategies. Keep the reference independent of tile assignment and grouping.
+**Checkpoint A approved** — Use the [two-ghost reference and captures](plan_00018_voxel_rendering.md#7c7d2-results) to compare storage strategies. Keep the reference independent of tile assignment and grouping.
 
 ### Before 3A — Verify instance identity
 
@@ -319,7 +319,7 @@ The release application library passed 165 tests with 15 ignored by default. Wor
 
 ### Two-instance atlas results
 
-[7C.7D.3](../plan_00018_voxel_rendering.md#7c7d3-results) measured the following layouts at 256 × 256 and 4× MSAA. Both backends returned the same counts. Waste counts pixels outside the two allocated rectangles. Overlap counts screen samples covered by both instances.
+[7C.7D.3](plan_00018_voxel_rendering.md#7c7d3-results) measured the following layouts at 256 × 256 and 4× MSAA. Both backends returned the same counts. Waste counts pixels outside the two allocated rectangles. Overlap counts screen samples covered by both instances.
 
 | Pose | Atlas | Rectangle pixels | Packing waste | Occupied samples | Overlap | Owner and depth |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -331,7 +331,7 @@ The atlas needs 71–77% fewer logical bytes than two full 2 MiB pairs in these 
 
 ### Screen-aligned pages
 
-[7C.7D.4](../plan_00018_voxel_rendering.md#7c7d4-results) exposed a precision issue missed by the two-character trial. On Vulkan, translating the viewport by whole pixels changed three of 65,536 pixels on the distant grid. Rasterising each rectangle at its original coordinates matched High exactly. Keep that invariant for tiled experiments.
+[7C.7D.4](plan_00018_voxel_rendering.md#7c7d4-results) exposed a precision issue missed by the two-character trial. On Vulkan, translating the viewport by whole pixels changed three of 65,536 pixels on the distant grid. Rasterising each rectangle at its original coordinates matched High exactly. Keep that invariant for tiled experiments.
 
 The [headless reference](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.rs) assigns each rectangle to the first page with no overlap in screen space. Reuse one 256 × 256 owner/depth pair (2 MiB) between pages. Preserve the winners in a separate 16-byte record per projected sample until composition. The checked allocator rejects unrepresentable or oversized scratch requests as a whole. A live path still needs a preflight fallback before diverting draws.
 
@@ -344,7 +344,7 @@ Occupancy divides nonempty hardware winners by four times the total rectangle ar
 
 ### Tile estimates from the hardware reference
 
-[D.5](../plan_00018_voxel_rendering.md#7c7d5-results) counted each instance separately in global screen tiles at 256 × 256. A candidate intersects the conservative rectangle. An occupied candidate has at least one hardware winner, including zero-alpha winners. The [audit](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/audit.rs) counts clipped pixel area inside occupied tiles after rasterisation. This gives a best case for dropping empty tiles, before metadata.
+[D.5](plan_00018_voxel_rendering.md#7c7d5-results) counted each instance separately in global screen tiles at 256 × 256. A candidate intersects the conservative rectangle. An occupied candidate has at least one hardware winner, including zero-alpha winners. The [audit](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/audit.rs) counts clipped pixel area inside occupied tiles after rasterisation. This gives a best case for dropping empty tiles, before metadata.
 
 | Grid tile | Occupied / candidate layers | Clipped area left from 42,586 pixels | Full tile pixels for all candidates |
 | --- | ---: | ---: | ---: |
@@ -358,7 +358,7 @@ Only 24.5% of grid sample records had winners, yet removing every empty 8 × 8 t
 
 ## Stage 3 — Prototype sparse tiled independent surfaces
 
-**Baseline · `c98ba1b`.** In [D.6](../plan_00018_voxel_rendering.md#7c7d6-results), gathering and scanning rectangles accounted for about 73% of the opaque trial’s measured GPU time on the 512² full grid. The scissored hardware draws and clears together took 0.075–0.082 ms. Start with the two largest costs. Retain screen-aligned hardware pages, independent winners, 32-bit ownership and depth, 4× MSAA and the 16 px visibility cutoff.
+**Baseline · `c98ba1b`.** In [D.6](plan_00018_voxel_rendering.md#7c7d6-results), gathering and scanning rectangles accounted for about 73% of the opaque trial’s measured GPU time on the 512² full grid. The scissored hardware draws and clears together took 0.075–0.082 ms. Start with the two largest costs. Retain screen-aligned hardware pages, independent winners, 32-bit ownership and depth, 4× MSAA and the 16 px visibility cutoff.
 
 Compare each change against the preceding accepted variant and keep D.6 available as a fixed reference. Use the same single, full and partial views on Vulkan and DX12. Separate release timings from correctness runs. Check original owners, depth, linear colour, tie order and resolved images, including mixed opacity and zero-alpha self-occlusion. Leave live High and Auto unchanged during these experiments.
 
@@ -381,7 +381,7 @@ The scheduled test directly compared individual and batched captures in memory f
 
 #### 3A results
 
-**Recommendation for review.** Retain batched gathering for [3B](#3b--index-candidates-by-screen-tile). Keep the individual route as a control. For the opaque 512² full grid the measured GPU total fell 41.6% on Vulkan and 31.6% on DX12. The rectangle scan alone now takes 0.374 ms and 0.611 ms respectively, roughly half the total or more. Even after batching, 0.767 ms and 1.041 ms remain well above [D.6’s historical High measurements](../plan_00018_voxel_rendering.md#7c7d6-results) of 0.284 ms and 0.323 ms. Leave live High and Auto unchanged.
+**Recommendation for review.** Retain batched gathering for [3B](#3b--index-candidates-by-screen-tile). Keep the individual route as a control. For the opaque 512² full grid the measured GPU total fell 41.6% on Vulkan and 31.6% on DX12. The rectangle scan alone now takes 0.374 ms and 0.611 ms respectively, roughly half the total or more. Even after batching, 0.767 ms and 1.041 ms remain well above [D.6’s historical High measurements](plan_00018_voxel_rendering.md#7c7d6-results) of 0.284 ms and 0.323 ms. Leave live High and Auto unchanged.
 
 Every paired full-grid and partial-grid comparison improved both GPU total and headless frame interval (24/24 each per scene across sizes, opacity settings, backends and rounds). For a single character, GPU differences ranged from −0.0084 to +0.0095 ms. Intervals improved in 11/24 comparisons and ranged from −0.0605 to +0.0787 ms relative to the control. No consistent single-character change emerged. Larger variation in individual p95s warrants caution.
 
@@ -394,7 +394,7 @@ Every paired full-grid and partial-grid comparison improved both GPU total and h
 
 The table counts logical job bytes before driver allocation and padding. Each dispatch creates one parameter buffer and one bind group. The original hardware draws, attachments and winner storage are unchanged.
 
-**Reproduction.** Run `cargo test --release --locked -p bevy_voxel_anim --lib --no-run`. Use the [D.6 settings](../plan_00018_voxel_rendering.md#7c7d6-results) with `RWR_SURFACE_PATH=trial` and the exact test `render::surface::tests::overlap::visible::review::surface_cost --exact --ignored --test-threads=1 --nocapture`. Set `RWR_SURFACE_GATHER` to `individual` (A) or `batched` (B). Run AB, BA, AB in fresh processes on the RTX 5070 Ti. Separate GPU diagnostics (`RWR_SURFACE_GPU=1`) from intervals (unset). Each process tests both resolutions and both opacity settings with 60 warm-up and 120 measured updates each. Local logs under `target/3a-surface-f5dbce9/` include 72 timing processes. Exclude the preliminary pilot and earlier correctness logs. The final checks are in `*-verified.log`.
+**Reproduction.** Run `cargo test --release --locked -p bevy_voxel_anim --lib --no-run`. Use the [D.6 settings](plan_00018_voxel_rendering.md#7c7d6-results) with `RWR_SURFACE_PATH=trial` and the exact test `render::surface::tests::overlap::visible::review::surface_cost --exact --ignored --test-threads=1 --nocapture`. Set `RWR_SURFACE_GATHER` to `individual` (A) or `batched` (B). Run AB, BA, AB in fresh processes on the RTX 5070 Ti. Separate GPU diagnostics (`RWR_SURFACE_GPU=1`) from intervals (unset). Each process tests both resolutions and both opacity settings with 60 warm-up and 120 measured updates each. Local logs under `target/3a-surface-f5dbce9/` include 72 timing processes. Exclude the preliminary pilot and earlier correctness logs. The final checks are in `*-verified.log`.
 
 <details>
 <summary>Individual → batched timings in ms</summary>
@@ -1049,7 +1049,7 @@ Keep [basic hybrid](#3e4-decision) and the [3D.2 layouts](#3d2-layout-review) fi
 
 - [x] **A · Limits and resize.** Start with CPU checks for bin, sort, directory, allocation and binding limits. Include exact fits and overflows. Account for old and new allocations during resize. Hold the pose for a dense retry or report unsupported when neither layout fits. Never silently drop a rear cloud. Set a peak and resize budget before GPU work.
 - [x] **B · Motion parity.** Repeat fixed single, partial and full views, then resize between 513 × 387 and 1920 × 1080 under [serial supervision](plan_00036_gpu_benchmark_harness.md#review-log). Compare sample ownership, depth and packed colour with the dense reference on Vulkan and DX12. Include zero-alpha winners, moving outlines, equal-depth crossings, empty cuts and repeated close-ups. Verify supported frames after a fallback.
-- [x] **C · Cost and coverage.** Complete the [Stage 1 controls](#stage-1--measure-the-shared-surface) through 1080p. Reserve 4K for D. Separate verification, GPU timestamps and serial timings. Record CPU layout and uploads, clears, shading, resolve, median and p95, peak and retained allocations, and synchronised board readings. Compare matched cases against [D.6](../plan_00018_voxel_rendering.md#7c7d6-results), with High and Medium indirect as opaque controls. Record crowded tile frequency and potential storage savings.
+- [x] **C · Cost and coverage.** Complete the [Stage 1 controls](#stage-1--measure-the-shared-surface) through 1080p. Reserve 4K for D. Separate verification, GPU timestamps and serial timings. Record CPU layout and uploads, clears, shading, resolve, median and p95, peak and retained allocations, and synchronised board readings. Compare matched cases against [D.6](plan_00018_voxel_rendering.md#7c7d6-results), with High and Medium indirect as opaque controls. Record crowded tile frequency and potential storage savings.
 - [x] **D · [Isolated 4K qualification](#3e5d-results).** Review device limits and memory budgets for A on single characters and B2 on grids before any 4K pilot. Include resize overlap and the full-size packed output in both budgets. The earlier dense pilot only qualified that workload. Check limits first, run a supervised pilot where supported and review recovery before extending the series. Document unsupported cases and any remaining [Stage 1 work](#stage-1--measure-the-shared-surface).
 
 **Review** — Agree which changes to retain. Pursue Stage 4 only if crowded tiles account for enough remaining cost to justify grouping. Carry accepted variants into Stage 5 for the final comparison.
@@ -1147,7 +1147,7 @@ Each timing cell below gives median / p95 in ms for 120 updates after 60 warm-up
 | DX12 · partial | 0.282/0.285 | 1.622/2.151 | 3.329/4.103 | 3.327/4.122 |
 | DX12 · full | 0.465/0.468 | 0.824/0.982 | 2.264/2.960 | 1.961/2.174 |
 
-**Matched D.6 control.** Re-run the mixed D.6 algorithm (individual gathers, dense winners, full scan, padded output) beside batched sparse storage with a full blend, using the same current linear camera and supervisor at 512². Partial has 42 draws here. The [historical D.6 series](../plan_00018_voxel_rendering.md#7c7d6-results) used an sRGB target and overlapping updates. Its wall times are not comparable. The differences below include all intervening layout changes.
+**Matched D.6 control.** Re-run the mixed D.6 algorithm (individual gathers, dense winners, full scan, padded output) beside batched sparse storage with a full blend, using the same current linear camera and supervisor at 512². Partial has 42 draws here. The [historical D.6 series](plan_00018_voxel_rendering.md#7c7d6-results) used an sRGB target and overlapping updates. Its wall times are not comparable. The differences below include all intervening layout changes.
 
 | 512² | D.6 layout | Sparse | Median change |
 | --- | ---: | ---: | ---: |
@@ -1706,7 +1706,7 @@ The [budget tests](../../../crates/bevy_voxel_anim/src/render/surface/tests/visi
 
 ### 5D — Review
 
-- [x] Summarise correctness, costs and remaining integration risks. Recommend what to carry into [Plan 18](../plan_00018_voxel_rendering.md#7c7d--verify-high-and-measure-cost) and what to defer.
+- [x] Summarise correctness, costs and remaining integration risks. Recommend what to carry into [Plan 18](plan_00018_voxel_rendering.md#7c7d--verify-high-and-measure-cost) and what to defer.
 
 **Checkpoint B signed off · `624e67d`.** Retain direct hardware winner draws, sparse independent storage, A for single characters, B2 for grids, 4× MSAA and 32-bit ownership. Keep the allocation policy inside the renderer. These are the experimental references for Plan 18. No viewer defaults change.
 
@@ -1744,7 +1744,7 @@ The [CPU tests](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibil
 
 **Guard review before 6D.** The conservative moving 4K verification estimate rose from 4,121 to 9,497 MiB for one view. It includes retained winners, a dense retry, owner copy and staging. This is a sizing calculation only. Recalculate peak and resize overlap, including the previous view and driver headroom, before running `tiered4k`. The old 4,608 MiB resize guard does not cover this estimate. Follow [6C](#6c--recovery) before changing guards or running larger cases.
 
-`cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` and `cargo test --locked --release -p bevy_voxel_anim --lib` passed with 114 tests and 71 ignored. The original filter covered 13 admission tests. After [Plan 42 Stage 3V](../plan_00042_renderer_research_cleanup.md#stage-3v--motion-admission-and-retry-limits), append `visibility::admission::limits -- --nocapture` to run the current suite and print its estimates. No GPU trials ran.
+`cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` and `cargo test --locked --release -p bevy_voxel_anim --lib` passed with 114 tests and 71 ignored. The original filter covered 13 admission tests. After [Plan 42 Stage 3V](plan_00042_renderer_research_cleanup.md#stage-3v--motion-admission-and-retry-limits), append `visibility::admission::limits -- --nocapture` to run the current suite and print its estimates. No GPU trials ran.
 
 ### 6B — Shared budget
 
