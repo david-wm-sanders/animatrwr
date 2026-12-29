@@ -7,8 +7,8 @@ Can an agent start in an empty directory and build a small, localised Bevy appli
 ## Handover
 
 - **Last verified** — [Stage 1 results](#stage-1-results) at `a6b3e48`. Reviewed existing source and test cases. An independent build remains unverified.
-- **Next action** — [Stage 2](#stage-2--design-the-portable-skill). Draft the short entry point and routes through the references.
-- **Next review** — Checkpoint B after Stage 4 covers the integration guide and interaction trace.
+- **Next action** — [Stage 2](#stage-2--design-the-portable-skill). Draft the short entry point, workspace chooser and [agent templates](#portable-agent-templates). Use [Plan 23's guide trial](plan_00023_agent_guidance.md#2a--trial-local-agent-guides) to refine the templates.
+- **Next review** — Checkpoint B after Stage 4 covers the workspace patterns, public contracts, integration guide and interaction trace.
 - **Boundary** — Keep repository-specific source links in this plan. The eventual skill and example must work without this checkout, its assets, installed games, local paths or personal editor instructions.
 
 ## Progress
@@ -16,8 +16,8 @@ Can an agent start in an empty directory and build a small, localised Bevy appli
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Identify reusable conventions](#stage-1--identify-reusable-conventions) | [Complete](#stage-1-results) · Checkpoint A approved |
-| 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | Next |
-| 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | Proposed |
+| 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | Next · [Workspace patterns](#choose-a-workspace-pattern) and [templates](#portable-agent-templates) |
+| 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | Proposed · [Plugin contracts](#plugin-contracts-and-communication) |
 | 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | Proposed · Checkpoint B |
 | 5 | [Settings, errors and testing](#stage-5--settings-errors-and-testing) | Proposed |
 | 6 | [Build the reference application](#stage-6--build-the-reference-application) | Proposed · Checkpoint C |
@@ -91,12 +91,34 @@ Proposed authoring location, subject to review before distribution.
 │   ├── localisation.md
 │   ├── settings.md
 │   └── testing.md
+├── templates/
+│   ├── root-AGENTS.md
+│   └── feature-AGENTS.md
 └── examples/
 ```
 
 - [ ] Keep the entry point short. Offer routes for creating a workspace, adding a control, adding a locale, persisting a preference and diagnosing input conflicts. Link each route to the smallest set of references needed.
 - [ ] Give each reference a working example, the assumptions behind it, likely symptoms when it breaks and the first useful check. Identify snippets by source file and avoid duplicating complete implementations.
 - [ ] Tell an agent joining an existing project to inspect its lockfile, features, schedules and conventions before recommending changes. Keep setup for a new project separate from migration advice.
+
+### Choose a workspace pattern
+
+Adapt the [feature-oriented workspace proposal](https://gist.github.com/david-wm-sanders/348ea67d44fc111f45d053b4c336bfc4) to the application's actual dependencies. Document three options in `references/workspace.md` and implement **B** once for the cube.
+
+| Pattern | Shape and use | When to reconsider |
+| --- | --- | --- |
+| A · Simple | One application crate with private plugin modules. Suitable for small applications and prototypes. | Extract a library when it gains a second consumer, a distinct dependency budget or independent tests that benefit from isolation. |
+| B · Layered | A thin binary assembles Bevy plugins. Application modules adapt input, UI and persistence to a small, Bevy-independent simulation library. Useful for tools, editors and reusable logic. | If distinct features repeatedly reach into one another's internals, identify the shared vocabulary before introducing more crates. |
+| C · Feature-oriented | A host composes feature plugins such as combat, inventory and HUD. Independent features can depend on a small shared contracts crate for genuinely shared types. | Keep feature-private data local. If the contracts crate accumulates unrelated policy or changes with every feature, move responsibility back to the owner. |
+
+- [ ] Show the same command in A, B and C with a dependency diagram and one example of a legitimate direct library dependency. Explain runtime versus dev-dependencies. Avoid mandatory feature isolation where one module is an actual consumer of another's public API.
+- [ ] Explain how to move from modules to a library or isolated plugins without changing semantics. Use a real second consumer or dependency conflict to justify each boundary. Check reverse dependencies and compatibility before moving public types.
+
+### Portable agent templates
+
+- [ ] Draft a root template with placeholders for entry points, crate responsibilities, dependency directions, current work, common checks and routes to local guidance. Keep host-specific commands, personal preferences and project names out of the portable template.
+- [ ] Draft an optional feature template for a crate or subsystem. Cover its owner, supported entry points, critical ordering and invariants, nearest tests and reasons to inspect consumers. Point to Rustdoc for API details and architecture notes for trade-offs. Include one example of a small module that needs no local guide.
+- [ ] Keep templates inert until deliberately installed. Demonstrate starting from the root and inside the feature directory. Provide explicit navigation when a tool does not discover nested guidance. Check the result against [Plan 23's local guide findings](plan_00023_agent_guidance.md#2a--trial-local-agent-guides) before distribution.
 
 ## Stage 3 — Workspace and plugin foundations
 
@@ -105,6 +127,21 @@ The source lockfile resolves Bevy and Feathers **0.20.1**, `bevy_enhanced_input`
 - [ ] Show a root application and one small library owning simulation state. Explain when a module is enough. Demonstrate workspace dependency and lint inheritance, a lockfile, development profiles and an optional `cargo dev` alias. Keep plain Cargo commands usable.
 - [ ] Derive the required features with the standalone build. Account for windows, platform backends, rendering the cube, scene notation, UI rendering, fonts, picking, focus and Feathers. Check that another workspace member has not silently enabled a missing feature.
 - [ ] Draw the startup and update order. Give one plugin ownership of each resource, message and system set. Explain when registration order matters and where explicit scheduling is necessary. Keep the simulation usable in tests without a window, UI, translator or file access.
+
+### Plugin contracts and communication
+
+- [ ] Provide a compact crate-level Rustdoc example covering entry points, prerequisites, public configuration, components, helpers, notifications, errors and schedule extension points. Document what a host needs to install, configure, control and observe. Omit categories the example does not use.
+- [ ] Keep systems and helpers private by default. Use `pub(super)` or `pub(crate)` for internal collaboration and `pub` for supported consumers. A plugin can expose useful state, messages and system sets alongside its registration type. Show a host using that surface without importing an implementation module.
+- [ ] Trace each cross-feature contract from its producer to its readers. Include the schedule, when data becomes visible, who mutates it and what happens if a consumer is inactive. Show a same-frame ordering test with a failing case such as duplicate pause activation.
+
+| Need | Bevy 0.20 example or Rust mechanism |
+| --- | --- |
+| State belonging to one entity | Component |
+| Shared application state | Resource with a clear writer |
+| Scheduled consumers that process buffered notifications | `Message` with a writer and readers |
+| React when an event is triggered | `Event` or entity event and an observer. Explain when deferred commands actually trigger it. |
+| Guarantee ordering between independently registered systems | Public `SystemSet` with explicit order in the relevant schedule |
+| Compute or validate a value for an immediate caller | Ordinary Rust function with typed inputs and a return value |
 
 ## Stage 4 — Input, UI and localisation
 
@@ -127,22 +164,31 @@ flowchart LR
 - [ ] **Fluent.** Include the Cargo metadata path, runtime `codegen` and build-only `build` dependencies, `build.rs`, catalogue configuration, generated accessors and embedded manifest. Group FTL messages by context and preserve typed variable comments. Include a parameterised message and a plural example.
 - [ ] **Language changes.** Demonstrate system selection, fallback, an explicit choice and a live switch. Keep the old language until the new catalogue is ready and recover from failure. Refresh existing widgets without resetting state. Include British English and a development-only expanded pseudo-locale, and explain how to add a release locale.
 
-**Checkpoint B** — Review the short guide and the interaction trace. A reader should be able to predict what happens when Space is pressed while a dialog owns focus, and how a label changes language without changing the action.
+**Checkpoint B** — Review the workspace chooser, templates, plugin contracts and interaction trace. A reader should be able to explain why the cube uses B, predict what happens when Space is pressed while a dialog owns focus and trace a label change without changing the action.
 
 ## Stage 5 — Settings, errors and testing
 
 - [ ] Start with embedded, commented TOML defaults. Show precedence from defaults to saved overrides to optional launch overrides. Keep the editable draft separate. Preview rotation speed, cancel to restore it, apply to persist and reset to inherit future defaults. Avoid persisting a temporary launch value.
 - [ ] Keep sparse updates, comment preservation, validation, external edit detection and safe replacement in a focused persistence example. Compare explicit Apply with debounced autosave and an exit flush for immediate controls. Isolate tests from real user settings.
 - [ ] Use `thiserror` to preserve causes and context at the owning layer. Translate recoverable failures at presentation time. Test failed loads and writes without losing a draft or overwriting an invalid file.
-- [ ] Separate pure Rust tests, schedule-driven Bevy tests and checks needing a real window. Exercise input through press and release, modal conflicts, focus loss, duplicate activation, locale contracts, preview rollback, restart and reset. Document the expected state after each action.
+- [ ] Extract useful calculations, validation and state transitions into pure Rust functions. Demonstrate a bounded angular speed and an update from elapsed time and pause state. Keep input collection, queries, resource writes and message dispatch in the Bevy adapter. Return typed outcomes so the UI owns translation.
+- [ ] Teach three verification levels. Give each an expected result and a reason to widen the checks.
+
+| Level | Starter example | What to verify |
+| --- | --- | --- |
+| Pure Rust | Simulation library unit tests | Invalid and non-finite speed, bounds, paused rotation, elapsed time and reset. No Bevy `App` required. |
+| Headless Bevy | Drive a minimal app through multiple updates | Key and button edges, modal conflicts, focus loss, locale changes, preview rollback and persistence with a temporary settings root. |
+| Rendered integration | Windowed review or an offscreen GPU check where available | Visible rotation, focus cues, translated layout and asset packaging. Record which checks need a device or user review. |
+
+- [ ] Start with `cargo check --locked -p <package>` and scoped tests. Include downstream packages for changed contracts, feature combinations for optional integrations and workspace verification for shared configuration. Ensure the selected test actually ran. Keep GPU supervision instructions specific to the host project.
 
 ## Stage 6 — Build the reference application
 
-- [ ] Prototype under ignored `experiments/` as an independent Cargo workspace. Copy it outside the repository for verification. No parent manifest, shared build output, path dependencies into this project or loose catalogue files should be necessary.
+- [ ] Prototype [pattern B](#choose-a-workspace-pattern) under ignored `experiments/` as an independent Cargo workspace. Run the simulation library tests alone and verify its normal dependencies exclude Bevy. Copy the workspace outside the repository for verification. No parent manifest, shared build output, path dependencies into this project or loose catalogue files should be necessary.
 - [ ] Render a procedurally generated coloured cube. Support Space and a Feathers pause button, a speed slider in a settings modal, a language picker and translated help. Use the same action and persistence routes described in the guide.
 - [ ] From a clean directory, build and test with the lockfile, run formatting and Clippy, then build a release executable. Check embedded resources from a different working directory. Record platforms actually tested and distinguish manual checks from automated results.
 - [ ] Ask the user to check pointer and keyboard parity, modal focus, expanded text at 800 × 600, live language changes and persistence after restart. Verify the release does not expose the test locale.
-- [ ] Give a fresh reader only the proposed portable materials. Ask them to add a second translated control and a test. Record any missing step or dependency on repository knowledge.
+- [ ] Give a fresh reader only the proposed portable materials. Ask them to add a second translated control and a test. Record files consulted, missing steps and any reliance on repository knowledge. Check that the templates help them find both the owner and affected consumers without requiring a full source scan.
 
 **Checkpoint C** — Review the working example and clean-room results. Decide which complexity is useful to a new application and which belongs in optional recipes.
 
@@ -160,6 +206,7 @@ flowchart LR
 | --- | --- | --- |
 | Scope · 29 December 2026 | [Plan 23](plan_00023_agent_guidance.md) and `bdd522d` | Plan reusable Bevy guidance alongside project-specific workflow improvements. |
 | A · Portable scope | `a6b3e48` · [Two interaction traces](#two-interaction-traces) and [portable scope](#portable-scope) | Approved on 29 December 2026 with Plan 23. Teach immediate commands and editable values through the minimal cube application. |
+| Architecture refinement | `beba90a` · [Workspace patterns](#choose-a-workspace-pattern) | Use B for the cube, teach A and C as alternatives, include both agent templates and document useful public contracts and pure Rust test boundaries. |
 | B · Integration guide | | |
 | C · Reference application | | |
 | D · Distribution | | |

@@ -1,14 +1,14 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results) · Stage 2 next · Baseline `a6b3e48`
+**Status** — Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results) · [Local guide trial](#2a--trial-local-agent-guides) next · Baseline `a6b3e48`
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
 - **Last verified** — [Stage 1 results](#stage-1-results) at `a6b3e48`. The source and documentation review used tracked files and the published archive tag.
-- **Next action** — [Stage 2](#stage-2--architectural-decision-references). Trial offline hollowing and serial pose evaluation as decision entries.
-- **Next review** — Checkpoint B after Stage 4 covers the decision entries, verification routes and handovers.
+- **Next action** — [2A](#2a--trial-local-agent-guides). Record two lookup baselines, then trial `AGENTS.md` in the animation crate and viewer directory, starting with the crate.
+- **Next review** — Checkpoint B after Stage 4 covers the local guides, public contracts, decision entries, verification routes and handovers.
 - **Known issue** — An archived plan can contain unchecked historical tasks. Follow its review log and active successor.
 
 ## Progress
@@ -16,7 +16,7 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Map existing guidance](#stage-1--map-existing-guidance) | [Complete](#stage-1-results) · Checkpoint A approved |
-| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | Next |
+| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | [2A · Local guides](#2a--trial-local-agent-guides) next · [2B · Public contracts](#2b--inventory-public-contracts) · [2C · Decisions](#2c--explain-decisions) |
 | 3 | [Verification matrix](#stage-3--verification-matrix) | Proposed |
 | 4 | [Handover convention](#stage-4--handover-convention) | Proposed · Checkpoint B |
 | 5 | [Research lifecycle](#stage-5--research-lifecycle) | Proposed |
@@ -29,12 +29,14 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | --- | --- |
 | Personal Zed instructions | Personal preferences, communication and general Git conventions. Leave these outside the repository. |
 | [Root guide](../../AGENTS.md) | Project orientation, working agreements and short links to current work. |
+| Local `AGENTS.md` | Where to start in this directory, constraints easy to miss, first checks and links to the owning documentation. |
+| Crate Rustdoc | Supported entry points, public types, ordering guarantees and usage examples. Keep private implementation details in the source. |
 | [Workspace architecture](../../docs/architecture.md), [renderer architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) and [viewer guide](../../docs/viewer-development.md) | Current behaviour, boundaries and reasons for project-specific choices. |
 | [Skills](../skills/) | Repeatable procedures, prerequisites, safety checks and recovery. |
 | [Plans](./) and [archive](archive/) | Next steps, review decisions, experiments, evidence and superseded approaches. |
 | [Plan 44 · Portable Bevy guide](plan_00044_bevy_application_architecture.md) | Patterns another Cargo workspace can use without this repository. Keep the mapping to animatrwr source in the plan. |
 
-Plan 44 can inventory examples alongside Stage 1. Agree on the boundary once, then let the two plans proceed independently. Review any planning automation in Stage 6 before implementing it.
+Use [Plan 44's templates](plan_00044_bevy_application_architecture.md#portable-agent-templates) to generalise what proves useful here. Keep each fact in one place. When an API changes, update its Rustdoc and verify the links from local guidance. When a decision changes, update its rationale and evidence. Keep current priorities out of local guides.
 
 ## Stage 1 — Map existing guidance
 
@@ -70,9 +72,37 @@ Start at the [root guide](../../AGENTS.md). The paths below record the useful st
 
 ## Stage 2 — Architectural decision references
 
+### 2A — Trial local agent guides
+
+Start with the most useful idea from the [workspace architecture advice](https://gist.github.com/david-wm-sanders/348ea67d44fc111f45d053b4c336bfc4). Give a contributor working deep in a subsystem a short path to its owner, contracts and tests. Scope by responsibility even when a directory shares a Cargo package with other features.
+
+| Order and proposed file | What the local guide should answer | Trial task |
+| --- | --- | --- |
+| 1 · `crates/bevy_voxel_anim/AGENTS.md` | Playback versus rendering, schedule and CPU/GPU layout constraints, focused tests and when to use the GPU supervisor. Link [Rustdoc source](../../crates/bevy_voxel_anim/src/lib.rs) and [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md). | Where can a host read a finished pose without installing the renderer, and which check would catch an ordering regression? |
+| 2 · `src/plugins/viewer/AGENTS.md` | Input ownership, Feathers and `bsn!`, typed translations, draft versus autosave, and user-owned interactive checks. Link the [viewer guide](../../docs/viewer-development.md). | Trace C and the colour button to a saved preference. Identify the tests for a disabled click and simultaneous key and button activation. |
+| Conditional · `crates/bevy_msaa_oit/AGENTS.md` | Consider only if the [existing crate entry point](../../crates/bevy_msaa_oit/src/lib.rs) leaves recurring questions about participation, sample ownership or diagnostics. | Can a contributor find the registration requirements and distinguish supported from experimental APIs without an extra guide? |
+
+- [ ] Before adding files, run the first two lookups from the root and record the baseline at a named revision. Record the documents and source files opened, approximate lines read including instructions, unnecessary detours and any missing owner, consumer, ordering constraint or test.
+- [ ] Draft the first two guides in order. Aim for 40–70 lines or fewer. Include a small module map, local invariants, focused commands with their working directory and escalation conditions. Link shared rules, skills and API documentation. Avoid repeating the root agreement or plan status.
+- [ ] Check instruction discovery in fresh Codex and Zed sessions where available, starting at the repository root and inside each trial directory. Record which instructions actually arrive, whether a sibling guide leaks into scope and whether an explicit link is needed. Give root-started agents a reliable route to the applicable guide even when automatic loading varies.
+- [ ] Repeat the same tasks with the guides. Count the full reading cost including the guide itself. Keep a guide only if it shortens a correct lookup or prevents a concrete mistake. Record unavailable environments and distinguish a manual walkthrough from a fresh-session test.
+
+**Acceptance** — Both tasks reach the right owner, downstream effects and smallest meaningful check. Treat files and lines read as rough indicators. Never cap the search when a dependency or consumer still needs checking.
+
+### 2B — Inventory public contracts
+
+Use [Plan 30's playback split](archive/plan_00030_voxel_anim_subplugins.md) as the first case. A plugin installs behaviour. Its host also needs a documented way to configure, control and observe that behaviour.
+
+- [ ] Audit [crate exports](../../crates/bevy_voxel_anim/src/lib.rs) and the prelude. Add a compact Rustdoc inventory where coverage is missing. Group by plugin entry points and prerequisites, spawn helpers, components and resources, messages and events, schedule sets, errors and diagnostics. Link the defining items and a small consumer example. Identify the private implementation boundary.
+- [ ] Trace one contract both ways. Follow `AnimationFinished` from [playback](../../crates/bevy_voxel_anim/src/animation.rs) through [schedule ordering](../../crates/bevy_voxel_anim/src/schedule.rs) to the [viewer tests](../../src/plugins/viewer/tests.rs). Record who writes, who reads, in which schedule, when deferred changes become visible and what happens on repeated updates. Contrast buffered messages with [widget activation observers](../../src/plugins/viewer/ui/tools.rs).
+- [ ] For changes crossing a crate boundary, inspect relevant manifests, feature gates, reverse dependencies and actual consumers. Separate runtime edges from dev-dependencies. Include examples and downstream tests when changing a public type or ordering guarantee.
+- [ ] Check Rustdoc links and examples. Flag accidental exposure or missing extension points for separate review. This documentation trial does not change visibility, move types into a shared crate or restructure plugins.
+
+### 2C — Explain decisions
+
 Extend the relevant architecture page only where it lacks a useful explanation. Link from the README or root guide if discovery is difficult. Keep a decision beside the subsystem it explains.
 
-- [ ] Trial one entry for an adopted decision and one for a deferred proposal. Include scope, status, rationale, principal trade-off, evidence and a reason to revisit it.
+- [ ] Trial offline hollowing as an adopted decision and the [parallel ECS crossover](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) as deferred work. Include scope, status, rationale, principal trade-off, evidence and a reason to revisit it.
 - [ ] Check each claim against current code and the relevant plan. Label defaults, optional implementations, experiments and deferred designs explicitly.
 - [ ] Link to the precise decision or measurement. Keep timing tables, rejected alternatives and full histories in the originating plan.
 
@@ -90,7 +120,18 @@ Extend the relevant architecture page only where it lacks a useful explanation. 
 
 ## Stage 3 — Verification matrix
 
-Compare a compact routing table in the root guide with a linked section in the README. The root table saves a lookup. The README already owns workspace commands and can serve human contributors too.
+Put the matrix beside the [README development commands](../../README.md#development). Link to it from the root guide. Local guides can name the first useful filter and explain when to widen the checks.
+
+### Choose the smallest meaningful check
+
+| Level | What it proves | Example |
+| --- | --- | --- |
+| Pure Rust | Calculations, validation and state transitions work on ordinary inputs without an ECS app. | [Fade range validation and interpolation](../../crates/bevy_voxel_anim/src/proximity.rs), including invalid values and endpoints |
+| Schedule-driven Bevy | Registration, queries, message delivery, focus and order produce the expected state across updates. | [Viewer input tests](../../src/plugins/viewer/tests.rs) and [plugin tests](../../crates/bevy_voxel_anim/src/plugin_tests.rs) |
+| Supervised GPU | Device, shader, layout and pixel behaviour agree with the reference. | [Capture comparisons](../skills/benchmark-lab-bench/SKILL.md#compare-deterministic-captures) and recovery checks |
+
+- [ ] Prefer small pure functions when the rule is independent of the world. Keep queries, change detection, resource mutation and dispatch in systems. Preserve integration checks for behaviour that depends on scheduling. Avoid extracting trivial wrappers solely for tests.
+- [ ] Start with `cargo check --locked -p <package>` and the relevant `cargo test --locked -p <package> --lib <filter>` where applicable. Confirm the filter ran the intended tests. Add integration targets, feature combinations, consumers and workspace checks when the change crosses boundaries. Public APIs, shared dependencies, schedule contracts and GPU layouts warrant broader verification.
 
 - [ ] Trace each row to a real command, test or skill. Identify prerequisites such as installed RWR content, a graphics adapter, FFmpeg or a visible window.
 - [ ] Separate focused checks during development from wider workspace checks before handover. Link to existing commands and procedures where possible.
@@ -131,7 +172,7 @@ Keep one short priority link per area in the [suggested tasks table](../../AGENT
 - [ ] Use the archive moves at `bdd522d` to check inbound links, links inside moved files, transferred tasks and removal of completed priorities. Preserve historical review logs.
 - [ ] Decide how to resolve stale summaries. Check the latest user direction, the plan's review log and the actual repository state before resuming work.
 
-**Checkpoint B** — Review the sample decision entries, verification routes and handovers together. Select the smallest useful format for each. Agree where each lives before rolling it out.
+**Checkpoint B** — Review the local guide trials, Rustdoc inventory, decision entries, verification routes and handovers together. Decide which guides to retain, whether OIT needs one and which patterns to carry into Plan 44.
 
 ## Stage 5 — Research lifecycle
 
@@ -167,6 +208,7 @@ flowchart LR
 
 - [ ] Apply the agreed documentation changes and link them from the root guide. Remove duplicate instructions once the relevant links are verified.
 - [ ] Repeat the four Stage 1 lookups using tracked files alone. Compare the steps and ambiguities with the baseline. Confirm the reusable Bevy guidance has a clear home in Plan 44.
+- [ ] Repeat the [local guide trials](#2a--trial-local-agent-guides) after adoption. Compare correctness and reading effort, remove duplicated guidance and verify the route from the root in environments that did not automatically load nested instructions.
 - [ ] Verify local links and heading anchors, including archived plan links. Check that the suggested next task is still current and that a pending review is clearly distinguished from permission to proceed.
 - [ ] Test a handover with a pending user check and one after an archive move. A fresh reader should identify the next action, its evidence and where to stop without opening a long research log.
 
@@ -178,6 +220,7 @@ flowchart LR
 | --- | --- | --- |
 | Scope · 29 December 2026 | `bdd522d` · Existing architecture pages and renderer archive | Pursue project guidance here and reusable Bevy conventions in Plan 44. |
 | A · Scope and ownership | `a6b3e48` · [Four lookup trials](#four-lookup-trials) | Approved on 29 December 2026 with Plan 44. Keep project guidance in its owning documents and link from the root guide. |
+| Stage 2 priority | `beba90a` · [Local guide trial](#2a--trial-local-agent-guides) | Start with the animation crate and viewer. Document supported contracts and prefer scoped tests with wider checks where needed. |
 | B · Formats and placement | | |
 | C · Research and maintenance | | |
 | D · Trial and adoption | | |
