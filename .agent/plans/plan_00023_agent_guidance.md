@@ -1,13 +1,13 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — [Stage 2 complete](#2c-results) · [Verification matrix](#stage-3--verification-matrix) next · Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results)
+**Status** — [Stage 3 complete](#stage-3-results) · [Handover convention](#stage-4--handover-convention) next · Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results)
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Last verified** — [2C results](#2c-results) against `6008fd9`. Checked both decision entries against source and archived evidence.
-- **Next action** — [Stage 3](#stage-3--verification-matrix). Map changed areas to focused checks, prerequisites and reasons to widen verification.
+- **Last verified** — [Stage 3 results](#stage-3-results) against `fbfbf5c`. Focused CPU checks and disposable capture comparisons passed. Historical GPU results were reviewed separately.
+- **Next action** — [Stage 4](#stage-4--handover-convention). Reconstruct the Fluent handover and contrast it with Plan 43's deferred work and unresolved failure.
 - **Next review** — Checkpoint B after Stage 4 covers the local guides, public contracts, decision entries, verification routes and handovers.
 - **Known issue** — An archived plan can contain unchecked historical tasks. Follow its review log and active successor.
 
@@ -17,8 +17,8 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | --- | --- | --- |
 | 1 | [Map existing guidance](#stage-1--map-existing-guidance) | [Complete](#stage-1-results) · Checkpoint A approved |
 | 2 | [Architectural decision references](#stage-2--architectural-decision-references) | Complete · [2A](#2a-results) · [2B](#2b-results) · [2C](#2c-results) |
-| 3 | [Verification matrix](#stage-3--verification-matrix) | Next |
-| 4 | [Handover convention](#stage-4--handover-convention) | Proposed · Checkpoint B |
+| 3 | [Verification matrix](#stage-3--verification-matrix) | [Complete](#stage-3-results) |
+| 4 | [Handover convention](#stage-4--handover-convention) | Next · Checkpoint B |
 | 5 | [Research lifecycle](#stage-5--research-lifecycle) | Proposed |
 | 6 | [Planning maintenance](#stage-6--planning-maintenance) | Investigation · Checkpoint C |
 | 7 | [Trial and adoption](#stage-7--trial-and-adoption) | Proposed · Checkpoint D |
@@ -192,29 +192,35 @@ Put the matrix beside the [README development commands](../../README.md#developm
 | Schedule-driven Bevy | Registration, queries, message delivery, focus and order produce the expected state across updates. | [Viewer input tests](../../src/plugins/viewer/tests.rs) and [plugin tests](../../crates/bevy_voxel_anim/src/plugin_tests.rs) |
 | Supervised GPU | Device, shader, layout and pixel behaviour agree with the reference. | [Capture comparisons](../skills/benchmark-lab-bench/SKILL.md#compare-deterministic-captures) and recovery checks |
 
-- [ ] Prefer small pure functions when the rule is independent of the world. Keep queries, change detection, resource mutation and dispatch in systems. Preserve integration checks for behaviour that depends on scheduling. Avoid extracting trivial wrappers solely for tests.
-- [ ] Start with `cargo check --locked -p <package>` and the relevant `cargo test --locked -p <package> --lib <filter>` where applicable. Confirm the filter ran the intended tests. Add integration targets, feature combinations, consumers and workspace checks when the change crosses boundaries. Public APIs, shared dependencies, schedule contracts and GPU layouts warrant broader verification.
-
-- [ ] Trace each row to a real command, test or skill. Identify prerequisites such as installed RWR content, a graphics adapter, FFmpeg or a visible window.
-- [ ] Separate focused checks during development from wider workspace checks before handover. Link to existing commands and procedures where possible.
-- [ ] Mark who performs each manual check. Leave interactive `cargo dev` review to the user unless requested. Record skipped and ignored checks separately from passes.
-
-| Changed area | Suggested starting point | Additional evidence when relevant |
-| --- | --- | --- |
-| Documentation | Check links, anchors and examples against source | Check relative links after moving plans |
-| XML parsing and validation | `cargo test --locked -p rwr_data` | Malformed input, original particle order and metadata |
-| Package discovery | Test `rwr_catalog` with `--no-default-features` and separately with `--features bevy` | Installed packages and explicit library selection |
-| Viewer UI and localisation | [Viewer checks](../../docs/viewer-development.md#verify-changes) | User review of focus, live language changes and expanded text |
-| Settings | [Preference checks](../../docs/viewer-development.md#add-a-preference-safely) | Temporary config root, preview rollback, explicit overrides, restart and malformed input |
-| Animation and skinning | `cargo test --locked -p bevy_voxel_anim` | [Matched poses and timed sequences](../skills/photographrwr/SKILL.md) |
-| Rendering | [Rendering checklist](../../README.md#rendering-checklist) | Matched cameras, outlines, alpha and GPU diagnostics |
-| Performance | [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) | Same revision controls, hardware, workload and release settings. Compare median and p95 in ms. |
-
-- [ ] Trace one deterministic change through [hash-first comparison](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Match inputs and metadata before comparing hashes. Regenerate a reference only when needed to diagnose a difference.
-- [ ] Route GPU work through the [supervisor](archive/plan_00036_gpu_benchmark_harness.md#review-log). Distinguish CPU-only tests, headless GPU checks, calibrated timing workloads and windowed review. Record adapter, backend, memory recovery and any stopped run.
-- [ ] Use [Plan 42's results](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) to trial reporting known failures. Preserve the failing assertion, original evidence and comparison revision. Separate reproduced failures, new failures, skipped checks and successful runs.
+- [x] Prefer small pure functions when the rule is independent of the world. Keep queries, change detection, resource mutation and dispatch in systems. Preserve integration checks for behaviour that depends on scheduling. Avoid extracting trivial wrappers solely for tests.
+- [x] Start with `cargo check --locked -p <package>` and the relevant `cargo test --locked -p <package> --lib <filter>` where applicable. Confirm the filter ran the intended tests. Add integration targets, feature combinations, consumers and workspace checks when the change crosses boundaries. Public APIs, shared dependencies, schedule contracts and GPU layouts warrant broader verification.
+- [x] Trace each row to a real command, test or skill. Identify prerequisites such as installed RWR content, a graphics adapter, FFmpeg or a visible window.
+- [x] Separate focused checks during development from wider workspace checks before handover. Link to existing commands and procedures where possible.
+- [x] Mark who performs each manual check. Leave interactive `cargo dev` review to the user unless requested. Record skipped and ignored checks separately from passes.
+- [x] Trace one deterministic change through [hash-first comparison](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Match inputs and metadata before comparing hashes. Regenerate a reference only when needed to diagnose a difference.
+- [x] Route GPU work through the [supervisor](archive/plan_00036_gpu_benchmark_harness.md#review-log). Distinguish CPU-only tests, headless GPU checks, calibrated timing workloads and windowed review. Record adapter, backend, memory recovery and any stopped run.
+- [x] Use [Plan 42's results](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) to trial reporting known failures. Preserve the failing assertion, original evidence and comparison revision. Separate reproduced failures, new failures, skipped checks and successful runs.
 
 **Acceptance** — A contributor can identify a useful first check, conditions for wider checks and anything that must be verified manually. A documentation edit should not trigger a benchmark.
+
+### Stage 3 results
+
+The [README matrix](../../README.md#verification-matrix) owns the commands. The [root guide](../../AGENTS.md#verification) points there. Tested the routes below on `fbfbf5c` with documentation edits. `cargo check --locked -p rwr_data` passed. Counts are per invocation because filters overlap.
+
+| CPU check | Passed | Ignored |
+| --- | ---: | --- |
+| [XML validation](../../crates/rwr_data/tests/validation.rs) | 11 | 0 |
+| Catalogue without default features | 21 | 3 installed-content checks |
+| Catalogue with Bevy | 28 | Same 3 |
+| Viewer `i18n ui::tools ui::search` | 82 | Installed switch cycles and GPU opacity resize |
+| Viewer `settings::` | 39 | 0 |
+| Fade maths / playback integration / point layout | 2 / 15 / 1 | 0 |
+
+**Deterministic comparison.** Ran `python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-strategy -p test_captures.py -k ".CaptureTests." -v`. All ten [disposable fixture tests](../skills/smart-cargo-target-dir-cleaning-strategy/tests/test_captures.py) passed. Four matching RGBA files needed no originals. Changing only `vulkan/1.rgba` left three matches. Replaying that case with the original bytes verified the reference while the changed candidate still failed. A different backend, sample count or model input invalidated the comparison even with identical output bytes.
+
+**Known failure reporting trial · historical evidence only.** [Plan 42 Stage 5](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) at `c4c7e11` recorded 74 passes, two reproduced failures and no new failures on an RTX 5070 Ti, driver 617.42. All 38 supervised processes per backend recovered. [`scheduled_opaque_parity`](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review.rs) requires `assert_eq!(mismatches, 0, "opaque renderer comparisons failed")`. Medium matched High. Trial differed from Medium by one encoded level on Vulkan and DX12. All six cases per backend matched [Stage 3T at `98b1ae0`](archive/plan_00042_renderer_research_cleanup.md#stage-3t--surface-review-controls). Keep the assertion and references intact. The historical 266-model ordering replay was deferred on the 274-model roster.
+
+**Scope.** Used `--ignored --list` to confirm opt-in filters. Checked 342 local links and anchors in the README, agent guides, architecture pages and this plan. `git diff --check` passed. No installed-content, GPU, FFmpeg, interactive or timing runs were needed for these documentation changes. The [Stage 2B lint findings](#future-work) remain deferred.
 
 ## Stage 4 — Handover convention
 
