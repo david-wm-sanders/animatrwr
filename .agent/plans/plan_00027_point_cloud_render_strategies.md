@@ -168,7 +168,7 @@ cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a runnin
 - [x] Retain the Ultra build gate and the current Auto behaviour for this qualification build.
 - [ ] Investigate [adaptive tile reference allocation](plan_00025_compute_rasterisation.md#adaptive-tile-reference-allocation) before promotion. The [moving proximity review](archive/plan_00039_compute_camera_fade.md#review-log) is complete.
 - [ ] At promotion, prefer Ultra for interactive Auto when the device supports the required features and the view fits the resource budget. Respect explicit profiles and provide a supported fallback with a reported reason. Check both capable and constrained devices, including resize and a second proximity surface. Keep capture and benchmark selection independent.
-- [ ] Consider Enhanced glow and live profile switching independently afterwards. A live switch must preserve pose, camera and selection, account for overlapping allocations and wait for a complete replacement route.
+- [ ] Consider [Enhanced glow](plan_00046_enhanced_outlines.md) and live profile switching independently afterwards. A live switch must preserve pose, camera and selection, account for overlapping allocations and wait for a complete replacement route.
 
 **Review D** — Record supported profiles, outstanding limitations and measured trade-offs. This rollout uses the current point format. Generic layouts and crate extraction can proceed separately.
 

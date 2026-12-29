@@ -82,7 +82,7 @@ Choose `auto`, `low`, `medium`, `high` or `ultra`. All builds now honour a saved
 
 Explicit `--graphics` and `--window-size` override saved choices for one launch. A forced window size keeps the preview windowed. Use `--vsync` or `--near-camera-fade` to force either on, and `--vsync=false` or `--near-camera-fade=false` to force it off, including during previews. `--paused` always holds the starting pose and playback speed leaves `--time` unchanged.
 
-Timed benchmarks and CLI exports ignore viewer settings. F12 keeps live outline colour, visibility and thickness on a transparent background using Classic outlines.
+Timed benchmarks and CLI exports ignore viewer settings. F12 freezes the viewer’s outline colour, visibility, thickness and Standard pixel limits on a transparent background.
 
 **Reset and recovery.** Reset a field, a tab or all tabs and choose Apply to inherit defaults again. To reset everything, close the app and rename the file as a backup. If the file is invalid or newer than supported, the viewer reports the problem, uses embedded defaults and blocks writes. Repair the file and restart. If another editor changed it during a session, restart to load those edits. Use `--no-settings` to skip the file and disable Apply and autosave for one run.
 
@@ -198,15 +198,15 @@ Omit `--rotation` and `--transport-range` to restore the defaults.
 
 ## Choose a renderer
 
-These three billboard paths are available at startup for `view`, `benchmark` and all `render` commands.
+Auto selects Low in `view` and `benchmark`. [Photographrwr](#headless-png-export) prefers High for Standard outlines. All three commands also support these explicit billboard paths.
 
 | Options | Skinning | Submission |
 | --- | --- | --- |
-| `--graphics auto` or `--graphics low` | Vertex | Direct |
+| `--graphics low` | Vertex | Direct |
 | `--graphics medium` | Compute | Direct |
 | `--graphics medium --submission indirect` | Compute | CPU-built multi-draw indirect |
 
-In **F10 → Display**, **Requested** shows the launch choice from `--graphics` or, when omitted, the saved preference. **Active** shows the renderer used for the last frame. If Ultra falls back, the viewer explains why and **Saved** stays unchanged. Auto currently selects Low. Submission defaults to `auto` and stays a command-line option. F12 follows the live skinning method. Timed benchmarks and CLI exports ignore saved settings and require the selected path.
+In **F10 → Display**, **Requested** shows the launch choice from `--graphics` or, when omitted, the saved preference. **Active** shows the renderer used for the last frame. If Ultra falls back, the viewer explains why and **Saved** stays unchanged. Submission defaults to `auto` and stays a command-line option. F12 follows the live skinning method. Timed benchmarks and CLI exports ignore saved settings and honour explicit profiles.
 
 **Camera colour.** Medium, High and Ultra use linear RGBA16F with 4× MSAA in the viewer and LAB BENCH to preserve colour at translucent edges. This adds about 50 MiB of GPU allocations at 1080p. Low and Auto retain 8-bit sRGB. If the adapter lacks the required blending or resolve support, the viewer warns and keeps sRGB. Timed Medium and High runs stop. An SDR display is sufficient. F12 and Photographrwr still save 8-bit RGBA PNGs.
 
@@ -216,7 +216,7 @@ In **F10 → Display**, **Requested** shows the launch choice from `--graphics` 
 
 **High** adds [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) to Medium indirect in `view` and `benchmark`. Try `cargo dev -- view --graphics high` or `animatrwr benchmark --headless --graphics high`. High selects indirect submission automatically. Compaction requires Vulkan or DX12 with 4× MSAA. High draws one layer of squares and uses Standard screen-space outlines. A temporary compaction bypass can still draw Standard from all main points. If Standard is unavailable the viewer reports a fallback to Classic. Timed High runs require both Standard and compaction.
 
-**Ultra** is an experimental viewer profile. Try `cargo dev -- view soldier_cowboy_pink -a running --graphics ultra`. Ultra uses compute to select the front surface with the same Standard outlines. It requires subgroup operations and 64-bit shader atomics. Leave submission on auto. It works in interactive LAB BENCH, with one independent proximity fade at a time. F12 keeps the ordinary capture renderer. Timed benchmarks and CLI exports reject Ultra. Auto still selects Low.
+**Ultra** uses compute to select the front surface with the same Standard outlines. Try `cargo dev -- view soldier_cowboy_pink -a running --graphics ultra`. It requires subgroup operations and 64-bit shader atomics. Leave submission on auto. Ultra supports F12, headless rendering and interactive LAB BENCH with one independent proximity fade at a time. Timed benchmarks still reject Ultra.
 
 On Windows, Vulkan is preferred when both backends rank equally. To try DX12 in PowerShell, set `$env:WGPU_BACKEND = 'dx12'` before launching. Run `Remove-Item Env:WGPU_BACKEND` to restore automatic selection.
 
@@ -265,10 +265,15 @@ F12 saves files such as `screenshots/costume_panda_running_0001.png`. Packages o
 
 ### Headless PNG export
 
+**Standard outlines are the default.** Omitting `--graphics` or selecting `--graphics auto` prefers High. When the device, output size or character exceeds High's limits (including 65,536 points per model), Photographrwr reports the reason and uses Low with Classic outlines. A sequence keeps one renderer throughout. Catalogues check each model independently.
+
+For repeatable output, choose `--graphics high` for hardware Standard, `--graphics ultra` for compute Standard or `--graphics low` for the original Classic output. Leave submission on auto. Explicit profiles fail if unavailable. Like F12, High photographs draw every point directly.
+
 Headless capture needs a compatible package and a graphics adapter. Select a model by unique file stem or exact XML path relative to its `models/` folder, and an animation by name or numeric alias. Use separate output directories for different packages to avoid filename collisions. CLI exports use full-detail geometry. Both capture paths write straight-alpha RGBA PNGs with transparent backgrounds, black outlines and partially transparent edges.
 
 ```powershell
 cargo run --release -- render shot soldier_agent_female -a running -t 0.35 -s 1024x1024 -o ./renders/agent.png
+cargo run --release -- render shot soldier_cowboy_pink -a running -t 0.2 --graphics ultra -o ./renders/cowboy.png
 cargo run --release -- render sequence costume_panda -a running --fps 30 --yaw 45 --pitch 30 --fov 15 -o ./renders/panda
 cargo run --release -- render catalogue -o ./renders/catalogue
 cargo run --release -- render shot soldier_a1 -p game/vanilla.winter --animations-from game/vanilla -o ./renders/winter.png

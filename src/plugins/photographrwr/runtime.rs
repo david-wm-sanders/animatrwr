@@ -136,6 +136,7 @@ impl Plugin for PhotographrwrPlugin {
                 ),
             );
         capture::register(app);
+        capture::supervise(app);
     }
 }
 
@@ -147,7 +148,10 @@ fn start_loading(
     device: Res<bevy::render::renderer::RenderDevice>,
     request: Res<PhotoRequest>,
     rotation: Res<bevy_voxel_anim::RotationSettings>,
-    renderer: Res<bevy_voxel_anim::VoxelRenderPreferences>,
+    (renderer, raster): (
+        Res<bevy_voxel_anim::VoxelRenderPreferences>,
+        Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
+    ),
     loader: SelectionLoader,
     mut commands: Commands,
     mut preparation: ResMut<Preparation>,
@@ -164,6 +168,14 @@ fn start_loading(
     println!("Photographrwr rotation={}", *rotation);
     if request.skeleton == SkeletonMode::Only {
         println!("Photographrwr voxel_path=n/a");
+    } else if raster.is_some() {
+        println!("Photographrwr requested_voxel_path=compute-raster outline=Standard");
+    } else if renderer.compacts_voxels()
+        && renderer.fallback() == bevy_voxel_anim::VoxelFallback::Allow
+    {
+        println!("Photographrwr graphics=auto preferred=high");
+    } else if renderer.compacts_voxels() {
+        println!("Photographrwr requested_voxel_path=compute-direct outline=Standard");
     } else {
         println!("Photographrwr requested_voxel_path={}", renderer.path());
     }
@@ -332,7 +344,8 @@ impl CharacterAssets<'_, '_> {
         }
         let (transform, projection) = poses.finish()?;
         Ok(Some(PhotoDraws {
-            frozen_path: None,
+            point_count: count,
+            frozen: None,
             transform,
             projection: Projection::Perspective(projection),
             size: UVec2::new(self.request.width, self.request.height),

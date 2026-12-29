@@ -59,13 +59,21 @@ The [filter](../src/render/indirect/standard/filter.rs) reads each sample agains
 
 High and Ultra default to a quarter of the projected voxel width for Standard exteriors, clamped to 1–4 px. The fractional outer band uses a fixed mask across the four MSAA samples. At 1.25 px with opaque ink and full source coverage, one sample in the second band takes the outline colour and depth. The other three retain the surface behind it. Character fading applies separately during presentation. Interior creases soften as voxels shrink from 4 px to 1 px, reaching 40% of normal contrast.
 
-Hosts can insert [`VoxelOutlineSettings`](../src/appearance.rs) to style live characters. Thickness scales Classic’s extra offset and Standard’s projected width before applying the Standard pixel limits. Bounds, extraction and snapshots use the same effective Classic dimensions. A character’s non-black tint and alpha take precedence over the default ink colour. Standard and experimental Enhanced use this tint only for the silhouette. Their interior creases blend towards `INTERIOR_CONTOUR_COLOUR` (linear black) in the [shared shader](../src/shaders/raster/contours.wesl). Hiding ink suppresses both without switching pipelines. F12 freezes the Classic appearance and retains a transparent background.
+Hosts can insert [`VoxelOutlineSettings`](../src/appearance.rs) to style live characters. Thickness scales Classic’s extra offset and Standard’s projected width before applying the Standard pixel limits. Bounds, extraction and snapshots use the same effective Classic dimensions. A character’s non-black tint and alpha take precedence over the default ink colour. Standard and experimental Enhanced use this tint only for the silhouette. Their interior creases blend towards `INTERIOR_CONTOUR_COLOUR` (linear black) in the [shared shader](../src/shaders/raster/contours.wesl). Hiding ink suppresses both without switching pipelines.
 
-Check `VoxelRenderStatus::standard(camera)` for completed presentation and the view report for compacted versus unfiltered draws. A pending remap can submit all main points with Standard. A pending filter, unsupported view or oversized binding leaves the whole camera on Classic. Strict High sampling requires complete compaction and Standard.
+Check `VoxelRenderStatus::standard(camera)` for completed presentation and the view report for compacted versus unfiltered draws. A pending remap can submit all main points with Standard. A pending filter, unsupported view or oversized binding leaves the whole camera on Classic. Timed High sampling requires complete compaction and Standard.
+
+### Transparent photographs
+
+The CLI prefers High when graphics are automatic. It checks the target and subject before capture. If Standard is unsupported, it reports the reason and pins the direct capture to vertex skinning with Classic ink. A catalogue may replace the camera between subjects. A sequence holds the selected route through its last frame. Explicit profiles remain strict.
+
+[F12](../../../src/plugins/viewer/photo.rs) freezes the evaluated pose, camera and outline settings on an isolated layer. [Photographrwr](../../../src/plugins/photographrwr/capture.rs) shares the offscreen path. High draws the single subject directly into per-camera hardware attachments. Only the live camera consumes the visibility remap and F7 colours. Ultra requests a second compute view within the same aggregate budget. Neither camera applies proximity fading.
+
+The capture checks both the subject recorded by `BillboardCapture` and the camera’s completion report through readback. Ultra requires a composed surface with zero billboard submissions. The linear Standard target resolves to transparent sRGB. PNG encoding removes the MSAA coverage weighting once.
 
 ## Experimental Ultra camera
 
-[animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) into this route only for explicit Ultra with automatic submission. This includes interactive LAB BENCH. Timed benchmarks, F12 and Photographrwr keep their existing routes.
+[animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) or a photograph into this route for Ultra with automatic submission. This includes interactive LAB BENCH. Timed Ultra benchmarks remain unavailable.
 
 ```powershell
 cargo dev -- view soldier_cowboy_pink -a running --graphics ultra

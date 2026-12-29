@@ -275,6 +275,7 @@ type CameraInput = (
     &'static Camera3d,
     &'static Msaa,
     &'static RenderVisibleEntities,
+    Option<&'static crate::BillboardCapture>,
 );
 
 fn prepare(
@@ -338,7 +339,7 @@ impl Views {
     fn select(
         &mut self,
         inputs: &Inputs,
-        (id, view, camera, settings, msaa, visible): bevy::ecs::query::QueryItem<
+        (id, view, camera, settings, msaa, visible, capture): bevy::ecs::query::QueryItem<
             '_,
             '_,
             CameraInput,
@@ -358,9 +359,7 @@ impl Views {
         let limits = device.limits();
         check_device(device.features(), &limits)?;
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
-        let Some(&(draw, _)) = members.entities_cpu_culling.first() else {
-            return Err(Issue::Subject);
-        };
+        let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
         if !members.entities_gpu_culling.is_empty() {
             return Err(Issue::Subject);
         }
@@ -443,7 +442,8 @@ impl Views {
                     bytemuck::bytes_of(&alpha),
                 );
             }
-            pass.update(&inputs.queue, view, &rows, &counts, *inputs.outlines);
+            let outlines = capture.and_then(|c| c.outlines).unwrap_or(*inputs.outlines);
+            pass.update(&inputs.queue, view, &rows, &counts, outlines);
             used += 1;
         }
         layers.passes.truncate(used);

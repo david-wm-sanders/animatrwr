@@ -11,13 +11,15 @@ use bevy::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// One render-world camera's record of an instanced draw issued in a single frame.
+/// One render-world camera's record of a draw or composed surface in a single frame.
 /// Attach a fresh value at extraction and read it at the next extraction.
 /// A queued draw can still be skipped if its buffers or bindings are missing.
 #[derive(Component)]
 pub struct BillboardCapture {
     entity: Entity,
     submitted: AtomicBool,
+    pub(crate) vertex_only: bool,
+    pub(crate) outlines: Option<crate::VoxelOutlineSettings>,
 }
 
 impl BillboardCapture {
@@ -26,6 +28,8 @@ impl BillboardCapture {
         Self {
             entity,
             submitted: AtomicBool::new(false),
+            vertex_only: false,
+            outlines: None,
         }
     }
 
@@ -35,7 +39,32 @@ impl BillboardCapture {
         }
     }
 
-    /// The requested entity submitted both layers in one draw. Readback is separate.
+    /// Pin a direct capture to vertex skinning even after compute warm-up.
+    #[must_use]
+    pub fn with_vertex_skinning(mut self) -> Self {
+        self.vertex_only = true;
+        self
+    }
+
+    /// Hold Standard's projected width settings constant while the live view changes.
+    #[must_use]
+    pub fn with_outlines(mut self, settings: crate::VoxelOutlineSettings) -> Self {
+        self.outlines = Some(settings);
+        self
+    }
+
+    /// Surface photographs have exactly one subject. A stale catalogue member
+    /// or an unrelated camera must never acknowledge the next photograph.
+    pub(crate) fn record_surface(&self, visible: &bevy::render::view::RenderVisibleEntities) {
+        if let Some(draws) = visible.get::<BillboardDraw>()
+            && let [(_, main)] = draws.entities_cpu_culling.as_slice()
+            && draws.entities_gpu_culling.is_empty()
+        {
+            self.record(main.id());
+        }
+    }
+
+    /// The requested entity was drawn or composed. Readback is separate.
     pub fn submitted(&self, entity: Entity) -> bool {
         self.entity == entity && self.submitted.load(Ordering::Relaxed)
     }

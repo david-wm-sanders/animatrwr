@@ -104,14 +104,14 @@ impl VoxelViewReport {
 #[derive(Resource, Default)]
 pub struct VoxelRenderStatus(
     Vec<VoxelViewReport>,
-    Option<Entity>,
+    Vec<Entity>,
     Vec<super::raster::VoxelRasterReport>,
 );
 
 impl VoxelRenderStatus {
     /// Whether hardware Standard contours reached this camera last frame.
     pub fn standard(&self, camera: Entity) -> bool {
-        self.1 == Some(camera)
+        self.1.contains(&camera)
     }
     /// Outcome of the previous frame's explicit Standard camera request.
     pub fn raster(&self, camera: Entity) -> Option<&super::raster::VoxelRasterReport> {
@@ -354,7 +354,7 @@ fn publish(
 ) {
     let mut status = main.resource_mut::<VoxelRenderStatus>();
     status.2.clear();
-    status.1 = None;
+    status.1.clear();
     let Some(audit) = audit else {
         status.0.clear();
         return;
@@ -368,8 +368,8 @@ fn publish(
         (camera, counts.finish(work, issue, hidden, private))
     });
     for (index, (id, report)) in reports.enumerate() {
-        if standard.as_ref().and_then(|s| s.presented()) == Some(id) {
-            status.1 = Some(report.camera);
+        if standard.as_ref().is_some_and(|s| s.presented(id)) {
+            status.1.push(report.camera);
         }
         let report = if let Some(result) = raster.as_ref().and_then(|v| v.report(id, &report)) {
             status.2.push(result);

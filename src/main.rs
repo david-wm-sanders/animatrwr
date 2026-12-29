@@ -4,7 +4,9 @@ mod packages;
 
 use animatrwr::{
     ViewerPlugin,
-    plugins::photographrwr::run_headless_package_with_renderer,
+    plugins::photographrwr::{
+        run_headless_package_with_raster, run_headless_package_with_renderer,
+    },
     plugins::viewer::{
         AnimationViewer, BenchmarkPreset, LabBenchPlugin, PartialGrid, ShowRotationCycle,
         ViewerLanguage, ViewerStartup,
@@ -125,11 +127,18 @@ fn main() -> AppExit {
             }
         },
         Request::Render {
+            ultra,
             package,
             photo,
             rotation,
             preferences,
-        } => run_headless_package_with_renderer(package, photo, rotation, preferences),
+        } => {
+            if ultra {
+                run_headless_package_with_raster(package, photo, rotation)
+            } else {
+                run_headless_package_with_renderer(package, photo, rotation, preferences)
+            }
+        }
     }
 }
 

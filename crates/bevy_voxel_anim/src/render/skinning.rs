@@ -56,9 +56,15 @@ pub(super) struct SkinningScratch {
 }
 
 pub(super) fn device_limit(world: &World) -> u32 {
-    let limits = world.resource::<RenderDevice>().limits();
-    let compute = world
-        .resource::<RenderAdapter>()
+    adapter_limit(
+        world.resource::<RenderAdapter>(),
+        world.resource::<RenderDevice>(),
+    )
+}
+
+pub(super) fn adapter_limit(adapter: &RenderAdapter, device: &RenderDevice) -> u32 {
+    let limits = device.limits();
+    let compute = adapter
         .get_downlevel_capabilities()
         .flags
         .contains(DownlevelFlags::COMPUTE_SHADERS);

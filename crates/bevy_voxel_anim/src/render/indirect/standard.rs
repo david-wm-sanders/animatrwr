@@ -30,10 +30,23 @@ use bevy::{
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// Request hardware Standard contours on the compacted indirect viewer camera.
+/// Request hardware Standard contours on the indirect view or a direct photo camera.
 #[derive(Component, Clone, Copy, Default, ExtractComponent)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct VoxelStandardCamera;
+
+impl VoxelStandardCamera {
+    /// Maximum number of points in a single direct hardware Standard capture.
+    pub fn capture_limit(adapter: &RenderAdapter, device: &RenderDevice) -> usize {
+        crate::render::skinning::adapter_limit(adapter, device).min(65_536) as usize
+    }
+
+    /// Check hardware attachment and filter limits before allocating a capture target.
+    /// A successful check still requires a ready pipeline and valid subjects.
+    pub fn supports_size(adapter: &RenderAdapter, device: &RenderDevice, size: UVec2) -> bool {
+        filter::supported(adapter, device, size)
+    }
+}
 
 pub(in crate::render) fn register(app: &mut SubApp) {
     app.init_gpu_resource::<Standard>()
@@ -64,7 +77,7 @@ struct Draw {
 }
 
 struct Frame {
-    camera: Entity,
+    direct: bool,
     opaque: Vec<Draw>,
     private: Vec<(Draw, Buffer)>,
     compact: RenderPipeline,
@@ -72,26 +85,30 @@ struct Frame {
     filter: filter::Ready,
 }
 
+#[derive(Default)]
+struct CameraState {
+    scratch: Option<filter::Scratch>,
+    frame: Option<Frame>,
+    presented: AtomicBool,
+}
+
 #[derive(Resource, Default)]
 pub(in crate::render) struct Standard {
     variants:
         bevy::platform::collections::HashMap<(MeshPipelineKey, usize), CachedRenderPipelineId>,
     filters: Option<filter::Pipelines>,
-    scratch: Option<filter::Scratch>,
-    frame: Option<Frame>,
-    presented: AtomicBool,
+    cameras: bevy::ecs::entity::EntityHashMap<CameraState>,
     pub(super) requested: Option<Entity>,
 }
 
 impl Standard {
     pub(in crate::render) fn owns(&self, id: Entity) -> bool {
-        self.frame.as_ref().is_some_and(|f| f.camera == id)
+        self.cameras.get(&id).is_some_and(|c| c.frame.is_some())
     }
-    pub(in crate::render) fn presented(&self) -> Option<Entity> {
-        self.frame
-            .as_ref()
-            .filter(|_| self.presented.load(Relaxed))
-            .map(|f| f.camera)
+    pub(in crate::render) fn presented(&self, id: Entity) -> bool {
+        self.cameras
+            .get(&id)
+            .is_some_and(|c| c.presented.load(Relaxed))
     }
     fn variant(
         &mut self,
@@ -128,6 +145,8 @@ type CameraData = (
     &'static RenderVisibleEntities,
     &'static Msaa,
     &'static ViewDepthStencilTexture,
+    Has<bevy::render::view::NoIndirectDrawing>,
+    Option<&'static crate::BillboardCapture>,
 );
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
@@ -150,11 +169,26 @@ struct Inputs<'w, 's> {
 }
 
 fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option<bool>>) {
-    standard.requested = input.views.single().ok().map(|view| view.0);
-    standard.presented.store(false, Relaxed);
-    standard.frame = standard.prepare(&input);
-    let active = standard.frame.is_some();
-    if *last != Some(active) && !input.views.is_empty() {
+    // Only the live view can consume the shared remap. F12 draws its single
+    // frozen subject directly, with independent attachments and no F7 tint.
+    let mut indirect = input.views.iter().filter(|v| !v.5);
+    standard.requested = indirect
+        .next()
+        .filter(|_| indirect.next().is_none())
+        .map(|v| v.0);
+    let mut cameras = std::mem::take(&mut standard.cameras);
+    cameras.retain(|id, _| input.views.contains(*id));
+    for view in &input.views {
+        let camera = cameras.entry(view.0).or_default();
+        camera.presented.store(false, Relaxed);
+        camera.frame = standard.prepare(&input, view, &mut camera.scratch);
+        if camera.frame.is_none() {
+            camera.scratch = None;
+        }
+    }
+    standard.cameras = cameras;
+    let active = standard.requested.is_some_and(|id| standard.owns(id));
+    if *last != Some(active) && standard.requested.is_some() {
         if active {
             info!("High Standard hardware contours ready");
         } else {
@@ -162,12 +196,20 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
         }
         *last = Some(active);
     }
-    if !active {
-        standard.scratch = None;
-    }
 }
 
 impl Standard {
+    fn scratch<'a>(
+        slot: &'a mut Option<filter::Scratch>,
+        size: UVec2,
+        device: &RenderDevice,
+    ) -> &'a mut filter::Scratch {
+        if slot.as_ref().is_some_and(|s| s.size != size) {
+            *slot = None;
+        }
+        slot.get_or_insert_with(|| filter::Scratch::new(device, size))
+    }
+
     fn pipelines(
         &mut self,
         input: &Inputs,
@@ -187,8 +229,16 @@ impl Standard {
 
         Some((ordinary, compact, filter))
     }
-    fn prepare(&mut self, input: &Inputs) -> Option<Frame> {
-        let (camera, view, visible, msaa, depth) = input.views.single().ok()?;
+    fn prepare(
+        &mut self,
+        input: &Inputs,
+        (camera, view, visible, msaa, depth, direct, capture): bevy::ecs::query::QueryItem<
+            '_,
+            '_,
+            CameraData,
+        >,
+        scratch: &mut Option<filter::Scratch>,
+    ) -> Option<Frame> {
         let size = view.viewport.zw();
         if msaa.samples() != 4
             || view.target_format != TextureFormat::Rgba16Float
@@ -208,9 +258,15 @@ impl Standard {
             return None;
         }
         let groups = &input.groups;
-        if groups.runs.iter().any(|r| r.key.view != camera) {
+        if direct {
+            if capture.is_none() || draws.entities_cpu_culling.len() != 1 {
+                return None;
+            }
+        } else if self.requested != Some(camera) || groups.runs.iter().any(|r| r.key.view != camera)
+        {
             return None;
         }
+        let outlines = capture.and_then(|c| c.outlines).unwrap_or(*input.outlines);
         let (ordinary, compact, filter) = self.pipelines(input, view)?;
         // Resolve the exact ordered membership used by High's remap. An
         // incomplete phase cannot take ownership of the camera.
@@ -238,7 +294,7 @@ impl Standard {
                 count,
                 slot,
             };
-            let style = crate::render::standard::style(view, row, *input.outlines);
+            let style = crate::render::standard::style(view, row, outlines);
             if styles.len() <= slot as usize {
                 styles.resize(slot as usize + 1, style);
             }
@@ -251,34 +307,32 @@ impl Standard {
         }
         if private.len() > 1
             || styles.is_empty()
-            || by_main.len() != groups.members.len()
+            || (!direct && by_main.len() != groups.members.len())
             || hidden + private.len() + by_main.len() != draws.entities_cpu_culling.len()
         {
             return None;
         }
-        let opaque = groups
-            .members
-            .iter()
-            .map(|m| {
-                by_main
-                    .remove(&m.main)
-                    .filter(|d| d.slot == m.slot && d.count == m.index_count)
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let opaque = if direct {
+            by_main.into_values().collect()
+        } else {
+            groups
+                .members
+                .iter()
+                .map(|m| {
+                    by_main
+                        .remove(&m.main)
+                        .filter(|d| d.slot == m.slot && d.count == m.index_count)
+                })
+                .collect::<Option<Vec<_>>>()?
+        };
         private.sort_by_key(|p| p.0);
         let private = private
             .into_iter()
             .map(|(_, d, alpha)| (d, filter::opacity(&input.device, alpha)))
             .collect();
-        let scratch = self
-            .scratch
-            .get_or_insert_with(|| filter::Scratch::new(&input.device, size));
-        if scratch.size != size {
-            *scratch = filter::Scratch::new(&input.device, size);
-        }
-        scratch.upload(&input.device, &input.queue, &styles);
+        Self::scratch(scratch, size, &input.device).upload(&input.device, &input.queue, &styles);
         Some(Frame {
-            camera,
+            direct,
             opaque,
             private,
             compact,
@@ -288,30 +342,34 @@ impl Standard {
     }
 }
 
+type Presentation = (
+    Entity,
+    &'static ViewTarget,
+    &'static ViewDepthStencilTexture,
+    &'static MeshViewBindGroup,
+    &'static RenderVisibleEntities,
+    Option<&'static crate::BillboardCapture>,
+);
+
 fn compose(
-    view: ViewQuery<(
-        Entity,
-        &ViewTarget,
-        &ViewDepthStencilTexture,
-        &MeshViewBindGroup,
-    )>,
+    view: ViewQuery<Presentation>,
     standard: Res<Standard>,
     groups: Res<DrawGroups>,
     audit: Res<Audit>,
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
-    let (id, target, depth, mesh) = view.into_inner();
-    let Some(frame) = standard.frame.as_ref().filter(|f| f.camera == id) else {
+    let (id, target, depth, mesh, visible, capture) = view.into_inner();
+    let Some(state) = standard.cameras.get(&id) else {
         return;
     };
-    let Some(scratch) = &standard.scratch else {
+    let (Some(frame), Some(scratch)) = (&state.frame, &state.scratch) else {
         return;
     };
     let counts = audit.view(id);
     if !frame.opaque.is_empty() {
         let mut pass = scratch.begin(&mut ctx);
-        if let Some(ready) = &groups.compact {
+        if let Some(ready) = groups.compact.as_ref().filter(|_| !frame.direct) {
             for run in &groups.runs {
                 let d = &frame.opaque[run.range.start];
                 d.bind(&mut pass, mesh, &frame.compact, &ready.rows);
@@ -346,7 +404,10 @@ fn compose(
             c.record(crate::VoxelPath::ComputeDirect, 1);
         }
     }
-    standard.presented.store(true, Relaxed);
+    state.presented.store(true, Relaxed);
+    if let Some(capture) = capture {
+        capture.record_surface(visible);
+    }
 }
 
 use bevy::render::render_phase::TrackedRenderPass;
