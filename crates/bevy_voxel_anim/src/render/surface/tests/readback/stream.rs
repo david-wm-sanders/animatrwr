@@ -1,7 +1,11 @@
 //! A logical 4x4 block fits either physical tile size. Only the current
 //! four-row band needs sample data. Sort the digests by draw and screen
 //! position, never by reservation order.
-use super::*;
+use super::chunks::Reader;
+use crate::render::surface::tests::visibility::{
+    Layout, coverage::Winner, sparse, tiles::Directory,
+};
+use bevy::{prelude::*, render::render_resource::Buffer};
 use std::collections::BTreeMap;
 mod tests;
 
@@ -14,7 +18,7 @@ struct Block {
 }
 
 #[derive(Default)]
-pub(super) struct Samples {
+pub struct Samples {
     band: Option<(u32, u32)>,
     pending: BTreeMap<u32, [Winner; 64]>,
     blocks: Vec<Block>,
@@ -66,8 +70,10 @@ impl Samples {
         let mut index = u32::try_from(offset / 16).unwrap();
         let mut draw = layout.words.partition_point(|r| r[6] <= index) - 1;
         let words: &[Winner] = bytemuck::cast_slice(bytes);
-        assert!(words.len().is_multiple_of(4));
-        for pixel in words.chunks_exact(4) {
+        let (pixels, []) = words.as_chunks::<4>() else {
+            panic!("dense readback split an MSAA pixel");
+        };
+        for pixel in pixels {
             if layout.words.get(draw + 1).is_some_and(|r| r[6] == index) {
                 draw += 1;
             }
@@ -95,8 +101,8 @@ impl Samples {
         }
     }
 
-    pub(super) fn dense(
-        reader: &readback::Reader,
+    pub fn dense(
+        reader: &Reader,
         world: &World,
         layout: &Layout,
         buffer: &Buffer,
@@ -125,7 +131,7 @@ impl Samples {
         self
     }
 
-    pub(super) fn digest(&self, layout: &Layout) -> blake3::Hash {
+    pub fn digest(&self, layout: &Layout) -> blake3::Hash {
         let mut hash = blake3::Hasher::new();
         hash.update(bytemuck::bytes_of(&layout.size.to_array()));
         hash.update(&u32::try_from(layout.words.len()).unwrap().to_le_bytes());
@@ -139,11 +145,11 @@ impl Samples {
         hash.finalize()
     }
 
-    pub(super) fn masks(&self) -> impl Iterator<Item = ([u32; 3], u64)> + '_ {
+    pub fn masks(&self) -> impl Iterator<Item = ([u32; 3], u64)> + '_ {
         self.blocks.iter().map(|b| (b.key, b.lanes))
     }
 
-    pub(super) fn occupied(&self, side: u32) -> u32 {
+    pub fn occupied(&self, side: u32) -> u32 {
         let mut tiles = self
             .blocks
             .iter()
@@ -188,7 +194,10 @@ fn locations(layout: &Layout, side: u32, slots: &[u32]) -> Vec<(u32, u32, u32)> 
 impl Samples {
     fn tile(&mut self, layout: &Layout, (draw, x, y): (u32, u32, u32), side: u32, tile: &[Winner]) {
         let [left, top, right, bottom, ..] = layout.words[draw as usize];
-        for (i, pixel) in (0..).zip(tile.chunks_exact(4)) {
+        let (pixels, []) = tile.as_chunks::<4>() else {
+            panic!("tile readback split an MSAA pixel");
+        };
+        for (i, pixel) in (0..).zip(pixels) {
             let px = x + i % side;
             let py = y + i / side;
             if (left..right).contains(&px) && (top..bottom).contains(&py) {
@@ -197,17 +206,16 @@ impl Samples {
         }
     }
 
-    pub(super) fn tiled(
-        reader: &readback::Reader,
+    pub fn tiled(
+        reader: &Reader,
         world: &World,
         layout: &Layout,
         buffer: &Buffer,
-        pool: &sparse::Pool,
+        side: u32,
+        slots: &[u32],
     ) -> Self {
-        let slots = reader.values::<u32>(world, &pool.slots, pool.slots.size());
-        assert!(slots[0] <= pool.capacity);
-        let order = locations(layout, pool.side, &slots);
-        let stride = u64::from(pool.side).pow(2) * 4 * 16;
+        let order = locations(layout, side, slots);
+        let stride = u64::from(side).pow(2) * 4 * 16;
         let mut samples = Self::default();
         reader.chunks(
             world,
@@ -216,9 +224,9 @@ impl Samples {
             |offset, bytes| {
                 let first = usize::try_from(offset / stride).unwrap();
                 let tiles = bytes.chunks_exact(usize::try_from(stride).unwrap());
-                assert!(tiles.remainder().is_empty());
+                assert_eq!(tiles.remainder(), []);
                 for (index, tile) in (first..).zip(tiles) {
-                    samples.tile(layout, order[index], pool.side, bytemuck::cast_slice(tile));
+                    samples.tile(layout, order[index], side, bytemuck::cast_slice(tile));
                 }
             },
         );
@@ -226,30 +234,43 @@ impl Samples {
     }
 }
 
-pub(super) fn overlay(
-    reader: &readback::Reader,
+pub fn overlay(
+    reader: &Reader,
     world: &World,
     output: &Buffer,
     size: UVec2,
-    mask: Option<&tiles::Directory>,
+    mask: Option<&Directory>,
     region: Option<URect>,
 ) -> blake3::Hash {
     let mut hash = blake3::Hasher::new();
     assert_eq!(output.size(), u64::from(size.element_product()) * 32);
     reader.chunks(world, output, output.size(), |offset, bytes| {
-        if mask.is_none() && region.is_none() {
-            hash.update(bytes);
-            return;
-        }
-        // A masked dispatch leaves inactive pixels undefined. Replace those
-        // with transparent black, exactly as the whole-image fixture does.
-        for (p, pixel) in (u32::try_from(offset / 32).unwrap()..).zip(bytes.chunks_exact(32)) {
-            let (x, y) = (p % size.x, p / size.x);
-            let gap = mask.is_some_and(|m| m.masked_pixel(size, x, y))
-                || region
-                    .is_some_and(|r| x < r.min.x || y < r.min.y || x >= r.max.x || y >= r.max.y);
-            hash.update(if gap { &[0; 32] } else { pixel });
-        }
+        overlay_chunk(&mut hash, size, mask, region, offset, bytes);
     });
     hash.finalize()
+}
+
+// Hash skipped pixels as transparent black. The GPU can leave arbitrary
+// data there, so use the absolute pixel offset even for a short final copy.
+fn overlay_chunk(
+    hash: &mut blake3::Hasher,
+    size: UVec2,
+    mask: Option<&Directory>,
+    region: Option<URect>,
+    offset: u64,
+    bytes: &[u8],
+) {
+    if mask.is_none() && region.is_none() {
+        hash.update(bytes);
+        return;
+    }
+    let (pixels, tail) = bytes.as_chunks::<32>();
+    assert_eq!(tail, []);
+    let first = u32::try_from(offset / 32).unwrap();
+    for (p, pixel) in (first..).zip(pixels) {
+        let (x, y) = (p % size.x, p / size.x);
+        let gap = mask.is_some_and(|m| m.masked_pixel(size, x, y))
+            || region.is_some_and(|r| x < r.min.x || y < r.min.y || x >= r.max.x || y >= r.max.y);
+        hash.update(if gap { &[0; 32] } else { pixel });
+    }
 }

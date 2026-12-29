@@ -14,7 +14,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls) and [3V](#stage-3v--motion-admission-and-retry-limits) complete · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits) and [3W](#stage-3w--streaming-surface-readback) complete · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -650,7 +650,32 @@ Use the [3A release build](#stage-3a--plugin-regressions) with [local ATL](plan_
 
 All 12 valid supervised runs passed and recovered. Peak board growth was 477 MiB. Both APIs repeated the same 15 demand counts per size and matched dense images, with two retries and three allocations per moving run. Stacked recovery used 7,808 tiles. Its BLAKE3 was `abb21f88258defc8011b8c16a3c162e3f2cd9f2350c7f1a8bf9b717821a6de84` before and after on both APIs. Logs and inventories are under `target/renderer-cleanup/d74a0ed/`. The older two-character discrepancy remains open.
 
-**3V review.** Keep the motion controls and mixed hardware fixture until Checkpoint B. Review the [three streaming checks](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/stream/tests.rs) next, then the seven budget, handover, ordering and resize checks.
+**3V review.** Keep the motion controls and mixed hardware fixture until Checkpoint B. Review the [three streaming checks](../../crates/bevy_voxel_anim/src/render/surface/tests/readback/stream/tests.rs) next, then the seven budget, handover, ordering and resize checks.
+
+**3V review approved.** Retain the shared admission rules and the supervised motion fixtures.
+
+### Stage 3W — Streaming surface readback
+
+- [x] Trace dense and tiled sample hashing, masked overlays and the three CPU tests through the continuous motion harness.
+- [x] Capture moving and compact ordering baselines on Vulkan and DX12 before moving the checks.
+- [x] Move streaming comparisons alongside the bounded reader. Keep the sparse pool and GPU trial setup in the harness.
+- [x] Compare test inventories, owner and overlay hashes, replay counts and memory recovery. Record remaining dependencies for Checkpoint B.
+
+**Scope · based on `ea1c26e`.** The [streaming comparison](../../crates/bevy_voxel_anim/src/render/surface/tests/readback/stream.rs) uses the same bounded reader, winner layout and occupancy reference as the other surface checks. The GPU harness reads its directory and checks the pool capacity before passing slots to the comparison. The [three original tests](../../crates/bevy_voxel_anim/src/render/surface/tests/readback/stream/tests.rs) cover split transfers, empty sample payloads, reversed and duplicate slots, and clipped 4- and 8-pixel tiles. A fourth compares streamed overlay hashes with a complete 35 × 19 image across mask and region edges, including a short final transfer.
+
+**Reproduction.** Run `cargo test --locked -p bevy_voxel_anim --lib readback::stream`. Use the [3V release setup](#stage-3v--motion-admission-and-retry-limits) with one supervised process per case and backend. Set the peak to 3,072 MiB, reserve 2,048 MiB and allow 256 MiB for resize, increased to 2,048 MiB for 1080p. Prefix these filters with `render::surface::tests::overlap::visible::review::sparse_trial::motion::continuous::`.
+
+| Filter | Cases | Matched per backend before and after |
+| --- | --- | --- |
+| `moving_overlap` | `overlap,513,387,8`, `overlap,1920,1080,8` | 40 winner and 40 overlay hashes. Five and six retries respectively. |
+| `decode::compact_winner_parity` | `decode,single` | 3 decoded winner and 6 ordered overlay hashes |
+| `decode::overlap::compact_order_parity` | `order,pair`, `order,four`, `order,stack` | 21 decoded winner and 42 ordered overlay hashes |
+
+**Verification.** All 304 hash comparisons matched. All 24 processes recovered on Vulkan and DX12, with peak board growth of 989 MiB. Default and static-DXC release passed 321 tests each, `visibility-probe` passed 324 and MSAA OIT passed 21. All three inventories showed the three moves, one addition and identical names for all 231 ignored filters. Workspace formatting and strict renderer library Clippy passed. Test warnings fell from 26 to 21. See `target/renderer-cleanup/ea1c26e/`.
+
+**Historical comparisons.** Before extraction, the Vulkan motion baseline matched all 40 packed overlays from `target/gpu-benchmark/readback-005da2e/`. The winner hashes differed only at steps 0–7 in both sizes, before the second actor leaves at step 8. Against `order-ee56273-final/`, single and four-draw overlays matched on both backends, while half the pair overlays and all stack overlays differed. Some decoded winners also differed. Keep those logs and check draw order and fixture inputs before attributing any drift to the [3U comparison](#stage-3u--sparse-surface-controls).
+
+**3W review.** Keep the 12 supervised motion controls until Checkpoint B. Next review the seven remaining ordinary checks for budget selection, handover, ordering and resize.
 
 ## Stage 4 — Retire experiments in batches
 

@@ -6,7 +6,7 @@ mod decode;
 mod resize;
 mod retention;
 mod returns;
-mod stream;
+use crate::render::surface::tests::readback::stream;
 
 struct Comparison {
     owners: blake3::Hash,
@@ -120,7 +120,9 @@ impl Pipelines {
             .resource::<SharedBudget>()
             .report_readback(world.resource());
         let winners = if let Some(pool) = &scratch.pool {
-            stream::Samples::tiled(reader, world, layout, &scratch.winners, pool)
+            let slots = reader.values::<u32>(world, &pool.slots, pool.slots.size());
+            assert!(slots[0] <= pool.capacity);
+            stream::Samples::tiled(reader, world, layout, &scratch.winners, pool.side, &slots)
         } else {
             stream::Samples::dense(reader, world, layout, &scratch.winners, check_tie)
         };

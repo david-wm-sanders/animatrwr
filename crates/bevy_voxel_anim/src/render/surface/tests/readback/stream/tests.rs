@@ -1,4 +1,9 @@
 use super::*;
+use crate::render::surface::tests::visibility::{
+    pack,
+    tiles::{Scan, occupancy},
+};
+use bevy::render::render_resource::WgpuLimits;
 
 fn dense(layout: &Layout, data: &[Winner], pixels: usize) -> Samples {
     let mut result = Samples::default();
@@ -63,7 +68,7 @@ fn tiled_hash_matches_whole_buffer_with_reversed_slots_and_clipped_edges() {
         assert_eq!(expected.digest(&layout), result.digest(&layout));
         assert_eq!(
             u64::from(result.occupied(side)),
-            audit::tiles(&layout, &data, side).occupied
+            occupancy(&layout, &data, side).occupied
         );
     }
 }
@@ -77,6 +82,48 @@ fn empty_tiles_require_no_transfer_and_duplicate_slots_fail() {
     )
     .unwrap();
     sparse::directory(&mut layout, 4, &WgpuLimits::default()).unwrap();
-    assert!(locations(&layout, 4, &[0, u32::MAX, u32::MAX]).is_empty());
+    assert_eq!(locations(&layout, 4, &[0, u32::MAX, u32::MAX]), []);
     assert!(std::panic::catch_unwind(|| locations(&layout, 4, &[2, 0, 0])).is_err());
+}
+
+#[test]
+fn split_overlay_matches_whole_image_across_mask_and_region_edges() {
+    let size = UVec2::new(35, 19);
+    let rects = [URect::new(0, 0, 4, 4), URect::new(33, 17, 35, 19)];
+    let layout = pack(rects.into_iter(), size, u64::MAX).unwrap();
+    let mask = Scan::Masked16
+        .for_limits(&WgpuLimits::default(), &layout)
+        .unwrap();
+    let region = URect::new(3, 2, 34, 18);
+    let source = (0..size.element_product())
+        .map(|p| [p; 8])
+        .collect::<Vec<_>>();
+    let bytes: &[u8] = bytemuck::cast_slice(&source);
+    for (directory, bounds) in [
+        (None, None),
+        (Some(&mask), None),
+        (None, Some(region)),
+        (Some(&mask), Some(region)),
+    ] {
+        let mut expected = bytes.to_vec();
+        if let Some(directory) = directory {
+            assert!(directory.materialise_gaps(size, &mut expected, None) > 0);
+        }
+        if let Some(rect) = bounds {
+            for (p, pixel) in (0..).zip(expected.as_chunks_mut::<32>().0) {
+                if !(rect.min.x..rect.max.x).contains(&(p % size.x))
+                    || !(rect.min.y..rect.max.y).contains(&(p / size.x))
+                {
+                    pixel.fill(0);
+                }
+            }
+        }
+        let mut hash = blake3::Hasher::new();
+        let mut offset = 0;
+        for chunk in bytes.chunks(17 * 32) {
+            overlay_chunk(&mut hash, size, directory, bounds, offset, chunk);
+            offset += chunk.len() as u64;
+        }
+        assert_eq!(hash.finalize(), blake3::hash(&expected));
+    }
 }

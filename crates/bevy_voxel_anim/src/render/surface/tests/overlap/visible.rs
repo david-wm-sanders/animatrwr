@@ -11,7 +11,7 @@ mod review;
 mod sparse;
 mod tiles;
 use super::{
-    super::visibility::{self, Layout, pack, pack_for},
+    super::visibility::{self, Layout, pack_for},
     SIZE,
     atlas::{self, CameraData},
     compute::{Lane, OutputLayout, Trial},
