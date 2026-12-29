@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.6D](#96d--measure-the-integrated-route) measured · ready for Checkpoint E review on `feature/ultra-benchmark` from `89acd83`. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.6D](#96d--measure-the-integrated-route) measured at `7952a67` on `feature/ultra-benchmark`. The [9.7 investigation](#97--scale-the-integrated-renderer) is approved. Start with [9.7A](#97a--dispatch-across-two-dimensions). Keep the 2 GiB budget and Auto policy unchanged. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -65,6 +65,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
+| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch](#97a--dispatch-across-two-dimensions) next · [B · Capacity](#97b--measure-demand-and-reuse-tile-lists) · [C · Recovery](#97c--recover-overflow-in-the-same-frame) · [D · Qualification](#97d--retest-ten-million-points) |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4323,6 +4324,37 @@ Use `main`, `medium`, `high`, `rings`, `ultra` for `raster_intervals`. These 1,9
 
 
 
+### 9.7 — Scale the integrated renderer
+
+Can Ultra reproduce the [8F stress test](#8f-results) with Bevy composition inside the existing 2 GiB aggregate budget? [9.6D](#96d--measure-the-integrated-route) found two independent limits. Projection exceeds 65,535 workgroups along X. Reserving 64 four-byte references per point requires 2.56 GB for IDs alone at ten million points, exceeding both the measured binding limit and our budget. Keep normal gameplay as the primary performance target.
+
+#### 9.7A — Dispatch across two dimensions
+
+- [ ] Use the device limit in [layout sizing](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) and [pipeline dispatch](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs). Keep one row for small jobs. Split larger jobs across X and Y with one dispatch per kernel. Check skinning jobs, projection ranges and tile count and scatter separately.
+- [ ] Flatten workgroup coordinates in WESL with `group.y * num_workgroups.x + group.x`. Preserve per-actor rounding in [projection](../../crates/bevy_voxel_anim/src/shaders/raster/compact.wesl) and global point order in [count and scatter](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl). Guard padded groups before indexing, respecting barriers and subgroup operations.
+- [ ] Test one below, at and above the row limit. Force short rows on a small scene and compare ranks, winners and colours with one row. Check 78,150 and 80,000 projection ranges without allocating the historical worst-case buffers. Keep binding and budget checks active.
+
+#### 9.7B — Measure demand and reuse tile lists
+
+- [ ] Instrument the prefix totals separately from timings. Include the shared bin for footprints spanning more than 64 tiles. Record typical, p95 and peak references per point for still and moving full and partial grids, zoom sweeps and a private fade. The vanilla grid reserves 140.9 MiB for IDs. Verify the earlier estimate of roughly 702,000 references for 577,013 points on the integrated path.
+- [ ] Compare fixed capacity with a reusable per-pass allocation. Choose initial capacity, growth headroom and delayed shrink from observed demand. Account for shared inputs, concurrent views, private passes and overlapping old and replacement buffers. Check each binding independently.
+
+**Review after B** — Compare occupancy and projected savings. Keep smaller allocations experimental until C proves complete recovery.
+
+#### 9.7C — Recover overflow in the same frame
+
+- [ ] Use the current frame's GPU prefix total to guard scatter and shading. Distinguish arithmetic overflow from insufficient capacity. Previous totals may guide future allocations. Avoid synchronous CPU readback.
+- [ ] Compare bounded rebins that preserve winners across batches with a complete same-frame fallback. Verify how the fallback can run after ordinary draws have been suppressed. Reject unsupported views before admission if recovery cannot be guaranteed. Never truncate IDs or present partial lists.
+- [ ] Force exact fit, one reference over, repeated overflow, sudden zoom, grid switches and a fading foreground actor. Compare per-sample winners, depth and colour with fixed capacity on Vulkan and DX12. Report recovery frequency, cost and subsequent capacity. Exclude fallback and mixed frames from strict Ultra timings.
+
+**Review after C** — Require correct output and bounded memory before enabling adaptive allocation for qualification.
+
+#### 9.7D — Retest ten million points
+
+- [ ] Preflight both 8F distributions, 50 × 200,000 and 5,000 × 2,000. Check model and page limits, dispatch dimensions, binding sizes and peak reservations before allocation. Ramp from one million to ten million visible input points. Record any blocked tier and the last verified size.
+- [ ] Follow the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12 at 1,920 × 1,080, 4× MSAA, Standard outlines. Verify hashes and complete composition before timing. Report median, p95, frames over 16.67 ms, peak allocations, board growth and recovery. Keep standalone 8F timings separate.
+- [ ] Repeat the matched 9.6D cowboy, grid and fade controls against `7952a67`. Review everyday frame times and memory alongside stress results before recommending adoption at Checkpoint E.
+
 ## Stage 10 — Evaluate a reusable renderer
 
 **Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings). [Permanent build availability](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) shipped before [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route). Review these results before considering new formats, extraction or Auto selection.
@@ -4372,9 +4404,7 @@ Use `main`, `medium`, `high`, `rings`, `ultra` for `raster_intervals`. These 1,9
 
 ### Adaptive tile reference allocation
 
-- [ ] Before [Ultra promotion](plan_00027_point_cloud_render_strategies.md#25d--review-promotion), measure the actual reference count from the prefix totals, including the shared bin for footprints above 64 tiles. Compare the high-water mark with [the current reservation](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) for still, moving, zoomed, partial and full grids, including a private fade. The 577,013-point grid reserves 140.9 MiB for IDs at 64 four-byte entries per point. Measure occupancy on the same workload before choosing a smaller initial capacity.
-- [ ] Compare a reusable capacity per pass with headroom and delayed shrink against the fixed maximum. Budget old and new allocations during growth. Past counts can guide sizing but cannot guarantee the current frame fits. Check the actual total before scatter. Require exact same-frame recovery, such as bounded rebins or a complete fallback, before reducing capacity. Never truncate IDs, read incomplete lists or wait for a CPU readback each frame.
-- [ ] Force overflow with abrupt camera moves and verify identical winners and colours against fixed capacity. Measure peak allocated memory, frame-time tails, growth frequency and fallback cost on Vulkan and DX12.
+Promoted to [9.7B](#97b--measure-demand-and-reuse-tile-lists) and [9.7C](#97c--recover-overflow-in-the-same-frame). Use the [qualification results](#97d--retest-ten-million-points) for the [Ultra promotion review](plan_00027_point_cloud_render_strategies.md#25d--review-promotion).
 
 ### Other research
 
