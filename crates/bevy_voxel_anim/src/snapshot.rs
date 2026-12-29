@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct BillboardCapture {
     entity: Entity,
     submitted: AtomicBool,
+    pub(crate) vertex_only: bool,
     pub(crate) outlines: Option<crate::VoxelOutlineSettings>,
 }
 
@@ -27,6 +28,7 @@ impl BillboardCapture {
         Self {
             entity,
             submitted: AtomicBool::new(false),
+            vertex_only: false,
             outlines: None,
         }
     }
@@ -35,6 +37,13 @@ impl BillboardCapture {
         if self.entity == entity {
             self.submitted.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// Pin a direct capture to vertex skinning even after compute warm-up.
+    #[must_use]
+    pub fn with_vertex_skinning(mut self) -> Self {
+        self.vertex_only = true;
+        self
     }
 
     /// Hold Standard's projected width settings constant while the live view changes.

@@ -36,6 +36,11 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 pub struct VoxelStandardCamera;
 
 impl VoxelStandardCamera {
+    /// Maximum number of points in a single direct hardware Standard capture.
+    pub fn capture_limit(adapter: &RenderAdapter, device: &RenderDevice) -> usize {
+        crate::render::skinning::adapter_limit(adapter, device).min(65_536) as usize
+    }
+
     /// Check hardware attachment and filter limits before allocating a capture target.
     /// A successful check still requires a ready pipeline and valid subjects.
     pub fn supports_size(adapter: &RenderAdapter, device: &RenderDevice, size: UVec2) -> bool {

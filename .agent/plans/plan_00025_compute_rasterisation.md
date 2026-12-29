@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.6C · Capture and export](#96c--verify-capture-and-export) approved on `feature/compute-outline-captures` from `c07ffbb`. [9.6D](#96d--measure-the-integrated-route) is next. Photographrwr still defaults to Classic. The export default and Enhanced glow are separate decisions. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.6C · Capture and export](#96c--verify-capture-and-export) approved at `b31247b`. Photographrwr now prefers Standard. [9.6D](#96d--measure-the-integrated-route) is next. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -4218,13 +4218,13 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 ##### Enhanced glow follow-up
 
-- [ ] Coordinate with [Plan 27 · 2.5D](plan_00027_point_cloud_render_strategies.md#25d--review-promotion). [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) explored glow and selection effects outside the production Standard pass. Decide which effect to restore and how to opt in. Compare a frozen halo over transparent, dark and light backgrounds, including a cropped edge. Account for extra per-camera storage.
+Track the visual target, capture policy and per-camera cost in [Plan 46](plan_00046_enhanced_outlines.md). [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retains the original research.
 
 ##### 9.6C results
 
 High uses private hardware attachments per camera. The first compacted CLI shot differed from direct F12 at 36 opaque pixels. Drawing every point in High photographs eliminated all 36 differences while leaving live compaction unchanged. High supports up to 65,536 points per photographed character. Ultra uses the compute rasteriser within the shared budget. Both require 4× MSAA and linear RGBA16F. The capture checks the intended subject and the camera’s completed presentation through readback.
 
-Use `render shot`, `render sequence` or `render catalogue` with `--graphics high` or `--graphics ultra` and automatic submission. Explicit voxel exports require the requested path. Omitting graphics flags preserves Classic. F12 follows the viewer profile, including the Classic compatibility path. Skeleton-only exports bypass voxel composition.
+Use `render shot`, `render sequence` or `render catalogue` with `--graphics high` or `--graphics ultra` and automatic submission. Explicit voxel exports require the requested path. At `b31247b`, omitting graphics flags preserved Classic. Use `--graphics low` to reproduce those Classic references after the default change. F12 follows the viewer profile, including the Classic compatibility path. Skeleton-only exports bypass voxel composition.
 
 **Evidence on `c07ffbb` plus branch changes.** Supervised debug runs on an RTX 5070 Ti used Vulkan and DX12 with SDK DXC. Local evidence is under `target/capture-96c/`. Repeat with `render shot soldier_cowboy_pink -a running -t 0.2 --size 320x240 --target 0,28,0 --distance 100 --graphics ultra -o cowboy.png` and the ignored `f12_standard_reference` test with `RWR_DIR`, `RWR_CAMERA_OUTPUT` and `RWR_VIEW_PROFILE` set. Use a fresh output directory per case.
 
@@ -4235,7 +4235,16 @@ Use `render shot`, `render sequence` or `render catalogue` with `--graphics high
 | Moving F12 with green ink | Both profiles on both APIs saved identical frozen files as the live pose and width changed and the live actor despawned. The fixed-pose test also checked uninterrupted live composition. |
 | Additional Vulkan checks | High and Ultra matched at 1,024 × 1,024 and on all four frames at 6 FPS. Ultra skeleton-only passed. Five existing F12 and five Photographrwr checks passed individually, including model switching and catalogue recovery. |
 
-`cargo fmt --all --check`, `cargo check --locked -p animatrwr --all-targets` and strict all-target Clippy for `bevy_voxel_anim` passed. Locked library and binary tests passed 254 in animatrwr and 249 in the renderer. The ordinary suites ignored 34 and 115 respectively, with selected GPU checks run separately above. Strict application Clippy remains blocked by existing `map_unwrap_or` findings in `rwr_catalog`. The application-only lint run also reports existing warnings. Other adapters and interactive review remain unverified.
+`cargo fmt --all --check`, `cargo check --locked -p animatrwr --all-targets` and strict all-target Clippy for `bevy_voxel_anim` passed. Locked library and binary tests passed 254 in animatrwr and 249 in the renderer. The ordinary suites ignored 34 and 115 respectively, with selected GPU checks run separately above. Strict application Clippy remains blocked by existing `map_unwrap_or` findings in `rwr_catalog`. The application-only lint run also reports existing warnings. Other adapters remain unverified. The user subsequently signed off on the viewer review.
+
+##### Photographrwr default after 9.6C
+
+- [x] Prefer High with Standard outlines for omitted graphics options and `--graphics auto` on shots, sequences and catalogues. Report a fallback to Low with Classic ink when a device, image size or subject fails the capability checks. Preserve strict explicit profiles, F12 and viewer defaults. Keep Ultra explicit.
+- [x] Hold the route throughout a sequence. Check each new catalogue member before reusing its camera. Fail an incomplete capture instead of silently publishing a different style after rendering starts.
+
+**Checks based on `b31247b`.** Supervised RTX 5070 Ti runs on Vulkan and DX12 used the 320 × 240 cowboy pose above. Default PNGs matched explicit High byte for byte. Both APIs reproduced all four High frames at 6 FPS. A disposable 65,537-point XML fixture crossed the hardware limit by one point. Its four automatic frames matched explicit Low on each API. A mixed catalogue progressed from Standard to Classic and back to Standard, reproducing the original cowboy hash after the oversized model. Evidence is under `target/capture-96c/auto-*`. The CPU tests simulate missing 4× MSAA. Physical low-end hardware remains untested.
+
+After extracting camera reuse into a helper, one Vulkan rerun stopped before capture when supervisor telemetry stalled during a concurrent build. Adapter memory recovered to idle. After compilation finished, fresh supervised catalogues with and without skeleton overlays passed on both APIs. Both cowboy files around the fallback matched their explicit High reference in every case. See `target/capture-96c/verify-auto-*`. Formatting, all-target application checks and strict renderer Clippy passed. The locked unit suites passed 256 application and 249 renderer tests, with 34 and 115 ignored respectively. Existing application lint warnings remain.
 
 #### 9.6D — Measure the integrated route
 

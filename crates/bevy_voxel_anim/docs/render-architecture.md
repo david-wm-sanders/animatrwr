@@ -65,6 +65,8 @@ Check `VoxelRenderStatus::standard(camera)` for completed presentation and the v
 
 ### Transparent photographs
 
+The CLI prefers High when graphics are automatic. It checks the target and subject before capture. If Standard is unsupported, it reports the reason and pins the direct capture to vertex skinning with Classic ink. A catalogue may replace the camera between subjects. A sequence holds the selected route through its last frame. Explicit profiles remain strict.
+
 [F12](../../../src/plugins/viewer/photo.rs) freezes the evaluated pose, camera and outline settings on an isolated layer. [Photographrwr](../../../src/plugins/photographrwr/capture.rs) shares the offscreen path. High draws the single subject directly into per-camera hardware attachments. Only the live camera consumes the visibility remap and F7 colours. Ultra requests a second compute view within the same aggregate budget. Neither camera applies proximity fading.
 
 The capture checks both the subject recorded by `BillboardCapture` and the camera’s completion report through readback. Ultra requires a composed surface with zero billboard submissions. The linear Standard target resolves to transparent sRGB. PNG encoding removes the MSAA coverage weighting once.

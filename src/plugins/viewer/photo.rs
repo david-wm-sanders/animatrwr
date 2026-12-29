@@ -235,6 +235,7 @@ impl Scene<'_, '_> {
             capture::Route::Classic
         };
         let points = snapshot.points();
+        let point_count = snapshot.point_count();
         let billboard = snapshot.spawn_frozen(commands, capture::CAPTURE_LAYER);
         let mut preparation = Preparation::default();
         preparation.advance("preparing the viewer photograph");
@@ -242,6 +243,7 @@ impl Scene<'_, '_> {
         info!("F12 rotation={} route={route:?}", *self.rotation);
         commands.insert_resource(Snapshot(self.directory.0.join(stem)));
         commands.insert_resource(PhotoDraws {
+            point_count,
             frozen: Some(capture::Frozen {
                 path: frozen_path,
                 route,

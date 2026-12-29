@@ -23,8 +23,8 @@ use bevy::{
     },
 };
 use bevy_voxel_anim::{
-    BillboardCapture, VoxelOutlineSettings, VoxelPath, VoxelRasterBudget, VoxelRasterCamera,
-    VoxelRasterIssue, VoxelRenderIssue, VoxelRenderStatus, VoxelStandardCamera,
+    BillboardCapture, VoxelFallback, VoxelOutlineSettings, VoxelPath, VoxelRasterBudget,
+    VoxelRasterCamera, VoxelRasterIssue, VoxelRenderIssue, VoxelRenderStatus, VoxelStandardCamera,
     VoxelStatusPublished,
 };
 
@@ -33,6 +33,7 @@ pub(in crate::plugins) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1
 
 #[derive(Resource)]
 pub(in crate::plugins) struct PhotoDraws {
+    pub point_count: usize,
     pub transform: Transform,
     pub projection: Projection,
     pub size: UVec2,
@@ -45,8 +46,15 @@ pub(in crate::plugins) struct PhotoDraws {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::plugins) enum Route {
     Classic,
+    LowFallback,
     High,
     Ultra,
+}
+
+impl Route {
+    fn standard(self) -> bool {
+        matches!(self, Self::High | Self::Ultra)
+    }
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -75,25 +83,50 @@ impl CaptureRenderer<'_> {
         } else {
             Route::Classic
         };
-        if route != Route::Classic
-            && let (Some(adapter), Some(device)) = (&self.adapter, &self.device)
-        {
-            if draws.msaa != Msaa::Sample4
-                || !crate::plugins::supports_linear_colour(
-                    adapter.get_texture_format_features(TextureFormat::Rgba16Float),
-                )
-            {
-                return Err("Standard photographs require 4× MSAA and RGBA16F blending");
+        if !route.standard() {
+            return Ok(route);
+        }
+        let auto = route == Route::High
+            && draws.frozen.is_none()
+            && self
+                .preferences
+                .as_deref()
+                .is_some_and(|p| p.fallback() == VoxelFallback::Allow);
+        match self.check_standard(draws, route) {
+            Ok(()) => Ok(route),
+            Err(reason) if auto => {
+                eprintln!("Photographrwr graphics=low outline=Classic fallback: {reason}");
+                Ok(Route::LowFallback)
             }
-            if route == Route::High
-                && !VoxelStandardCamera::supports_size(adapter, device, draws.size)
-            {
+            Err(reason) => Err(reason),
+        }
+    }
+
+    fn check_standard(&self, draws: &PhotoDraws, route: Route) -> Result<(), &'static str> {
+        if draws.msaa != Msaa::Sample4 {
+            return Err("Standard photographs require 4× MSAA");
+        }
+        let (Some(adapter), Some(device)) = (&self.adapter, &self.device) else {
+            return Ok(());
+        };
+        if !crate::plugins::supports_linear_colour(
+            adapter.get_texture_format_features(TextureFormat::Rgba16Float),
+        ) {
+            return Err("Standard photographs require 4× MSAA and RGBA16F blending");
+        }
+        if route == Route::High {
+            if !VoxelStandardCamera::supports_size(adapter, device, draws.size) {
                 return Err(
                     "High photographs require 4× MSAA attachments and a supported output size",
                 );
             }
+            if draws.point_count > VoxelStandardCamera::capture_limit(adapter, device) {
+                return Err(
+                    "High needs compute skinning capacity and at most 65,536 points per character",
+                );
+            }
         }
-        Ok(route)
+        Ok(())
     }
 }
 
@@ -110,6 +143,23 @@ pub(in crate::plugins) struct CaptureView {
     overlay: Option<Entity>,
     target: Handle<Image>,
     size: UVec2,
+}
+
+impl CaptureView {
+    // A catalogue can switch styles between models. A sequence sets up
+    // PhotoDraws just once and keeps its camera through the last frame.
+    fn reuse(&self, commands: &mut Commands, draws: &PhotoDraws, route: Route) -> bool {
+        for entity in std::iter::once(self.camera).chain(self.overlay) {
+            if self.route == route {
+                commands
+                    .entity(entity)
+                    .insert((draws.transform, draws.projection.clone()));
+            } else {
+                commands.entity(entity).try_despawn();
+            }
+        }
+        self.route == route
+    }
 }
 
 /// Validated RGBA8 sRGB readback. Encoding converts to straight alpha in place.
@@ -230,6 +280,9 @@ fn observe_frame(
         || main.get::<RenderEntity>(view.camera).is_some_and(|camera| {
             let camera = camera.id();
             let mut watch = BillboardCapture::new(draws.billboard);
+            if view.route == Route::LowFallback {
+                watch = watch.with_vertex_skinning();
+            }
             if let Some(frozen) = &draws.frozen {
                 watch = watch.with_outlines(frozen.outlines);
             }
@@ -263,6 +316,9 @@ fn observe_frame(
     }
     let path_ready = only
         || match view.route {
+            Route::LowFallback => {
+                report.is_some_and(|r| r.active() == Some(VoxelPath::VertexDirect))
+            }
             Route::Classic => {
                 report.is_some_and(|r| matches_path(frozen_path, r.active(), r.requested))
             }
@@ -348,19 +404,18 @@ fn setup(
 
     commands.insert_resource(CaptureStage::default());
     preparation.advance("waiting for the offscreen target, visible geometry and render pipelines");
-    let pose = (draws.transform, draws.projection.clone());
-    if let Some(view) = view {
-        if let Some(overlay) = view.overlay {
-            commands.entity(overlay).insert(pose.clone());
-        }
-        commands.entity(view.camera).insert(pose);
-        return;
-    }
     let only = skeleton.as_ref().is_some_and(|s| s.only);
     let route = match renderer.route(&draws, only) {
         Ok(route) => route,
         Err(reason) => return preparation.fail(reason),
     };
+    if view.is_some_and(|v| v.reuse(&mut commands, &draws, route)) {
+        return;
+    }
+    let pose = (draws.transform, draws.projection.clone());
+    if draws.frozen.is_none() && route == Route::High {
+        eprintln!("Photographrwr graphics=high outline=Standard");
+    }
     // The camera holds the strong handle to the single-sample resolve target.
     let target = images.add(Image::new_target_texture(
         draws.size.x,
@@ -413,12 +468,12 @@ fn setup(
     });
     // StandardMaterial normally tone-maps its colours. The billboard shader
     // writes linear bone colours directly, so match it on the skeleton camera.
-    if skeleton.is_some() && route == Route::Classic {
+    if skeleton.is_some() && !route.standard() {
         commands
             .entity(overlay.unwrap_or(camera))
             .insert((Tonemapping::None, DebandDither::Disabled));
     }
-    if route != Route::Classic {
+    if route.standard() {
         // The two passes share an intermediate target, including its format.
         // Only the final camera resolves to the transparent sRGB image.
         for id in std::iter::once(camera).chain(overlay) {
@@ -531,6 +586,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_auto_can_replace_standard_when_a_subject_is_unsupported() {
+        use bevy_voxel_anim::VoxelRenderPreferences;
+        let mut app = App::new();
+        app.init_resource::<Preparation>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(VoxelRenderPreferences::compacted())
+            .insert_resource(PhotoDraws {
+                point_count: 1,
+                transform: Transform::default(),
+                projection: Projection::default(),
+                size: UVec2::splat(16),
+                msaa: Msaa::Sample4,
+                billboard: Entity::PLACEHOLDER,
+                frozen: None,
+                points: AssetId::default(),
+            })
+            .add_systems(Update, setup);
+        let mut previous = None;
+        for (msaa, expected) in [
+            (Msaa::Sample4, Route::High),
+            (Msaa::Off, Route::LowFallback),
+            (Msaa::Sample4, Route::High),
+        ] {
+            app.world_mut().resource_mut::<PhotoDraws>().msaa = msaa;
+            app.update();
+            let view = app.world().resource::<CaptureView>();
+            assert_eq!(view.route, expected);
+            if let Some(old) = previous.replace(view.camera) {
+                assert!(app.world().get_entity(old).is_err());
+            }
+        }
+        app.insert_resource(VoxelRenderPreferences::compacted_with_fallback(
+            VoxelFallback::RequireRequested,
+        ));
+        app.world_mut().resource_mut::<PhotoDraws>().msaa = Msaa::Off;
+        app.update();
+        assert!(app.world().resource::<Preparation>().stopped());
+    }
+
+    #[test]
     fn capture_uses_frozen_contours_without_viewer_proximity() {
         use bevy_voxel_anim::{
             VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterBudget, VoxelRasterCamera,
@@ -560,6 +655,7 @@ mod tests {
             app.init_resource::<Preparation>()
                 .init_resource::<Assets<Image>>()
                 .insert_resource(PhotoDraws {
+                    point_count: 1,
                     transform: Transform::default(),
                     projection: Projection::default(),
                     size: UVec2::splat(16),

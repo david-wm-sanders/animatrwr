@@ -138,6 +138,50 @@ fn high_selects_compaction_with_the_hosts_fallback_policy() {
 }
 
 #[test]
+fn automatic_photographs_prefer_high_and_allow_classic() {
+    use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
+
+    let reference = super::graphics::GraphicsArgs::default()
+        .resolve_reference()
+        .unwrap();
+    assert_eq!(reference.path(), VoxelPath::VertexDirect);
+    let directory = tempfile::tempdir().unwrap();
+    for (command, name) in [
+        ("shot costume_panda", "panda.png"),
+        ("sequence costume_panda", "frames"),
+        ("catalogue", "photos"),
+    ] {
+        let output = directory.path().join(name);
+        for flags in ["", "--graphics auto", "--submission direct"] {
+            let Request::Render {
+                preferences, ultra, ..
+            } = render(&format!("{command} {flags}"), &output).unwrap()
+            else {
+                panic!("expected a render request")
+            };
+            assert_eq!(preferences, VoxelRenderPreferences::compacted());
+            assert!(!ultra);
+        }
+        let Request::Render { preferences, .. } =
+            render(&format!("{command} --graphics low"), &output).unwrap()
+        else {
+            panic!("expected a render request")
+        };
+        assert_eq!(preferences.path(), VoxelPath::VertexDirect);
+        assert_eq!(preferences.fallback(), VoxelFallback::RequireRequested);
+        assert!(render(&format!("{command} --submission indirect"), &output).is_err());
+    }
+    assert_eq!(
+        viewer("--graphics auto").preferences.path(),
+        VoxelPath::VertexDirect
+    );
+    assert_eq!(
+        viewer("benchmark").preferences.path(),
+        VoxelPath::VertexDirect
+    );
+}
+
+#[test]
 fn standard_exports_require_automatic_submission_and_ignore_viewer_settings() {
     use bevy_voxel_anim::VoxelFallback;
 

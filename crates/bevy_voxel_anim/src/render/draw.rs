@@ -151,6 +151,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         // Until compaction succeeds the CPU bin may include slots skipped by the GPU.
         let id = draw.cached_pipeline();
         let (group, pipeline, posed_pipeline) = if !counts.is_some_and(super::status::Counts::gpu)
+            && !view.capture.is_some_and(|capture| capture.vertex_only)
             && let Some(state) = groups.skinning
             && let Some((binding, pipeline)) = state.posed_binding(id, (page, poses.buffer.id()))
         {
