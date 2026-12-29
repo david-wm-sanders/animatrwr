@@ -1,22 +1,22 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — Scope agreed · Stage 1 next · Revised against `bdd522d`
+**Status** — Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results) · Stage 2 next · Baseline `a6b3e48`
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Next action** — [Stage 1](#stage-1--map-existing-guidance). Record how a new contributor finds the answers today before editing the guides.
-- **Last milestone** — [Plans 18 and 42 archived](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) and [deferred work transferred](plan_00043_voxel_renderer_follow_ups.md) at `bdd522d`.
-- **Stop at** — Checkpoint A to review gaps, ownership and the boundary with [Plan 44](plan_00044_bevy_application_architecture.md).
-- **Known issue** — An archived plan can contain unchecked historical tasks. Follow the recorded decision and the active successor before treating one as current work.
+- **Last verified** — [Stage 1 results](#stage-1-results) at `a6b3e48`. The source and documentation review used tracked files and the published archive tag.
+- **Next action** — [Stage 2](#stage-2--architectural-decision-references). Trial offline hollowing and serial pose evaluation as decision entries.
+- **Next review** — Checkpoint B after Stage 4 covers the decision entries, verification routes and handovers.
+- **Known issue** — An archived plan can contain unchecked historical tasks. Follow its review log and active successor.
 
 ## Progress
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Map existing guidance](#stage-1--map-existing-guidance) | Next · Checkpoint A |
-| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | Proposed |
+| 1 | [Map existing guidance](#stage-1--map-existing-guidance) | [Complete](#stage-1-results) · Checkpoint A approved |
+| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | Next |
 | 3 | [Verification matrix](#stage-3--verification-matrix) | Proposed |
 | 4 | [Handover convention](#stage-4--handover-convention) | Proposed · Checkpoint B |
 | 5 | [Research lifecycle](#stage-5--research-lifecycle) | Proposed |
@@ -38,12 +38,35 @@ Plan 44 can inventory examples alongside Stage 1. Agree on the boundary once, th
 
 ## Stage 1 — Map existing guidance
 
-- [ ] Inventory the homes above, [README](../../README.md#development), [workspace migration guide](../../docs/workspace-migration.md) and [settings guidance](../../docs/viewer-development.md#maintain-viewer-settings). Mark duplicated instructions, missing links and stale claims about features or defaults.
-- [ ] Try four lookups using tracked files alone. Why is hollowing offline? Which checks cover package discovery? Where should the CPU pose crossover study resume? How does a shortcut and a translated Feathers button change one setting? Record the first useful destination, links followed and any ambiguity for each.
-- [ ] Trace a retired renderer command through the [inventory](ref/plan_00042_renderer_inventory.md) to its tagged source. Distinguish evidence available in a fresh clone from a local archive, installed game content or a rebuildable capture.
-- [ ] Choose a home for each kind of information. Keep personal preferences in Zed, project orientation in the root guide, procedures in skills and evidence in plans. Ensure a fresh checkout can follow the links without ignored experiment files.
+- [x] Inventory the homes above, [README](../../README.md#development), [workspace migration guide](../../docs/workspace-migration.md) and [settings guidance](../../docs/viewer-development.md#maintain-viewer-settings). Mark duplicated instructions, missing links and stale claims about features or defaults.
+- [x] Try four lookups using tracked files alone. Why is hollowing offline? Which checks cover package discovery? Where should the CPU pose crossover study resume? How do a shortcut and a translated Feathers button change one setting? Record the first useful destination, links followed and any ambiguity for each.
+- [x] Trace a retired renderer command through the [inventory](ref/plan_00042_renderer_inventory.md) to its tagged source. Distinguish evidence available in a fresh clone from a local archive, installed game content or a rebuildable capture.
+- [x] Choose a home for each kind of information. Keep personal preferences in Zed, project orientation in the root guide, procedures in skills and evidence in plans. Ensure a fresh checkout can follow the links without ignored experiment files.
 
-**Checkpoint A** — Review the gaps and agree which additions are worth maintaining. Prefer a link to an existing section wherever that answers the question.
+### Stage 1 results
+
+**Baseline.** Inspected the committed guide, README, four documentation pages and four skill entry points at `a6b3e48`. A read-only scan of their 264 relative Markdown links found all target files or tracked directories and Markdown heading anchors. It used `git ls-tree -r --name-only HEAD` and `git show HEAD:<path>`, excluding external URLs. This checks navigation only. It cannot detect obsolete instructions.
+
+#### Four lookup trials
+
+Start at the [root guide](../../AGENTS.md). The paths below record the useful stops, including searches where the next link was missing. Repeat these lookups in Stage 7.
+
+| Question | Route and finding | Friction to address |
+| --- | --- | --- |
+| Why offline hollowing? | [Workspace architecture](../../docs/architecture.md#from-packages-to-characters) → [tool](../../tools/hollowrwr/README.md). Searching archived plans found [the comparison](archive/plan_00018_voxel_rendering.md#pre-stage-6--retire-runtime-hollowing). Six-face filtering changed six of eight views. The conservative filter saved only 1.48% of points. Keeping full detail also preserves the source for editing. | The first page explains ownership but omits the trade-off. Link directly to the measurements. The [migration guide](../../docs/workspace-migration.md#migrate-to-full-detail-rendering) already covers the API change. |
+| Which discovery checks? | [README checks](../../README.md#rust-and-clippy-checks) → [installed smoke test](../../README.md#rendering-checklist). [Migration](../../docs/workspace-migration.md#migrate-to-multiple-roots) and the [manifest](../../crates/rwr_catalog/Cargo.toml) explain the two configurations. Run `cargo test --locked -p rwr_catalog --no-default-features` and `cargo test --locked -p rwr_catalog --features bevy` separately. | The README lists standalone Clippy and the installed test. The two focused suites are easy to miss. Put both in the verification matrix and label the extra installed-content check. |
+| Where does parallel playback resume? | [Suggested tasks](../../AGENTS.md#suggested-next-tasks) → [Plan 43 Stage 2](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) → [serial decision](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation). Test 274, 512 and 1,024 evaluated actors in full ECS frames. | The direct link works. Preserve it when shortening the rendering row. The standalone 500-actor result does not establish a production threshold. |
+| How does C change a saved preference? | [Add a control](../../docs/viewer-development.md#add-a-control) → [input](../../src/plugins/viewer/input.rs) → [translated state](../../src/plugins/viewer/ui/tools/presentation.rs). Following `Remember::BoneColours` leads to [autosave](../../src/plugins/viewer/settings/autosave.rs). | The control example ends at the component change. Link the immediate-save route beside the settings draft route. [Plan 44](plan_00044_bevy_application_architecture.md#two-interaction-traces) records why they differ. |
+
+#### Ownership and recovery
+
+- **Keep the existing pages.** The README and renderer guide both describe profile selection. Let the README own user flags and the renderer page own eligibility, fallback and implementation. The workspace page owns crate boundaries and error policy. Keep upgrade recipes in migration. Add brief evidence links where a decision is hard to reconstruct.
+- **Shorten the entry point.** The rendering row mixes past sign-offs, retained fixtures and future work. Keep only current destinations and stop conditions there. Keep the full history in plans, GPU supervision in the benchmark skill and capture comparison in the cleaning skill. The photography and hand-authoring skills already separate export from animation editing.
+- **Correct a stale claim during adoption.** The [viewer introduction](../../docs/viewer-development.md) counts four workspace libraries. The [manifest](../../Cargo.toml) now lists five members under `crates/`, including `bevy_msaa_oit`. Describe which layer owns UI dependencies without a hard-coded count. The reader also needs a distinction between optional offline probes and built-in rendering paths.
+- **Retired command trial.** [Plan 42's inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) → [Plan 18's original workload](archive/plan_00018_voxel_rendering.md#playback-and-renderer-results). `git grep -n "fn profile_pose_scale" HEAD -- crates` found no implementation. The same search at `renderer-research-8a0f4b2` found the ignored function in `strategy.rs` at line 478. Verified the tag resolves to `8a0f4b2`. The [retained pose tests](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) include `profile_pose_slices`, a different workload.
+- **Recovery limit.** A normal checkout provides the inventory, [results CSV](ref/plan_00018_pose_scale.csv) and current tests. A clone without the historical tag can fetch it explicitly with `git fetch origin tag renderer-research-8a0f4b2`. Source lookup needs neither a local ZIP nor `target/`. Replaying the retired comparison requires the matching workload, GPU and supervisor. No benchmark or interactive test ran during this audit.
+
+**Checkpoint A approved** — Adopt the [ownership table](#where-guidance-belongs), keep root priorities short and put the verification matrix beside the README development commands. Keep decisions in the relevant architecture pages and detailed handovers in active plans. Use the viewer guide for the concrete control trace and Plan 44 for the portable pattern. Defer automation to Stage 6.
 
 ## Stage 2 — Architectural decision references
 
@@ -154,7 +177,7 @@ flowchart LR
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | Scope · 29 December 2026 | `bdd522d` · Existing architecture pages and renderer archive | Pursue project guidance here and reusable Bevy conventions in Plan 44. |
-| A · Scope and ownership | | |
+| A · Scope and ownership | `a6b3e48` · [Four lookup trials](#four-lookup-trials) | Approved on 29 December 2026 with Plan 44. Keep project guidance in its owning documents and link from the root guide. |
 | B · Formats and placement | | |
 | C · Research and maintenance | | |
 | D · Trial and adoption | | |

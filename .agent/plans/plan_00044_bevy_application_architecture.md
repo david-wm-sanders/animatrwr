@@ -1,22 +1,22 @@
 # Portable Bevy application architecture for agents
 
-**Status** — Scope agreed · Stage 1 next · No skill or reference application created yet
+**Status** — Checkpoint A approved alongside [Plan 23](plan_00023_agent_guidance.md#stage-1-results) · Stage 2 next · No skill or reference application created yet
 
 Can an agent start in an empty directory and build a small, localised Bevy application with coherent controls, focus and persistent preferences? Give it a short entry point, working examples and a way to verify each integration independently.
 
 ## Handover
 
-- **Next action** — [Stage 1](#stage-1--identify-reusable-conventions). Trace one toggle from keyboard and button through application state to a translated label.
-- **Starting evidence** — [Workspace dependencies](../../Cargo.toml), [lockfile](../../Cargo.lock) and [viewer development](../../docs/viewer-development.md) at `bdd522d`. These establish the source stack. The independent combination still needs testing.
-- **Stop at** — Checkpoint A to agree the portable scope and example size with [Plan 23](plan_00023_agent_guidance.md#where-guidance-belongs).
+- **Last verified** — [Stage 1 results](#stage-1-results) at `a6b3e48`. Reviewed existing source and test cases. An independent build remains unverified.
+- **Next action** — [Stage 2](#stage-2--design-the-portable-skill). Draft the short entry point and routes through the references.
+- **Next review** — Checkpoint B after Stage 4 covers the integration guide and interaction trace.
 - **Boundary** — Keep repository-specific source links in this plan. The eventual skill and example must work without this checkout, its assets, installed games, local paths or personal editor instructions.
 
 ## Progress
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Identify reusable conventions](#stage-1--identify-reusable-conventions) | Next · Checkpoint A |
-| 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | Proposed |
+| 1 | [Identify reusable conventions](#stage-1--identify-reusable-conventions) | [Complete](#stage-1-results) · Checkpoint A approved |
+| 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | Next |
 | 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | Proposed |
 | 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | Proposed · Checkpoint B |
 | 5 | [Settings, errors and testing](#stage-5--settings-errors-and-testing) | Proposed |
@@ -35,11 +35,46 @@ For each example, record the behaviour to preserve, why it matters, the smallest
 | [Build script](../../build.rs), [catalogue](../../assets/localizations/localization.toml) and [runtime](../../src/plugins/viewer/i18n.rs) | Fluent code generation, embedding, locale selection and live updates |
 | [Settings](../../src/plugins/viewer/settings.rs), [publication](../../src/plugins/viewer/settings/save.rs) and [error handling](../../docs/architecture.md#error-handling) | Defaults, overrides, preview, recovery and typed errors |
 
-- [ ] Trace the [discrete toggle example](../../docs/viewer-development.md#add-a-control) and a modal slider. Note how a disabled action, focus loss and a modal opened during the same frame affect each route.
-- [ ] Separate common patterns from application policy. Drop the eight-context layout, renderer profiles, game data, CLI commands and benchmarking infrastructure. Keep optional features such as clipboard support and dynamic linking clearly labelled.
-- [ ] Agree which advice stays in [Plan 23](plan_00023_agent_guidance.md) and which belongs in a portable skill. Record gaps that need a working experiment.
+- [x] Trace the [discrete toggle example](../../docs/viewer-development.md#add-a-control) and a modal slider. Note how a disabled action, focus loss and a modal opened during the same frame affect each route.
+- [x] Separate common patterns from application policy. Drop the eight-context layout, renderer profiles, game data, CLI commands and benchmarking infrastructure. Keep optional features such as clipboard support and dynamic linking clearly labelled.
+- [x] Agree the boundary with [Plan 23](plan_00023_agent_guidance.md) and record gaps that need a working experiment.
 
-**Checkpoint A** — Review the extraction table and agree the minimum example. The proposed application has one rotating cube, one pause action, one speed preference and a language picker.
+### Stage 1 results
+
+Reviewed the source, manifests and existing test definitions at `a6b3e48`. The [lockfile](../../Cargo.lock) confirms the versions in Stage 3. The key distinction for the starter is between an **immediate command** and an **editable value**. Both need one owner, but only the command needs a shared shortcut binding.
+
+#### Two interaction traces
+
+**Immediate command · C or the bone button**
+
+1. [Layout](../../src/plugins/viewer/ui/tools/layout.rs) associates the button with `Control::Colours`. The [activation observer](../../src/plugins/viewer/ui/tools.rs) ignores disabled buttons and writes a control message. [Input registration](../../src/plugins/viewer/input.rs) binds the same `ToggleColours` action to C and a custom input.
+2. In `PreUpdate`, after picking and focus dispatch, `sync_activity` determines ownership. `stage_buttons` consumes clicks and stages only active, visible controls before `EnhancedInputSystems::Update`. Unfocused windows suspend interactive contexts. A focused toolbar consumes Space ahead of playback.
+3. After `EnhancedInputSystems::Apply`, `collect` requires a fired action plus a fresh key edge or staged input. It deduplicates requests and removes transient inputs. In `Update`, `revalidate` handles search, mode changes and unavailable actions. Opening a menu clears pending shortcuts, so pressing C and opening settings together cannot change the colour state behind the dialog.
+4. `toggle_colours` flips `bone_colors` once. [Autosave](../../src/plugins/viewer/settings/autosave.rs) receives `Remember::BoneColours` and debounces for one second with an exit flush. [Presentation](../../src/plugins/viewer/ui/tools/presentation.rs) reads the live state and availability. The same action label and distinct on/off state labels exist in [English](../../assets/localizations/translations/en-GB/controls.ftl) and [expanded English](../../assets/localizations/translations/en-XA/controls.ftl).
+
+**Editable value · Settings → Camera → hidden distance**
+
+1. [Settings update](../../src/plugins/viewer/ui/tools/menu/settings.rs) runs after shortcuts. Opening the modal clears stale widget actions, takes a snapshot of the live state and focus, and creates a draft. The modal owns navigation.
+2. The [slider observer](../../src/plugins/viewer/ui/tools/menu/settings/widgets.rs) translates `ValueChange<f32>` from a known field into `Action::Adjust`. The draft validates the new distance against its partner, then previews it. Widget refresh writes `SliderValue` only when it differs. Programmatic refresh must not create another user edit.
+3. Cancel or keyboard dismissal beats Apply in the same frame. Cancel restores the snapshot. Apply checks that writing is allowed, saves, then resolves the session with launch overrides. A failed save retains the draft. Closing returns focus to the previous entity if it still exists.
+4. The existing [slider test](../../src/plugins/viewer/ui/tools/menu/settings/tests.rs) drives a focused arrow key and a synthetic value change, then checks rollback. Window focus loss disables Enhanced Input contexts. The slider observer itself checks the field identity only. Verify pending widget events on focus loss separately before promising that an unfocused draft never changes.
+
+**Test leads.** The [viewer tests](../../src/plugins/viewer/tests.rs) cover coalesced key and click edges, unavailable clicks, held movement across search and focus loss. [Tool tests](../../src/plugins/viewer/ui/tools/tests.rs) cover focused activation without pausing. Recreate these behaviours with the cube. Add explicit simultaneous open plus toggle, dismissal plus edit, disabled Apply and queued slider events on focus loss. These are proposed independent tests, not results from a starter build.
+
+#### Portable scope
+
+| Classification | Source behaviour and reason | Smallest portable equivalent |
+| --- | --- | --- |
+| Requirement for the selected Fluent setup | [Cargo metadata and dependencies](../../Cargo.toml), [build script](../../build.rs), [catalogue](../../assets/localizations/localization.toml) and [runtime registration](../../src/plugins/viewer/i18n.rs) work together. Generated methods need the build inputs and a locale needs an available catalogue. | One FTL module, build-only `build`, runtime `codegen`, generated accessors, embedded manifest and one active locale. Verify the packaged executable outside its source tree. |
+| Requirement for the chosen UI | The [viewer](../../src/plugins/viewer/mod.rs) registers systems and [UI setup](../../src/plugins/viewer/ui/mod.rs) checks for the host UI plugin. Input staging relies on picking, focus and the Enhanced Input schedule. | Explicitly identify the host plugins and features that provide the window, cube, fonts, widgets, focus, picking and input. Confirm them in isolation. |
+| Recommended convention | Shared lints and a clear simulation owner let tests run without UI, translation or files. | Root binary plus a small simulation library. Use a module when a second package adds no useful boundary. |
+| Recommended convention | Key and button converge before mutating state. Modal edits stay reversible until committed. | One pause action, a focused-button Space guard and application/modal contexts. One finite, bounded speed value with preview, Apply, Cancel and Reset. |
+| Recommended convention | Translation failures retain the current locale. [Typed errors](../../docs/architecture.md#error-handling) keep context until presentation. | English, a development-only expanded locale, an embedded default, a language picker and one recoverable settings error. |
+| Optional extensions | The host also supports immediate preference autosave, sparse comment-preserving writes, launch overrides, clipboard input and fast development builds. | Document these as recipes. Omit the game catalogue, renderer modes, eight-context controller, capture and benchmark infrastructure. |
+
+**Experiments still needed.** Determine the smallest feature set without workspace feature unification. Test focused Space both on the pause button and on a different widget. Check that live language changes preserve the slider draft. Use a reversible preview of angular speed and define whether cancelling restores the angle or only the rate. The source viewer deliberately defers playback speed until Apply because a one-shot could finish during preview.
+
+**Checkpoint A approved** — Plan 23 owns repository routing, verification policy and evidence. The portable example uses a rotating cube to demonstrate an immediate pause action shared by keyboard and button, a reversible speed preview with a saved preference, and live language switching. Keep CLI overrides, autosave and comment-preserving TOML updates as optional recipes. Test persistence in a temporary directory. Decide distribution after an independent build.
 
 ## Stage 2 — Design the portable skill
 
@@ -124,7 +159,7 @@ flowchart LR
 | Checkpoint | Evidence | Decision |
 | --- | --- | --- |
 | Scope · 29 December 2026 | [Plan 23](plan_00023_agent_guidance.md) and `bdd522d` | Plan reusable Bevy guidance alongside project-specific workflow improvements. |
-| A · Portable scope | | |
+| A · Portable scope | `a6b3e48` · [Two interaction traces](#two-interaction-traces) and [portable scope](#portable-scope) | Approved on 29 December 2026 with Plan 23. Teach immediate commands and editable values through the minimal cube application. |
 | B · Integration guide | | |
 | C · Reference application | | |
 | D · Distribution | | |
