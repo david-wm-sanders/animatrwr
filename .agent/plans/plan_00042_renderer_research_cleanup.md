@@ -1,6 +1,6 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · 4A complete · [4B · Retire historical implementations](#4b--retire-historical-implementations) [complete](#4b-results) · Stage 5 next · Baseline `9e86b55`
+**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · 4A and [4B complete](#4b-results) · [4C.1 next](#4c1--retire-isolated-fixtures) · Baseline `9e86b55`
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
@@ -18,7 +18,10 @@ Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bev
 | [3](#stage-3--rescue-the-regression-suite) | C · Remaining surface controls | [3AA](#stage-3aa--mixed-capture), [3AB](#stage-3ab--tiled-resolve-and-export), [3AC](#stage-3ac--live-mesh-batching), [3AD](#stage-3ad--outline-references) · Checkpoint B approved |
 | [4A](#4a--retire-profiling-filters) | Retire 19 historical filters and preserve three culling checks | Complete |
 | [4B](#4b--retire-historical-implementations) | Remove historical implementations and keep production regressions | [Complete](#4b-results) · 34,224 fewer Rust code lines |
-| [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Next · Checkpoint C |
+| [4C.1](#4c1--retire-isolated-fixtures) | Retire isolated fixtures and preserve useful assertions | Next |
+| [4C.2](#4c2--simplify-wesl-variants) | Remove unselected shader branches | Pending |
+| [4C.3](#4c3--review-remaining-surface-experiments) | Consolidate surface controls and reconcile coverage | Pending · Review before Stage 5 |
+| [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
 ## Initial survey
 
@@ -905,6 +908,40 @@ Work across both families without intermediate checkpoints. Pause if a required 
 - Formatting, locked workspace check with all targets, strict plugin library Clippy and `git diff --check` passed. The plugin test lint inventory matched all 21 previous findings by file, lint and message (13 chunk conversions, five empty assertions and three unfulfilled expectations).
 - Both strict repository Clippy commands remain blocked. This run reached the 21 plugin test findings as well as existing errors in `hollowrwr`, `rwr_data`, `bevy_rwr_assets` and `rwr_catalog`. The standalone catalogue still reports the same three errors.
 - Stage 5 must run the supervised GPU comparisons, including `verify_bevy_ghosts`, the moving pane and `scene_and_export`. Compiling the GPU fixtures and validating their shaders leaves image parity unverified. Keep the earlier 3U reference discrepancy open.
+
+### 4C — Prune remaining research
+
+Start from `2123fd6` and the [4B results](#4b-results). Of 44,168 Rust code lines, 18,512 remain under `render/surface/tests/`. Apply the [4B retention rule](#4b--retire-historical-implementations) again now that the historical callers have gone. The working estimate is **2,000–4,000 further Rust lines** across 4C. Keep useful coverage even if the saving is smaller. Count shader changes separately.
+
+#### 4C.1 — Retire isolated fixtures
+
+The candidates below contain **1,612 Rust code lines** before extracting shared helpers or retaining assertions. Paths are relative to [render/](../../crates/bevy_voxel_anim/src/render/). The last three rows live under `surface/tests/overlap/visible/review/`.
+
+| Candidate | Rust lines | Proposed action |
+| --- | ---: | --- |
+| `test_support/tile_lists.rs` and `tile_queue.rs` | 262 | Retire the standalone list and queue builders and their private shaders. Check append overflow, rank order, partial edges and dispatch limits against the live OIT implementation first. |
+| `test_support/winners/` and `winners.rs` | 432 | Review stored versus regenerated winners. Preserve unique checks for shared allocation limits, replay boundaries, ordering and cache reads before retiring private variants. |
+| `surface/tests/oit/live.rs` | 137 | Compare the duplicate material filter and sparse bins with [OIT geometry](../../crates/bevy_msaa_oit/src/geometry.rs). Move missing assertions to the real implementation. Keep the live mixed-scene integration tests. |
+| `camera_colour.rs` | 444 | Extract the panel helper used by `output.rs`. Check that the retained tests cover floating-point blending and the DX12 rounding regression before retiring camera experiments. |
+| `sparse_trial/integration/native.rs` and `native/` | 239 | Retire the single-sample Bevy OIT and broadcast comparisons. Preserve the four-sample winner and mesh routing checks under `integration/oit/`. |
+| `occupancy.rs` | 98 | Retire the historical measurement driver. Keep the occupancy calculation used to check independent layers and clipped tiles. |
+
+- [ ] Trace each family's callers, shader includes, scripts and active plan commands. Record the replacement check or historical purpose in the [inventory](ref/plan_00042_renderer_inventory.md). If a production guarantee has no successor, keep its fixture until the replacement passes.
+- [ ] Remove confirmed historical fixtures and their unused helpers. Run the plugin and OIT library suites and compare regular and ignored filters with 4B.
+
+#### 4C.2 — Simplify WESL variants
+
+- [ ] Trace selections from [production pipelines](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs), diagnostics, imports and test helpers. Check dynamically constructed flags such as `ROUNDS_{rounds}` before classifying a variant as unused.
+- [ ] In [distribute.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl), investigate `LOCKSTEP`, `COMBINE`, `AUDIT_WRITES`, `WAVE_DEPTH`, `VOTE_TAIL`, `LATER`, `CENTRE_ONLY` and `EARLY_SCENE`. Check `COUNT_ONLY` across [atlas.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) and [footprint.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl). The initial scan found no Rust selections for these nine flags.
+- [ ] Remove only confirmed unused branches, private bindings and matching obsolete test cases. Validate the retained WESL combinations, entry points, binding layouts and workgroup storage. Preserve the viewer's packed shading, wave scan, camera depth and Standard contours. Rebuild the embedded shaders for Stage 5.
+
+#### 4C.3 — Review remaining surface experiments
+
+- [ ] Review historical allocation policies, alternative output formats and dense versus sparse compositors individually. Identify which alternatives still provide an independent correctness reference. Consolidate shared setup where practical.
+- [ ] Keep admission, resize, overflow, recovery, ordering, precision and export checks. Preserve the unresolved [3U](#stage-3u--sparse-surface-controls) evidence, two ghosts, moving pane, pose crossover controls and the benchmark skill's serial fixture.
+- [ ] Repeat the [4B verification](#4b-results) with both plugin configurations. Reconcile test names and ignored status, compare lint findings, verify active links and point retired commands to `2123fd6`. Report net Rust and shader reductions separately, including any code moved to another crate.
+
+**Review before Stage 5.** Agree on the retained controls and the affected Vulkan and DX12 cases. Record outstanding dependencies and leave uncertain candidates in place.
 
 ## Stage 5 — Verify and review
 
