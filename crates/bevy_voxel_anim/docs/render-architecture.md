@@ -14,6 +14,12 @@ Each voxel is a coloured point attached to a bone. Skinning moves the point's ce
 
 Two characters can share a model and play different clips at different times. Sharing a buffer saves allocations while separate rows keep their poses independent.
 
+## Why pose evaluation stays serial
+
+Both plugins [evaluate players serially](../src/animation.rs) in `VoxelAnimSet::Animate`. The [parallel evaluator](../src/animation/parallel.rs) is test-only. In the [274-character LAB BENCH comparison](../../../.agent/plans/archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation), sharing work across threads gave no full-frame benefit during playback or pause.
+
+Serial evaluation may cost more for larger crowds. Parallel workers improved frame times in [standalone trials](../../../.agent/plans/archive/plan_00018_voxel_rendering.md#playback-and-renderer-results) at 500–5,000 actors, but that workload included extra matrix conversions. The [deferred crossover study](../../../.agent/plans/plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) proposes testing 512 actors among other counts. Switch only if matched ECS frames show repeatable gains beyond run-to-run variation while preserving pose results, completion order and tail latency.
+
 ## Character preparation failures
 
 Keep pending assets eligible for another update. Report terminal failures through `VoxelSpawnFailed.reason` on the root. Follow the [typed error conventions](../../../docs/architecture.md#error-handling) when extending [`VoxelSpawnError`](../src/error.rs). For example, `#[from]` preserves `AllocationError` so a host can distinguish a full pose table from a model too large for a point page.

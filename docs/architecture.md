@@ -17,9 +17,15 @@ The interactive viewer can fall back to an embedded character when automatic dis
 ## From packages to characters
 
 1. **Find the files.** [rwr_catalog](../crates/rwr_catalog/src/lib.rs) resolves a model package and its animation library across game, Workshop and custom roots. Standalone discovery works without Bevy. Its optional `bevy` integration registers asset sources before Bevy creates the asset server.
-2. **Read the data.** [rwr_data](../crates/rwr_data/src/lib.rs) parses XML and validates references independently of renderer limits. Use it when the original records matter. [hollowrwr](../tools/hollowrwr/) can optimise a separate copy offline, leaving the viewer and source model unchanged.
+2. **Read the data.** [rwr_data](../crates/rwr_data/src/lib.rs) parses XML and validates references independently of renderer limits. Use it when the original records matter.
 3. **Prepare assets.** [bevy_rwr_assets](../crates/bevy_rwr_assets/src/lib.rs) converts the data into typed models, skeletons and clips for Bevy. This is where renderable point bindings and skeleton limits enter the picture.
 4. **Play and draw.** [bevy_voxel_anim](../crates/bevy_voxel_anim/src/lib.rs) accepts asset handles, prepares characters when assets are ready and evaluates their poses. A standalone host can supply its own assets, camera and controls without installing the viewer or discovering RWR.
+
+### Why hollowing stays offline
+
+The viewer and LAB BENCH [cache every bound point](../crates/bevy_voxel_anim/src/cache.rs) supplied by the loader. This keeps one geometry entry per model and preserves detail at the cost of storing interior points. Authors can use [hollowrwr](../tools/hollowrwr/README.md) to optimise a separate copy and keep the original for editing.
+
+In the [original visual comparison](../.agent/plans/archive/plan_00003_gpu_point_cloud_optimisation.md#phase-2--hollow-cached-gpu-geometry), removing points covered on six faces changed six of eight views. Requiring all 26 neighbours matched those captures but removed only 1.48% of bound points in that catalogue. Revisit [runtime hollowing](../.agent/plans/archive/plan_00018_voxel_rendering.md#pre-stage-6--retire-runtime-hollowing) if a filter preserves the reference images and produces a repeatable frame-time saving on the same workload.
 
 ## Error handling
 

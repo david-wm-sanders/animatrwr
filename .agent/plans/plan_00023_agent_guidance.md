@@ -1,13 +1,13 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — [Public contract inventory complete](#2b-results) · [Explain decisions](#2c--explain-decisions) next · Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results)
+**Status** — [Stage 2 complete](#2c-results) · [Verification matrix](#stage-3--verification-matrix) next · Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results)
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Last verified** — [2B results](#2b-results) against `4f41bdd`. Playback and documentation checks passed. Strict all-target Clippy flagged 20 diagnostics in unchanged test code.
-- **Next action** — [2C](#2c--explain-decisions). Trial short decision entries for offline hollowing and the deferred parallel playback crossover.
+- **Last verified** — [2C results](#2c-results) against `6008fd9`. Checked both decision entries against source and archived evidence.
+- **Next action** — [Stage 3](#stage-3--verification-matrix). Map changed areas to focused checks, prerequisites and reasons to widen verification.
 - **Next review** — Checkpoint B after Stage 4 covers the local guides, public contracts, decision entries, verification routes and handovers.
 - **Known issue** — An archived plan can contain unchecked historical tasks. Follow its review log and active successor.
 
@@ -16,8 +16,8 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Map existing guidance](#stage-1--map-existing-guidance) | [Complete](#stage-1-results) · Checkpoint A approved |
-| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | [2A complete](#2a-results) · [2B complete](#2b-results) · [2C · Decisions](#2c--explain-decisions) next |
-| 3 | [Verification matrix](#stage-3--verification-matrix) | Proposed |
+| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | Complete · [2A](#2a-results) · [2B](#2b-results) · [2C](#2c-results) |
+| 3 | [Verification matrix](#stage-3--verification-matrix) | Next |
 | 4 | [Handover convention](#stage-4--handover-convention) | Proposed · Checkpoint B |
 | 5 | [Research lifecycle](#stage-5--research-lifecycle) | Proposed |
 | 6 | [Planning maintenance](#stage-6--planning-maintenance) | Investigation · Checkpoint C |
@@ -155,9 +155,9 @@ cargo clippy --locked -p bevy_voxel_anim --lib --test playback --examples -- -D 
 
 Extend the relevant architecture page only where it lacks a useful explanation. Link from the README or root guide if discovery is difficult. Keep a decision beside the subsystem it explains.
 
-- [ ] Trial offline hollowing as an adopted decision and the [parallel ECS crossover](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) as deferred work. Include scope, status, rationale, principal trade-off, evidence and a reason to revisit it.
-- [ ] Check each claim against current code and the relevant plan. Label defaults, optional implementations, experiments and deferred designs explicitly.
-- [ ] Link to the precise decision or measurement. Keep timing tables, rejected alternatives and full histories in the originating plan.
+- [x] Trial offline hollowing as an adopted decision and the [parallel ECS crossover](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) as deferred work. Include scope, status, rationale, principal trade-off, evidence and a reason to revisit it.
+- [x] Check each claim against current code and the relevant plan. Label defaults, optional implementations, experiments and deferred designs explicitly.
+- [x] Link to the precise decision or measurement. Keep timing tables, rejected alternatives and full histories in the originating plan.
 
 | Candidate question | Evidence to review |
 | --- | --- |
@@ -170,6 +170,15 @@ Extend the relevant architecture page only where it lacks a useful explanation. 
 | Why separate a preview, launch flags and saved settings? | [Settings workflow](../../docs/viewer-development.md#maintain-viewer-settings) and [Plan 40](archive/plan_00040_viewer_settings.md) |
 
 **Acceptance** — A reader can trace an adopted choice to evidence and distinguish it from an unimplemented proposal. Each entry explains when the decision might change.
+
+#### 2C results
+
+- **Adopted · [Offline hollowing](../../docs/architecture.md#why-hollowing-stays-offline).** The [loader](../../crates/bevy_rwr_assets/src/model.rs) supplies bound points, the [cache](../../crates/bevy_voxel_anim/src/cache.rs) allocates the complete slice by asset ID and the [offline tool](../../tools/hollowrwr/src/main.rs) owns filter selection. The [LAB BENCH comparison](../../README.md#benchmark-lab-bench) now links to the decision.
+- **Deferred · [Parallel ECS playback](../../crates/bevy_voxel_anim/docs/render-architecture.md#why-pose-evaluation-stays-serial).** Checked the [scheduled evaluator](../../crates/bevy_voxel_anim/src/schedule.rs) and its [test-only alternative](../../crates/bevy_voxel_anim/src/animation.rs). The [grid pairs](ref/plan_00018_pose_grid_c.csv) and [standalone results](ref/plan_00018_pose_scale.csv) address different workloads. [Plan 43](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) owns the threshold experiment.
+
+Reviewed tracked evidence at `6008fd9` using `rg` and `Import-Csv`. A Python check resolved 323 local Markdown links and anchors across the five edited documents and both local guides. `git diff --check` passed. No new captures or timings.
+
+Keep each decision beside the behaviour it explains, link to the original comparison and state what evidence would justify revisiting it.
 
 ## Stage 3 — Verification matrix
 

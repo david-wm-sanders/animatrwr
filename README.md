@@ -253,7 +253,7 @@ Check the `geometry_cache` lines before comparing runs. `scene_points` counts ev
 
 `voxel_bindings mode=custom material_assets=0` identifies the renderer. This replaces the old `material_writes` diagnostic. The timing CSV is unchanged. Inspect `VoxelBindGroups` in the render world for group counts. GPU uploads require separate measurement.
 
-LAB BENCH renders full detail. For the same 266 vanilla models, older `hollowing=Faces` runs drew 522,837 points and full detail draws 562,442. Treat these as separate workloads.
+LAB BENCH [renders full detail](docs/architecture.md#why-hollowing-stays-offline). For the same 266 vanilla models, older `hollowing=Faces` runs drew 522,837 points and full detail draws 562,442. Treat these as separate workloads.
 
 Lower timings are faster. Playback rows measure individual updates. Entry and exit rows total five frames each.
 
