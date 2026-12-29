@@ -254,7 +254,7 @@ fn gpu_growth_reuse_and_device_recreation() {
     prepare(&gpu, &mut pages, &buffers, id);
     uploads.write(&pages, &gpu.1);
     uploads.collect(&pool);
-    assert!(uploads.pending.is_empty());
+    assert_eq!(uploads.pending, []);
     assert!(uploads.ready_page(&second, &pages).is_some());
     let grown = read(&gpu, pages.get(id).unwrap());
     assert_eq!(grown.len(), 32);

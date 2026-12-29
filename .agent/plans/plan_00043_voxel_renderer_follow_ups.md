@@ -4,6 +4,16 @@
 
 Use this plan to pick up an unanswered question without replaying the renderer's development history. [Plan 18](archive/plan_00018_voxel_rendering.md#review-log) preserves the original comparisons. The [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) describes the current paths. Keep Auto on Low and ECS playback serial until separately reviewed.
 
+## Handover
+
+- **Resume** — Deferred. If resumed, start with [Stage 1](#stage-1--qualify-billboard-rendering), the DX12 GPU-counted moving-grid failure. The [ECS crossover](#stage-2--find-the-ecs-crossover) is a separate experiment.
+- **Last verified** — `bdd522d` [transferred the open work](#review-log). [Renderer cleanup](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) records retained checks and known differences.
+- **Review** — No run pending. Stop at Review A before recommending a submission path.
+- **Next action** — Check that the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) before comparing DX12 with Vulkan. Isolate one camera first.
+- **Known issue** — Keep DX12 GPU-counted submission out of recommendations pending [diagnosis](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). High uses CPU-counted submission.
+
+Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) for historical filters. See [High and Ultra sign-off](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review), [capture qualification](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) and [fading](plan_00041_smooth_gpu_indirect_and_model_fades.md) for related work.
+
 ## Progress
 
 | Stage | Question | Status |
@@ -62,7 +72,7 @@ Keep [smooth GPU-indirect and model-specific fades](plan_00041_smooth_gpu_indire
 
 | Plan 18 work | Reopen only to answer this question |
 | --- | --- |
-| [Stage 4](archive/plan_00018_voxel_rendering.md#stage-4--compare-billboard-strategies) | Did C3 improve on A + D2 beyond geometry savings? Use both builds from `569c0b0`, 32-byte points and the original 267-model roster if recoverable. Record vertex invocations, memory, draw and binding counts and independent playback. |
+| [Stage 4](archive/plan_00018_voxel_rendering.md#stage-4--compare-billboard-strategies) | Did C3 improve on A + D2 beyond geometry savings? Check [source availability](archive/plan_00023_agent_guidance.md#recovery-gaps) before using both builds from `569c0b0`, 32-byte points and the original 267-model roster. Record vertex invocations, memory, draw and binding counts and independent playback. |
 | [6A.6–7](archive/plan_00018_voxel_rendering.md#6a6--measure-c-against-b-and-e1) | What did custom bindings save over E1 and shared materials? Keep two children at `b9eacfe`. Stress page churn, device recreation, retained memory and concurrent capture. |
 | [6B.3–4](archive/plan_00018_voxel_rendering.md#6b3--verify-visual-parity-and-visibility) | What changed between two draws and one two-instance draw at `e336454`? Match layer order, depth ties, edge culling, 16,384-quad boundaries, playback and capture before timing. |
 | [Geometry](archive/plan_00018_voxel_rendering.md#other-rendering-experiments) | Compare indexed instancing B with strip C1, generated list C2 with indexed C3, then C1 with C2. Consider distant one-pixel points, native point sprites or mesh shaders only with coverage and portability checks. |
@@ -72,6 +82,8 @@ Keep [smooth GPU-indirect and model-specific fades](plan_00041_smooth_gpu_indire
 Pre-6.1's runtime hollowing comparison was deliberately skipped. Keep [hollowrwr](archive/plan_00019_hollowrwr.md) offline. Historical measurements require matching inputs and revisions. Record unavailable controls explicitly.
 
 ## Stage 6 — Verify and decide
+
+Keep the [two-character reference discrepancy](archive/plan_00042_renderer_research_cleanup.md#stage-3u--sparse-surface-controls) open. Before attempting historical parity, establish whether the [patched build and original inputs](archive/plan_00023_agent_guidance.md#recovery-gaps) can be recovered. Keep the 266-model ordering trial deferred until its roster matches.
 
 - [ ] Use the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) and [hash-first comparison](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Compare fixed-pose [Photographrwr](../skills/photographrwr/SKILL.md) and F12 captures with approved references. Investigate changed silhouettes, contours, motion, depth and alpha before replacing any evidence.
 - [ ] Check single view, full and partial grids, rotation methods, skinning bypass, bone colours, sticks, transitions, embedded fallback, standalone use and resource cleanup. Distinguish automated checks from user review.

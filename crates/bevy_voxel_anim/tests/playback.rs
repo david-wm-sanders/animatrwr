@@ -43,6 +43,64 @@ fn animation_plugin_reuses_explicit_asset_registration() {
 }
 
 #[test]
+fn standalone_reader_sees_the_final_pose_once_in_the_spawn_update() {
+    #[derive(Resource, Default)]
+    struct Completions(Vec<Vec3>);
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin))
+        .init_resource::<Completions>();
+    let (model, clips) = assets(app.world_mut());
+    let end = {
+        let mut animations = app
+            .world_mut()
+            .resource_mut::<Assets<VoxelAnimationAsset>>();
+        let mut asset = animations.get_mut(&clips).unwrap();
+        asset.clips[0].looped = false;
+        asset.clips[0].end_time
+    };
+
+    app.add_systems(
+        Update,
+        (
+            (move |mut commands: Commands| {
+                spawn_voxel_character_with_playback(
+                    &mut commands,
+                    model.clone(),
+                    clips.clone(),
+                    Transform::IDENTITY,
+                    AnimationPlayer {
+                        clip_name: "swing".into(),
+                        time: end,
+                        playing: true,
+                        speed: 1.0,
+                    },
+                );
+            })
+            .run_if(run_once)
+            .in_set(VoxelSpawnSet::Configure),
+            (|mut finished: MessageReader<AnimationFinished>,
+              poses: Query<&SkeletonData>,
+              mut seen: ResMut<Completions>| {
+                for message in finished.read() {
+                    let pose = poses.get(message.entity).unwrap();
+                    seen.0.push(pose.particle_positions[2]);
+                }
+            })
+            .after(VoxelAnimSet::Animate),
+        ),
+    );
+
+    for _ in 0..2 {
+        app.update();
+        assert_eq!(
+            app.world().resource::<Completions>().0,
+            [Vec3::new(2., 2., 0.)]
+        );
+    }
+}
+
+#[test]
 fn configured_character_reaches_debug_draw_and_visibility_in_one_update() {
     use bevy::camera::visibility::VisibilitySystems;
 

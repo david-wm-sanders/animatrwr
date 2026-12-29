@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bevy Application Architecture"
+  short_description: "Design Bevy workspaces, controls and localised UI"
+  default_prompt: "Use $bevy-application-architecture to plan a Bevy workspace and trace a keyboard shortcut and button through one action."

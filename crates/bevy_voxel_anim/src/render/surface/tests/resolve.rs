@@ -193,7 +193,7 @@ fn readback(world: &World, mut encoder: CommandEncoder, targets: &[Texture; 4], 
 }
 
 fn verify(native: &[u8], control: &[u8], explicit: &[u8], blues: &[u8]) {
-    for (p, lanes) in blues.chunks_exact(4).enumerate() {
+    for (p, lanes) in blues.as_chunks::<4>().0.iter().enumerate() {
         let n = ((p % SIZE as usize + p / SIZE as usize) / 31) % 5;
         for (i, &b) in lanes.iter().enumerate() {
             assert!(

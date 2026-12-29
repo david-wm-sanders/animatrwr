@@ -253,7 +253,7 @@ Check the `geometry_cache` lines before comparing runs. `scene_points` counts ev
 
 `voxel_bindings mode=custom material_assets=0` identifies the renderer. This replaces the old `material_writes` diagnostic. The timing CSV is unchanged. Inspect `VoxelBindGroups` in the render world for group counts. GPU uploads require separate measurement.
 
-LAB BENCH renders full detail. For the same 266 vanilla models, older `hollowing=Faces` runs drew 522,837 points and full detail draws 562,442. Treat these as separate workloads.
+LAB BENCH [renders full detail](docs/architecture.md#why-hollowing-stays-offline). For the same 266 vanilla models, older `hollowing=Faces` runs drew 522,837 points and full detail draws 562,442. Treat these as separate workloads.
 
 Lower timings are faster. Playback rows measure individual updates. Entry and exit rows total five frames each.
 
@@ -468,6 +468,27 @@ cargo run -p rwr_data --example inspect -- src/assets/soldier_agent_female_xmas.
 cargo run -p bevy_voxel_anim --example playback
 ```
 
+### Verification matrix
+
+Work from the workspace root. For Rust changes start with `cargo check --locked -p <package>` and a focused test such as `cargo test --locked -p <package> --lib <filter>`. Check that the intended tests actually ran. Use `--test <target>` for integration tests. Rebuild after changing embedded assets, shaders or translations.
+
+Test independent rules as pure functions where practical. Keep queries, change detection, state updates and dispatch in systems. Use a Bevy app to test ordering, focus or message delivery across updates.
+
+| Changed area | First check | When to go further |
+| --- | --- | --- |
+| Documentation | Check links, heading anchors and examples against source. Check incoming links after moves. | For Rustdoc run `cargo doc --locked -p <package> --no-deps` and `cargo test --locked -p <package> --doc`. Prose alone needs no benchmark. |
+| XML and validation | `cargo test --locked -p rwr_data --test validation` covers malformed input, metadata and ordering. | Run the full package suite and affected loaders or tools when mappings change. |
+| Package discovery | Run `cargo test --locked -p rwr_catalog --no-default-features` and separately `cargo test --locked -p rwr_catalog --features bevy`. | For real paths or animation pairing use the [installed catalogue checks](#rendering-checklist). |
+| Viewer UI and Fluent | `cargo test --locked -p animatrwr --lib -- i18n ui::tools ui::search` | Ask the user to [check focus, language switching and expanded text](docs/viewer-development.md#verify-changes) in a visible window. |
+| Preferences | `cargo test --locked -p animatrwr --lib settings::` | Follow the [preference checks](docs/viewer-development.md#add-a-preference-safely) for temporary settings files, malformed input, launch overrides, rollback and restart. |
+| Animation and skinning | For [fade maths](crates/bevy_voxel_anim/src/proximity.rs) use `cargo test --locked -p bevy_voxel_anim --lib proximity::tests`. For scheduling use `cargo test --locked -p bevy_voxel_anim --test playback`. | For point layout use the [packing test](crates/bevy_voxel_anim/AGENTS.md#first-checks-from-the-workspace-root). Check affected hosts and [compare poses](.agent/skills/photographrwr/SKILL.md#photograph-a-skeleton) when motion changes. |
+| Rendering and exports | Check [matched captures](.agent/skills/photographrwr/SKILL.md#viewer-regression-checks) on a GPU. The HUD fixture uses embedded assets. Outline scenes need vanilla content. | Check transparent PNGs separately. [Sequence conversion](.agent/skills/photographrwr/SKILL.md#convert-the-pngs) also needs PowerShell, FFmpeg and ffprobe. Use a visible window for presentation checks. |
+| Performance | [Supervised LAB BENCH](.agent/skills/benchmark-lab-bench/SKILL.md#run-matched-comparisons) needs release builds, installed content, PowerShell, Python 3.11+ and NVIDIA telemetry. Measure same-build variation first. | Hold hardware, backend, workload and pacing fixed. Report median and p95 in ms. [Headless calibration](.agent/skills/benchmark-lab-bench/SKILL.md#choose-the-measurement) covers full-grid playing and paused medians. Confirm marginal results and transitions windowed. |
+
+**GPU evidence.** Compare deterministic outputs with the [approved hashes and matching inputs](.agent/skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) outside timed runs. Recover only unresolved references. Use the [GPU supervisor](.agent/skills/benchmark-lab-bench/SKILL.md#run-a-single-benchmark) for instrumented workloads. Record adapter, backend, memory recovery and any stop reason. [Investigate a stopped run](.agent/skills/benchmark-lab-bench/SKILL.md#stop-and-resume) before continuing.
+
+**Before handover.** For public APIs, shared dependencies, schedule contracts or GPU layouts, include affected consumers, examples and feature combinations. Run `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` and [both Clippy checks](#rust-and-clippy-checks). List passes, ignored tests, skipped checks and failures separately. For a known failure, preserve the assertion and link the matching evidence and revision. Flag any new difference.
+
 ### Rust and Clippy checks
 
 All packages inherit the [workspace lint policy](Cargo.toml). Add `[lints]` with `workspace = true` to each new package. The policy forbids unsafe Rust, enables Clippy’s pedantic group with selected exceptions and denies `unwrap()`, `expect()` and `panic!` in production. The [Clippy configuration](clippy.toml) permits these in tests. Examples follow production rules.
@@ -485,21 +506,21 @@ cargo clippy -p rwr_catalog --no-default-features --all-targets --locked -- -D w
 
 ### Rendering checklist
 
-With RWR installed, run `cargo test --lib installed_catalog_and_grid -- --ignored --nocapture` to test the installed catalog without opening a window. Set `RWR_DIR` to the installation directory for this test if Steam detection is unavailable.
+With RWR installed, run `cargo test --locked -p animatrwr --lib installed_catalog_and_grid -- --ignored --nocapture` to test the installed catalogue without opening a window. Use the filter `installed_package_viewer_and_grid` for explicit animation pairing and optional Workshop content. Report absent packages as skipped. Set `RWR_DIR` to the installation directory if Steam detection is unavailable.
 
-For repeatable outline checks, use the installed vanilla catalogue and a GPU. The example captures eight paused scenes headlessly by default. Choose fresh directories for each run. Omitting `--output` uses `target/outline-references/`.
+For repeatable outline checks, use the installed vanilla catalogue and a GPU. The example captures eight paused scenes headlessly by default. Choose fresh directories for each run. If no approved manifest exists, capture and review the baseline before changing builds. Otherwise start with the candidate and [compare hashes](.agent/skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures).
 
 ```powershell
 cargo build --locked --release --example outline_references
 $refs = './target/release/examples/outline_references.exe'
 & $refs --output target/references/candidate
-& $refs --windowed --output target/references/control
+# Only for a mismatch, with the verified control available
 & $refs --compare target/references/control target/references/candidate --output target/references/diff
 ```
 
-The GPU-free comparison accepts two capture directories or two 800 × 600 RGB8 PNGs. A pixel mismatch returns a nonzero exit code and saves both images and their difference. For renderer changes, capture the control with the baseline build first. See the [visual checks](.agent/skills/photographrwr/SKILL.md#viewer-regression-checks) for fixed HUD captures and transparent export tests.
+The GPU-free comparison accepts two capture directories or two 800 × 600 RGB8 PNGs. A pixel mismatch returns a nonzero exit code and saves both images and their difference. Use `--windowed` for a separate presentation check. See the [visual checks](.agent/skills/photographrwr/SKILL.md#viewer-regression-checks) for fixed HUD captures and transparent export tests.
 
-For interactive checks, start the viewer with `cargo dev`.
+For interactive checks, the user runs `cargo dev` unless they delegate the review. Choose the checks affected by the change.
 
 - Check `soldier_agent_female`, `costume_bat` and `costume_panda` for complete limbs, correct colors and outlines, and no stray point at the origin.
 - Check orbit, zoom, clip transitions, pause, frame stepping, and the G/B/C overlays. Confirm model changes retain the selected clip.

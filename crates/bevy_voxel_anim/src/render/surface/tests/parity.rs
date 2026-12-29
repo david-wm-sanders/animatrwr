@@ -381,11 +381,11 @@ fn authored_alpha_applies_to_cowboy_and_outline() {
         assert!(outline > 0);
         for (label, opacity, expected) in [("half", 0.5, alpha / 2), ("full", 1., alpha)] {
             let image = replay.fade(&format!("alpha{alpha}-{label}"), 1, opacity);
-            for (pixel, samples) in image.chunks_exact(4).zip(&hits) {
+            for (pixel, samples) in image.as_chunks::<4>().0.iter().zip(&hits) {
                 let coverage = samples.iter().filter(|s| s.owner != 0).count();
                 assert_eq!(usize::from(pixel[3]), coverage * usize::from(expected) / 4);
                 if pixel[3] == 0 {
-                    assert_eq!(pixel, [0; 4]);
+                    assert_eq!(pixel, &[0; 4]);
                 }
             }
         }

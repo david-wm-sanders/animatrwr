@@ -6,14 +6,15 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | See [00042 · Renderer cleanup](.agent/plans/archive/plan_00042_renderer_research_cleanup.md#stage-5-results) for retained checks and known discrepancies. Run GPU checks under the [GPU supervisor](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Keep the two-ghost, moving-pane and surface comparisons. Use the [retirement inventory](.agent/plans/ref/plan_00042_renderer_inventory.md#stage-4b-retirements) for historical filters. [00027 · High and Ultra](.agent/plans/plan_00027_point_cloud_render_strategies.md#26c--verify-and-review) is signed off. See [00025 · capture](.agent/plans/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export), [00041 · fading](.agent/plans/plan_00041_smooth_gpu_indirect_and_model_fades.md) and [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md). Keep production ECS playback serial until the [crossover study](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover). |
-| Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Map project guidance alongside [00044 · Stage 1](.agent/plans/plan_00044_bevy_application_architecture.md#stage-1--identify-reusable-conventions) for the portable Bevy guide. |
+| Planning helper | [00045 · Read-only plan checks](.agent/plans/plan_00045_planning_helper.md#handover) · Proposed. Implementation awaits a separate request. |
+| Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 
-Follow the user's current request. Refresh these links when priorities change or plans move.
+Follow the user's current request. Check the handover and review log against the working tree.
 
 ## Working agreements
 
 - Check Git status first and preserve unrelated edits. Treat installed game and Workshop files as read-only.
+- Before editing [voxel animation](crates/bevy_voxel_anim/AGENTS.md) or the [viewer](src/plugins/viewer/AGENTS.md), read the linked local guide. Read both for changes crossing that boundary.
 - Keep parsing and standalone discovery independent of Bevy. Keep the animation plugin independent of discovery and viewer UI. Preserve deterministic exports and the embedded viewer fallback.
 - Prefer [typed errors with `thiserror`](docs/architecture.md#error-handling). Preserve causes and match variants for recovery. Keep `anyhow` confined to `hollowrwr`.
 - Follow the [viewer guide](docs/viewer-development.md) for Enhanced Input, Feathers and `bsn!`. Route keys and widgets through the same actions. Update all Fluent locales and typed callers together. Keep terminal and CSV output in English.
@@ -21,15 +22,22 @@ Follow the user's current request. Refresh these links when priorities change or
 
 ## Verification
 
-- Run focused tests from the workspace root. Rebuild after changing embedded assets, shaders or translations. Use release builds for timings.
-- For deterministic rendering experiments, [compare capture hashes](.agent/skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) against an approved manifest before restoring or regenerating historical frames. Measure performance separately.
-- For wider changes run `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` and [both Clippy checks](README.md#rust-and-clippy-checks).
+- Use the [verification matrix](README.md#verification-matrix) to choose focused tests, prerequisites and wider checks. Report skipped and ignored checks separately from passes.
 - **Leave interactive `cargo dev` checks to the user unless requested.** Give a short [visual or input checklist](README.md#rendering-checklist). Distinguish automated results from user observations.
 
-## Plans and handover
+## Planning checklist
 
-- Check [active](.agent/plans/) and [archived](.agent/plans/archive/) plans. Increment the highest number across both for `.agent/plans/plan_NNNNN_descriptive_name.md`.
-- Link stages from the progress table. Tick verified steps as you go. Record revision, commands, findings, limitations and decisions. Stop at agreed checkpoints. Ask before archiving and fix moved links.
-- Keep prototypes in `experiments/`, rebuildable evidence in `target/` and user exports in `renders/`. Summarise results in tracked documents. Save requested durable evidence in `.agent/plans/ref/`.
+1. Check [active](.agent/plans/) and [archived](.agent/plans/archive/) plans on disk, including ignored drafts. Increment the highest ID for `.agent/plans/plan_NNNNN_descriptive_name.md`. Link stages from the progress table.
+2. Tick verified steps as you go. Record revision, commands, results and decisions. Keep the handover current with where to resume, last verified evidence, pending review, next action and limits. Stop at agreed checkpoints.
+3. Before archiving, transfer open work and link back to evidence. Get explicit approval. Review the move, fix incoming and outgoing links, preserve the review log and refresh [priorities](#suggested-next-tasks) whenever the next task changes.
+
+## Research retirement checklist
+
+1. Define the baseline, success criteria, retirement condition and smallest lasting regression check. Keep prototypes in `experiments/`, rebuildable outputs in `target/` and user exports in `renders/`.
+2. Record inputs, commands and limitations in the plan. Save durable evidence in `.agent/plans/ref/`. [Compare approved hashes](.agent/skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before regenerating captures. Measure performance separately.
+3. Verify replacement coverage and get approval before removal. Preserve unresolved differences. Before a squash or branch deletion, check that needed revisions remain reachable. If necessary, propose an annotated tag and verify its remote target and restoration after approval.
+
+## Git
+
 - Commit and push only when authorised. Include plan updates, explicitly stage intended files under ignored `.agent/` and review the staged diff.
 - Before implementation commits, review package versions and `Cargo.lock`. Discuss breaking changes. Documentation alone needs no version bump.

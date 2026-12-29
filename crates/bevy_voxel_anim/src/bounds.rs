@@ -242,7 +242,7 @@ mod tests {
         let bounds = BoneBounds::new(&points);
         let corners = bounds.world_corners(&skin, &world).unwrap();
         assert_eq!(corners.len(), 16);
-        for (&(bone, _), group) in bounds.bind_boxes().iter().zip(corners.chunks_exact(8)) {
+        for (&(bone, _), group) in bounds.bind_boxes().iter().zip(corners.as_chunks::<8>().0) {
             let min = group.iter().copied().reduce(Vec3::min).unwrap();
             let max = group.iter().copied().reduce(Vec3::max).unwrap();
             for point in points.iter().filter(|p| p.bone_index as usize == bone) {

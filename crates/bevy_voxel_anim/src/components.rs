@@ -170,6 +170,41 @@ pub struct SkinnedBillboard {
 pub use SkinnedBillboard as SkinnedMeshInstance;
 
 /// Emitted when playback stops at the forward or reverse boundary of a one-shot clip.
+///
+/// Read this buffered message in `Update` after [`crate::VoxelAnimSet::Animate`].
+/// A stopped player emits nothing on subsequent updates. Loop wraps and the
+/// outgoing side of a cross-fade also produce no completion message.
+///
+/// # Example
+///
+/// Save the evaluated pose when a character finishes. Another system may have
+/// removed the character by the time a reader runs.
+///
+/// ```
+/// use bevy::prelude::*;
+/// use bevy_voxel_anim::prelude::{AnimationFinished, SkeletonData, VoxelAnimSet, VoxelPlaybackPlugin};
+///
+/// #[derive(Resource, Default)]
+/// struct LastPose(Option<SkeletonData>);
+///
+/// fn save_pose(
+///     mut finished: MessageReader<AnimationFinished>,
+///     poses: Query<&SkeletonData>,
+///     mut last: ResMut<LastPose>,
+/// ) {
+///     for message in finished.read() {
+///         if let Ok(pose) = poses.get(message.entity) {
+///             last.0 = Some(pose.clone());
+///         }
+///     }
+/// }
+///
+/// App::new()
+///     .add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin))
+///     .init_resource::<LastPose>()
+///     .add_systems(Update, save_pose.after(VoxelAnimSet::Animate))
+///     .update();
+/// ```
 #[derive(Message, Clone, Debug)]
 pub struct AnimationFinished {
     /// Character that reached the boundary.

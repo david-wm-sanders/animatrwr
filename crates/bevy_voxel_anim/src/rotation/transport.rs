@@ -289,10 +289,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "The smoothstep endpoints and midpoint are exact"
-    )]
     fn range_is_finite_ordered_and_smooth_at_its_limits() {
         for (low, high) in [
             (-1., 180.),
@@ -315,10 +311,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "Unwrapping adds exact integer multiples of 360 degrees"
-    )]
     fn unwraps_across_both_sides_of_a_full_transition_and_resets() {
         let mut phases = [
             (0., 0.),

@@ -498,7 +498,8 @@ impl Replay<'_> {
             rest.split_at(rest.len() - capacity - self.draws.len() * COMMAND_WORDS);
         let (remap, commands) = rest.split_at(capacity);
         let mut draws = Vec::with_capacity(self.draws.len());
-        for (draw, command) in self.draws.iter().zip(commands.chunks_exact(COMMAND_WORDS)) {
+        let (commands, _) = commands.as_chunks::<COMMAND_WORDS>();
+        for (draw, command) in self.draws.iter().zip(commands) {
             let range = &self.ranges[draw.slot as usize];
             let span = range.start as usize..range.end as usize;
             let (local_bits, remaining) = bits.split_at(span.len().div_ceil(32));
@@ -514,7 +515,7 @@ impl Replay<'_> {
                 remap_start: range.start,
             });
         }
-        assert!(bits.is_empty());
+        assert_eq!(bits, &[] as &[u32]);
         draws
     }
 

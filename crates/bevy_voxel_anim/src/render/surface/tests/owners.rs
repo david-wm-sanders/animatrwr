@@ -229,7 +229,7 @@ fn cowboy_surface_matches_posed_centres() {
         assert_eq!(reference.len(), pixels.len() * 4);
         let mismatches = pixels
             .iter()
-            .zip(reference.chunks_exact(4))
+            .zip(reference.as_chunks::<4>().0)
             .filter(|(p, rgba)| {
                 let covered = p.iter().filter(|s| s.owner != 0).count();
                 (covered * 255).abs_diff(usize::from(rgba[3]) * 4) > 4
