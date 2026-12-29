@@ -68,11 +68,18 @@ impl CameraPass {
             } else {
                 BufferUsages::STORAGE
             };
-            // Only the test harness reads back jobs, rank owners, depth and winners.
+            // Only the test harness reads back intermediate results.
             #[cfg(test)]
             let usage = if matches!(
                 slot,
-                Slot::Jobs | Slot::Sources | Slot::Scene | Slot::Raw | Slot::Output
+                Slot::Jobs
+                    | Slot::Sources
+                    | Slot::Scene
+                    | Slot::Raw
+                    | Slot::Output
+                    | Slot::Headers
+                    | Slot::Sums
+                    | Slot::Status
             ) {
                 usage | BufferUsages::COPY_SRC
             } else {
