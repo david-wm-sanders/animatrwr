@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import plans
+from plan_archive import Preview, unified_diff
+from plan_markdown import parse
 
 SCRIPT = Path(__file__).with_name("plans.py").resolve()
 
@@ -50,9 +52,9 @@ class Checkout(unittest.TestCase):
         else:
             link.symlink_to(outside, target_is_directory=True)
 
-    def report(self, command, status=0):
+    def report(self, command, status=0, *args):
         result = subprocess.run(
-            [sys.executable, "-X", "utf8", str(SCRIPT), command],
+            [sys.executable, "-X", "utf8", str(SCRIPT), command, *args],
             cwd=self.root,
             capture_output=True,
             encoding="utf8",
@@ -287,6 +289,173 @@ line)
         self.write("bad.md").write_bytes(b"\xff")
         self.track("bad.md")
         self.assertIn("incomplete 1", self.report("check", 2))
+
+
+class Archive(Checkout):
+    first = ".agent/plans/plan_00001_first.md"
+    second = ".agent/plans/plan_00002_second.md"
+
+    def test_only_destinations_change_with_mixed_line_endings(self):
+        text = (
+            '\ufeff[one](ref/a%20b.md?x=1#repeat-1) ![two](<ref/a b.png> "title")\r\n'
+            "Unrelated work in progress\n[local](#same) [root](../../) [query](?foo)\r\n"
+            "~~~md\n[example](other.md)\n~~~\r\n"
+            "[web](https://example.com/page) [peer](plan_00002_second.md?#)"
+        )
+        moved = ".agent/plans/archive/plan_00001_first.md"
+        preview = Preview({self.first: moved})
+        result = preview.rewrite(self.first, text, parse(text[1:]))
+        expected = (
+            text.replace("ref/", "../ref/")
+            .replace("(../../)", "(../../../)")
+            .replace("(plan_00002", "(../plan_00002")
+        )
+        self.assertEqual(result, expected)
+        self.assertIn("\\ No newline at end of file", unified_diff(self.first, moved, text, result))
+
+    def test_both_endpoints_use_original_paths(self):
+        preview = Preview(
+            {
+                self.first: ".agent/plans/archive/plan_00001_first.md",
+                self.second: ".agent/plans/archive/plan_00002_second.md",
+            }
+        )
+        text = "[peer](plan_00002_second.md) [historic](archive/plan_00003_test.md)"
+        self.assertEqual(
+            preview.rewrite(self.first, text, parse(text)), text.replace("archive/", "")
+        )
+        text = "[first](../plan_00001_first.md) [self](#details)"
+        self.assertEqual(
+            preview.rewrite(".agent/plans/ref/map.md", text, parse(text)),
+            text.replace("../", "../archive/"),
+        )
+
+    def test_uncertain_syntax_is_untouched(self):
+        preview = Preview({self.first: ".agent/plans/archive/plan_00001_first.md"})
+        text = "[![image](icon.png)](page.md)\n[uncertain](dir%2Fpath.md)"
+        doc = parse(text)
+        self.assertEqual(preview.rewrite(self.first, text, doc), text)
+        self.assertEqual(len(doc.unsupported), 1)
+        self.assertEqual(len(preview.uncertain), 1)
+
+    def test_preview_uses_working_files_and_keeps_historical_findings(self):
+        old = "plan_00001_first.md"
+        other = "plan_00002_second.md"
+        self.write("AGENTS.md", f"## Suggested next tasks\n[task]({self.first}#repeat-1)\n")
+        page = self.write(self.first, "# Original\n")
+        self.track(self.first, "AGENTS.md")
+        self.write(self.second, f"[peer]({old}#repeat-1)\n")
+        self.write("docs/photo 1.png")
+        self.track("docs")
+        page.write_bytes(
+            (
+                "# Repeat\r\n# Repeat\r\n- [ ] Needs a successor\r\n"
+                f"[draft]({other}) ![photo](../../docs/photo%201.png?x=1#frame)\r\n"
+                "[dead](missing.md) [bad heading](#absent)"
+            ).encode()
+        )
+        before = self.snapshot()
+        result = self.report("preview-archive", 0, self.first, self.second)
+        self.assertEqual(result, self.report("preview-archive", 0, self.second, self.first))
+        self.assertEqual(before, self.snapshot())
+        self.assertIn("new fixes 0", result)
+        self.assertIn("existing fixes 3", result)
+        self.assertIn("archived root priority", result)
+        self.assertIn("archived, 1 unchecked", result)
+        self.assertIn(f"+[task](.agent/plans/archive/{old}#repeat-1)", result)
+        self.assertIn(f"--- a/{self.first}\n+++ b/.agent/plans/archive/{old}", result)
+        self.assertIn(f"+[draft]({other}) ![photo](../../../docs/photo%201.png?x=1#frame)", result)
+        self.assertIn("+[dead](../missing.md) [bad heading](#absent)", result)
+        self.assertNotIn("# Original", result)
+        self.assertNotIn(f"--- a/{self.second}", result)
+        self.assertIn(r"\ No newline at end of file", result)
+
+    def test_unsupported_line_left_for_review_can_introduce_new_failure(self):
+        self.write(self.first, "# Title\n")
+        self.write("README.md", f"[ref][name] [task]({self.first})\n")
+        self.track(self.first, "README.md")
+        result = self.report("preview-archive", 1, self.first)
+        self.assertIn("new fixes 1", result)
+        self.assertIn(f"README.md:1  {self.first}  missing file", result)
+        self.assertIn("unsupported 1", result)
+        self.assertNotIn("--- a/README.md", result)
+
+    def test_repeated_occurrences_and_a_previously_missing_destination(self):
+        self.write(self.first, "# First\n")
+        future = ".agent/plans/archive/plan_00001_first.md"
+        self.write("README.md", f"[a]({self.first}) [b]({self.first}) [future]({future})\n")
+        self.track(self.first, "README.md")
+        result = self.report("preview-archive", 0, self.first)
+        self.assertIn("link edits 2 across 1 files", result)
+        self.assertIn("resolved by move 1", result)
+        self.assertIn(f"+[a]({future}) [b]({future}) [future]({future})", result)
+
+    def test_discard_stale_preview_and_reread_draft(self):
+        self.write(self.first, "[start](before.md)")
+        self.write("README.md", f"[one]({self.first})")
+        self.track("README.md")
+        with chdir(self.root):
+            revision, inventory = plans.scan()
+            moves = inventory.archive_moves([self.first])
+            real_rewrite = Preview.rewrite
+
+            def edit_during_preview(preview, *args):
+                self.write(self.first, "[new](after.md)")
+                return real_rewrite(preview, *args)
+
+            with (
+                patch.object(Preview, "rewrite", edit_during_preview),
+                patch("sys.stdout") as output,
+            ):
+                with self.assertRaisesRegex(ValueError, "working tree changed"):
+                    plans.preview_archive(inventory, moves, revision)
+                self.assertNotIn("--- a/", str(output.write.call_args_list))
+        result = self.report("preview-archive", 0, self.first)
+        self.assertIn("+[new](../after.md)", result)
+        self.assertNotIn("before.md", result)
+
+    def test_no_diff_on_incomplete_scan(self):
+        self.write(self.first, "[go](README.md)")
+        self.write("README.md").write_bytes(b"\xff")
+        self.track("README.md")
+        result = self.report("preview-archive", 2, self.first)
+        self.assertIn("incomplete 1", result)
+        self.assertNotIn("--- a/", result)
+
+    def test_reject_invalid_moves_before_printing_a_diff(self):
+        self.write(self.first)
+        self.track(self.first)
+        before = self.snapshot()
+        for args in (
+            (),
+            (self.first, self.second),
+            (self.first, "./" + self.first),
+            (".agent/plans/archive/plan_00002_second.md",),
+            (".agent/plans/ref/../plan_00001_first.md",),
+            ("../plan_00001_first.md",),
+            ("--apply", self.first),
+        ):
+            with self.subTest(args=args):
+                result = self.report("preview-archive", 2, *args)
+                self.assertNotIn("--- a/", result)
+        self.assertEqual(before, self.snapshot())
+        self.write(".agent/plans/archive/plan_00001_first.md")
+        self.assertIn("occupied destination", self.report("preview-archive", 2, self.first))
+
+    def test_map_includes_a_draft_and_uses_forward_slashes(self):
+        self.write(self.first)
+        self.write(self.second)
+        self.track(self.first)
+        with chdir(self.root):
+            inventory = plans.Inventory({self.first})
+            inventory.scan()
+            self.assertEqual(
+                inventory.archive_moves([self.second, self.first.replace("/", "\\")]),
+                {
+                    self.first: ".agent/plans/archive/plan_00001_first.md",
+                    self.second: ".agent/plans/archive/plan_00002_second.md",
+                },
+            )
 
 
 if __name__ == "__main__":

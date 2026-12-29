@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlsplit
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
+from plan_archive import Preview, relative_target, unified_diff
 from plan_markdown import Document, Link, parse, stage_name
 
 ACTIVE = ".agent/plans"
@@ -134,6 +135,24 @@ class Inventory:
         print(f"next {number:05}")
         return 0
 
+    def archive_moves(self, inputs: list[str]) -> dict[str, str]:
+        """Only accept direct active paths, including ignored drafts."""
+        moves = {}
+        for value in inputs:
+            path = PurePosixPath(value.replace("\\", "/"))
+            source = path.as_posix()
+            if path.parent.as_posix() != ACTIVE or not NAME.fullmatch(path.name):
+                raise ValueError(f"expected a direct active plan: {value}")
+            if source not in self.plans:
+                raise ValueError(f"missing active plan: {source}")
+            if source in moves:
+                raise ValueError(f"duplicate move: {source}")
+            destination = f"{ARCHIVE}/{path.name}"
+            if destination in self.tracked or kind(destination) != "missing":
+                raise ValueError(f"occupied destination: {destination}")
+            moves[source] = destination
+        return dict(sorted(moves.items()))
+
 
 @dataclass(frozen=True, order=True)
 class Finding:
@@ -142,10 +161,19 @@ class Finding:
     destination: str
     reason: str
 
+    def relocated(self, preview: Preview) -> "Finding":
+        return Finding(
+            preview.moves.get(self.source, self.source),
+            self.line,
+            preview.changes.get((self.source, self.line, self.destination), self.destination),
+            self.reason,
+        )
+
 
 class Report:
     def __init__(self, inventory: Inventory):
         self.inventory = inventory
+        self.texts: dict[str, str] = {}
         self.pages: dict[str, Document] = {}
         self.groups: dict[str, set[Finding]] = defaultdict(set)
         self.missing: dict[str, list[Finding]] = defaultdict(list)
@@ -159,14 +187,20 @@ class Report:
         if match:
             self.repos.add(match[1].casefold())
 
-    def read(self) -> None:
+    def read(self, snapshot: dict[str, str] | None = None) -> None:
         tracked = {p for p in self.inventory.tracked if p.lower().endswith(".md")}
         for path in sorted(tracked | self.inventory.plans):
             try:
-                if kind(path) != "file":
+                if snapshot is None:
+                    self.paths[path] = kind(path)
+                    if self.paths[path] == "file":
+                        self.texts[path] = Path(path).read_bytes().decode("utf-8")
+                elif path in snapshot:
+                    self.texts[path] = snapshot[path]
+                if path not in self.texts:
                     self.groups["fix"].add(Finding(path, 0, path, "missing tracked Markdown"))
                     continue
-                doc = parse(Path(path).read_text(encoding="utf-8-sig"))
+                doc = parse(self.texts[path].removeprefix("\ufeff"))
                 self.pages[path] = doc
             except (OSError, ValueError) as error:
                 self.groups["incomplete"].add(Finding(path, 0, path, str(error)))
@@ -179,10 +213,11 @@ class Report:
                     self.groups["open"].add(
                         Finding(path, lines[0], "#" + heading, f"{state}, {len(lines)} unchecked")
                     )
-        print(
-            f"Markdown {len(self.pages)} read | {len(tracked)} tracked + "
-            f"{len(self.inventory.plans - tracked)} local drafts"
-        )
+        if snapshot is None:
+            print(
+                f"Markdown {len(self.pages)} read | {len(tracked)} tracked + "
+                f"{len(self.inventory.plans - tracked)} local drafts"
+            )
 
     def tree(self, rev: str) -> dict[str, str] | None:
         if rev not in self.trees:
@@ -245,11 +280,10 @@ class Report:
 
         self.local += 1
         path = unquote(url.path)
-        target = (
-            posixpath.normpath(posixpath.join(posixpath.dirname(source), path)) if path else source
-        )
-        if target == ".." or target.startswith(("../", "/")) or ":" in path or "\\" in path:
-            self.note("fix", source, link, "outside repository or nonportable path")
+        try:
+            target = relative_target(source, path)
+        except ValueError as error:
+            self.note("fix", source, link, str(error))
             return
         if target == ".":
             return
@@ -326,8 +360,8 @@ class Report:
                     f = Finding(f.source, f.line, f.destination, "retired file in Git history")
                 self.groups["fix"].add(f)
 
-    def check(self) -> int:
-        self.read()
+    def analyse(self, snapshot: dict[str, str] | None = None) -> None:
+        self.read(snapshot)
         for path, doc in self.pages.items():
             for link in doc.links:
                 try:
@@ -335,6 +369,9 @@ class Report:
                 except (ValueError, OSError) as error:
                     self.note("incomplete", path, link, str(error))
         self.classify_missing()
+
+    def check(self) -> int:
+        self.analyse()
         print(
             f"links {self.local} relative, {self.pinned} pinned across {len(self.trees)} revisions"
         )
@@ -357,15 +394,93 @@ class Report:
             entries = self.groups[group]
             if group == "incomplete" and not entries:
                 continue
-            stream = sys.stderr if group == "incomplete" else sys.stdout
-            print(f"{group} {len(entries)}", file=stream)
-            for item in sorted(entries):
-                print(
-                    f"  {item.source}:{item.line}  {item.destination}  {item.reason}", file=stream
-                )
+            show_findings(group, entries)
         if self.groups["incomplete"]:
             return 2
         return int(bool(self.groups["fix"]))
+
+
+def show_findings(group: str, entries: set[Finding]) -> None:
+    stream = sys.stderr if group == "incomplete" else sys.stdout
+    print(f"{group} {len(entries)}", file=stream)
+    for item in sorted(entries):
+        print(f"  {item.source}:{item.line}  {item.destination}  {item.reason}", file=stream)
+
+
+def scan() -> tuple[str, Inventory]:
+    revision = git("rev-parse", "--short", "HEAD", optional=True).strip() or "unborn"
+    inventory = Inventory(set(git("ls-files", "-z").split("\0")) - {""})
+    inventory.scan()
+    return revision, inventory
+
+
+def unchanged(before: Report, revision: str) -> bool:
+    """Check the actual working bytes, including ignored and unstaged edits."""
+    if scan() != (revision, before.inventory):
+        return False
+    for path, text in before.texts.items():
+        if kind(path) != "file" or Path(path).read_bytes() != text.encode("utf-8"):
+            return False
+    return all(
+        kind(path) == status for path, status in before.paths.items() if path not in before.texts
+    )
+
+
+def preview_archive(inventory: Inventory, moves: dict[str, str], revision: str) -> int:
+    before = Report(inventory)
+    before.analyse()
+    if before.groups["incomplete"]:
+        show_findings("incomplete", before.groups["incomplete"])
+        return 2
+
+    preview = Preview(moves)
+    snapshot = {}
+    diffs = []
+    for source, text in before.texts.items():
+        target = moves.get(source, source)
+        revised = preview.rewrite(source, text, before.pages[source])
+        snapshot[target] = revised
+        if text != revised:
+            diffs.append(unified_diff(source, target, text, revised))
+
+    # Only the selected paths change their on-disk status in the proposed tree.
+    def relocated(paths: set[str]) -> set[str]:
+        return {moves.get(path, path) for path in paths}
+
+    after = Report(Inventory(relocated(inventory.tracked), relocated(inventory.plans)))
+    after.trees = before.trees
+    after.paths = before.paths.copy()
+    after.paths[ARCHIVE] = "directory"
+    for source, target in moves.items():
+        after.paths[source] = "missing"
+        after.paths[target] = "file"
+    after.analyse(snapshot)
+    if after.groups["incomplete"]:
+        show_findings("incomplete", after.groups["incomplete"])
+        return 2
+    if not unchanged(before, revision):
+        raise ValueError("working tree changed during preview, discard and rerun")
+
+    print("Archive preview only. Obtain approval before moving files.")
+    for source, target in moves.items():
+        print(f"  {source} -> {target}")
+    print(f"link edits {preview.edits} across {len(diffs)} files")
+    baseline = {item.relocated(preview) for item in before.groups["fix"]}
+    new = after.groups["fix"] - baseline
+    show_findings("new fixes", new)
+    show_findings("existing fixes", after.groups["fix"] & baseline)
+    if resolved := baseline - after.groups["fix"]:
+        show_findings("resolved by move", resolved)
+    after.groups["unsupported"].update(Finding(*entry) for entry in preview.uncertain)
+    for group in ("review", "unverified", "unsupported"):
+        show_findings(group, after.groups[group])
+    show_findings(
+        "open in moved plans",
+        {item for item in after.groups["open"] if item.source in moves.values()},
+    )
+    for diff in diffs:
+        sys.stdout.write(diff)
+    return int(bool(new))
 
 
 def main() -> int:
@@ -373,23 +488,25 @@ def main() -> int:
         description=__doc__,
         epilog="Exit 0 for no required fixes, 1 for findings, 2 for an incomplete or ambiguous scan.",
     )
-    parser.add_argument(
-        "command",
-        choices=("next", "check"),
-        help="suggest an unreserved number or review links and plan handovers",
-    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("next", help="suggest an unreserved number")
+    commands.add_parser("check", help="review links and plan handovers")
+    preview = commands.add_parser("preview-archive", help="print an in-memory archive diff")
+    preview.add_argument("plans", nargs="+", help="active plan path relative to the root")
     args = parser.parse_args()
     try:
         if git("rev-parse", "--show-prefix").strip():
             parser.error("run from the repository root")
-        revision = git("rev-parse", "--short", "HEAD", optional=True).strip() or "unborn"
-        inventory = Inventory(set(git("ls-files", "-z").split("\0")) - {""})
-        inventory.scan()
+        revision, inventory = scan()
         inventory.report(revision)
+        if args.command == "preview-archive":
+            moves = inventory.archive_moves(args.plans)
         if inventory.errors:
             return 2
         if args.command == "next":
             return inventory.next_number()
+        if args.command == "preview-archive":
+            return preview_archive(inventory, moves, revision)
         return Report(inventory).check()
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
@@ -397,4 +514,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Write existing CRLF and LF sequences in diff hunks without translation.
+    sys.stdout.reconfigure(encoding="utf-8", newline="")
     sys.exit(main())

@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Planning helper | [00045 · Stage 3](.agent/plans/plan_00045_planning_helper.md#handover) · Preview archive moves and distinguish new link failures from existing findings. |
+| Planning helper | [00045 · Stage 4](.agent/plans/plan_00045_planning_helper.md#handover) · Replay the historical archive move and check portability before deciding on adoption. |
 | Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 
 Follow the user's current request. Check the handover and review log against the working tree.

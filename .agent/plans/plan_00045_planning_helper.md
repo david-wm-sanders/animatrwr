@@ -1,15 +1,15 @@
 # animatrwr — Read-only planning helper
 
-**Status** — Checkpoint A approved · Stage 3 next
+**Status** — Stage 3 complete · Stage 4 next
 
 Help a contributor choose the next plan number, find broken links and preview an archive move without changing the checkout. Keep the [planning checklist](../../AGENTS.md#planning-checklist) usable without Python.
 
 ## Handover
 
-- **Resume** — [Stage 3](#stage-3--archive-preview). Preview archive moves in memory.
-- **Last verified** — Based on `0835a9c`. Fourteen disposable tests passed on Windows. The repository check found 35 existing broken references.
+- **Resume** — [Stage 4](#stage-4--replay-and-adoption). Compare the preview with a real historical move.
+- **Last verified** — [Stage 3 results](#stage-3-results) based on `9e7b2f2`. All 24 tests passed on Windows. Live previews preserved the 35 existing broken references.
 - **Review** — Checkpoint A approved the Markdown subset, advisory findings and exit codes. Checkpoint B covers adoption after replay.
-- **Next action** — Use the current report as the baseline. Compare findings after mapping source and destination paths, so moving an existing issue does not make it new.
+- **Next action** — Run the fixtures on a native POSIX host and replay the Plan 18 and 42 moves in an isolated checkout of `bdd522d^`. Keep successor decisions manual.
 - **Known limits** — Native POSIX testing and the [Plan 23 rehearsal](archive/plan_00023_agent_guidance.md#stage-6-results) remain for Stage 4.
 
 ## Progress
@@ -18,7 +18,7 @@ Help a contributor choose the next plan number, find broken links and preview an
 | --- | --- | --- |
 | 1 | [Inventory and numbering](#stage-1--inventory-and-numbering) | Complete |
 | 2 | [Link and handover report](#stage-2--link-and-handover-report) | [Complete](#stage-2-results) · Checkpoint A approved |
-| 3 | [Archive preview](#stage-3--archive-preview) | Next |
+| 3 | [Archive preview](#stage-3--archive-preview) | [Complete](#stage-3-results) |
 | 4 | [Replay and adoption](#stage-4--replay-and-adoption) | Pending · Checkpoint B |
 
 ## Boundaries
@@ -30,6 +30,7 @@ The helper returns **0** for a usable number or no broken links, **1** for requi
 ```sh
 python scripts/plans.py next
 python scripts/plans.py check
+python scripts/plans.py preview-archive .agent/plans/plan_NNNNN_name.md
 ```
 
 ## Stage 1 — Inventory and numbering
@@ -70,11 +71,31 @@ Ran `python -B scripts/test_plans.py` and Ruff formatting and lint checks. The [
 
 ## Stage 3 — Archive preview
 
-Proposed command · `python scripts/plans.py preview-archive .agent/plans/plan_NNNNN_name.md`
+- [x] Accept one or more explicit active plans. Reject missing inputs, duplicate moves, occupied destinations and paths outside the active directory. Map all sources and destinations before rewriting anything.
+- [x] Compute incoming, outgoing and between-plan links from their original targets. Preserve fragments, queries, line endings, unrelated edits and code examples. Leave uncertain destinations for review.
+- [x] Print the move map, unified diff, unresolved findings and root priority reminders. Compare against current working files and discard a stale preview after further edits. Offer no apply command. Require a separate user decision before the contributor moves files.
 
-- [ ] Accept one or more explicit active plans. Reject missing inputs, duplicate moves, occupied destinations and paths outside the active directory. Map all sources and destinations before rewriting anything.
-- [ ] Compute incoming, outgoing and between-plan links from their original targets. Preserve fragments, queries, line endings, unrelated edits and code examples. Leave uncertain destinations for review.
-- [ ] Print the move map, unified diff, unresolved findings and root priority reminders. Compare against current working files and discard a stale preview after further edits. Offer no apply command. Require a separate user decision before the contributor moves files.
+### Stage 3 results
+
+Pass one or more active paths to `preview-archive`. The [preview](../../scripts/plan_archive.py) resolves each link in the original tree, maps both ends and edits only the destination span. The move map includes files whose contents would stay identical. The unified diff shows only changed text. Lines with unsupported syntax stay untouched for manual review.
+
+The [report](../../scripts/plans.py) checks the proposed tree in memory and maps baseline findings to their new locations. A complete preview exits **1** for new broken links and **0** if only inherited or advisory findings remain. Invalid inputs, incomplete scans and changes detected during review exit **2** without a diff. Rerun after subsequent edits. There is no apply command. Obtain explicit approval for the real move, then review root priorities and open tasks separately.
+
+At `9e7b2f2` with these changes, `python -B scripts/test_plans.py` passed 24 tests. Ruff formatting and lint checks passed. Fixtures covered ignored drafts, simultaneous moves, duplicate requests, occupied paths, unstaged edits, mixed line endings, encoded paths, repeated links, a missing final newline and a concurrent edit. An unsupported line deliberately left behind a broken link and correctly returned 1.
+
+Live checks used these inputs as hypothetical moves only. No plans were moved.
+
+```sh
+python scripts/plans.py preview-archive .agent/plans/plan_00043_voxel_renderer_follow_ups.md .agent/plans/plan_00045_planning_helper.md
+python scripts/plans.py preview-archive .agent/plans/plan_00025_compute_rasterisation.md
+```
+
+| Preview | Link edits | Files with text changes | New / inherited failures | Root priorities to revisit |
+| --- | ---: | ---: | ---: | ---: |
+| Plans 43 and 45 together | 84 | 11 | 0 / 35 | 2 |
+| Plan 25 | 597 | 16 | 0 / 35 | 0 |
+
+Both previews repeated byte-for-byte, including when the two inputs were reversed. Git status, index bytes, script paths and hashes of all 129 tracked Markdown and Python files were unchanged across the runs.
 
 ## Stage 4 — Replay and adoption
 
