@@ -1,16 +1,16 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — [Checkpoint B approved](#checkpoint-b-review) · [Stage 5](#stage-5--research-lifecycle) next
+**Status** — [Stage 5 complete](#stage-5-results) · [Stage 6](#stage-6--planning-maintenance) next
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Resume** — [Stage 5](#stage-5--research-lifecycle). Choose where to keep experiments and what should survive retirement.
-- **Last verified** — [Stage 4 trials](#stage-4-results) against `1b0bb18` and the archive history. [Stage 3](#stage-3-results) records the verification routes.
+- **Resume** — [Stage 6](#stage-6--planning-maintenance). Compare a checklist, a skill and a read-only planning helper.
+- **Last verified** — [Stage 5 recovery trial](#stage-5-results) at `03da5cf`. All three renderer source archives matched Git.
 - **Review** — [Checkpoint B approved](#checkpoint-b-review). Stop at Checkpoint C after Stage 6.
-- **Next action** — Trace the renderer cleanup from prototype to retained regression checks.
-- **Known issue** — [20 test lint diagnostics](#restore-strict-clippy-for-the-animation-crate) remain deferred.
+- **Next action** — Use the moves of Plans 18 and 42 and the creation of Plan 43 to estimate maintenance costs and time saved.
+- **Known issues** — [Historical replay](#recovery-gaps) still depends on local inputs. [20 test lint diagnostics](#restore-strict-clippy-for-the-animation-crate) remain deferred.
 
 ## Progress
 
@@ -20,8 +20,8 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | 2 | [Architectural decision references](#stage-2--architectural-decision-references) | Complete · [2A](#2a-results) · [2B](#2b-results) · [2C](#2c-results) |
 | 3 | [Verification matrix](#stage-3--verification-matrix) | [Complete](#stage-3-results) |
 | 4 | [Handover convention](#stage-4--handover-convention) | [Complete](#stage-4-results) · [Checkpoint B approved](#checkpoint-b-review) |
-| 5 | [Research lifecycle](#stage-5--research-lifecycle) | Next |
-| 6 | [Planning maintenance](#stage-6--planning-maintenance) | Investigation · Checkpoint C |
+| 5 | [Research lifecycle](#stage-5--research-lifecycle) | [Complete](#stage-5-results) |
+| 6 | [Planning maintenance](#stage-6--planning-maintenance) | Next · Checkpoint C |
 | 7 | [Trial and adoption](#stage-7--trial-and-adoption) | Proposed · Checkpoint D |
 
 ## Where guidance belongs
@@ -286,10 +286,53 @@ flowchart LR
     A --> X[Retire agreed experiments]
 ```
 
-- [ ] Define when to use ignored `experiments/`, a temporary feature or a tracked regression fixture. Identify a removal condition and the smallest useful permanent check when starting an experiment.
-- [ ] Distinguish rebuildable `target/` outputs, tracked summaries and manifests, requested durable evidence under `ref/` and source snapshots. Record how to recover the exact workload without relying on the originating machine.
-- [ ] Before a squash or branch deletion, check whether linked intermediate commits will remain reachable. Where needed, propose an annotated archive tag, verify its remote target and test restoration. Keep Git operations subject to user authorisation.
-- [ ] Trial a retirement checklist that protects production coverage, records unresolved differences and transfers unfinished work before archiving. Use links to existing skills for detailed steps.
+- [x] Define when to use ignored `experiments/`, a temporary feature or a tracked regression fixture. Identify a removal condition and the smallest useful permanent check when starting an experiment.
+- [x] Distinguish rebuildable `target/` outputs, tracked summaries and manifests, requested durable evidence under `ref/` and source snapshots. Record how to recover the exact workload without relying on the originating machine.
+- [x] Before a squash or branch deletion, check whether linked intermediate commits will remain reachable. Where needed, propose an annotated archive tag, verify its remote target and test restoration. Keep Git operations subject to user authorisation.
+- [x] Trial a retirement checklist that protects production coverage, records unresolved differences and transfers unfinished work before archiving. Use links to existing skills for detailed steps.
+
+### Start with an exit condition
+
+Record the question, control, one change to compare, acceptance criteria and the smallest regression check worth keeping. Decide what result would let us remove the prototype or what evidence would justify revisiting it.
+
+| Where | Use when | Before removal |
+| --- | --- | --- |
+| Ignored `experiments/` | A disposable prototype can run outside the production build. | Move any source, settings or fixtures needed for replay into an authorised tracked snapshot. Git cannot recover ignored files. |
+| Temporary opt-in Cargo feature | The comparison needs the real schedule, renderer or private bindings and would affect the normal build. | Name the review point. Verify the default and enabled builds. On adoption or retirement, check consumers before retiring the switch, flags and unused dependencies. |
+| Tracked regression beside its owner | A supported behaviour can fail again. Prefer a small CPU assertion. Keep a supervised GPU fixture when the contract depends on hardware. | Keep the check until the contract changes or a demonstrated replacement covers it. List prerequisites for ignored tests. |
+
+### Leave a replayable record
+
+- **Source and inputs.** Pin a reachable revision containing the workload, lockfile, shaders, scripts and fixtures. Include any required patch or commit it with the experiment. Record the toolchain, exact command, features, settings, seed, camera, sample times and external asset identities and hashes as applicable. Describe where authorised users can obtain missing inputs.
+- **Evidence.** Keep rebuildable logs and frames in `target/`. Record results, failures, environment and the decision in the plan. Track the minimum durable evidence under `ref/`, such as the [renderer inventory](ref/plan_00042_renderer_inventory.md) and [scale hashes](ref/plan_00042_scale_hashes.csv). Keep user exports in `renders/`. A local ZIP is a convenience copy.
+- **Replay.** From a clean checkout, verify inputs and [compare candidate hashes](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before regenerating missing or mismatched references. Keep the approved baseline intact. Use [matched release runs](../skills/benchmark-lab-bench/SKILL.md#run-matched-comparisons) for timing. Report missing inputs and unrun checks explicitly.
+
+### Retirement checklist
+
+1. Inventory callers, shader variants, commands and test names including ignored cases. Map each guarantee to a passing replacement or keep its existing fixture. Record the decision and obtain approval for removal.
+2. For each revision needed after a squash, run `git for-each-ref --contains=<revision>`. Exclude branches due for deletion. If no durable ref remains, propose an annotated tag on the reviewed tip that contains the required history. Check ancestry with `git merge-base --is-ancestor <revision> <tip>`.
+3. With authorisation, publish only the agreed tag. Compare `git ls-remote --tags origin` with the local tag object and its peeled commit. For a fresh clone, fetch the tag explicitly if missing. Restore the whole tracked tree with `git archive` and verify the expected workload, inputs and commands before relying on it.
+4. After retirement, compare test inventories, run the [affected checks](../../README.md#verification-matrix) and preserve discrepancies without weakening assertions. Transfer unfinished work with evidence and a resume condition. Ask separately before archiving the plan or deleting branches.
+
+### Stage 5 results
+
+**Source recovery at `03da5cf`.** All three annotated tags matched origin, including their peeled commits. Restored each with `git archive --format=zip` in memory. Checked ZIP integrity, embedded revision, paths and every file against `git ls-tree -r` blob IDs, allowing CRLF conversion. Each contained the workspace manifests, lockfile and GPU supervisor.
+
+| Tag | Files | Shaders | What a fresh checkout can recover |
+| --- | ---: | ---: | --- |
+| `renderer-research-9e86b55` | 887 | 104 | Pre-cleanup baseline, also reachable from main |
+| `renderer-research-8a0f4b2` | 945 | 104 | Pre-4B suite including `profile_pose_scale` |
+| `renderer-research-26fe289` | 736 | 51 | Signed-off branch history including `8a0f4b2`. Its tree matches squash `dbabd3d` but the squash lacks those intermediate commits. |
+
+**Coverage trial.** Followed the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) and checked test definitions with `git grep`. The [two-ghost comparison](../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts/check.rs) still requires supervised GPU execution. [Shader validation](../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts.rs) can run independently. The retired scale driver is recoverable. [Plan 43](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) retains the separate ECS question. The [recorded GPU results](#stage-3-results) still include the two parity failures. This trial verified source recovery only.
+
+#### Recovery gaps
+
+**GPU benchmark history preserved.** With approval, published the annotated tag `gpu-benchmark-research-4701dc8` on origin. Its 19 commits include `b197176`, the base for the [older parity comparison](archive/plan_00036_gpu_benchmark_harness.md#small-case-image-parity). Verified the remote tag object and target `4701dc8`, whose tree matches squash `8318a3a`. All 372 files in the restored archive matched Git, including 18 shaders.
+
+Fetch with `git fetch origin tag gpu-benchmark-research-4701dc8` if needed. All ten local context files identify a patched build and the installed XML inputs lacked independent hashes. Exact replay of the [12 unresolved overlap differences](archive/plan_00042_renderer_research_cleanup.md#stage-3u--sparse-surface-controls) remains unverified.
+
+**Shared index history left untagged by agreement.** Squash `c9ea40c` preserves the final tree of `0bfba6d`. No published branch or tag retains intermediate revision `569c0b0`. The [optional dual-renderer comparison](plan_00043_voxel_renderer_follow_ups.md#optional-comparisons) also requires the original 267-model roster.
 
 ## Stage 6 — Planning maintenance
 
