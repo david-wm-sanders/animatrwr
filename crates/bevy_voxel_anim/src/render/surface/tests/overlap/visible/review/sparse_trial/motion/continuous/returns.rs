@@ -8,8 +8,7 @@ pub(super) enum Shot {
     Near(u8),
 }
 
-// Use the same motion and timestep as the retention test. A direct cut
-// to step 11 exercises a large bound with no occupied samples.
+// A direct cut to step 11 exercises a large bound with no occupied samples.
 fn sequence() -> Vec<Shot> {
     let mut shots = Vec::new();
     for (hold, first) in [(120, 8), (12, 8), (72, 8), (132, 11), (128, 8), (130, 12)] {
@@ -46,13 +45,7 @@ impl Shot {
         let draws = &app.sub_app(RenderApp).world().resource::<Route>().draws;
         assert_eq!(draws.len(), 1 + usize::from(matches!(self, Self::Far(_))));
     }
-}
 
-fn capacity(pool: &ViewPool) -> u64 {
-    pool.retained.as_ref().map_or(0, |held| held.buffer.size())
-}
-
-impl Shot {
     fn inspection(self, pool: &ViewPool, first_or_last: bool) -> Option<u8> {
         let pending_bytes = u64::from(pool.requested) * u64::from(pool.side).pow(2) * 4 * 16;
         match self {
@@ -65,6 +58,36 @@ impl Shot {
     }
 }
 
+fn capacity(pool: &ViewPool) -> u64 {
+    pool.retained.as_ref().map_or(0, |held| held.buffer.size())
+}
+
+struct Sample {
+    elapsed: f64,
+    prepare: f64,
+    used: u32,
+    bytes: u64,
+    retry: bool,
+}
+
+fn render(app: &App, pipelines: &Pipelines, pool: &mut ViewPool, start: Instant) -> Sample {
+    let fades = Pipelines::effects(app);
+    let frame = pipelines.collect(app, pool, &fades, None, Work::Timing);
+    let world = app.sub_app(RenderApp).world();
+    pipelines.compose(world, &frame.scratch, None);
+    world
+        .resource::<RenderDevice>()
+        .poll(driver::readback_wait())
+        .expect("composition timed out");
+    Sample {
+        elapsed: start.elapsed().as_secs_f64() * 1000.,
+        prepare: frame.prepare.as_secs_f64() * 1000.,
+        used: frame.used,
+        bytes: frame.scratch.winners.size(),
+        retry: frame.retry,
+    }
+}
+
 #[test]
 #[ignore = "supervised repeated close-ups on a linear High camera"]
 fn repeated_zoom() {
@@ -72,14 +95,7 @@ fn repeated_zoom() {
     assert!(std::env::var_os("RWR_SURFACE_GPU").is_none());
     let (case, mode) = label.rsplit_once(',').unwrap();
     let (case, name) = case.rsplit_once(',').unwrap();
-    let policy = match name {
-        "retain" => Policy::Retain,
-        "trim" => Policy::Trim,
-        "hybrid" => Policy::Hybrid,
-        "cooldown" => Policy::Cooldown,
-        "predict" => Policy::Predictive,
-        _ => panic!("invalid return policy"),
-    };
+    assert_eq!(name, "hybrid", "use the basic hybrid policy");
     let verify = match mode {
         "verify" => true,
         "time" => false,
@@ -89,7 +105,7 @@ fn repeated_zoom() {
     if !verify {
         pipelines.reader.take();
     }
-    pool.history.begin_comparison(policy);
+    pool.history.reset_window();
     if verify {
         supervision::admit(&mut app, &label).unwrap();
     } else {
@@ -99,7 +115,7 @@ fn repeated_zoom() {
     let (warmup, measured) = shots.split_at(40);
     for &shot in warmup {
         shot.update(&mut app, actors, &zoom);
-        retention::render(&app, &pipelines, &mut pool, Instant::now());
+        render(&app, &pipelines, &mut pool, Instant::now());
     }
     if !verify {
         memory_readings(&mut app, "before");
@@ -121,14 +137,13 @@ fn repeated_zoom() {
         if verify && let Some(step) = shot.inspection(&pool, i == 0 || i + 1 == measured.len()) {
             pipelines.check(&app, &mut pool, step);
         } else {
-            let sample = retention::render(&app, &pipelines, &mut pool, start);
+            let sample = render(&app, &pipelines, &mut pool, start);
             rows.push((
                 i,
                 sample,
                 before,
                 capacity(&pool),
                 pool.allocations - allocations,
-                pool.history.predicted_from.unwrap_or(0),
             ));
         }
         guard.progress(driver::completed(&app), false).unwrap();
@@ -140,16 +155,34 @@ fn repeated_zoom() {
     );
     if !verify {
         memory_readings(&mut app, "after");
-        for (i, s, before, after, allocations, predicted_from) in rows {
+        for (i, s, before, after, allocations) in rows {
             let step = match measured[i] {
                 Shot::Far(_) => 0,
                 Shot::Near(step) => step,
             };
+            // The historical prediction column is always zero for hybrid.
             eprintln!(
-                "zoom,{i},{step},{before},{after},{allocations},{},{},{},{},{},{predicted_from}",
+                "zoom,{i},{step},{before},{after},{allocations},{},{},{},{},{},0",
                 s.used, s.retry, s.bytes, s.elapsed, s.prepare
             );
         }
+        // Check the actual final timed overlay before the independent replay
+        // overwrites it. No extra animation update or screenshot is needed.
+        let world = app.sub_app(RenderApp).world();
+        let output = pipelines.output();
+        let last = stream::overlay(
+            pipelines.reader(world),
+            world,
+            output,
+            world.get::<ExtractedView>(pool.view).unwrap().viewport.zw(),
+            None,
+            None,
+        );
+        let step = match *measured.last().unwrap() {
+            Shot::Far(step) | Shot::Near(step) => step,
+        };
+        let reference = pipelines.check(&app, &mut pool, step);
+        assert_eq!(last, reference);
     }
     driver::summary(&mut app, &label).unwrap();
 }

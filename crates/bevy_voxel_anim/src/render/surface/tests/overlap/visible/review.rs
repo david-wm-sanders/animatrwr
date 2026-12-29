@@ -2,30 +2,52 @@
 //! Run each path in its own release test process on the same idle adapter.
 mod camera_colour;
 use gpu_benchmark::{self as driver, supervision};
-mod occupancy;
 mod output;
-mod profile;
 mod sparse_trial;
-pub(crate) use sparse_trial::admission;
 
 use super::*;
 use crate::{
     VoxelPath, VoxelRenderStatus,
     render::{
         diagnostics::visibility::VisibilitySweep,
-        surface::tests::{cost::summary, headless_path, screenshot},
+        surface::tests::{headless_path, profile, screenshot},
     },
 };
 use bevy::{
     core_pipeline::schedule::{Core3d, Core3dSystems},
-    diagnostic::{DiagnosticPath, DiagnosticsStore},
+    diagnostic::DiagnosticsStore,
     render::{
         diagnostic::RenderDiagnosticsPlugin,
         renderer::{RenderAdapterInfo, RenderContext},
     },
 };
 use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
-use std::{collections::BTreeMap, time::Instant};
+use profile::report;
+use std::time::Instant;
+
+fn panel(app: &mut App, color: Color, z: f32, x: f32, width: f32, angle: f32) {
+    let world = app.world_mut();
+    let mesh = world
+        .resource_mut::<Assets<Mesh>>()
+        .add(Rectangle::new(width, 60.));
+    let material = world
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial {
+            base_color: color,
+            unlit: true,
+            alpha_mode: if color.alpha() < 1. {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            },
+            ..default()
+        });
+    world.spawn((
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        Transform::from_xyz(x, 1., z).with_rotation(Quat::from_rotation_z(angle)),
+    ));
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Path {
@@ -51,13 +73,7 @@ struct Fixed {
 }
 
 impl Fixed {
-    fn new(app: &App, mixed: bool) -> Self {
-        // The explicit camera background fixtures read full Lane records.
-        Self::with_output(app, mixed, OutputLayout::Padded)
-    }
-
     fn with_output(app: &App, mixed: bool, output: OutputLayout) -> Self {
-        // Preserve the historical D.6 dense profiling fixtures.
         let mut fixed = Self::with_storage(app, mixed, output, None);
         fixed.enable_compaction(app);
         fixed
@@ -335,16 +351,29 @@ fn ready(app: &mut App, path: Path, camera: Entity, count: usize) {
     }
 }
 
-const SAMPLES: usize = 120;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Scene {
-    Single,
-    Full,
-    Partial,
-}
+use visibility::cases::{SAMPLES, Scene};
 
 fn scene(path: Path, profile: bool, scene: Scene) -> (App, Entity, usize) {
+    scene_with_grid(path, profile, scene, spawn_grid)
+}
+
+// Untimed parity checks cover additions to the original roster. Keep the
+// fixed-grid requirement for timing and the historical sparse comparisons.
+fn review_scene(path: Path, scene: Scene) -> (App, Entity, usize) {
+    scene_with_grid(path, false, scene, |app| {
+        let actors = installed_grid(app);
+        assert!(actors.len() >= 266);
+        eprintln!("review grid: {} actors", actors.len());
+        actors
+    })
+}
+
+fn scene_with_grid(
+    path: Path,
+    profile: bool,
+    scene: Scene,
+    spawn_grid: fn(&mut App) -> Vec<Entity>,
+) -> (App, Entity, usize) {
     let mut app = setup(path, profile);
     let grid = scene != Scene::Single;
     let camera = camera(
@@ -420,84 +449,6 @@ fn replace_target(app: &mut App, camera: Entity, size: UVec2) {
     assert_eq!(driver::completed(app), start + 10);
 }
 
-fn run(path: Path, profile: bool, grid: Scene) {
-    let output = match std::env::var("RWR_SURFACE_OUTPUT").as_deref() {
-        Err(_) | Ok("compact") => OutputLayout::Compact,
-        Ok("padded") => OutputLayout::Padded,
-        Ok("packed") => OutputLayout::Packed,
-        _ => panic!("use compact, padded or packed for RWR_SURFACE_OUTPUT"),
-    };
-    let gather = match std::env::var("RWR_SURFACE_GATHER").as_deref() {
-        Err(_) | Ok("individual") => Gather::Individual,
-        Ok("batched") => Gather::Batched,
-        _ => panic!("use individual or batched for RWR_SURFACE_GATHER"),
-    };
-    let scan = match std::env::var("RWR_SURFACE_TILES").as_deref() {
-        Err(_) | Ok("full") => Scan::Full,
-        Ok("8") => Scan::Tile8,
-        Ok("16") => Scan::Tile16,
-        _ => panic!("use full, 8 or 16 for RWR_SURFACE_TILES"),
-    };
-    let (mut app, camera, count) = scene(path, profile, grid);
-    let adapter = app
-        .sub_app(RenderApp)
-        .world()
-        .resource::<RenderAdapterInfo>();
-    eprintln!(
-        "adapter,{}, {:?},profile={profile}",
-        adapter.name, adapter.backend
-    );
-    for side in [SIZE, 512] {
-        resize(&mut app, camera, side);
-        for mixed in [false, true] {
-            if mixed && path != Path::Trial {
-                continue;
-            }
-            if path == Path::Trial {
-                let mut fixed = Fixed::with_output(&app, mixed, output);
-                eprintln!("output,{output:?},{}", fixed.compositor.trial.output.size());
-                fixed.gather = gather;
-                fixed.scan = scan;
-                eprintln!("scan,{scan:?}");
-                if scan != Scan::Full {
-                    let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
-                    // Do not publish full-scan timings under a tile label.
-                    scan.directory(device, &fixed.layout)
-                        .expect("directory must fit benchmark")
-                        .report();
-                }
-                app.sub_app_mut(RenderApp).insert_resource(fixed);
-            }
-            let label = format!("{path:?},{count},{side},{mixed}");
-            for _ in 0..60 {
-                app.update();
-            }
-            if profile {
-                gpu(&mut app, &label, path, SAMPLES);
-            } else {
-                wall(&mut app, &label);
-            }
-            let render = app.sub_app_mut(RenderApp);
-            if let Some(fixed) = render.world_mut().remove_resource::<Fixed>() {
-                fixed.report_tiles(&label, SAMPLES);
-                let stats = fixed.stats.get().unwrap();
-                eprintln!(
-                    "gather,{label},{gather:?},{},{}",
-                    stats.dispatches, stats.bytes
-                );
-            }
-            if path != Path::Trial {
-                ready(&mut app, path, camera, count);
-            }
-        }
-    }
-}
-
-fn report(kind: &str, label: &str, values: &mut [f64]) {
-    let (median, p95) = summary(values);
-    eprintln!("sample,{label},{kind},{median:.6},{p95:.6}");
-}
-
 fn serial_latency(app: &mut App, label: &str, samples: usize) {
     let start = driver::completed(app);
     // Keep the supervisor's file I/O outside the measured interval.
@@ -522,21 +473,6 @@ fn serial_latency(app: &mut App, label: &str, samples: usize) {
         samples
     );
     report("serial_frame_ms", label, &mut times);
-}
-
-fn wall(app: &mut App, label: &str) {
-    serial_latency(app, label, SAMPLES);
-    // Collect allocator peaks outside both timing loops.
-    let mut peak = None;
-    for _ in 0..16 {
-        app.update();
-        let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
-        if let Some(r) = device.wgpu_device().generate_allocator_report() {
-            peak = peak.max(Some(r.total_allocated_bytes));
-        }
-    }
-    eprintln!("memory,{label},{peak:?}");
-    driver::summary(app, label).unwrap();
 }
 
 fn gpu(app: &mut App, label: &str, path: Path, samples: usize) {
@@ -596,26 +532,32 @@ fn gpu_spans(app: &mut App, label: &str, names: &[String], samples: usize) {
 
 // Exercise the exact in-schedule path used by the timing fixture, including
 // the shader variant without audit writes. Compare final resolved images.
+fn scene_scan(grid: Scene) -> Scan {
+    if grid == Scene::Full {
+        Scan::Tile16
+    } else {
+        Scan::Full
+    }
+}
+
 fn images(path: Path, grid: Scene) -> [Vec<u8>; 2] {
-    let (mut app, camera, _) = scene(path, false, grid);
+    let (mut app, camera, _) = review_scene(path, grid);
     [SIZE, 512].map(|side| {
         resize(&mut app, camera, side);
         if path == Path::Trial {
-            let fixed = Fixed::with_output(&app, false, OutputLayout::Padded);
+            let fixed = Fixed::with_output(&app, false, OutputLayout::Compact);
             app.sub_app_mut(RenderApp).insert_resource(fixed);
         }
         let opaque = screenshot(&mut app, camera);
         assert_eq!(opaque.len(), (side * side * 4) as usize);
-        assert!(opaque.chunks_exact(4).any(|p| p != [0, 255, 0, 255]));
+        assert!(
+            opaque
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| *p != [0, 255, 0, 255])
+        );
         if path == Path::Trial {
-            // Isolate the stride change before comparing against the opaque
-            // renderer, which has a different blend and resolve path.
-            app.sub_app_mut(RenderApp)
-                .world_mut()
-                .remove_resource::<Fixed>();
-            let compact = Fixed::with_output(&app, false, OutputLayout::Compact);
-            app.sub_app_mut(RenderApp).insert_resource(compact);
-            identical(&opaque, &screenshot(&mut app, camera));
             let compare = |app: &mut App, expected: &[u8]| {
                 for scan in [Scan::Full, Scan::Tile8, Scan::Tile16] {
                     {
@@ -732,27 +674,8 @@ fn trial_releases_the_whole_view_and_recovers() {
     assert_eq!(table.slot(replacement), Some(slot));
     let compositor = Compositor::new(&app);
     identical(&baseline, &compositor.render(&app, false, |_| {}));
-    let mut fixed = Fixed::new(&app, false);
+    let mut fixed = Fixed::with_output(&app, false, OutputLayout::Compact);
     fixed.gather = Gather::Batched;
     app.sub_app_mut(RenderApp).insert_resource(fixed);
     identical(&reference, &screenshot(&mut app, first));
-}
-
-#[test]
-#[ignore = "matched release comparison with vanilla models, an idle GPU and timestamps"]
-fn surface_cost() {
-    let path = match std::env::var("RWR_SURFACE_PATH").as_deref() {
-        Ok("medium") => Path::Medium,
-        Ok("high") => Path::High,
-        Ok("trial") => Path::Trial,
-        _ => panic!("set RWR_SURFACE_PATH to medium, high or trial"),
-    };
-    let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
-    let scene = match std::env::var("RWR_SURFACE_GRID").as_deref() {
-        Ok("partial") => Scene::Partial,
-        Ok("1") => Scene::Full,
-        Err(_) => Scene::Single,
-        _ => panic!("use 1 or partial for RWR_SURFACE_GRID"),
-    };
-    run(path, profile, scene);
 }

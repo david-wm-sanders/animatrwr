@@ -50,10 +50,9 @@ fn result(slot: u32) -> vec2<u32> {
 // pixel contributes its farthest sample. An uncovered sample reads zero,
 // so a hole disables rejection for that whole quadrant. Later winners
 // can only move nearer. Opaque scene depth stays in publish_parent.
-@if(DEPTH_REJECT && !LATER) const PREFIX = 8u;
-@if(DEPTH_REJECT && LATER) const PREFIX = 16u;
+@if(DEPTH_REJECT) const PREFIX = 8u;
 @if(DEPTH_REJECT) var<workgroup> inverse_min: array<atomic<u32>, 4>;
-@if(AUDIT_REJECT || AUDIT_WRITES) @group(0) @binding(18) var<storage, read_write> tests: array<atomic<u32>>;
+@if(AUDIT_REJECT) @group(0) @binding(18) var<storage, read_write> tests: array<atomic<u32>>;
 
 @if(DEPTH_REJECT)
 fn reduce_pixel(lane: u32) {
@@ -62,83 +61,11 @@ fn reduce_pixel(lane: u32) {
         z = min(z, result(lane * 4u + s).x);
     }
     let quadrant = (lane % TILE) / 4u + (lane / TILE) / 4u * 2u;
-    @if(!WAVE_DEPTH) atomicMax(&inverse_min[quadrant], ~z);
-    @if(WAVE_DEPTH) {
-        // Do not infer quadrant membership from the subgroup lane number.
-        // An absent quadrant contributes nothing. Missing samples contribute
-        // zero depth, disabling rejection exactly as in the portable path.
-        let leader = subgroupBroadcastFirst(lane);
-        for (var q = 0u; q < 4u; q++) {
-            let bound = subgroupMin(select(0xffffffffu, z, quadrant == q));
-            if lane == leader && bound != 0xffffffffu {
-                atomicMax(&inverse_min[q], ~bound);
-            }
-        }
-        @if(VOTE_TAIL) {
-            let settled = subgroupAll(z > atomicLoad(&tail_max));
-            if lane == leader && !settled { atomicStore(&keep_tail, 1u); }
-        }
-        @if(AUDIT_REJECT) atomicMax(&reference_min[quadrant], ~z);
-    }
-}
-
-// Prefix winners and suffix maxima are independent. Publish both before
-// the first barrier, then use the second barrier to combine wave votes.
-@if(VOTE_TAIL) var<workgroup> tail_max: atomic<u32>;
-@if(VOTE_TAIL) var<workgroup> keep_tail: atomic<u32>;
-@if(WAVE_DEPTH && AUDIT_REJECT) var<workgroup> reference_min: array<atomic<u32>, 4>;
-
-@if(VOTE_TAIL)
-fn measure_tail(tile: u32, enabled: bool, lane: u32) {
-    var nearest = 0u;
-    if enabled {
-        let h = tile_header(tile);
-        for (var i = PREFIX + lane; i < h.count; i += LANES) {
-            nearest = max(nearest, records[ids[h.offset + i]].depth);
-        }
-    }
-    let bound = subgroupMax(nearest);
-    if lane == subgroupBroadcastFirst(lane) { atomicMax(&tail_max, bound); }
+    atomicMax(&inverse_min[quadrant], ~z);
 }
 
 @if(DEPTH_REJECT)
 fn visit_tail(tile: u32, origin: vec2<u32>, lane: u32) {
-    @if(WAVE_DEPTH && AUDIT_REJECT) {
-        if lane < 4u && atomicLoad(&reference_min[lane]) != atomicLoad(&inverse_min[lane]) {
-            atomicAdd(&tests[7], 1u);
-        }
-    }
-    @if(VOTE_TAIL) {
-        let stop = atomicLoad(&keep_tail) == 0u;
-        @if(AUDIT_REJECT) {
-            let h = tile_header(tile);
-            if lane == 0u && h.count > PREFIX {
-                atomicAdd(&tests[4], 1u);
-                if stop {
-                    atomicAdd(&tests[5], 1u);
-                    atomicAdd(&tests[6], h.count - PREFIX);
-                }
-            }
-            // Replay skipped references only in the audit. Each must also
-            // pass the more precise per-footprint test. No winner may change.
-            if stop {
-                for (var i = PREFIX + lane; i < h.count; i += LANES) {
-                    let b = records[ids[h.offset + i]];
-                    for (var q = 0u; q < 4u; q++) {
-                        if b.depth >= (~atomicLoad(&inverse_min[q])) { atomicAdd(&tests[7], 1u); }
-                    }
-                    let lo = max(b.lo / 256u, origin);
-                    let hi = min((b.hi - 1u) / 256u + 1u, origin + TILE);
-                    let cost = (hi.x - lo.x) * (hi.y - lo.y) * 4u;
-                    atomicAdd(&tests[0], 1u);
-                    atomicAdd(&tests[1], cost);
-                    atomicAdd(&tests[2], 1u);
-                    atomicAdd(&tests[3], cost);
-                }
-            }
-        }
-        if stop { return; }
-    }
     visit_range(tile, origin, lane, false, 0u, TILE, LANES, PREFIX, 0xffffffffu);
 }
 
@@ -205,100 +132,11 @@ fn visit_range(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
                 let first = base + ((y - origin.y) * side + x - origin.x) * 4u;
                 let corner = vec2<u32>(x, y) * 256u;
                 for (var s = 0u; s < 4u; s++) {
-                    // The single-sample control duplicates the centre across the
-                    // four internal slots. Only the first reaches the attachment.
-                    @if(CENTRE_ONLY) let p = corner + vec2<u32>(128u);
-                    @if(!CENTRE_ONLY) let p = corner + locations[s];
+                    let p = corner + locations[s];
                     if all(p >= b.lo) && all(p < b.hi) {
-                        @if(EARLY_SCENE) {
-                            // Reverse Z. An exact tie survives just like GreaterEqual.
-                            if b.depth < opaque[(y * draw.size.x + x) * 4u + s] { continue; }
-                        }
                         compete(first + s, b.depth, rank, ties);
                     }
                 }
-            }
-        }
-    }
-}
-
-// 8D.6b. Walk clipped pixels in lockstep within a wave. Each lane owns
-// one candidate in the current 64-reference round. Tails and shorter
-// footprints participate with neutral values, including empty waves.
-@if(LOCKSTEP)
-fn visit_wave(tile: u32, enabled: bool, origin: vec2<u32>, lane: u32) {
-    var offset = 0u;
-    var n = 0u;
-    if enabled {
-        let h = tile_header(tile);
-        offset = h.offset;
-        n = h.count;
-    }
-    let leader = subgroupBroadcastFirst(lane);
-    let end = subgroupMax(n);
-    @if(AUDIT_WRITES) var writes = vec3<u32>(0u);
-    @if(AUDIT_WRITES) var rounds = vec3<u32>(0u);
-    for (var base = 0u; base < end; base += LANES) {
-        let i = base + lane;
-        var rank = 0u;
-        var lo = origin;
-        var extent = vec2<u32>(0u);
-        var box_lo = vec2<u32>(0u);
-        var box_hi = vec2<u32>(0u);
-        var z = 0u;
-        if i < n {
-            rank = ids[offset + i];
-            let b = records[rank];
-            box_lo = b.lo;
-            box_hi = b.hi;
-            z = b.depth;
-            lo = max(b.lo / 256u, origin);
-            extent = min((b.hi - 1u) / 256u + 1u, origin + TILE) - lo;
-        }
-        let count = extent.x * extent.y;
-        let limit = subgroupMax(count);
-        var xy = lo;
-        for (var pixel = 0u; pixel < limit; pixel++) {
-            let delta = xy - origin;
-            let dest = delta.y * TILE + delta.x;
-            for (var s = 0u; s < 4u; s++) {
-                let p = xy * 256u + locations[s];
-                let hit = pixel < count && all(p >= box_lo) && all(p < box_hi);
-                var emit = hit;
-                @if(COMBINE) {
-                    // Coalesce one address. Only a rank with the winning
-                    // depth may win the tie. Other addresses write directly.
-                    let chosen = subgroupMin(select(0xffffffffu, dest, hit));
-                    let member = hit && dest == chosen;
-                    let best = subgroupMax(select(0u, z, member));
-                    let priority = subgroupMax(select(0u, rank + 1u, member && z == best));
-                    emit = hit && (!member || rank + 1u == priority);
-                }
-                @if(AUDIT_WRITES) {
-                    // Two 32-bit sets describe the 64 pixels, regardless
-                    // of wave width. All lanes are on the same sample s.
-                    let bit = select(0u, 1u << (dest % 32u), hit);
-                    let low = subgroupOr(select(0u, bit, dest < 32u));
-                    let high = subgroupOr(select(0u, bit, dest >= 32u));
-                    let distinct = countOneBits(low) + countOneBits(high);
-                    let hits = subgroupAdd(u32(hit));
-                    writes += vec3<u32>(hits, distinct, subgroupAdd(u32(emit)));
-                    rounds += vec3<u32>(u32(hits > 0u), u32(hits > distinct), u32(distinct > 1u));
-                }
-                if emit { compete(dest * 4u + s, z, rank, false); }
-            }
-            xy.x++;
-            if xy.x == lo.x + extent.x {
-                xy.x = lo.x;
-                xy.y++;
-            }
-        }
-    }
-    @if(AUDIT_WRITES) {
-        if lane == leader {
-            for (var j = 0u; j < 3u; j++) {
-                atomicAdd(&tests[j], writes[j]);
-                atomicAdd(&tests[3u + j], rounds[j]);
             }
         }
     }
@@ -330,12 +168,10 @@ fn shade_candidates(@builtin(workgroup_id) group: vec3<u32>,
     let tile = region.base + group.y * region.extent.x + group.x;
     let origin = (region.origin + group.xy) * TILE;
     let active_tile = live && rejected == 0u;
-    @if(LOCKSTEP) visit_wave(tile, active_tile, origin, lane);
-    @if(!DEPTH_REJECT && !LOCKSTEP)
+    @if(!DEPTH_REJECT)
     if active_tile { visit(tile, origin, lane, false, 0u, CLIP_SIDE, STRIDE); }
     @if(DEPTH_REJECT) {
         if active_tile { visit_range(tile, origin, lane, false, 0u, TILE, LANES, 0u, PREFIX); }
-        @if(VOTE_TAIL) measure_tail(tile, active_tile, lane);
         workgroupBarrier();
         reduce_pixel(lane);
         workgroupBarrier();

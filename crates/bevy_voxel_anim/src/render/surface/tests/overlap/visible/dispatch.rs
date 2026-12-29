@@ -1,33 +1,8 @@
 //! Limit packed composition to workgroups intersecting the blend scissor.
 //! Keep the full viewport stride so depth, tiles and the final blend agree.
 use super::*;
-
-const GROUP: UVec2 = UVec2::splat(8);
-
-pub(super) fn groups(size: UVec2) -> UVec2 {
-    UVec2::new(size.x.div_ceil(GROUP.x), size.y.div_ceil(GROUP.y))
-}
-
-impl Layout {
-    pub(super) fn bounds(&self) -> URect {
-        // pack rejects empty layouts. An uncertain projection already
-        // contributes a full-view rectangle in Route::try_layout.
-        self.regions
-            .iter()
-            .map(|r| r.screen)
-            .reduce(|a, b| a.union(b))
-            .unwrap()
-    }
-}
-
-fn footprint(size: UVec2, rect: URect) -> Option<URect> {
-    if rect.is_empty() || rect.max.cmpgt(size).any() {
-        return None;
-    }
-    let min = rect.min / GROUP * GROUP;
-    let max = (groups(rect.max) * GROUP).min(size);
-    (min != UVec2::ZERO || max != size).then(|| URect::from_corners(min, max))
-}
+use visibility::footprint;
+pub(super) use visibility::groups;
 
 pub(super) struct Dispatch {
     pub origin: Buffer,
@@ -68,20 +43,4 @@ impl Dispatch {
             }
         }
     }
-}
-
-#[test]
-fn region_covers_partial_groups_and_clips_at_odd_view_edges() {
-    let size = UVec2::new(513, 387);
-    assert_eq!(
-        footprint(size, URect::new(9, 17, 512, 385)),
-        Some(URect::new(8, 16, 512, 387))
-    );
-    assert_eq!(
-        footprint(size, URect::new(512, 386, 513, 387)),
-        Some(URect::new(512, 384, 513, 387))
-    );
-    assert_eq!(footprint(size, URect::new(1, 1, 513, 387)), None);
-    assert_eq!(footprint(size, URect::new(0, 0, 514, 1)), None);
-    assert_eq!(footprint(size, URect::default()), None);
 }

@@ -2,7 +2,7 @@
 //! hardware resolve to a transparent image. Only the candidate is copied
 //! after the three draws. The existing checks compare each lane separately.
 use super::*;
-use crate::render::surface::tests::overlap::compute::resolved_srgba;
+use crate::render::surface::tests::{oit::export, overlap::compute::resolved_srgba};
 use bevy::render::render_resource::Texture;
 
 pub(super) struct Scene {
@@ -12,16 +12,6 @@ pub(super) struct Scene {
 }
 
 impl Scene {
-    pub(super) fn camera(view: &bevy::render::view::ViewTarget) -> Self {
-        let target = view.main_texture().clone();
-        assert_eq!(target.format(), TextureFormat::Rgba16Float);
-        Self {
-            view: target.create_view(&default()),
-            target,
-            pattern: None,
-        }
-    }
-
     pub(super) fn new(device: &RenderDevice, opaque: bool) -> Self {
         let target = device.create_texture(&TextureDescriptor {
             label: Some("resolved mixed transparency"),
@@ -77,30 +67,10 @@ impl Scene {
 
     pub(super) fn check(&self, view: &Resolve, lanes: &[[u16; 4]], name: &str) {
         let pixels = self.read_pixels(view);
-        assert_eq!(pixels.len() * 4, lanes.len());
-        let unpack = |v: &[u16; 4]| Vec4::from_array(v.map(|x| half::f16::from_bits(x).to_f32()));
-        for (index, (pixel, samples)) in pixels.iter().zip(lanes.as_chunks::<4>().0).enumerate() {
-            let mean = samples.iter().map(unpack).sum::<Vec4>() * 0.25;
-            assert!(
-                unpack(pixel).abs_diff_eq(mean, 0.0005),
-                "{name} resolve at {index}"
-            );
-        }
+        export::check_resolve(&pixels, lanes, name);
         let raw = bytemuck::cast_slice(&pixels);
         let rgba = resolved_srgba(raw, self.target.format());
-        eprintln!(
-            "resolved,{name},linear={},srgba={}",
-            blake3::hash(raw),
-            blake3::hash(&rgba)
-        );
-        if self.pattern.is_some() {
-            assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-        } else {
-            // Pass the same premultiplied sRGBA bytes as screenshot readback
-            // to the app's PNG test without a plugin dependency on the app.
-            let dir = std::path::PathBuf::from(std::env::var_os("RWR_GPU_GUARD").unwrap());
-            std::fs::write(dir.join("mixed.rgba"), rgba).unwrap();
-        }
+        export::check_export(raw, &rgba, name, self.pattern.is_some());
     }
 }
 
@@ -117,13 +87,7 @@ fn scene_and_export() {
     let device = trial.view.world.resource::<RenderDevice>();
     trial.direct = sort_pipeline(device, "resolve_direct", SampleSort::NetworkEight);
     let [corner, band, _] = panes();
-    // Add an opaque patch so the export includes untouched, fractional and
-    // fully opaque pixels. Half-pixel edges force different sample coverage.
-    let patch = Pane::new(
-        Rect::new(10.5, 14.5, 30., 29.),
-        [0.02; 2],
-        Vec4::new(0., 1., 0., 1.),
-    );
+    let patch = export::opaque_patch();
     let mut test = Case {
         name: "pattern",
         panes: &[corner, band, patch],

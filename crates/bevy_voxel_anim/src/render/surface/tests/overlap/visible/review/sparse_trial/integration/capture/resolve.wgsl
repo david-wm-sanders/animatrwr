@@ -12,30 +12,6 @@ struct Region {
 
 // Specialise at pipeline creation. Defaults keep the exact selection control.
 override NETWORK_KEYS: u32 = 0u;
-override INSERT_EIGHT: bool = false;
-override CONTIGUOUS: bool = false;
-
-// Lists start at a one-based head and end at zero. Scatter spans walk
-// backwards from the exclusive end to the start, with no next-link loads.
-// In either case the current node is at cursor - 1.
-struct MeshSpan {
-    cursor: u32,
-    stop: u32,
-}
-
-fn mesh_span(local: vec3u, sample: u32) -> MeshSpan {
-    if !CONTIGUOUS { return MeshSpan(heads[1u + select(sample, sample / 4u, HEADS_PER_PIXEL == 1u)], 0u); }
-    let grid = region.size / 8u;
-    let tile = (local.y / 8u) * grid.x + local.x / 8u;
-    let offset = ((local.y % 8u) * 8u + local.x % 8u) * 4u + local.z;
-    let index = 1u + tile * 256u + offset;
-    // A tile's last sample ends at its own reservation boundary. The
-    // next tile in screen order may have reserved an unrelated range.
-    let tail = 1u + region.size.x * region.size.y * 4u + grid.x * grid.y;
-    let end = heads[select(index + 1u, tail + tile, offset == 255u)];
-    return MeshSpan(end, heads[index]);
-}
-
 fn blend_mixed(pick: Candidate, draws: u32, back: vec4f) -> vec4f {
     if pick.draw < draws {
         let w = shade(jobs[pick.draw], ordered_input[pick.index]);
@@ -48,7 +24,7 @@ fn blend_mixed(pick: Candidate, draws: u32, back: vec4f) -> vec4f {
 // Reference selection sort uses constant private space. Search both inputs
 // for the next far-to-near key, including all layers of a valid deep stack.
 // Keep this slow path as a comparison for bounded tile-local sorts.
-fn merge_sample(id: vec3u, span: MeshSpan, wall: f32, cloud_mask: u32) -> vec4f {
+fn merge_sample(id: vec3u, head: u32, wall: f32, cloud_mask: u32) -> vec4f {
     let draws = arrayLength(&jobs);
     var result = region.background;
     var last = NONE;
@@ -61,70 +37,21 @@ fn merge_sample(id: vec3u, span: MeshSpan, wall: f32, cloud_mask: u32) -> vec4f 
                 pick = c;
             }
         }
-        var link = span.cursor;
+        var link = head;
         var visited = 0u;
-        while link != span.stop {
+        while link != 0u {
             if link > heads[0] || visited >= heads[0] { return vec4f(-1.); }
             let node = mesh_meta(link - 1u, id.z);
             let c = Candidate(node.depth, draws + node.key, link - 1u);
             if node.depth >= wall && earlier(last, c) && (pick.draw == END || earlier(c, pick)) {
                 pick = c;
             }
-            link = select(node.next, link - 1u, CONTIGUOUS);
+            link = node.next;
             visited++;
         }
         if pick.draw == END { break; }
         result = blend_mixed(pick, draws, result);
         last = pick;
-    }
-    return result;
-}
-
-// Keep only the ordering keys and addresses in private memory. Both
-// producers use the same reverse-Z and stable draw/primitive tie order.
-alias LocalKeys = array<Candidate, 8>;
-
-fn insert_key(keys: ptr<function, LocalKeys>, count: u32, c: Candidate) {
-    var i = count;
-    while i > 0u {
-        let previous = (*keys)[i - 1u];
-        if !earlier(c, previous) { break; }
-        (*keys)[i] = previous;
-        i--;
-    }
-    (*keys)[i] = c;
-}
-
-// Gather once for short lists. On a ninth visible contribution restart
-// from the original head with all clouds. Nothing has been blended yet.
-fn merge_eight(id: vec3u, span: MeshSpan, wall: f32, cloud_mask: u32) -> vec4f {
-    let draws = arrayLength(&jobs);
-    var keys: LocalKeys;
-    var count = 0u;
-    for (var draw = 0u; draw < draws; draw++) {
-        if (cloud_mask & (1u << draw)) == 0u { continue; }
-        let c = candidate_at(id, draw, wall);
-        if c.draw == END { continue; }
-        if count == 8u { return merge_sample(id, span, wall, cloud_mask); }
-        insert_key(&keys, count, c);
-        count++;
-    }
-    var link = span.cursor;
-    var visited = 0u;
-    while link != span.stop {
-        if link > heads[0] || visited >= heads[0] { return vec4f(-1.); }
-        let node = mesh_meta(link - 1u, id.z);
-        if node.depth >= wall {
-            if count == 8u { return merge_sample(id, span, wall, cloud_mask); }
-            insert_key(&keys, count, Candidate(node.depth, draws + node.key, link - 1u));
-            count++;
-        }
-        link = select(node.next, link - 1u, CONTIGUOUS);
-        visited++;
-    }
-    var result = region.background;
-    for (var i = 0u; i < count; i++) {
-        result = blend_mixed(keys[i], draws, result);
     }
     return result;
 }
@@ -139,7 +66,7 @@ fn compare_keys(a: ptr<function, Candidate>, b: ptr<function, Candidate>) {
     }
 }
 
-fn merge_network(id: vec3u, span: MeshSpan, wall: f32, cloud_mask: u32) -> vec4f {
+fn merge_network(id: vec3u, head: u32, wall: f32, cloud_mask: u32) -> vec4f {
     let draws = arrayLength(&jobs);
     var a = NONE;
     var b = NONE;
@@ -151,11 +78,11 @@ fn merge_network(id: vec3u, span: MeshSpan, wall: f32, cloud_mask: u32) -> vec4f
     var h = NONE;
     var count = 0u;
     var draw = 0u;
-    var link = span.cursor;
+    var link = head;
     var visited = 0u;
     // Read clouds, then the mesh list. Only visible contributions consume
     // keys. On overflow restart selection from both unmodified inputs.
-    while draw < draws || link != span.stop {
+    while draw < draws || link != 0u {
         var key = NONE;
         if draw < draws {
             if (cloud_mask & (1u << draw)) != 0u {
@@ -168,13 +95,13 @@ fn merge_network(id: vec3u, span: MeshSpan, wall: f32, cloud_mask: u32) -> vec4f
             if node.depth >= wall {
                 key = Candidate(node.depth, draws + node.key, link - 1u);
             }
-            link = select(node.next, link - 1u, CONTIGUOUS);
+            link = node.next;
             visited++;
         }
         if key.draw == END { continue; }
         // Check capacity before assigning a slot. Returning from a nested
         // switch here failed to replay nine-contribution samples on DX12.
-        if count >= NETWORK_KEYS { return merge_sample(id, span, wall, cloud_mask); }
+        if count >= NETWORK_KEYS { return merge_sample(id, head, wall, cloud_mask); }
         switch count {
             case 0u: { a = key; }
             case 1u: { b = key; }
@@ -244,14 +171,12 @@ fn write_mixed(local: vec3u, mask: u32, valid: bool) {
     if valid {
         let id = vec3u(local.xy + region.origin, local.z);
         let wall = textureLoad(scene, vec2i(id.xy), i32(id.z));
-        var span = MeshSpan(0u, 0u);
-        if (mask & 0x80000000u) != 0u { span = mesh_span(local, sample); }
+        var head = 0u;
+        if (mask & 0x80000000u) != 0u { head = heads[1u + sample]; }
         if NETWORK_KEYS != 0u {
-            rgba = merge_network(id, span, wall, mask);
-        } else if INSERT_EIGHT {
-            rgba = merge_eight(id, span, wall, mask);
+            rgba = merge_network(id, head, wall, mask);
         } else {
-            rgba = merge_sample(id, span, wall, mask);
+            rgba = merge_sample(id, head, wall, mask);
         }
     }
     packed_output[sample] = vec2u(pack2x16float(rgba.rg), pack2x16float(rgba.ba));

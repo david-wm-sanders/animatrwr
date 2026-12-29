@@ -92,7 +92,11 @@ Stop on any failed attempt. Check `comparison.json` for the last attempt's error
 | Admission rejected | Check the adapter and idle VRAM. Current use plus peak and overlap must stay below 85% and leave at least the reserve (minimum 2 GiB). A preflight failure can occur before any child logs exist. |
 | Memory warning or stop | At 75% review whole-board use. At 85% or below the free reserve the supervisor stops the owned workload. Sampled peaks can miss short spikes. |
 | Stalled or incomplete | Check `events.tsv` for the last completed frame and boundaries, then both logs. Allow 15 s without progress and 300 s per supervised comparison process. Treat missing telemetry or a missing handshake as failures. |
-| Recovery failed | Inspect `result.json` and `telemetry.jsonl`. Board use must return to within 256 MiB above idle within 10 s. Check other applications and wait for stable readings before considering a retry. |
+| Recovery failed | Inspect `result.json` → `recovery` and `telemetry.jsonl`. Check which counter failed and wait for stable readings before considering a retry. |
+
+**Recovery scope.** On Windows the supervisor looks for a live dedicated GPU memory counter for the renderer PID in `workload.pid`. With `scope=process`, that PID has 10 s after exit to disappear from a working counter provider or fall to at most 256 MiB across its adapters. A missing PID gives `remaining_bytes=null`. Losing the provider during recovery fails the check. The wrapper PID is separate.
+
+If the supervisor cannot establish a live workload counter, `scope=adapter` uses the original 256 MiB above idle rule. Check `fallback` for the reason. Admission, the free reserve, live pressure limits and timing boundaries always use the whole adapter. Report `adapter_delta_mib` as a board reading. Other applications can affect both memory and timing.
 
 Reuse the **original** `$out` and arguments. Reconstruct them from the saved plan if the shell changed. The offline preview verifies the accepted prefix and lists outstanding jobs. On live resume an interrupted pair starts again in its original order. A previously accepted pair is reused only if its evidence matches.
 

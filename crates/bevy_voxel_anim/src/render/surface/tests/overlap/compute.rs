@@ -1,6 +1,5 @@
 //! Test-only two-surface compute pass. Leave the normal camera paths untouched.
 mod background;
-pub(super) use background::explicit_pipeline;
 
 use super::{
     Frame, Pair, SIZE,
@@ -32,13 +31,7 @@ use bevy::{
 };
 use bevy_rwr_assets::{VoxelModelAsset, parse_animation_asset, parse_voxel_model};
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct Lane {
-    pub owners: [u32; 2],
-    depths: [f32; 2],
-    pub overlay: [f32; 4],
-}
+pub(super) use super::super::visibility::output::{Lane, OutputLayout};
 
 pub(super) struct Trial {
     compose: ComputePipeline,
@@ -105,44 +98,6 @@ impl Comparison {
 
 const MAX_IMAGE_BYTES: u64 = SIZE as u64 * SIZE as u64 * 4;
 const MAX_LANE_BYTES: u64 = MAX_IMAGE_BYTES * size_of::<Lane>() as u64;
-
-// The full-precision layouts end with a vec4 of premultiplied linear colour.
-// Packed uses separate shader entry points with a single pair of u32s.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum OutputLayout {
-    Audit,
-    Padded,
-    Compact,
-    Packed,
-}
-
-impl OutputLayout {
-    pub fn full_precision_vectors(self) -> u32 {
-        match self {
-            Self::Audit | Self::Padded => 2,
-            Self::Compact | Self::Packed => 1,
-        }
-    }
-
-    pub fn bytes(self, size: UVec2, limits: &WgpuLimits) -> Option<u64> {
-        let stride = if self == Self::Packed {
-            size_of::<[u32; 2]>() as u64
-        } else {
-            u64::from(self.full_precision_vectors()) * size_of::<[f32; 4]>() as u64
-        };
-        // The shader indexes vectors with u32 even on devices with larger buffers.
-        let samples = size.x.checked_mul(size.y)?.checked_mul(4)?;
-        samples.checked_mul(self.full_precision_vectors())?;
-        let bytes = u64::from(samples) * stride;
-        (bytes > 0
-            && bytes
-                <= limits
-                    .max_buffer_size
-                    .min(limits.max_storage_buffer_binding_size))
-        .then_some(bytes)
-    }
-}
-
 impl Trial {
     fn new(pair: &Pair) -> Self {
         let view = pair
@@ -518,8 +473,10 @@ pub(super) fn resolved_srgba(image: &[u8], format: TextureFormat) -> std::borrow
     if pixel_bytes(format) == 4 {
         return image.into();
     }
-    image
-        .chunks_exact(8)
+    let (pixels, remainder) = image.as_chunks::<8>();
+    assert!(remainder.is_empty(), "incomplete RGBA16F pixel");
+    pixels
+        .iter()
         .flat_map(|pixel| {
             let channels = std::array::from_fn(|i| {
                 half::f16::from_le_bytes([pixel[2 * i], pixel[2 * i + 1]]).to_f32()
@@ -741,6 +698,7 @@ fn atlas_clipping_resize_and_overflow() {
         Transform::from_xyz(4.5, 0., 0.),
     ];
     for (w, h) in [(192, 137), (SIZE, SIZE)] {
+        gpu_benchmark::supervision::admit(&mut pair.app, "atlas resize").unwrap();
         for camera in pair.cameras {
             let target = super::target(&mut pair.app, w, h);
             pair.app.world_mut().entity_mut(camera).insert(target);

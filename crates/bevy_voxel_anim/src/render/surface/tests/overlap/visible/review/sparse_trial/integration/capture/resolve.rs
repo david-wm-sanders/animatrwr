@@ -4,18 +4,13 @@ mod tiles;
 use super::*;
 use reference::clouds;
 
-pub(super) const SIDE: u32 = 8;
+pub(super) use crate::render::surface::tests::oit::SIDE;
 const OUTPUT_BYTES: u64 = LANES as u64 * 8;
 
-const FLOAT_READER: &str = include_str!("read_float.wgsl");
 fn shader() -> String {
-    shader_with_records(FLOAT_READER)
-}
-
-fn shader_with_records(reader: &str) -> String {
     compact::shader_source()
         + "\n"
-        + reader
+        + include_str!("read_float.wgsl")
         + "\n"
         + include_str!("resolve.wgsl")
         + "\n"
@@ -27,10 +22,7 @@ fn shader_with_records(reader: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SampleSort {
     Selection,
-    InsertEight,
-    NetworkFour,
     NetworkEight,
-    ScatterEight,
 }
 
 fn pipeline(device: &RenderDevice, entry: &str) -> ComputePipeline {
@@ -38,23 +30,13 @@ fn pipeline(device: &RenderDevice, entry: &str) -> ComputePipeline {
 }
 
 fn sort_pipeline(device: &RenderDevice, entry: &str, sort: SampleSort) -> ComputePipeline {
-    sort_records(device, entry, sort, FLOAT_READER)
-}
-
-fn sort_records(
-    device: &RenderDevice,
-    entry: &str,
-    sort: SampleSort,
-    reader: &str,
-) -> ComputePipeline {
     let network_keys = match sort {
-        SampleSort::Selection | SampleSort::InsertEight => 0.,
-        SampleSort::NetworkEight | SampleSort::ScatterEight => 8.,
-        SampleSort::NetworkFour => 4.,
+        SampleSort::Selection => 0.,
+        SampleSort::NetworkEight => 8.,
     };
     let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
         label: Some("mixed mesh/cloud reference"),
-        source: ShaderSource::Wgsl(shader_with_records(reader).into()),
+        source: ShaderSource::Wgsl(shader().into()),
     });
     device.create_compute_pipeline(&RawComputePipelineDescriptor {
         label: Some(entry),
@@ -65,8 +47,6 @@ fn sort_records(
             constants: &[
                 ("STORAGE_SIDE", f64::from(SIDE)),
                 ("NETWORK_KEYS", network_keys),
-                ("CONTIGUOUS", f64::from(sort == SampleSort::ScatterEight)),
-                ("INSERT_EIGHT", f64::from(sort == SampleSort::InsertEight)),
             ],
             ..default()
         },
@@ -107,7 +87,6 @@ struct Case<'a> {
 enum Targets {
     Probe,
     Private,
-    Camera,
 }
 
 impl<'a> Resolve<'a> {
@@ -131,9 +110,7 @@ impl<'a> Resolve<'a> {
             )
             .unwrap();
         let width = layout.size.x;
-        if targets != Targets::Camera {
-            assert_eq!(width, layout.size.y);
-        }
+        assert_eq!(width, layout.size.y);
         if !full_view {
             assert_eq!(width, SIZE);
         }
@@ -150,20 +127,8 @@ impl<'a> Resolve<'a> {
         let pool = sparse::Pool::new(device, &mut layout, SIDE, capacity).unwrap();
         let scratch = Scratch::new(world, &layout, Some(pool), None);
         let kernel = pipeline(device, "resolve_mixed");
-        // In the serial trial the gather finishes before mesh capture. Its
-        // depth attachment can supply the sample count for the list pass.
-        let depths = (targets == Targets::Camera).then(|| {
-            (
-                world
-                    .get::<ViewDepthStencilTexture>(route.view)
-                    .unwrap()
-                    .texture()
-                    .create_view(&default()),
-                scratch.atlas.depth.default_view.clone(),
-            )
-        });
         Self {
-            mesh: gpu::Trial::with_capture(world, full_view, layout.size, depths),
+            mesh: gpu::Trial::with_capture(world, full_view, layout.size),
             kernel,
             region: if full_view {
                 [0, 0, width, layout.size.y]

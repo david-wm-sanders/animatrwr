@@ -34,10 +34,6 @@ struct Pipelines {
     inspect: ComputePipeline,
 }
 
-pub(crate) fn explicit_pipeline(device: &RenderDevice, format: TextureFormat) -> RenderPipeline {
-    Pipelines::new(device, format).explicit
-}
-
 impl Pipelines {
     fn new(device: &RenderDevice, format: TextureFormat) -> Self {
         let shader = device.create_and_validate_shader_module(ShaderModuleDescriptor {

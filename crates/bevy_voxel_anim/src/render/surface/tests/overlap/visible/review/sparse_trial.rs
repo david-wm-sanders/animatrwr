@@ -3,13 +3,16 @@ mod controls;
 mod correctness;
 mod integration;
 mod motion;
-pub(crate) use motion::shared as admission;
-mod outlines;
-mod readback;
 mod uhd;
 use super::*;
+use crate::render::surface::tests::readback::chunks as readback;
+pub(super) use crate::render::test_support::admission::SharedBudget;
 use bevy::render::renderer::RenderQueue;
-pub(super) use motion::{Demand, SharedBudget};
+pub(super) use motion::Demand;
+use visibility::{
+    cases::{Subject, parity_case, scene_storage},
+    coverage::Winner,
+};
 
 #[derive(Resource)]
 pub(super) struct BeforeSort {
@@ -82,8 +85,6 @@ fn check_pool(world: &World, fixed: &Fixed) {
         fixed.layout.bytes
     );
 }
-
-type Winner = [u32; 4];
 
 struct Evidence {
     image: Vec<u8>,
@@ -239,44 +240,6 @@ impl Evidence {
     }
 }
 
-#[derive(Debug, PartialEq)]
-enum Subject {
-    Standard(Scene),
-    Overlap,
-}
-
-// One size and tile width per process. Never fall through to the historical
-// 1080p/4K matrix when a case is missing or misspelled.
-fn parity_case(label: &str) -> Option<(Subject, UVec2, u32)> {
-    let [name, width, height, tile] = label.split(',').collect::<Vec<_>>().try_into().ok()?;
-    let (subject, side) = if (name, tile) == ("overlap", "8") {
-        (Subject::Overlap, 8)
-    } else {
-        let (scene, side) = scene_storage(name, tile)?;
-        (Subject::Standard(scene), side?)
-    };
-    Some((subject, bounded_size(width, height)?, side))
-}
-
-#[test]
-fn parity_requires_one_bounded_view() {
-    assert_eq!(
-        parity_case("overlap,513,387,8"),
-        Some((Subject::Overlap, UVec2::new(513, 387), 8))
-    );
-    assert!(parity_case("full,512,512,4").is_some());
-    for case in [
-        "",
-        "all,512,512,8",
-        "single,256,256,4",
-        "full,3840,2160,8",
-        "single,256,256,8,3,8",
-        "full,0,512,8",
-    ] {
-        assert_eq!(parity_case(case), None);
-    }
-}
-
 #[test]
 #[ignore = "requires supervision, High, vanilla assets and a linear camera"]
 fn sparse_surfaces_match_hardware() {
@@ -310,8 +273,10 @@ fn sparse_surfaces_match_hardware() {
     assert!(
         reference
             .image
-            .chunks_exact(4)
-            .any(|pixel| pixel != [0, 255, 0, 255]),
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| *pixel != [0, 255, 0, 255]),
         "only background"
     );
     assert!(
@@ -379,97 +344,6 @@ fn sparse_ties_survive_reversed_pages() {
     }
 }
 
-fn bounded_size(width: &str, height: &str) -> Option<UVec2> {
-    let size = UVec2::new(width.parse().ok()?, height.parse().ok()?);
-    ((1..=1920).contains(&size.x) && (1..=1080).contains(&size.y)).then_some(size)
-}
-
-fn scene_storage(name: &str, storage: &str) -> Option<(Scene, Option<u32>)> {
-    let scene = match name {
-        "single" => Scene::Single,
-        "partial" => Scene::Partial,
-        "full" => Scene::Full,
-        _ => return None,
-    };
-    let tile = match storage {
-        "dense" => None,
-        "8" => Some(8),
-        "4" if scene == Scene::Full => Some(4),
-        _ => return None,
-    };
-    Some((scene, tile))
-}
-
-// Each process owns exactly one case. Never default to a series or 4K.
-#[derive(Debug, PartialEq)]
-struct Case {
-    scene: Scene,
-    size: UVec2,
-    tile: Option<u32>,
-    warmup: u32,
-    samples: usize,
-}
-
-impl Case {
-    fn parse(label: &str) -> Option<Self> {
-        let [scene, width, height, storage, warmup, samples] =
-            label.split(',').collect::<Vec<_>>().try_into().ok()?;
-        let (scene, tile) = scene_storage(scene, storage)?;
-        let size = bounded_size(width, height)?;
-        let warmup = warmup.parse().ok()?;
-        let samples = samples.parse().ok()?;
-        if !(1..=60).contains(&warmup) || !(1..=SAMPLES).contains(&samples) {
-            return None;
-        }
-        Some(Self {
-            scene,
-            size,
-            tile,
-            warmup,
-            samples,
-        })
-    }
-}
-
-#[test]
-fn one_explicit_surface_case() {
-    assert_eq!(
-        Case::parse("single,256,256,dense,3,8"),
-        Some(Case {
-            scene: Scene::Single,
-            size: UVec2::splat(256),
-            tile: None,
-            warmup: 3,
-            samples: 8,
-        })
-    );
-    assert_eq!(
-        Case::parse("full,1920,1080,4,60,120").unwrap().tile,
-        Some(4)
-    );
-    assert_eq!(Case::parse("partial,512,512,8,1,1").unwrap().tile, Some(8));
-}
-
-#[test]
-fn reject_unbounded_or_invalid_cases() {
-    for label in [
-        "",
-        "single,256,256,dense",
-        "all,256,256,dense,3,8",
-        "single,256,256,4,3,8",
-        "single,256,256,dense,3,8,full",
-        "single,0,256,dense,3,8",
-        "full,3840,2160,dense,3,8",
-        "full,3840,2160,8,3,8",
-        "single,256,256,dense,0,8",
-        "single,256,256,dense,3,0",
-        "single,256,256,dense,61,8",
-        "single,256,256,dense,3,121",
-    ] {
-        assert!(Case::parse(label).is_none(), "{label}");
-    }
-}
-
 fn memory_readings(app: &mut App, phase: &str) {
     let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
     let bytes = device
@@ -487,14 +361,6 @@ fn supervised_case() -> String {
     );
     assert!(std::env::var_os("RWR_CAMERA_HDR").is_some());
     std::env::var("RWR_GPU_CASE").expect("missing supervisor case")
-}
-
-fn scene_scan(grid: Scene) -> Scan {
-    if grid == Scene::Full {
-        Scan::Tile16
-    } else {
-        Scan::Full
-    }
 }
 
 // Untimed sizing evidence only. Freeze each pose through extraction and the
@@ -568,84 +434,6 @@ fn visit_poses(mut measure: impl FnMut(&mut App, Entity, Scene, u32) -> u32) {
     }
     assert_eq!(first, Some(last), "tile demand changed on return");
     driver::summary(&mut app, &label).unwrap();
-}
-
-#[test]
-#[ignore = "fixed release timings with installed vanilla content and idle GPU"]
-fn sparse_surface_cost() {
-    let label = supervised_case();
-    let case = Case::parse(&label).expect("use --case scene,width,height,dense|8|4,warmup,samples");
-    let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
-    run_cost(&label, &case, profile);
-}
-
-// Plan 36: keep the interrupted workload separate from the ordinary 1080p
-// selectors. The supervisor also checks the actual adapter before admission.
-#[test]
-#[ignore = "one supervised Vulkan 4K profiling pilot on an idle GPU"]
-fn dense_4k_gpu_pilot() {
-    let label = supervised_case();
-    assert_eq!(label, "full,3840,2160,dense,3,8");
-    assert_eq!(std::env::var("WGPU_BACKEND").as_deref(), Ok("vulkan"));
-    assert_eq!(std::env::var("RWR_SURFACE_GPU").as_deref(), Ok("1"));
-    let case = Case {
-        scene: Scene::Full,
-        size: UVec2::new(3840, 2160),
-        tile: None,
-        warmup: 3,
-        samples: 8,
-    };
-    run_cost(&label, &case, true);
-}
-
-fn run_cost(label: &str, case: &Case, profile: bool) {
-    let (mut app, camera, expected) = scene(Path::Trial, profile, case.scene);
-    let adapter = app
-        .sub_app(RenderApp)
-        .world()
-        .resource::<RenderAdapterInfo>();
-    eprintln!(
-        "adapter,{}, {:?},profile={profile}",
-        adapter.name, adapter.backend
-    );
-    let scan = scene_scan(case.scene);
-    resize_view(&mut app, camera, case.size);
-    supervision::admit_timing(&mut app, label).unwrap();
-    let tiles = case.tile.map(|side| (side, calibrate(&mut app, side)));
-    // Preserve the original dense versus sparse cost comparison.
-    let mut fixed = fixture(&app, scan, tiles);
-    fixed.enable_compaction(&app);
-    let status = app
-        .world()
-        .resource::<VoxelRenderStatus>()
-        .view(camera)
-        .unwrap();
-    assert_eq!(status.submitted(), 0, "draws escaped the atlas");
-    assert!(!fixed.draws.is_empty());
-    assert_eq!(fixed.draws.len(), status.expected);
-    // Grid visibility can change with the aspect ratio.
-    if case.scene == Scene::Single {
-        assert_eq!(fixed.draws.len(), expected);
-    }
-    app.sub_app_mut(RenderApp).insert_resource(fixed);
-    let setup = driver::completed(&app);
-    for _ in 0..case.warmup {
-        app.update();
-    }
-    assert_eq!(driver::completed(&app), setup + case.warmup);
-    let world = app.sub_app(RenderApp).world();
-    check_pool(world, world.resource::<Fixed>());
-    driver::summary(&mut app, "warmup").unwrap();
-    memory_readings(&mut app, "before");
-    if profile {
-        gpu(&mut app, label, Path::Trial, case.samples);
-    } else {
-        serial_latency(&mut app, label, case.samples);
-        driver::summary(&mut app, label).unwrap();
-    }
-    memory_readings(&mut app, "after");
-    let fixed = take(&mut app);
-    check_pool(app.sub_app(RenderApp).world(), &fixed);
 }
 
 #[test]

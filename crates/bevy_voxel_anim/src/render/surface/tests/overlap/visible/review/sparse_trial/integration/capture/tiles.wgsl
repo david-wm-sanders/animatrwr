@@ -101,53 +101,6 @@ fn build_masks(@builtin(global_invocation_id) id: vec3u) {
     build_mask(id, false);
 }
 
-// Count -> prefix -> scatter. Each thread scans four lanes in registers,
-// then the workgroup scans 64 pixel totals. Reserve one contiguous span
-// per nonempty tile. Word zero still counts every attempted mesh node.
-// Layout: attempts | 256 cursors per tile | masks | exclusive tile ends.
-var<workgroup> sums: array<u32, 64>;
-var<workgroup> tile_base: u32;
-
-@compute @workgroup_size(8, 8)
-fn prefix_tiles(@builtin(workgroup_id) group: vec3u,
-                @builtin(local_invocation_index) i: u32) {
-    let size = textureDimensions(scene);
-    let grid = grid_size(size);
-    let tile = group.y * grid.x + group.x;
-    let first = 1u + tile * 256u + i * 4u;
-    let x = atomicLoad(&building[first]);
-    let y = x + atomicLoad(&building[first + 1u]);
-    let z = y + atomicLoad(&building[first + 2u]);
-    let w = z + atomicLoad(&building[first + 3u]);
-    sums[i] = w;
-    workgroupBarrier();
-
-    // Finish every read before updating this round's inclusive sums.
-    for (var step = 1u; step < 64u; step *= 2u) {
-        var add = 0u;
-        if i >= step { add = sums[i - step]; }
-        workgroupBarrier();
-        sums[i] += add;
-        workgroupBarrier();
-    }
-    let total = sums[63];
-    if i == 0u {
-        if total != 0u {
-            tile_base = atomicAdd(&building[0], total);
-            atomicStore(&building[mask_start(size) + grid.x * grid.y + tile], tile_base + total);
-        }
-        publish_mask(group.xy, size, select(0u, MESH_TILE, total != 0u), false);
-    }
-    workgroupBarrier();
-    if total == 0u { return; }
-
-    let base = tile_base + sums[i] - w;
-    atomicStore(&building[first], base + x);
-    atomicStore(&building[first + 1u], base + y);
-    atomicStore(&building[first + 2u], base + z);
-    atomicStore(&building[first + 3u], base + w);
-}
-
 // One workgroup per screen tile per MSAA lane. All threads see the same
 // mask. On overflow write the rejection sentinel even in empty tiles.
 @compute @workgroup_size(8, 8)

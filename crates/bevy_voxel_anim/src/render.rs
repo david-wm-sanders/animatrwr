@@ -17,6 +17,8 @@ mod standard;
 pub(crate) mod status;
 mod surface;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod uniform_tests;
 pub(crate) mod visibility;
 

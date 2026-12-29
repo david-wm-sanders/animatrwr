@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from process_memory import process_total
 from process_tree import exclusive
 from supervise import ROOT, Run, Timing, main
 from telemetry import Budget, Monitor, Reading, Stop, nvidia
@@ -23,6 +24,7 @@ import os, subprocess, sys, time
 from pathlib import Path
 
 root = Path(os.environ["RWR_GPU_GUARD"])
+(root / "child.pid").write_text(str(os.getpid()))
 assert os.environ["RWR_GPU_CASE"] == "fixture"
 mode = sys.argv[1]
 def event(*fields):
@@ -89,6 +91,19 @@ else:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_process_memory_counts_only_exact_pid_across_adapters(self):
+        counters = [
+            ("pid_12_luid_a_phys_0", 0, 100),
+            ("pid_12_luid_b_phys_0", 1, 200),
+            ("pid_123_luid_a_phys_0", 0, 900),
+        ]
+        self.assertEqual(process_total(12, counters), 300)
+        self.assertIsNone(process_total(1, counters))
+        with self.assertRaises(OSError):
+            process_total(12, [])
+        with self.assertRaises(OSError):
+            process_total(12, [*counters, ("pid_12_luid_c_phys_0", 2, 0)])
+
     def test_nvidia_csv_and_unique_adapter(self):
         line = "GPU-test, 00000000:01:00.0, 0x2C0510DE, NVIDIA test, 1, 16000, 2000, 14000, 100"
         with patch("telemetry.subprocess.run") as run:
@@ -146,6 +161,7 @@ class PolicyTests(unittest.TestCase):
 
 class SupervisorTests(unittest.TestCase):
     def setUp(self):
+        self.memory = self.enterContext(patch("supervise.dedicated_bytes", return_value=None))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.output = Path(tmp.name) / "run"
@@ -355,6 +371,42 @@ class SupervisorTests(unittest.TestCase):
             return [replace(GPU, used=3000, free=13000) if (self.output / "go-1").exists() else GPU]
         with self.assertRaisesRegex(Stop, "did not return"):
             self.trial(query=query).run()
+        self.assertFalse(self.result()["recovered"])
+        self.assertEqual(self.result()["recovery"]["scope"], "adapter")
+
+    def test_unrelated_board_growth_does_not_fail_process_recovery(self):
+        def query():
+            if (self.output / "go-1").exists():
+                return [replace(GPU, used=GPU.used + 553, free=GPU.free - 553)]
+            return [GPU]
+
+        self.memory.side_effect = [512 << 20, None]
+        self.trial(query=query).run()
+        result = self.result()
+        recovery = result["recovery"]
+        self.assertTrue(result["recovered"])
+        self.assertEqual(recovery["scope"], "process")
+        self.assertEqual(recovery["pid"], int((self.output / "child.pid").read_text()))
+        self.assertNotEqual(recovery["pid"], result["wrapper_pid"])
+        self.assertEqual(recovery["adapter_delta_mib"], 553)
+        self.assertIsNone(recovery["remaining_bytes"])
+        self.assertEqual([call.args[0] for call in self.memory.call_args_list], [recovery["pid"]] * 2)
+
+    def test_process_recovery_checks_bytes_even_when_board_recovers(self):
+        self.memory.return_value = (256 << 20) + 1
+        with self.assertRaisesRegex(Stop, "Workload VRAM"):
+            self.trial().run()
+        self.assertFalse(self.result()["recovered"])
+
+    def test_process_recovery_accepts_exact_limit(self):
+        self.memory.side_effect = [512 << 20, 256 << 20]
+        self.trial().run()
+        self.assertTrue(self.result()["recovered"])
+
+    def test_lost_process_provider_is_not_an_absent_pid(self):
+        self.memory.side_effect = [512 << 20, OSError("counter unavailable")]
+        with self.assertRaisesRegex(Stop, "Recovery: counter unavailable"):
+            self.trial().run()
         self.assertFalse(self.result()["recovered"])
 
     def test_failure_stops_series(self):

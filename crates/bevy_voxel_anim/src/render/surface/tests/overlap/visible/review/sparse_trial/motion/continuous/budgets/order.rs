@@ -2,6 +2,7 @@
 //! The Bevy diagnostic scope ends before either submission. Keep all query
 //! resolves and CPU maps after the final frame of each block.
 use super::*;
+use visibility::admission::workloads::{tile_capacity, workload};
 
 const WARMUP: u8 = 12;
 const SAMPLES: u8 = 48;
@@ -154,21 +155,6 @@ fn unix_ms() -> u128 {
         .as_millis()
 }
 
-fn tile_capacity(bytes: u64, format: WinnerFormat) -> u32 {
-    let stride = u64::from(SIDE * SIDE) * 4 * format.stride();
-    assert!(bytes > 0 && bytes.is_multiple_of(stride));
-    u32::try_from(bytes / stride).unwrap()
-}
-
-#[test]
-fn two_hd_layers_share_capacity_without_spare_tiles() {
-    let shaded = tile_capacity(265_420_800, WinnerFormat::Shaded);
-    let compact = tile_capacity(145_981_440, WinnerFormat::DepthOwner);
-    assert_eq!(shaded, 64_800);
-    assert_eq!(compact, grow(shaded));
-    assert_eq!(shaded.min(compact), 2 * (1920 / SIDE) * (1080 / SIDE));
-}
-
 // Equal byte limits in verification. In timing, compare actual reserved
 // slots and demand on every update. A dense fallback invalidates the pair.
 #[test]
@@ -250,115 +236,4 @@ fn matched_slots() {
     app.sub_app_mut(RenderApp).insert_resource(guard);
     memory_readings(&mut app, "after");
     driver::summary(&mut app, &label).unwrap();
-}
-
-fn options(label: &str) -> Option<(UVec2, bool, bool)> {
-    let (order, size) = label.strip_prefix("order,")?.split_once(',')?;
-    let (reverse, local) = match order {
-        "forward" => (false, true),
-        "reverse" => (true, true),
-        "exact" => (true, false),
-        _ => return None,
-    };
-    let (_, size) = case(&format!("budget,grid,{size}"))?;
-    Some((size, reverse, local))
-}
-
-#[test]
-#[ignore = "supervised Vulkan format order and pass isolation"]
-fn investigate_order() {
-    let label = supervised_case();
-    let (mode, base) = label.split_once(',').unwrap();
-    let (resize, attachments) = match mode {
-        "order" => (false, AttachmentMode::Fresh),
-        "resized" => (true, AttachmentMode::Fresh),
-        "reuse" => (true, AttachmentMode::Reuse),
-        _ => panic!("expected order, resized or reuse"),
-    };
-    let (size, reverse, local) =
-        options(&format!("order,{base}")).expect("forward|reverse|exact,small|1080|1440|4k");
-    let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
-    let (mut app, camera) = scenario(Workload::Grid);
-    supervision::admit(&mut app, &label).unwrap();
-    if size == uhd::SIZE_4K {
-        uhd::preflight(&app, false);
-    }
-    resize_view(&mut app, camera, size);
-    let mut formats = [WinnerFormat::Shaded, WinnerFormat::DepthOwner];
-    let mut expected = [None; 12];
-    {
-        let trial = ComparisonPipelines::with_options(&app, size, local, attachments);
-        for format in formats {
-            let variants = if resize {
-                &VARIANTS[..]
-            } else {
-                std::slice::from_ref(&APPROVED)
-            };
-            for &variant in variants {
-                let mut pool = variant.pool(&mut app, format);
-                assert!(verify(
-                    &mut app,
-                    &trial,
-                    &mut pool,
-                    Workload::Grid,
-                    &mut expected,
-                    &format!("{},{}", variant.name, format.stride())
-                ));
-            }
-        }
-    }
-    if resize {
-        assert_ne!(size, SMALL);
-        for format in formats {
-            round_trip(
-                &mut app,
-                camera,
-                size,
-                format,
-                attachments,
-                expected[0].unwrap(),
-            );
-        }
-    }
-    if reverse {
-        formats.reverse();
-    }
-    supervision::admit_timing(&mut app, &label).unwrap();
-    let trial = ComparisonPipelines::with_options(&app, size, local, attachments);
-    app.update();
-    memory_readings(&mut app, "before");
-    let mut guard = app
-        .sub_app_mut(RenderApp)
-        .world_mut()
-        .remove_resource::<supervision::Guard>()
-        .unwrap();
-    // Match the original 4 x 60 updates per format at constant caps.
-    for (i, format) in formats
-        .into_iter()
-        .flat_map(|f| std::iter::repeat_n(f, 4))
-        .enumerate()
-    {
-        let view = APPROVED.pool(&mut app, format);
-        window(
-            &mut app,
-            &trial,
-            &mut guard,
-            view,
-            i,
-            profile,
-            Workload::Grid,
-        );
-    }
-    app.sub_app_mut(RenderApp).insert_resource(guard);
-    memory_readings(&mut app, "after");
-    driver::summary(&mut app, &label).unwrap();
-}
-
-#[test]
-fn order_changes_only_the_requested_variable() {
-    let size = UVec2::new(2560, 1440);
-    assert_eq!(options("order,forward,1440"), Some((size, false, true)));
-    assert_eq!(options("order,reverse,1440"), Some((size, true, true)));
-    assert_eq!(options("order,exact,1440"), Some((size, true, false)));
-    assert!(options("order,reverse,8k").is_none());
 }

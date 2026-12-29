@@ -2,17 +2,13 @@
 //! Accept the private offscreen target only after checking the reservation count.
 mod continuous;
 pub(super) use continuous::compare_overlay;
-mod limits;
-pub(super) mod mixed;
 mod overlap;
-mod policy;
-mod recovery;
-use recovery::{Attempt, FrameError, Recovery};
-pub(crate) mod shared;
 use super::*;
-pub(in super::super) use shared::SharedBudget;
-use shared::Work;
+use crate::render::test_support::admission::{self as shared, BudgetPolicy};
 use std::sync::{Arc, OnceLock};
+use visibility::admission::{
+    Attempt, FrameError, Recovery, Retained, Storage, ViewPool, Work, dense_storage,
+};
 
 // Share the encoder and the harness's existing submission-completion wait.
 // A missing or failed mapping must never count as an empty frame.
@@ -52,97 +48,15 @@ impl Demand {
     }
 }
 
-// The control keeps its original supervisor estimates. Larger ceilings
-// require an explicit trial and never determine the starting allocation.
-const FIXED_POOL_BYTES: u64 = 256 * 1024 * 1024;
-const FIXED_RECOVERY_BYTES: u64 = 2 * FIXED_POOL_BYTES;
-
-#[derive(Clone, Copy)]
-enum BudgetPolicy {
-    Fixed,
-    ResolutionAware,
-}
-
-impl BudgetPolicy {
-    // Use physical area so rotating a viewport cannot change its budget.
-    // Both dimensions are u32, so their product always fits in u64.
-    fn pool_bytes(self, size: UVec2) -> u64 {
-        let pixels = u64::from(size.x) * u64::from(size.y);
-        match self {
-            Self::Fixed => FIXED_POOL_BYTES,
-            Self::ResolutionAware if pixels <= 1920 * 1080 => FIXED_POOL_BYTES,
-            Self::ResolutionAware if pixels <= 2560 * 1440 => 2 * FIXED_POOL_BYTES,
-            Self::ResolutionAware => 4 * FIXED_POOL_BYTES,
-        }
+impl SharedBudget {
+    fn report_readback(&self, device: &RenderDevice) {
+        let (winners, total) = self.current();
+        let allocated = device
+            .wgpu_device()
+            .generate_allocator_report()
+            .map(|report| report.total_allocated_bytes);
+        eprintln!("readback_bytes,winners={winners},account={total},allocator={allocated:?}");
     }
-
-    // Only a failed reservation can use this temporary dense buffer.
-    fn recovery_bytes(self, size: UVec2) -> u64 {
-        2 * self.pool_bytes(size)
-    }
-}
-
-#[derive(Debug, PartialEq)]
-enum Storage {
-    Tiled(sparse::Budget),
-    Dense,
-}
-
-fn choose(
-    format: WinnerFormat,
-    dense_bytes: u64,
-    words: Option<u32>,
-    side: u32,
-    requested: u32,
-    limit: u64,
-    limits: &WgpuLimits,
-) -> Option<Storage> {
-    let binding = limits
-        .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size);
-    if let Some(words) = words
-        && matches!(side, 4 | 8)
-    {
-        let available = limit.saturating_sub(u64::from(words) * 4).min(binding);
-        let bytes_per_tile = u64::from(side * side) * 4 * format.stride();
-        let slots = u32::try_from(available / bytes_per_tile).unwrap_or(u32::MAX);
-        if let Some(plan) =
-            sparse::retained_budget(words, side, requested.min(slots), format, limits)
-        {
-            return Some(Storage::Tiled(plan));
-        }
-    }
-    dense_storage(dense_bytes, limit, limits)
-}
-
-fn dense_storage(bytes: u64, limit: u64, limits: &WgpuLimits) -> Option<Storage> {
-    (bytes <= limit
-        && bytes <= limits.max_storage_buffer_binding_size
-        && bytes <= limits.max_buffer_size)
-        .then_some(Storage::Dense)
-}
-
-fn grow(used: u32) -> u32 {
-    used.saturating_add(used.div_ceil(10))
-}
-
-struct Retained {
-    buffer: Buffer,
-    lease: shared::Lease,
-}
-
-struct ViewPool {
-    camera: Option<shared::Lease>,
-    budget: BudgetPolicy,
-    recovery: Recovery,
-    format: WinnerFormat,
-    history: policy::History,
-    view: Entity,
-    side: u32,
-    requested: u32,
-    retained: Option<Retained>,
-    retries: usize,
-    allocations: usize,
 }
 
 impl ViewPool {
@@ -171,53 +85,6 @@ impl ViewPool {
             .expect("camera replacement budget");
         resize_view(app, camera, size);
         self.camera = Some(next);
-    }
-
-    fn for_view(view: Entity, side: u32) -> Self {
-        Self {
-            camera: None,
-            budget: BudgetPolicy::Fixed,
-            recovery: Recovery::SparseFirst,
-            format: WinnerFormat::Shaded,
-            history: policy::History::default(),
-            view,
-            side,
-            // Deliberately exercise recovery on the opening frame without
-            // a synchronous calibration pass or a model-specific estimate.
-            requested: 1,
-            retained: None,
-            retries: 0,
-            allocations: 0,
-        }
-    }
-
-    // Plan the opening gather or an explicitly dense diagnostic control.
-    fn plan(&mut self, layout: &mut Layout, limits: &WgpuLimits, dense: bool) -> Option<Storage> {
-        OutputLayout::Packed.bytes(layout.size, limits)?;
-        if layout.format == WinnerFormat::DepthOwner && !compact::supported(limits) {
-            return None;
-        }
-        if dense {
-            return dense_storage(
-                layout.bytes,
-                self.budget.recovery_bytes(layout.size),
-                limits,
-            );
-        }
-        let words = sparse::directory(layout, self.side, limits);
-        if let Some(words) = words {
-            // The first directory word holds the reservation counter.
-            self.requested = self.history.predict(self.requested, words - 1);
-        }
-        choose(
-            layout.format,
-            layout.bytes,
-            words,
-            self.side,
-            self.requested,
-            self.budget.pool_bytes(layout.size),
-            limits,
-        )
     }
 
     fn prepare_storage(
@@ -358,47 +225,6 @@ impl ViewPool {
             Ok((image, used))
         })
     }
-}
-
-#[test]
-fn capacity_respects_directory_device_and_retry_limits() {
-    let limits = WgpuLimits {
-        max_storage_buffer_binding_size: 8192,
-        ..default()
-    };
-    let plan = |words, bytes| {
-        choose(
-            WinnerFormat::Shaded,
-            8192,
-            words,
-            8,
-            grow(2),
-            bytes,
-            &limits,
-        )
-    };
-    // Three directory entries plus the counter cost 16 bytes.
-    assert!(matches!(
-        plan(Some(4), 8208),
-        Some(Storage::Tiled(sparse::Budget { capacity: 2, .. }))
-    ));
-    assert!(matches!(
-        plan(Some(4), 8207),
-        Some(Storage::Tiled(sparse::Budget { capacity: 1, .. }))
-    ));
-    assert_eq!(plan(None, 8192), Some(Storage::Dense));
-    assert_eq!(plan(None, 8191), None);
-    assert_eq!(plan(Some(4), 4111), None);
-    assert!(matches!(
-        plan(Some(2), 8208),
-        Some(Storage::Tiled(sparse::Budget { capacity: 2, .. }))
-    ));
-    assert_eq!(
-        choose(WinnerFormat::Shaded, 8193, None, 8, 1, u64::MAX, &limits),
-        None
-    );
-    assert_eq!(grow(3569), 3926);
-    assert_eq!(grow(u32::MAX), u32::MAX);
 }
 
 #[test]

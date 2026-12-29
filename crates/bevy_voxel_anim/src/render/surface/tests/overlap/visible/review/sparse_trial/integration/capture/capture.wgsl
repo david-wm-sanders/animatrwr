@@ -103,31 +103,6 @@ fn collect_view(f: Fragment, @builtin(sample_index) lane: u32) {
     append_node(f, (pixel.y * size.x + pixel.x) * 4u + lane);
 }
 
-// The scatter trial reuses the head words, laid out tile first. A complete
-// 8x8 tile owns 64 pixels x 4 consecutive sample counters.
-fn tile_sample(pixel: vec2u, lane: u32) -> u32 {
-    let tile = (pixel.y / 8u) * (textureDimensions(opaque).x / 8u) + pixel.x / 8u;
-    return (tile * 64u + (pixel.y % 8u) * 8u + pixel.x % 8u) * 4u + lane;
-}
-
-@fragment
-fn count_samples(f: Fragment, @builtin(sample_index) lane: u32) {
-    if !visible(f, lane) { discard; }
-    atomicAdd(&lists.heads[tile_sample(vec2u(f.position.xy), lane)], 1u);
-}
-
-// Replay exactly the same coverage, depth and alpha test. The scan left
-// exclusive ends in the counters. Counting backwards leaves starts for
-// the resolver, even if the pool overflowed and the frame must be rejected.
-@fragment
-fn scatter_samples(f: Fragment, @builtin(sample_index) lane: u32) {
-    if !visible(f, lane) { discard; }
-    let cursor = tile_sample(vec2u(f.position.xy), lane);
-    let index = atomicSub(&lists.heads[cursor], 1u) - 1u;
-    if index >= arrayLength(&nodes) { return; }
-    nodes[index] = Node(f.colour, f.depth, f.key, 0u, 0u);
-}
-
 // Read D before reusing its targets. Store the same fields as A so the
 // CPU verifier can check raw coverage and depth before any composition.
 @group(0) @binding(5) var colours: texture_multisampled_2d<f32>;

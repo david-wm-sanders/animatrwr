@@ -75,17 +75,8 @@ fn project_square(i: u32, layer: u32) -> Square {
     return square_at(world, layer);
 }
 
-// In the fused range kernels, keep the column accumulation order explicit.
-// The implicit matrix product in the grouped variant moved some Vulkan
-// edges by one subpixel and changed depth bits on the mixed roster.
 fn clip_position(world: vec4<f32>) -> vec4<f32> {
-    @if(POINT_RANGES && COUNT_ONLY) {
-        let m = draw.clip_from_world;
-        let xy = fma(m[1], vec4<f32>(world.y), m[0] * world.x);
-        let xyz = fma(m[2], vec4<f32>(world.z), xy);
-        return fma(m[3], vec4<f32>(world.w), xyz);
-    }
-    @if(!(POINT_RANGES && COUNT_ONLY)) return draw.clip_from_world * world;
+    return draw.clip_from_world * world;
 }
 
 fn square_at(world: vec4<f32>, layer: u32) -> Square {

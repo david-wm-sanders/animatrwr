@@ -1,101 +1,13 @@
 //! Compile standalone WESL compute kernels without Bevy's asset server or pipeline cache.
-mod raster;
 
 use super::*;
-use bevy::render::render_resource::{
-    BindGroupLayout, ComputePipeline, RawComputePipelineDescriptor, ShaderModuleDescriptor,
-    ShaderSource,
-};
-use wesl::{CompileOptions, resolver::VirtualResolver};
-
-const MODULE: &str = "bevy_voxel_anim::shaders::formats::voxel8";
-
-fn compile(entry: &str, feature: Option<&str>, decoder: Option<&str>) -> Result<String, String> {
-    let mut resolver = VirtualResolver::new();
-    let root: wesl::syntax::ModulePath = "bevy_voxel_anim::skin_centres".parse().unwrap();
-    resolver.add_module(root.clone(), entry.into());
-    resolver.add_module(
-        "bevy_voxel_anim::shaders::animation::skinning"
-            .parse()
-            .unwrap(),
-        SKINNING.into(),
-    );
-    resolver.add_module(
-        "bevy_voxel_anim::shaders::common::colour".parse().unwrap(),
-        include_str!("../../../../shaders/common/colour.wesl").into(),
-    );
-    resolver.add_module(
-        "bevy_voxel_anim::shaders::raster::footprint"
-            .parse()
-            .unwrap(),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/shaders/raster/footprint.wesl"
-        ))
-        .into(),
-    );
-    resolver.add_module(
-        "bevy_voxel_anim::shaders::raster::candidate"
-            .parse()
-            .unwrap(),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/shaders/raster/candidate.wesl"
-        ))
-        .into(),
-    );
-    resolver.add_module(
-        "bevy_voxel_anim::shaders::raster::compact".parse().unwrap(),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/shaders/raster/compact.wesl"
-        ))
-        .into(),
-    );
-    resolver.add_module(
-        "bevy_voxel_anim::shaders::raster::atlas".parse().unwrap(),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/shaders/raster/atlas.wesl"
-        ))
-        .into(),
-    );
-    resolver.add_module(
-        "bevy_voxel_anim::trial::effects".parse().unwrap(),
-        include_str!("standalone/raster/tiles/compact/surface/effects.wesl").into(),
-    );
-    if let Some(source) = decoder {
-        resolver.add_module(MODULE.parse().unwrap(), source.into());
-    }
-    // Match Bevy's package imports and conditional compilation rules.
-    let mut options = CompileOptions {
-        visibility: false,
-        ..default()
-    };
-    for flag in feature.into_iter().flat_map(|flags| flags.split(',')) {
-        options.features.flags.insert(flag.into(), true.into());
-    }
-    wesl::compile(&root, &options, &resolver)
-        .map(|module| module.syntax.to_string())
-        .map_err(|err| err.diagnostic().render_plain())
-}
+use crate::render::test_support::shader::{DECODER_MODULE, compile, kernel, validate};
+use bevy::render::render_resource::BindGroupLayout;
 
 #[test]
 fn missing_decoder_names_the_module() {
     let error = compile(SKIN_CENTRES, None, None).unwrap_err();
-    assert!(error.contains(MODULE), "{error}");
-}
-
-fn validate(entry: &str, feature: Option<&str>) -> Result<naga::Module, String> {
-    let source = compile(entry, feature, Some(DECODER))?;
-    let module = naga::front::wgsl::parse_str(&source).map_err(|e| e.emit_to_string(&source))?;
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(&module)
-    .map_err(|e| e.emit_to_string(&source))?;
-    Ok(module)
+    assert!(error.contains(DECODER_MODULE), "{error}");
 }
 
 #[test]
@@ -150,30 +62,6 @@ fn standalone_skinning_decodes_a_packed_point() {
     for masked in [false, true] {
         dispatch(&gpu, masked);
     }
-}
-
-fn kernel(
-    gpu: &RenderResources,
-    entry: &str,
-    name: &str,
-    feature: Option<&str>,
-) -> ComputePipeline {
-    let source = compile(entry, feature, Some(DECODER)).unwrap();
-    let shader = gpu
-        .0
-        .create_and_validate_shader_module(ShaderModuleDescriptor {
-            label: Some(name),
-            source: ShaderSource::Wgsl(source.into()),
-        });
-    gpu.0
-        .create_compute_pipeline(&RawComputePipelineDescriptor {
-            label: Some(name),
-            layout: None,
-            module: &shader,
-            entry_point: Some(name),
-            compilation_options: default(),
-            cache: None,
-        })
 }
 
 fn dispatch(gpu: &RenderResources, masked: bool) {

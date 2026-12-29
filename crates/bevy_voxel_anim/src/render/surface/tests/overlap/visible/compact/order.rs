@@ -2,21 +2,6 @@
 //! descriptor indexing. Larger page sets must keep the shaded control.
 use super::*;
 
-pub(in super::super) fn fits(limits: &WgpuLimits, pages: usize, draws: usize) -> bool {
-    (1..=2).contains(&pages)
-        && draws > 0
-        && limits.max_storage_buffers_per_shader_stage >= 8
-        && limits.max_bindings_per_bind_group >= 15
-        && (draws as u64)
-            .checked_mul(size_of::<gather::Job>() as u64)
-            .is_some_and(|bytes| {
-                bytes
-                    <= limits
-                        .max_buffer_size
-                        .min(limits.max_storage_buffer_binding_size)
-            })
-}
-
 pub(in super::super) struct Kernels {
     pub gather: ComputePipeline,
     order: ComputePipeline,
@@ -27,7 +12,7 @@ pub(in super::super) struct Kernels {
 impl Kernels {
     pub fn new(device: &RenderDevice, side: u32, scan: Scan, local_four: bool) -> Self {
         assert!(matches!(scan, Scan::Full | Scan::Tile16));
-        assert!(fits(&device.limits(), 1, 1));
+        assert!(order_fits(&device.limits(), 1, 1));
         let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
             label: Some("compact surface trial"),
             source: ShaderSource::Wgsl(shader_source().into()),
@@ -112,7 +97,7 @@ impl Frame<'_> {
             })
             .collect();
         assert!(
-            fits(&device.limits(), ids.len(), jobs.len()),
+            order_fits(&device.limits(), ids.len(), jobs.len()),
             "compact order needs at most two point pages, eight storage bindings and one complete job table"
         );
         let points = |i: usize| &pages.get(ids[i]).unwrap().buffer;
@@ -153,22 +138,4 @@ impl Frame<'_> {
             &entries,
         )
     }
-}
-
-#[test]
-fn require_complete_point_page_and_job_bindings() {
-    let mut limits = WgpuLimits {
-        max_storage_buffers_per_shader_stage: 8,
-        max_bindings_per_bind_group: 15,
-        max_storage_buffer_binding_size: 128,
-        ..default()
-    };
-    assert!(fits(&limits, 2, 2));
-    assert!(!fits(&limits, 3, 2));
-    assert!(!fits(&limits, 1, 3));
-    limits.max_storage_buffers_per_shader_stage = 7;
-    assert!(!fits(&limits, 1, 1));
-    limits.max_storage_buffers_per_shader_stage = 8;
-    limits.max_bindings_per_bind_group = 14;
-    assert!(!fits(&limits, 1, 1));
 }

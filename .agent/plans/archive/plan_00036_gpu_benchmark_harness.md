@@ -1,5 +1,7 @@
 # animatrwr — Common GPU benchmark harness
 
+> **Historical commands.** Use revision `62f9a5c` for `dense_4k_gpu_pilot` and `sparse_surface_cost`. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `2123fd6` for the original camera colour experiment retired in [4C.1](../ref/plan_00042_renderer_inventory.md#stage-4c1-review).
+
 **Status** — Complete · Checkpoint C signed off · Archived 21 December 2026
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
@@ -37,7 +39,7 @@ Start with private test support beside the [surface fixtures](../../../crates/be
 ## Stage 1 — Bound frame submission
 
 - [x] Inventory every update and submission in the [sparse trial](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs). Include startup, readiness, resize, pool calibration, warm-up, sampling, readback, transitions and teardown. Identify the render submission associated with each update.
-- [x] Extract the [camera trial’s completion wait](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/camera_colour.rs) into one driver. Start with one outstanding frame. Wait for its submitted work with a finite deadline before advancing. Confirm the render world has submitted the intended frame before waiting. Drain before replacing resources or switching cases.
+- [x] Extract the [camera trial’s completion wait](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/camera_colour.rs) into one driver. Start with one outstanding frame. Wait for its submitted work with a finite deadline before advancing. Confirm the render world has submitted the intended frame before waiting. Drain before replacing resources or switching cases.
 - [x] Count attempted updates, submitted and completed frames, fresh complete timestamp sets, stale or missing sets and timeouts separately. Attribute delayed reports to their source case and frame. Bound retries and drain time. Reject incomplete samples and failed render-path assertions.
 - [x] Test simulated slow completion, stale reports, missing spans, resize and timeout without a GPU. Prove the outstanding limit and that a failure prevents subsequent cases from starting.
 

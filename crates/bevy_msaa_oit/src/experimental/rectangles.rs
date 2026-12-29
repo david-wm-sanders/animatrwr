@@ -49,6 +49,15 @@ mod tests {
     use crate::geometry::SIDE;
 
     #[test]
+    fn rectangular_batches_charge_each_partial_row() {
+        let grid = CaptureGrid::new(UVec2::new(33, 65), 32).unwrap();
+        assert_eq!(grid.batches(), 130);
+        assert!(CaptureGrid::new(UVec2::splat(65536), 1).is_none());
+        assert!(CaptureGrid::new(UVec2::ZERO, 32).is_none());
+        assert!(CaptureGrid::new(UVec2::ONE, 0).is_none());
+    }
+
+    #[test]
     fn scissors_partition_partial_pixels_and_wide_rows_once() {
         for (w, h, slots, expected) in [
             (256, 256, 256, 1),

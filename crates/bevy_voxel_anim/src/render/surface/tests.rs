@@ -1,22 +1,20 @@
-// Share the camera effect validation and exact sweep endpoints with the
-// compute rasterisation pilot without enabling hardware surface rendering.
-pub(crate) fn fade_parameters(fade: SurfaceFade) -> Option<Vec4> {
-    let request = SurfaceRequest::new(Entity::PLACEHOLDER, fade)?;
-    Some(Vec4::new(request.opacity, request.edge, request.width, 0.))
-}
-
 mod composite;
 mod cost;
+mod oit;
+mod outlines;
 mod overlap;
-pub(crate) use overlap::admission;
 mod owners;
 mod parity;
+mod profile;
 mod proximity;
 mod readback;
 mod recovery;
 mod resolve;
+mod transparency;
+mod visibility;
 
 use super::*;
+use crate::render::test_support::{screenshot, target, update_until};
 use crate::{VoxelAnimPlugin, VoxelPath, VoxelRenderPreferences, VoxelRenderStatus};
 use bevy::{
     app::PluginsState,
@@ -24,7 +22,6 @@ use bevy::{
     render::{
         RenderApp, RenderPlugin,
         render_resource::{TextureFormatFeatureFlags, TextureId},
-        view::screenshot::{Screenshot, ScreenshotCaptured},
     },
     window::{ExitCondition, WindowPlugin},
 };
@@ -201,52 +198,8 @@ fn headless_path(preferences: VoxelRenderPreferences, configure: impl FnOnce(&mu
     app
 }
 
-pub(crate) fn target(app: &mut App, width: u32, height: u32) -> RenderTarget {
-    let handle = app
-        .world_mut()
-        .resource_mut::<Assets<Image>>()
-        .add(Image::new_target_texture(
-            width,
-            height,
-            TextureFormat::Rgba8UnormSrgb,
-            None,
-        ));
-    RenderTarget::Image(handle.into())
-}
-
-pub(crate) fn update_until(app: &mut App, ready: impl Fn(&App) -> bool) {
-    for _ in 0..300 {
-        app.update();
-        if ready(app) {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!("Headless surface fixture timed out");
-}
-
-#[derive(Resource)]
-struct Pixels(Vec<u8>);
-
 fn capture(app: &mut App, camera: Entity) -> Vec<u8> {
     capture_draws(app, camera, 1)
-}
-
-pub(crate) fn screenshot(app: &mut App, camera: Entity) -> Vec<u8> {
-    let image = app
-        .world()
-        .get::<RenderTarget>(camera)
-        .unwrap()
-        .as_image()
-        .unwrap()
-        .clone();
-    app.world_mut().spawn(Screenshot::image(image)).observe(
-        |event: On<ScreenshotCaptured>, mut commands: Commands| {
-            commands.insert_resource(Pixels(event.image.data.clone().unwrap()));
-        },
-    );
-    update_until(app, |app| app.world().contains_resource::<Pixels>());
-    app.world_mut().remove_resource::<Pixels>().unwrap().0
 }
 
 fn capture_draws(app: &mut App, camera: Entity, draws: u32) -> Vec<u8> {

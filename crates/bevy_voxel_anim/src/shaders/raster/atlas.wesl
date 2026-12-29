@@ -50,7 +50,6 @@ fn bin_actor(thread: vec3<u32>, scatter: bool) {
     visit_actor(region, records[rank], rank, scatter);
 }
 
-// Projection can supply a live candidate instead of reloading it by rank.
 // Count and scatter must agree on clipping, tile edges and actor ownership.
 fn visit_actor(row_info: Region, b: Candidate, rank: u32, scatter: bool) {
     let region = raster_region(row_info);
@@ -82,7 +81,7 @@ fn visit_actor(row_info: Region, b: Candidate, rank: u32, scatter: bool) {
         for (var x = start.x; x <= last.x; x++) {
             let tile = row + (x - region.origin.x);
             let slot = atomicAdd(&cursors[tile], 1u);
-            @if(!COUNT_ONLY) if scatter { ids[tile_header(tile).offset + slot] = rank; }
+            if scatter { ids[tile_header(tile).offset + slot] = rank; }
         }
     }
 }

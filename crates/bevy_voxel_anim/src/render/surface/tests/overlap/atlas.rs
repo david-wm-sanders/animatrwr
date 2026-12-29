@@ -15,69 +15,8 @@ use bevy::{
     },
 };
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Region {
-    pub screen: URect,
-    pub origin: UVec2,
-}
-
-impl Region {
-    pub fn words(self) -> [u32; 8] {
-        let URect { min, max } = self.screen;
-        [
-            min.x,
-            min.y,
-            max.x,
-            max.y,
-            self.origin.x,
-            self.origin.y,
-            0,
-            0,
-        ]
-    }
-}
-
-// Both possible arrangements are cheap to evaluate for this two-instance
-// experiment. Reject an overfull page as a unit and keep the dense pair.
-fn pack(rects: [URect; 2], limit: u32) -> Option<(UVec2, [Region; 2])> {
-    let [a, b] = rects.map(|r| r.size());
-    if a.min_element() == 0 || b.min_element() == 0 {
-        return None;
-    }
-    [UVec2::new(a.x, 0), UVec2::new(0, a.y)]
-        .into_iter()
-        .filter_map(|offset| {
-            let size = a.max(offset.checked_add(b)?);
-            (size.max_element() <= limit).then_some((size, offset))
-        })
-        .min_by_key(|(size, _)| u64::from(size.x) * u64::from(size.y))
-        .map(|(size, offset)| {
-            (
-                size,
-                [
-                    Region {
-                        screen: rects[0],
-                        origin: UVec2::ZERO,
-                    },
-                    Region {
-                        screen: rects[1],
-                        origin: offset,
-                    },
-                ],
-            )
-        })
-}
-
-#[test]
-fn layout_checks_both_axes_and_refuses_partial_overflow() {
-    let wide = URect::new(4, 3, 15, 8);
-    let tall = URect::new(0, 0, 5, 11);
-    assert_eq!(pack([wide; 2], 11).unwrap().0, UVec2::new(11, 10));
-    assert_eq!(pack([tall; 2], 11).unwrap().0, UVec2::new(10, 11));
-    assert!(pack([wide, tall], 15).is_none());
-    assert!(pack([URect::default(), tall], 16).is_none());
-    assert!(pack([URect::new(0, 0, u32::MAX, u32::MAX); 2], u32::MAX).is_none());
-}
+pub(super) use super::super::visibility::Region;
+use super::super::visibility::pack_pair as pack;
 
 // The atlas uses the same clip matrix and camera basis as the dense draw.
 pub(super) struct CameraData {
