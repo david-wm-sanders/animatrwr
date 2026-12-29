@@ -1,6 +1,6 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [4C.3 complete](#4c3-results) · Review before Stage 5 · Baseline `9e86b55`
+**Status** — Complete · [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [Checkpoint C approved](#stage-5-results) · Baseline `9e86b55`
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
@@ -20,8 +20,8 @@ Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bev
 | [4B](#4b--retire-historical-implementations) | Remove historical implementations and keep production regressions | [Complete](#4b-results) · 34,224 fewer Rust code lines |
 | [4C.1](#4c1--retire-isolated-fixtures) | Retire isolated fixtures and preserve useful assertions | [Complete](#4c1-results) |
 | [4C.2](#4c2--simplify-wesl-variants) | Remove unselected shader branches | [Complete](#4c2-results) |
-| [4C.3](#4c3--review-remaining-surface-experiments) | Consolidate surface controls and reconcile coverage | [Complete](#4c3-results) · Review before Stage 5 |
-| [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
+| [4C.3](#4c3--review-remaining-surface-experiments) | Consolidate surface controls and reconcile coverage | [Complete](#4c3-results) |
+| [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | [Complete](#stage-5-results) · Checkpoint C approved |
 
 ## Initial survey
 
@@ -990,11 +990,40 @@ The first parallel workspace link exhausted memory (MSVC LNK1102). One build job
 
 ## Stage 5 — Verify and review
 
-- [ ] Carry forward the Stage 4 inventory and automated results. Repeat affected checks if verification requires further code changes.
-- [ ] Use [hash-first comparisons](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) and the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md#compare-deterministic-captures) for retained Vulkan and DX12 cases. Include unmarked views, Standard contours, fades, budget refusal, fallback and recovery. Investigate mismatches before refreshing any reference.
-- [ ] Report Rust and shader counts, test inventory, deepest path and matched test build times before and after. Keep toolchain, profile, features and cache conditions comparable. Leave the normal development cache intact.
+- [x] Carry forward the [Stage 4 inventory and automated results](#4c3-results). Repeat affected checks if verification requires further code changes.
+- [x] Use [hash-first comparisons](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) and the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md#compare-deterministic-captures) for retained Vulkan and DX12 cases. Include unmarked views, Standard contours, fades, budget refusal, fallback and recovery. Investigate mismatches before refreshing any reference.
+- [x] Report Rust and shader counts, test inventory, deepest path and matched test build times before and after. Keep toolchain, profile, features and cache conditions comparable. Leave the normal development cache intact.
 
-**Checkpoint C** — Confirm preserved behaviour and coverage, archive recoverability and remaining limitations. Ask before archiving this plan.
+### Stage 5 results
+
+Compared the original archive at `9e86b55` with `c4c7e11`. **The plugin lost 34,998 Rust code lines (45.2%)** over the whole cleanup. The 4B figure above measures that step alone. Including the 90 lines added to MSAA OIT, the combined reduction was 34,908 Rust code lines. No renderer code changed in Stage 5.
+
+| `bevy_voxel_anim` | Before | After |
+| --- | ---: | ---: |
+| Rust files and Tokei code lines under `src/` | 305 · 77,468 | 202 · 42,470 |
+| WESL and WGSL files and physical lines under `src/` | 98 · 7,906 | 45 · 4,703 |
+| Longest repository-relative source path | 219 characters | 131 characters |
+| Maximum directory depth from repository root | 28 | 14 |
+| Default tests · ordinary / ignored | 299 / 227 | 249 / 115 |
+| `visibility-probe` tests · ordinary / ignored | 302 / 227 | 252 / 115 |
+| Default test compile and link | 58.9 s | 36.1 s |
+| `visibility-probe` test compile and link | 53.5 s | 36.2 s |
+
+**Restore and measurement.** Rechecked the [archive and evidence manifest](#restoration-results), including all 14 evidence files. Extracted both revisions to fresh short paths and verified all 887 and 736 files respectively against Git, allowing for CRLF conversion. The deepest retained shader is [crossing.wgsl](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/resolve/tiles/crossing.wgsl). MSAA OIT kept nine Rust files (2,741 → 2,831 code lines) and five shaders (534 physical lines).
+
+Built each plugin test executable once with Rust 1.100.1, `rustc --test --edition=2024 -Copt-level=1 -Cdebuginfo=2 -Ccodegen-units=256 --emit=link`, pre-read sources, the same warm dependency artefacts per configuration and no incremental reuse. Ran default old first and probe new first. All four test lists and ignored lists matched their respective inventories. These single observations isolate plugin compilation and linking. They exclude dependency builds and give no estimate for an incremental `cargo dev` run.
+
+**GPU checks.** Built with `cargo test --locked -p bevy_voxel_anim --lib --release --features bevy/statically-linked-dxc --no-run` and the process-local ATL setup from Plan 25. The release suite passed 249 tests with 115 ignored. Ran the retained cases under the supervisor on an RTX 5070 Ti, driver 617.42. All 38 processes per backend recovered. Peak sampled board growth was 995 MiB. **74 passed and two reproduced the known strict parity failure.**
+
+- All [24 camera hashes](ref/plan_00042_plugin_hashes.csv) matched across Vulkan and DX12, including offset views and the four graphics modes during near-camera travel. Checked unmarked views, lifetimes, resident inputs, Standard contours, budget refusal, fallback and recovery.
+- All 40 [packed captures](#stage-3t--surface-review-controls) and 40 [sparse captures](#stage-3u--sparse-surface-controls) matched their respective manifests byte for byte. The two-ghost, moving-pane, crossing, precision and OIT controls passed. Both 1,920 × 1,080 hybrid zoom modes passed on both APIs, including the independent final overlay check after timing.
+- All four live OIT readbacks matched the earlier captures at `9eb4f87`. Both direct scene exports matched the Checkpoint B digest. Ran `cargo test --locked -p animatrwr --lib -j 1 <filter> -- --ignored --nocapture` with `RWR_MIXED_RGBA` pointing to each fixture. Both `mixed_transparency_png` and `mixed_camera_png` preserved alpha on both APIs, including 23,618 and 31,914 fractional pixels respectively.
+
+**Known differences.** `scheduled_opaque_parity` failed once per API. Medium and High matched. Trial differed from Medium by at most one encoded level. At 256² and 512² respectively the changed byte counts were 95 / 227 for single, 29 / 110 for full grid and 38 / 142 for partial grid. All six diagnostics per backend matched the Stage 3T repeat at `98b1ae0`, including the first differing bytes. No assertion or reference was relaxed. The older 12 two-character mismatches against `b197176` remain unresolved. The 266-model ordering replay stays deferred with the current 274-model roster. The [4C.3 workspace results and existing lint failures](#4c3-results) still apply.
+
+Local run logs, test lists and build arguments are under `target/renderer-cleanup/c4c7e11/`. The packed and sparse comparison reports are under `experiments/renderer-cleanup/c4c7e11/`.
+
+**Checkpoint C approved** — The retained checks and verified archive cover the agreed cleanup. Keep the strict parity assertions and historical references for the outstanding discrepancies.
 
 ## Future research
 
@@ -1007,4 +1036,4 @@ The first parallel workspace link exhausted memory (MSVC LNK1102). One build job
 | A · Archive and inventory | `9e86b55` · [Coverage map](ref/plan_00042_renderer_inventory.md) · [Verified restore](#restoration-results) | Approved. Rescue the five plugin tests first. Leave unresolved cases in place. No removals before Checkpoint B. |
 | B · Regression coverage | [3AA–3AD results](#checkpoint-b-evidence--3aa3ad) and [inventory](ref/plan_00042_renderer_inventory.md) | Approved on 29 December 2026. Keep the unresolved 3U evidence. No experiments retired during Stage 3. |
 | 4B · Scope correction | [4A results](#4a--retire-profiling-filters) | Approved on 29 December 2026. Retire historical implementations by family. Target 30,000–40,000 fewer Rust source lines across the crate. |
-| C · Final verification | | |
+| C · Final verification | `c4c7e11` · [Stage 5 results](#stage-5-results) | Approved on 29 December 2026 with the known Stage 3T parity failures and older two-character discrepancy recorded. |
