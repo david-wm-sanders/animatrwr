@@ -1,6 +1,6 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [4C.1 complete](#4c1-results) · [4C.2 next](#4c2--simplify-wesl-variants) · Baseline `9e86b55`
+**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [4C.2 complete](#4c2-results) · [4C.3 next](#4c3--review-remaining-surface-experiments) · Baseline `9e86b55`
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
@@ -19,8 +19,8 @@ Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bev
 | [4A](#4a--retire-profiling-filters) | Retire 19 historical filters and preserve three culling checks | Complete |
 | [4B](#4b--retire-historical-implementations) | Remove historical implementations and keep production regressions | [Complete](#4b-results) · 34,224 fewer Rust code lines |
 | [4C.1](#4c1--retire-isolated-fixtures) | Retire isolated fixtures and preserve useful assertions | [Complete](#4c1-results) |
-| [4C.2](#4c2--simplify-wesl-variants) | Remove unselected shader branches | Next |
-| [4C.3](#4c3--review-remaining-surface-experiments) | Consolidate surface controls and reconcile coverage | Pending · Review before Stage 5 |
+| [4C.2](#4c2--simplify-wesl-variants) | Remove unselected shader branches | [Complete](#4c2-results) |
+| [4C.3](#4c3--review-remaining-surface-experiments) | Consolidate surface controls and reconcile coverage | Next · Review before Stage 5 |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
 ## Initial survey
@@ -947,9 +947,18 @@ Removed 527 physical lines from 12 private test shaders (168 WESL and 359 WGSL).
 
 #### 4C.2 — Simplify WESL variants
 
-- [ ] Trace selections from [production pipelines](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs), diagnostics, imports and test helpers. Check dynamically constructed flags such as `ROUNDS_{rounds}` before classifying a variant as unused.
-- [ ] In [distribute.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl), investigate `LOCKSTEP`, `COMBINE`, `AUDIT_WRITES`, `WAVE_DEPTH`, `VOTE_TAIL`, `LATER`, `CENTRE_ONLY` and `EARLY_SCENE`. Check `COUNT_ONLY` across [atlas.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) and [footprint.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl). The initial scan found no Rust selections for these nine flags.
-- [ ] Remove only confirmed unused branches, private bindings and matching obsolete test cases. Validate the retained WESL combinations, entry points, binding layouts and workgroup storage. Preserve the viewer's packed shading, wave scan, camera depth and Standard contours. Rebuild the embedded shaders for Stage 5.
+- [x] Trace selections from [production pipelines](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs), diagnostics, imports and test helpers. Check dynamically constructed flags such as `ROUNDS_{rounds}` before classifying a variant as unused.
+- [x] In [distribute.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl), investigate `LOCKSTEP`, `COMBINE`, `AUDIT_WRITES`, `WAVE_DEPTH`, `VOTE_TAIL`, `LATER`, `CENTRE_ONLY` and `EARLY_SCENE`. Check `COUNT_ONLY` across [atlas.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) and [footprint.wesl](../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl). None of these nine flags has a remaining selector.
+- [x] Remove only confirmed unused branches, private bindings and matching obsolete test cases. Validate the retained WESL combinations, entry points, binding layouts and workgroup storage. Preserve the viewer's packed shading, wave scan, camera depth and Standard contours. Rebuild the embedded shaders for Stage 5.
+
+#### 4C.2 results
+
+Against `e67b5c2`, the three modules shed **174 physical WESL lines**. Removed the unused lockstep writer, wave depth reduction, tail vote, alternate prefix, centre-only sampling, early scene test and fused count-only projection. The active depth audit and width comparison still need binding 18 in their respective variants. [Grouped counting](../../crates/bevy_voxel_anim/src/render/test_support/scale/shaders.rs) constructs all four round caps at runtime. No Rust tests selected the retired variants.
+
+- Compiled and Naga-validated 34 combinations of projection, scan, binning, shading and Standard contours with the [test resolver](../../crates/bevy_voxel_anim/src/render/test_support/shader.rs) before and after cleanup. All 1,127 top-level WGSL declarations matched, including duplicate counts. Comparing raw file hashes gave 31 differences. A second compilation of the unchanged sources also reordered declarations, so the comparison ignored declaration order and preserved each declaration's full text.
+- Reflected the viewer's exact flag sets for `project`, `wave_scan`, `wave_totals`, `count_actor_tiles`, `fill_actor_tiles`, `shade_candidates` and `contours`. All seven matched their Rust binding tables. Packed shading still uses 2,048 bytes of workgroup storage.
+- `cargo test --locked -p bevy_voxel_anim --lib` passed 251 tests by default, 254 with `--features visibility-probe` and 251 with `--release --features bevy/statically-linked-dxc`. Each left 116 ignored. The release link required [Plan 25’s process-local ATL setup](plan_00025_compute_rasterisation.md#35a-results) after `LNK1104`. Formatting, the locked workspace check across all targets and strict plugin library Clippy passed.
+- Local comparison helpers, generated WGSL and build logs are under `target/renderer-cleanup/e67b5c2/`. Stage 5 retains the supervised image checks.
 
 #### 4C.3 — Review remaining surface experiments
 
