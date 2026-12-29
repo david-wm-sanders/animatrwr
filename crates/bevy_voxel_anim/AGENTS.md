@@ -17,11 +17,11 @@ Use the [workspace agreements](../../AGENTS.md#working-agreements) and [crate Ru
 
 ## First checks from the workspace root
 
-The [standalone comparison](src/plugin_tests.rs) checks pose and completion after each update. The [integration test](tests/playback.rs) checks same-update ordering in a full plugin host, including the `DebugDraw` consumer. Run both for schedule changes.
+The [standalone comparison](src/plugin_tests.rs) checks pose and completion after each update. The [integration suite](tests/playback.rs) checks same-update ordering with a standalone `MessageReader` and a full plugin host's `DebugDraw` consumer. Run both for schedule changes.
 
 ```sh
 cargo test --locked -p bevy_voxel_anim --lib standalone_matches_rendered_poses_and_completion_in_both_directions
-cargo test --locked -p bevy_voxel_anim --test playback configured_character_reaches_debug_draw_and_visibility_in_one_update
+cargo test --locked -p bevy_voxel_anim --test playback
 ```
 
 For point layout start with `cargo test --locked -p bevy_voxel_anim --lib storage_records_match_shader_stride_and_color_order`.

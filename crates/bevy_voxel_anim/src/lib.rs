@@ -1,16 +1,31 @@
-//! Asset registration, deferred character spawning, pose evaluation and billboard rendering.
+//! Spawn voxel characters, evaluate their poses and optionally render them.
 //!
-//! Add [`VoxelAnimPlugin`] after Bevy's default plugins and use [`spawn_voxel_character`]
-//! with handles to a model and an animation set. The plugin registers the asset
-//! loaders if needed and embeds its shader. The host supplies the camera and input.
-//! Import [`prelude`] for playback. Bundled assets need no installation discovery.
-//! If using an external source, register it before Bevy's asset plugin.
+//! # Choose one plugin
 //!
-//! For simulation or tooling, choose [`VoxelPlaybackPlugin`] instead. Both setups
-//! use the same spawn helpers, player controls, schedule sets and completion messages.
-//! Queue characters in [`VoxelSpawnSet::Configure`] and observe completion after
-//! [`VoxelAnimSet::Animate`]. With rendering, read billboard settings after [`VoxelAnimSet::UploadMaterials`].
-//! World-space bounds update in `PostUpdate` after transform propagation.
+//! - For simulation or tooling, add [`VoxelPlaybackPlugin`] after `MinimalPlugins` and `AssetPlugin`.
+//!   Run the bundled example with `cargo run -p bevy_voxel_anim --example playback`.
+//! - For rendering, add [`VoxelAnimPlugin`] after `DefaultPlugins`. It includes playback
+//!   and embeds the shaders. The host supplies the camera and input.
+//!
+//! Both register or reuse [`RwrAssetPlugin`]. Register external asset sources before
+//! `AssetPlugin`. Bundled assets need no installation discovery.
+//!
+//! # Host API
+//!
+//! Import [`prelude`] for common playback tasks. Use the public [`VoxelAnimSet`] and
+//! [`VoxelSpawnSet`] sets in `Update` to order host systems. The systems inside them are private.
+//!
+//! | Task | Entry points |
+//! | --- | --- |
+//! | Queue a character | Call [`spawn_voxel_character`] or [`spawn_voxel_character_with_playback`] in [`VoxelSpawnSet::Configure`]. The returned root starts with [`components::PendingVoxelCharacter`]. |
+//! | Handle failure | Query `Added<VoxelSpawnFailed>` for a terminal [`components::VoxelSpawnFailed`]. Inspect its [`VoxelSpawnError`]. The host owns cleanup. |
+//! | Control playback | After [`VoxelSpawnSet::Prepare`] and before [`VoxelAnimSet::Animate`], edit [`components::AnimationPlayer`] or switch clips with [`components::ClipTransition`]. [`RotationSettings`] and optional [`LoopMode`] apply globally. |
+//! | Observe a pose | After [`VoxelAnimSet::Animate`], query [`components::SkeletonData`] and read the buffered [`components::AnimationFinished`] message. See its consumer example. Use [`PoseSampler`] for independent sampling. |
+//! | Configure a view | Supply [`VoxelRenderPreferences`] before installing the renderer. See [`VoxelStandardCamera`], [`VoxelRasterCamera`] and [`VoxelCameraFade`] for camera options. |
+//! | Inspect a draw | Read [`SkinnedUniforms`] after [`VoxelAnimSet::UploadMaterials`]. World bounds update after transform propagation in `PostUpdate`. [`VoxelDraws::snapshot`] returns a [`VoxelSnapshot`] or [`SnapshotError`]. |
+//! | Check rendering | [`VoxelRenderStatus`] reports the previous render frame. Order extraction readers after [`VoxelStatusPublished`]. [`diagnostics`] includes live counts. The `visibility-probe` feature adds offline instrumentation. |
+//!
+//! # Renderer ownership
 //!
 //! Each rendered character owns one row in a shared skin matrix buffer. Its render child
 //! reserves its `MeshTag` for that row. Read the evaluated matrices from
@@ -78,7 +93,7 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 
 /// Common imports for spawning characters, controlling playback and observing completion.
 /// Schedule input in [`VoxelAnimSet::Controls`] and read [`AnimationFinished`] after
-/// [`VoxelAnimSet::Animate`]. Rendering and cache internals are available at the crate root.
+/// [`VoxelAnimSet::Animate`]. Import specialised render and capture types from the crate root.
 pub mod prelude {
     pub use crate::{
         LoopMode, PoseSampler, RotationMethod, RotationSettings, SurfaceFade, TransportRange,

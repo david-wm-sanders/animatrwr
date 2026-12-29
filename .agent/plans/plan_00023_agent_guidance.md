@@ -1,13 +1,13 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — [Local guide trial complete](#2a-results) · [Public contracts](#2b--inventory-public-contracts) next · Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results)
+**Status** — [Public contract inventory complete](#2b-results) · [Explain decisions](#2c--explain-decisions) next · Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results)
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Last verified** — [2A results](#2a-results) against `941a55d`. Both local guides passed the lookup trial and all seven focused tests passed.
-- **Next action** — [2B](#2b--inventory-public-contracts). Start with the animation crate's public exports and trace `AnimationFinished` into a host.
+- **Last verified** — [2B results](#2b-results) against `4f41bdd`. Playback and documentation checks passed. Strict all-target Clippy flagged 20 diagnostics in unchanged test code.
+- **Next action** — [2C](#2c--explain-decisions). Trial short decision entries for offline hollowing and the deferred parallel playback crossover.
 - **Next review** — Checkpoint B after Stage 4 covers the local guides, public contracts, decision entries, verification routes and handovers.
 - **Known issue** — An archived plan can contain unchecked historical tasks. Follow its review log and active successor.
 
@@ -16,7 +16,7 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Map existing guidance](#stage-1--map-existing-guidance) | [Complete](#stage-1-results) · Checkpoint A approved |
-| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | [2A complete](#2a-results) · [2B · Public contracts](#2b--inventory-public-contracts) next · [2C · Decisions](#2c--explain-decisions) |
+| 2 | [Architectural decision references](#stage-2--architectural-decision-references) | [2A complete](#2a-results) · [2B complete](#2b-results) · [2C · Decisions](#2c--explain-decisions) next |
 | 3 | [Verification matrix](#stage-3--verification-matrix) | Proposed |
 | 4 | [Handover convention](#stage-4--handover-convention) | Proposed · Checkpoint B |
 | 5 | [Research lifecycle](#stage-5--research-lifecycle) | Proposed |
@@ -115,10 +115,41 @@ Manual lookups from the workspace root. Count the whole root guide (35 lines), t
 
 Use [Plan 30's playback split](archive/plan_00030_voxel_anim_subplugins.md) as the first case. A plugin installs behaviour. Its host also needs a documented way to configure, control and observe that behaviour.
 
-- [ ] Audit [crate exports](../../crates/bevy_voxel_anim/src/lib.rs) and the prelude. Add a compact Rustdoc inventory where coverage is missing. Group by plugin entry points and prerequisites, spawn helpers, components and resources, messages and events, schedule sets, errors and diagnostics. Link the defining items and a small consumer example. Identify the private implementation boundary.
-- [ ] Trace one contract both ways. Follow `AnimationFinished` from [playback](../../crates/bevy_voxel_anim/src/animation.rs) through [schedule ordering](../../crates/bevy_voxel_anim/src/schedule.rs) to the [viewer tests](../../src/plugins/viewer/tests.rs). Record who writes, who reads, in which schedule, when deferred changes become visible and what happens on repeated updates. Contrast buffered messages with [widget activation observers](../../src/plugins/viewer/ui/tools.rs).
-- [ ] For changes crossing a crate boundary, inspect relevant manifests, feature gates, reverse dependencies and actual consumers. Separate runtime edges from dev-dependencies. Include examples and downstream tests when changing a public type or ordering guarantee.
-- [ ] Check Rustdoc links and examples. Flag accidental exposure or missing extension points for separate review. This documentation trial does not change visibility, move types into a shared crate or restructure plugins.
+- [x] Audit [crate exports](../../crates/bevy_voxel_anim/src/lib.rs) and the prelude. Add a compact Rustdoc inventory where coverage is missing. Group by plugin entry points and prerequisites, spawn helpers, components and resources, messages and events, schedule sets, errors and diagnostics. Link the defining items and a small consumer example. Identify the private implementation boundary.
+- [x] Trace one contract both ways. Follow `AnimationFinished` from [playback](../../crates/bevy_voxel_anim/src/animation.rs) through [schedule ordering](../../crates/bevy_voxel_anim/src/schedule.rs) to the [viewer tests](../../src/plugins/viewer/tests.rs). Record who writes, who reads, in which schedule, when deferred changes become visible and what happens on repeated updates. Contrast buffered messages with [widget activation observers](../../src/plugins/viewer/ui/tools.rs).
+- [x] For changes crossing a crate boundary, inspect relevant manifests, feature gates, reverse dependencies and actual consumers. Separate runtime edges from dev-dependencies. Include examples and downstream tests when changing a public type or ordering guarantee.
+- [x] Check Rustdoc links and examples. Flag accidental exposure or missing extension points for separate review. This documentation trial does not change visibility, move types into a shared crate or restructure plugins.
+
+#### 2B results
+
+**Public entry points · based on `4f41bdd`.** The [crate overview](../../crates/bevy_voxel_anim/src/lib.rs) now maps host tasks to public APIs. The prelude covers common playback and asset types. Import `AnimationFinished` from the prelude or [components](../../crates/bevy_voxel_anim/src/components.rs). Specialised render and capture types live at the crate root. Both plugin choices use the same playback contract. The render plugin, preparation systems and evaluator remain private.
+
+**Completion from producer to consumer**
+
+1. `VoxelPlaybackPlugin` registers the message. In `Update`, the [chained sets](../../crates/bevy_voxel_anim/src/schedule.rs) apply deferred spawn commands between dependent phases. A root queued in `Configure` can receive its player and skeleton in `Prepare` and animate that update if the assets are ready. A pending root can span updates. Terminal failure publishes [`VoxelSpawnFailed`](../../crates/bevy_voxel_anim/src/spawn.rs) on the same root.
+2. [`animate_skeletons`](../../crates/bevy_voxel_anim/src/animation.rs) evaluates the active player and writes a buffered message with the root and clip name when a one-shot stops at either endpoint. Paused updates, loop wraps and outgoing blends emit no further completion for that stop.
+3. The [consumer example](../../crates/bevy_voxel_anim/src/components.rs) orders a `MessageReader` after `Animate`. A new [standalone regression](../../crates/bevy_voxel_anim/tests/playback.rs) checks the final arm tip during the spawn update and checks the same reader again next update. The [viewer tests](../../src/plugins/viewer/tests.rs) use message cursors to check single completion and loop behaviour across grid changes. The live [Replay label](../../src/plugins/viewer/ui/tools/presentation.rs) instead inspects the player and clip.
+4. Compare [toolbar activation](../../src/plugins/viewer/ui/tools.rs). An `On<Activate>` observer runs when the widget event is triggered. It filters disabled tools, then writes a separate buffered `Control` message for [input staging](../../src/plugins/viewer/input.rs).
+
+**Boundary review.** `cargo tree --locked --depth 1` with `-i bevy_voxel_anim` and `-p bevy_voxel_anim` identified [animatrwr](../../Cargo.toml) as the only reverse workspace dependency. The [crate manifest](../../crates/bevy_voxel_anim/Cargo.toml) includes Bevy rendering at build time even for playback-only hosts. OIT, the GPU harness and shader trial tools are dev-dependencies. The app forwards `visibility-probe` for offline examples. [Live diagnostics](../../crates/bevy_voxel_anim/src/render/diagnostics/mod.rs) remain available by default.
+
+**Separate review.** [Shared-buffer tests](../../tests/shared_index_buffer.rs) and [photography tests](../../src/plugins/viewer/photo.rs) inspect `BillboardBuffers` and `VoxelBindGroups`. Consider whether narrower diagnostics could serve those consumers before changing visibility. No missing playback extension point surfaced. The gap was an in-schedule regression test.
+
+**Verification.** Ran the following from the workspace root. Both Rustdoc builds passed with broken links denied, all four doctests passed, the bundled example printed 20 samples and all 15 integration tests and two downstream checks passed.
+
+```sh
+cargo fmt --all --check
+cargo doc --locked --no-deps -p bevy_voxel_anim
+cargo doc --locked --no-deps -p bevy_voxel_anim --features visibility-probe
+cargo test --locked -p bevy_voxel_anim --doc
+cargo check --locked -p bevy_voxel_anim --examples
+cargo run --locked -p bevy_voxel_anim --example playback
+cargo test --locked -p bevy_voxel_anim --test playback
+cargo test --locked -p animatrwr --lib -- core_spawns_one_draw_and_reports_completion_once_without_viewer loop_mode_wraps_without_completion_and_carries_through_the_grid
+cargo clippy --locked -p bevy_voxel_anim --lib --test playback --examples -- -D warnings
+```
+
+**Lint limitation.** Focused strict Clippy passed. The all-target run flagged [20 unit-test diagnostics](#future-work) in unchanged code.
 
 ### 2C — Explain decisions
 
@@ -246,3 +277,18 @@ flowchart LR
 | B · Formats and placement | | |
 | C · Research and maintenance | | |
 | D · Trial and adoption | | |
+
+## Future work
+
+### Restore strict Clippy for the animation crate
+
+Deferred during [Stage 2B](#2b-results). Clippy 0.1.100 reported the following when compiling the `bevy_voxel_anim` library test target. With `-D warnings` these diagnostics block the check.
+
+| Diagnostic | Count | Follow-up |
+| --- | ---: | --- |
+| `clippy::chunks_exact_to_as_chunks` | 12 | Use fixed-size array slices for constant-size groups, such as the [eight-byte point records](../../crates/bevy_voxel_anim/src/point_buffer.rs). Preserve the existing treatment of trailing elements. |
+| `clippy::assert_is_empty` | 5 | Compare collections with an empty value using `assert_eq!` so failures print unexpected entries. Check [pending uploads](../../crates/bevy_voxel_anim/src/point_pool/tests.rs), dirty rows, indirect members and skinning ranges. |
+| `unfulfilled_lint_expectations` | 3 | Review stale `#[expect(clippy::float_cmp)]` annotations in [playback](../../crates/bevy_voxel_anim/src/animation.rs) and [transport](../../crates/bevy_voxel_anim/src/rotation/transport.rs). Keep the exact endpoint assertions. |
+
+- [ ] Reproduce with `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings`. Review suggestions on the active toolchain and fix the affected tests separately.
+- [ ] Run `cargo test --locked -p bevy_voxel_anim --lib` and repeat strict all-target Clippy. Keep the workspace lint policy intact.
