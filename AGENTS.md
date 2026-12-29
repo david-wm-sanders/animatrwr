@@ -6,7 +6,6 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Portable Bevy guide | [00044 · Stage 7](.agent/plans/plan_00044_bevy_application_architecture.md#handover) · Choose how to distribute the skill and maintain one authoritative example. |
 | Planning helper | [00045 · Read-only plan checks](.agent/plans/plan_00045_planning_helper.md#handover) · Proposed. Implementation awaits a separate request. |
 | Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 

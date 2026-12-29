@@ -8,7 +8,7 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 
 - **Outcome** — All seven stages complete. The [root guide](../../../AGENTS.md) links to the adopted guidance.
 - **Last verified** — [Adoption trials](#stage-7-results) on `9a42f33` with the documentation changes.
-- **Review** — All checkpoints and archiving approved. The portable guide continues in [Plan 44](../plan_00044_bevy_application_architecture.md#handover).
+- **Review** — All checkpoints and archiving approved. The portable guide is complete in [Plan 44](plan_00044_bevy_application_architecture.md#handover).
 - **Follow-up** — [Plan 45](../plan_00045_planning_helper.md#handover) remains proposed until implementation is requested.
 - **Known issue** — [Historical replay](#recovery-gaps) still depends on local inputs.
 
@@ -35,9 +35,9 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | [Workspace architecture](../../../docs/architecture.md), [renderer architecture](../../../crates/bevy_voxel_anim/docs/render-architecture.md) and [viewer guide](../../../docs/viewer-development.md) | Current behaviour, boundaries and reasons for project-specific choices. |
 | [Skills](../../skills/) | Repeatable procedures, prerequisites, safety checks and recovery. |
 | [Plans](../) and [archive](./) | Next steps, review decisions, experiments, evidence and superseded approaches. |
-| [Plan 44 · Portable Bevy guide](../plan_00044_bevy_application_architecture.md) | Patterns another Cargo workspace can use without this repository. Keep the mapping to animatrwr source in the plan. |
+| [Plan 44 · Portable Bevy guide](plan_00044_bevy_application_architecture.md) | Patterns another Cargo workspace can use without this repository. Keep the mapping to animatrwr source in the plan. |
 
-Use [Plan 44's templates](../plan_00044_bevy_application_architecture.md#portable-agent-templates) to generalise what proves useful here. Keep each fact in one place. When an API changes, update its Rustdoc and verify the links from local guidance. When a decision changes, update its rationale and evidence. Keep current priorities out of local guides.
+Use [Plan 44's templates](plan_00044_bevy_application_architecture.md#portable-agent-templates) to generalise what proves useful here. Keep each fact in one place. When an API changes, update its Rustdoc and verify the links from local guidance. When a decision changes, update its rationale and evidence. Keep current priorities out of local guides.
 
 ## Stage 1 — Map existing guidance
 
@@ -59,7 +59,7 @@ Start at the [root guide](../../../AGENTS.md). The paths below record the useful
 | Why offline hollowing? | [Workspace architecture](../../../docs/architecture.md#from-packages-to-characters) → [tool](../../../tools/hollowrwr/README.md). Searching archived plans found [the comparison](plan_00018_voxel_rendering.md#pre-stage-6--retire-runtime-hollowing). Six-face filtering changed six of eight views. The conservative filter saved only 1.48% of points. Keeping full detail also preserves the source for editing. | The first page explains ownership but omits the trade-off. Link directly to the measurements. The [migration guide](../../../docs/workspace-migration.md#migrate-to-full-detail-rendering) already covers the API change. |
 | Which discovery checks? | [README checks](../../../README.md#rust-and-clippy-checks) → [installed smoke test](../../../README.md#rendering-checklist). [Migration](../../../docs/workspace-migration.md#migrate-to-multiple-roots) and the [manifest](../../../crates/rwr_catalog/Cargo.toml) explain the two configurations. Run `cargo test --locked -p rwr_catalog --no-default-features` and `cargo test --locked -p rwr_catalog --features bevy` separately. | The README lists standalone Clippy and the installed test. The two focused suites are easy to miss. Put both in the verification matrix and label the extra installed-content check. |
 | Where does parallel playback resume? | [Suggested tasks](../../../AGENTS.md#suggested-next-tasks) → [Plan 43 Stage 2](../plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) → [serial decision](plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation). Test 274, 512 and 1,024 evaluated actors in full ECS frames. | The direct link works. Preserve it when shortening the rendering row. The standalone 500-actor result does not establish a production threshold. |
-| How does C change a saved preference? | [Add a control](../../../docs/viewer-development.md#add-a-control) → [input](../../../src/plugins/viewer/input.rs) → [translated state](../../../src/plugins/viewer/ui/tools/presentation.rs). Following `Remember::BoneColours` leads to [autosave](../../../src/plugins/viewer/settings/autosave.rs). | The control example ends at the component change. Link the immediate-save route beside the settings draft route. [Plan 44](../plan_00044_bevy_application_architecture.md#two-interaction-traces) records why they differ. |
+| How does C change a saved preference? | [Add a control](../../../docs/viewer-development.md#add-a-control) → [input](../../../src/plugins/viewer/input.rs) → [translated state](../../../src/plugins/viewer/ui/tools/presentation.rs). Following `Remember::BoneColours` leads to [autosave](../../../src/plugins/viewer/settings/autosave.rs). | The control example ends at the component change. Link the immediate-save route beside the settings draft route. [Plan 44](plan_00044_bevy_application_architecture.md#two-interaction-traces) records why they differ. |
 
 #### Ownership and recovery
 
@@ -225,7 +225,7 @@ The [README matrix](../../../README.md#verification-matrix) owns the commands. T
 
 ## Stage 4 — Handover convention
 
-Keep one short priority link per area in the [suggested tasks table](../../../AGENTS.md#suggested-next-tasks). Trial a small block near the top of each active plan using this plan and [Plan 44](../plan_00044_bevy_application_architecture.md#handover) as examples.
+Keep one short priority link per area in the [suggested tasks table](../../../AGENTS.md#suggested-next-tasks). Trial a small block near the top of each active plan using this plan and [Plan 44](plan_00044_bevy_application_architecture.md#handover) as examples.
 
 - [x] Reconstruct a past handover at [Fluent Stage 4](plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification). Then try [Plan 43](../plan_00043_voxel_renderer_follow_ups.md#handover) where a deferred experiment and an unresolved failure have different priorities.
 
@@ -251,7 +251,7 @@ Before archiving, record the decision and transfer unresolved tasks to an active
 
 ### Stage 4 results
 
-The [root guide](../../../AGENTS.md#suggested-next-tasks) now distinguishes three states with one link per area. This plan awaits review, [Plan 44](../plan_00044_bevy_application_architecture.md#handover) can start Stage 2 and [Plan 43](../plan_00043_voxel_renderer_follow_ups.md#handover) is deferred.
+The [root guide](../../../AGENTS.md#suggested-next-tasks) now distinguishes three states with one link per area. This plan awaits review, [Plan 44](plan_00044_bevy_application_architecture.md#handover) can start Stage 2 and [Plan 43](../plan_00043_voxel_renderer_follow_ups.md#handover) is deferred.
 
 - **Fluent at `1390d8b`.** Compared `git show` snapshots at `66e859e`, `1390d8b` and `41263bf`. The [automated checks](plan_00022_fluent_readability.md#stage-4-results--based-on-cc9701d) had passed. The next action was a user check of live language switching in English at normal size and expanded `en-XA` at 800 × 600, then a stop at Checkpoint B. The earlier smoke check did not cover both sizes. The [archived review log](plan_00022_fluent_readability.md#review-log) records the subsequent sign-off.
 - **Renderer at `1b0bb18`.** If resumed, first investigate the [DX12 GPU-counted moving-grid failure](../plan_00043_voxel_renderer_follow_ups.md#stage-1--qualify-billboard-rendering). High uses CPU-counted submission. Keep playback serial. [512 actors](../plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) is a proposed test point. No GPU runs were needed for this handover.
@@ -267,7 +267,7 @@ The moved files contained 1,135 relative links including self-links. The move in
 Approved on 29 December 2026
 
 1. Keep the [voxel and viewer guides](#2a-results) linked from the root. The OIT crate entry point already covers registration, host responsibilities and diagnostics. Add a guide there only if a recurring gap appears.
-2. Carry selective guide templates, [public plugin contracts](#2b-results), [short decision records](#2c-results), [verification by change type](#stage-3-results) and the five handover fields into [Plan 44](../plan_00044_bevy_application_architecture.md#portable-agent-templates). Keep game paths, GPU supervision commands and personal Git preferences local.
+2. Carry selective guide templates, [public plugin contracts](#2b-results), [short decision records](#2c-results), [verification by change type](#stage-3-results) and the five handover fields into [Plan 44](plan_00044_bevy_application_architecture.md#portable-agent-templates). Keep game paths, GPU supervision commands and personal Git preferences local.
 3. Use the handover on substantial plans as they become active. Leave archived plans intact.
 
 ## Stage 5 — Research lifecycle
@@ -399,7 +399,7 @@ Approved on 29 December 2026
 
 ### Stage 7 results
 
-The root guide now owns the [planning](../../../AGENTS.md#planning-checklist) and [research retirement](../../../AGENTS.md#research-retirement-checklist) checklists. The [viewer guide](../../../docs/viewer-development.md) describes dependency ownership without a library count and separates built-in rendering from offline probes. [Plan 44](../plan_00044_bevy_application_architecture.md#portable-agent-templates) owns reusable templates. [Plan 45](../plan_00045_planning_helper.md) covers the proposed read-only helper.
+The root guide now owns the [planning](../../../AGENTS.md#planning-checklist) and [research retirement](../../../AGENTS.md#research-retirement-checklist) checklists. The [viewer guide](../../../docs/viewer-development.md) describes dependency ownership without a library count and separates built-in rendering from offline probes. [Plan 44](plan_00044_bevy_application_architecture.md#portable-agent-templates) owns reusable templates. [Plan 45](../plan_00045_planning_helper.md) covers the proposed read-only helper.
 
 **Repeat of the [four lookups](#four-lookup-trials).** Started at the root with tracked files on `9a42f33` plus the documentation edits.
 
