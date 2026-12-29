@@ -2,6 +2,21 @@
 
 > **Stage 4B.** The [retirements](#stage-4b-retirements) below supersede the original classifications and temporary Stage 3 holds. For the earlier 4A removals see [exceptions](#exceptions-to-the-family-defaults).
 
+## Stage 4C.1 review
+
+Use `2123fd6` to reproduce the [4B tree](../plan_00042_renderer_research_cleanup.md#4b-results) before these retirements. The six families contain 20 regular and seven ignored checks. No repository launch script or skill selects their historical filters. Plans 35 and 37 record the earlier commands.
+
+[4C.1](../plan_00042_renderer_research_cleanup.md#4c1-results) retained the ignored `float_camera_colour` check, retired the other six ignored checks and removed 21 regular checks including the separate stored-view helper test. One new plugin test and four new OIT tests exercise the retained implementations.
+
+| Family | Coverage to carry forward |
+| --- | --- |
+| Tile lists and queue | The old append shader, retry allocator and packing headers served the retired queue producer. The live [geometry tests](../../../crates/bevy_msaa_oit/src/geometry.rs) check clipped ranks and cloud-only tiles. [Batching](../../../crates/bevy_msaa_oit/src/gpu/batches.rs), [rectangles](../../../crates/bevy_msaa_oit/src/experimental/rectangles.rs) and [queue admission](../../../crates/bevy_msaa_oit/src/gpu/queued.rs) cover partial tails, overflow and dispatch limits. |
+| Stored and regenerated winners | The five-slice replay buffer, XOR cache fill and directory lookup were private to the retired providers. Keep the [mixed view budget](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/mixed.rs), the [cooperative resolver barrier](../../../crates/bevy_msaa_oit/src/experimental.rs), two-ghost ties and the 32-cloud stack. |
+| Duplicate OIT geometry | Check participant rejection, bin order and clipping against the actual mesh extractor. Keep the separate live mixed-view tests in `sparse_trial/integration/oit/`. |
+| Camera colour | Keep the floating-point stock camera before and after glass, the independent blend comparison and packed overlay checks. The private replacement opaque pass and sRGB failure controls belong to Plan 35. |
+| Native OIT | The single-sample control and centre-node broadcast demonstrated lost MSAA coverage. Retain the independent four-sample comparison, moving pane, deep stack, mixed routing and export checks. |
+| Occupancy | Only the dense readback measurement used `RWR_OCCUPANCY_PILOT`. The occupancy calculation and clipped-layer assertions still support the sparse surface controls. |
+
 ## Stage 4B retirements
 
 Compare the [4A snapshot](../plan_00042_renderer_research_cleanup.md#stage-4a-recovery-snapshot) at `8a0f4b2` with the [4B results](../plan_00042_renderer_research_cleanup.md#4b-results). Run historical filters from the snapshot. Use `62f9a5c` for earlier 4A removals. Counts below exclude moved checks. Each row describes the implementation retired and the coverage that remains available.
@@ -72,7 +87,7 @@ Start at `render/surface/tests`. The sparse branch starts at `overlap/visible/re
 | `integration/oit` | 37 | 2 / 5 | 0 | move 2, keep 5 | [3Z](../plan_00042_renderer_research_cleanup.md#stage-3z--native-winners-and-msaa-oit-routing) moved the directory and job checks to [oit](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit.rs) and added a compact winner limit check. Keep the five supervised controls for native winners and active plugin routing through Checkpoint B. |
 | `integration/capture` | 37 | 3 / 2 | 16 | move 1, keep 2 validators and 2 controls | [Capture](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/capture.rs) shares the pane, node and stack decoder with both GPU producers. One new CPU comparison covers eight layers and overflow. Keep both shader validators with their consumers. |
 | `capture/resolve/tiles` | 37 | 13 / 14 | 1 | move 9, keep 4 validators and 14 controls | [Grid and stack](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/tiles.rs), [capacity](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/capacity.rs) and [mixed view leases](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/mixed.rs). Keep the batch, crossing, masks and records validators beside their shaders. |
-| `tiles/batch/live` | 37 | 3 / 4 | 0 | move 2, keep 1 validator and 4 controls | [Live mesh](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/live.rs) checks eligibility and sparse bins against a scan. Keep the capture validator with the four live trials. |
+| `tiles/batch/live` | 37 | 3 / 4 | 0 | move 2, keep 1 validator and 4 controls | [Live mesh](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/oit/live.rs) checks eligibility and sparse bins against a scan. Keep the capture validator with the four live trials. |
 | `sparse_trial/outlines` | 33, 38 | 20 / 1 | 16 | move 8, keep 12 validators and 1 control | [Contours](../../../crates/bevy_voxel_anim/src/render/surface/tests/outlines.rs), [jumps](../../../crates/bevy_voxel_anim/src/render/surface/tests/outlines/jumps.rs) and [reuse](../../../crates/bevy_voxel_anim/src/render/surface/tests/outlines/reuse.rs). Split classifier validation from the partial-tile test, adding one more shader-only check. Keep the combined driver through review. |
 
 ## Exceptions to the family defaults

@@ -69,19 +69,3 @@ fn submitted_winners_are_reusable_only_after_the_last_reader_releases_them() {
     assert_eq!(budget.current(), (0, 0));
     assert_eq!(other.current(), (0, 0));
 }
-
-#[test]
-fn stored_views_check_their_own_cap_before_charging_the_shared_account() {
-    let budget = SharedBudget::mixed();
-    let size = UVec2::new(1920, 1080);
-    let first = budget.stored(size, 0, FIXED_POOL_BYTES, 8).unwrap();
-    assert!(budget.stored(size, FIXED_POOL_BYTES, 1, 0).is_none());
-    assert!(budget.stored(size, u64::MAX, 1, 0).is_none());
-    assert_eq!(budget.current(), (FIXED_POOL_BYTES, FIXED_POOL_BYTES + 8));
-    drop(first);
-    assert_eq!(budget.current(), (0, 0));
-    assert_eq!(
-        budget.trial_peak(),
-        (FIXED_POOL_BYTES, FIXED_POOL_BYTES + 8)
-    );
-}

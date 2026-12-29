@@ -7,10 +7,7 @@ pub(super) mod scale;
 pub(super) mod scene;
 pub(super) mod shader;
 pub(super) mod surface;
-pub(super) mod tile_lists;
-pub(super) mod tile_queue;
 pub(super) mod tiling;
-pub(super) mod winners;
 
 use bevy::{
     camera::RenderTarget,

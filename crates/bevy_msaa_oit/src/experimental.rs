@@ -173,6 +173,32 @@ impl ResolveShader<'_> {
     }
 }
 
+#[test]
+fn cooperative_replay_prepares_partial_workgroups_before_the_edge_return() {
+    // Even lanes outside the viewport must reach a provider's cache barrier.
+    let provider = concat!(
+        "// @prepare_workgroup\n",
+        "fn prepare_workgroup(id: vec3u) { workgroupBarrier(); }\n",
+        include_str!("mesh_only.wgsl")
+    );
+    let source = ResolveShader::mixed_source(provider, 128, QueueReplay::Eight);
+    let entry = source.split_once("fn resolve(").unwrap().1;
+    let prepare = entry.find("prepare_workgroup(vec3u(p, lane));").unwrap();
+    assert!(
+        prepare
+            < entry
+                .find("if any(p >= textureDimensions(opaque))")
+                .unwrap()
+    );
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap();
+}
+
 /// Record the producer's GPU work once per active view, then return group 1
 /// for that same frame. The supplied layout comes from the mixed pipeline.
 /// This trial hook runs in the render world on the compositor's encoder.

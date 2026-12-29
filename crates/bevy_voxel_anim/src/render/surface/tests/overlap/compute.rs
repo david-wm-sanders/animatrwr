@@ -1,6 +1,5 @@
 //! Test-only two-surface compute pass. Leave the normal camera paths untouched.
 mod background;
-pub(super) use background::explicit_pipeline;
 
 use super::{
     Frame, Pair, SIZE,

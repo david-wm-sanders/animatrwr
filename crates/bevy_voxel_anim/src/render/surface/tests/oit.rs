@@ -2,7 +2,6 @@
 pub(super) mod capacity;
 pub(super) mod capture;
 pub(super) mod export;
-pub(super) mod live;
 pub(super) mod tiles;
 use super::visibility::{Layout, WinnerFormat, gather, pack_for, sparse};
 use bevy::{prelude::*, render::render_resource::WgpuLimits};

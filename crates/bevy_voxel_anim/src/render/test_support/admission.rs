@@ -6,8 +6,6 @@ use bevy::prelude::{Resource, UVec2, default};
 use std::sync::{Arc, Mutex};
 
 const MIB: u64 = 1 << 20;
-// Serial transfers and validation share one reserve across the trial views.
-pub(in crate::render) const SHARED_TRANSFER_BYTES: u64 = 64 * MIB;
 pub(in crate::render) const MIXED_WINNER_MIB: u64 = 1536;
 pub(in crate::render) const MIXED_TOTAL_MIB: u64 = 3072;
 
@@ -88,21 +86,6 @@ impl SharedBudget {
     pub(in crate::render) fn current(&self) -> (u64, u64) {
         let live = *self.live.lock().unwrap();
         (live.winners, live.total)
-    }
-
-    // Stored compute surfaces retire their winners and directory together.
-    // Check the complete view against the same limit as hardware tile pools.
-    pub(in crate::render) fn stored(
-        &self,
-        size: UVec2,
-        retained: u64,
-        added: u64,
-        other: u64,
-    ) -> Option<Lease> {
-        if retained.checked_add(added)? > BudgetPolicy::ResolutionAware.pool_bytes(size) {
-            return None;
-        }
-        Some(self.reserve(0, added, other)?.1)
     }
 
     // Switch policies only between serial trials. The shared output and the

@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-> **Historical commands.** Use revision `62f9a5c` for the historical surface cost, budget and ordering filters. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults).
+> **Historical commands.** Use revision `62f9a5c` for the historical surface cost, budget and ordering filters. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `2123fd6` for the camera background and occupancy trials retired in [4C.1](../ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
 **Status** — Closed at `0602958` · [Checkpoint D approved](#7d--handover) · [Shared output verified](#shared-output)
 
@@ -154,7 +154,7 @@ cargo test --locked -p bevy_voxel_anim --lib compare_scene_composition -- --igno
 
 #### Sampleable camera colour
 
-**Based on `57078a4`.** The [camera experiment](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/camera_colour.rs) uses a single full-viewport Bevy camera, real unlit meshes, the bundled arm at 50% opacity and the scheduled High atlas trial. The fixture replaces the opaque system only in its own render app. Both variants submit Bevy’s prepared `Opaque3d` phase once and keep the camera depth. The native path renders to Bevy’s usual attachments. The explicit path draws into a private sampleable 4× colour target without an interim resolve, then writes the four blended samples into Bevy’s original MSAA target. A separate transparent panel exercises the existing transparent pass.
+**Based on `57078a4`.** The [camera experiment](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/camera_colour.rs) uses a single full-viewport Bevy camera, real unlit meshes, the bundled arm at 50% opacity and the scheduled High atlas trial. The fixture replaces the opaque system only in its own render app. Both variants submit Bevy’s prepared `Opaque3d` phase once and keep the camera depth. The native path renders to Bevy’s usual attachments. The explicit path draws into a private sampleable 4× colour target without an interim resolve, then writes the four blended samples into Bevy’s original MSAA target. A separate transparent panel exercises the existing transparent pass.
 
 - [x] Test the opaque route with depth edges and verify the camera colour against the per-sample depths and computed overlay. Check the same frame on both sides of Bevy’s transparent pass.
 - [x] Repeat with Bevy’s ordinary opaque and transparent systems and no voxel draws to isolate subsequent blending.
@@ -688,7 +688,7 @@ Layer zero can hold A on the left and B on the right. The centre tile needs both
 
 **Review** — Decide whether the savings justify implementing a sparse allocator.
 
-**Method · Based on `78fe897`.** The [untimed audit](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/occupancy.rs) reads the existing dense winner buffer after composition. The compositor reuses link words, but the depth sentinel survives sorting. Count an instance once in each screen tile where any of its four MSAA samples at any pixel has a winner. Depth zero and alpha zero count. The [tile counter](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/audit.rs) clips at the original rectangle and checks that the areas partition its allocation. A synthetic 9 × 5 test includes two coincident instances, one hit in the last sample lane and a one-pixel corner tile.
+**Method · Based on `78fe897`.** The [untimed audit](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/occupancy.rs) reads the existing dense winner buffer after composition. The compositor reuses link words, but the depth sentinel survives sorting. Count an instance once in each screen tile where any of its four MSAA samples at any pixel has a winner. Depth zero and alpha zero count. The [tile counter](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/audit.rs) clips at the original rectangle and checks that the areas partition its allocation. A synthetic 9 × 5 test includes two coincident instances, one hit in the last sample lane and a one-pixel corner tile.
 
 Each `view` row records the scene, width, height, visible instance count, atlas pages, gather dispatches, winner bytes, occupied samples and packed output bytes. Each `layers` row records tile side, candidate and occupied instance-tile counts, clipped occupied pixels and a histogram. Bin N counts screen tiles containing exactly N independent layers, including empty tiles in bin zero. This readback deliberately excludes frame-time measurement.
 

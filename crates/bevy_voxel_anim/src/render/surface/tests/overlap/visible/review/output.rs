@@ -139,7 +139,7 @@ fn compact_samples_match_audit_before_and_after_blend() {
                 .get_mut::<Camera>(camera)
                 .unwrap()
                 .clear_color = ClearColorConfig::Custom(Color::NONE);
-            camera_colour::panel(&mut app, Color::linear_rgb(0., 0., 1.), 40., 0., 5., 0.12);
+            panel(&mut app, Color::linear_rgb(0., 0., 1.), 40., 0., 5., 0.12);
         }
         for side in [SIZE, 512] {
             resize(&mut app, camera, side);
@@ -220,7 +220,7 @@ fn packed_overlay_precision() {
                 .get_mut::<Camera>(camera)
                 .unwrap()
                 .clear_color = ClearColorConfig::Custom(Color::NONE);
-            camera_colour::panel(&mut app, Color::linear_rgb(0., 0., 1.), 40., 0., 5., 0.12);
+            panel(&mut app, Color::linear_rgb(0., 0., 1.), 40., 0., 5., 0.12);
         }
         for side in [SIZE, 512] {
             resize(&mut app, camera, side);

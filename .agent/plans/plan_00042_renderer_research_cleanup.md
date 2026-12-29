@@ -1,6 +1,6 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · 4A and [4B complete](#4b-results) · [4C.1 next](#4c1--retire-isolated-fixtures) · Baseline `9e86b55`
+**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [4C.1 complete](#4c1-results) · [4C.2 next](#4c2--simplify-wesl-variants) · Baseline `9e86b55`
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
@@ -18,8 +18,8 @@ Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bev
 | [3](#stage-3--rescue-the-regression-suite) | C · Remaining surface controls | [3AA](#stage-3aa--mixed-capture), [3AB](#stage-3ab--tiled-resolve-and-export), [3AC](#stage-3ac--live-mesh-batching), [3AD](#stage-3ad--outline-references) · Checkpoint B approved |
 | [4A](#4a--retire-profiling-filters) | Retire 19 historical filters and preserve three culling checks | Complete |
 | [4B](#4b--retire-historical-implementations) | Remove historical implementations and keep production regressions | [Complete](#4b-results) · 34,224 fewer Rust code lines |
-| [4C.1](#4c1--retire-isolated-fixtures) | Retire isolated fixtures and preserve useful assertions | Next |
-| [4C.2](#4c2--simplify-wesl-variants) | Remove unselected shader branches | Pending |
+| [4C.1](#4c1--retire-isolated-fixtures) | Retire isolated fixtures and preserve useful assertions | [Complete](#4c1-results) |
+| [4C.2](#4c2--simplify-wesl-variants) | Remove unselected shader branches | Next |
 | [4C.3](#4c3--review-remaining-surface-experiments) | Consolidate surface controls and reconcile coverage | Pending · Review before Stage 5 |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -313,7 +313,7 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 
 | Original tests under `scene::ghosts::check` | Decision for Checkpoint B |
 | --- | --- |
-| `lists::span_bindings_match_compact_scan`, `lists::append::append_layout_and_limits` | Move both to [`render::test_support::tile_lists`](../../crates/bevy_voxel_anim/src/render/test_support/tile_lists.rs) with the [unchanged shader](../../crates/bevy_voxel_anim/src/render/test_support/tile_lists.wesl). Keep these checks CPU-only. |
+| `lists::span_bindings_match_compact_scan`, `lists::append::append_layout_and_limits` | Move both to [`render::test_support::tile_lists`](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/tile_lists.rs) with the [unchanged shader](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/tile_lists.wesl). Keep these checks CPU-only. |
 | `bins::verify_bevy_bins` | Keep the full-view and bounded CPU comparison, including near-plane fallback. The portable, subgroup, append and queue controls share its five scenes. |
 | `lists::verify_bevy_lists`, `lists::verify_bevy_wave_lists` | Keep both exact builders. They cover the final partial block, capacity refusal, many overlapping triangles and the live mixed provider. |
 | `lists::append::verify_bevy_append` | Keep the 4–64 slot boundary checks and whole-view retry. A cloud reservation can overflow a full tile even though it adds no draw. |
@@ -339,7 +339,7 @@ Both queue modes passed, including CPU fallback. Each API also checked three sca
 
 | Original tests under `lists::queue` | Decision for Checkpoint B |
 | --- | --- |
-| `queue_layout_and_limits`, `queue_width_matches_shader_and_header_stride` | Move to [tile_queue.rs](../../crates/bevy_voxel_anim/src/render/test_support/tile_queue.rs) with the [unchanged shader](../../crates/bevy_voxel_anim/src/render/test_support/tile_queue.wesl). The scheduler uses the same sizing function as the CPU tests. |
+| `queue_layout_and_limits`, `queue_width_matches_shader_and_header_stride` | Move to [tile_queue.rs](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/tile_queue.rs) with the [unchanged shader](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/tile_queue.wesl). The scheduler uses the same sizing function as the CPU tests. |
 | `verify_bevy_queue`, `verify_bevy_queue_fallback` | Keep the live mixed capture, per-view resize, whole-overlay rejection and CPU fallback checks. |
 | `replay::verify_bevy_replay`, `waves::verify_bevy_waves` | Keep the replay order and tie cases for widths 1, 4 and 8 and the subgroup signature and fallback checks. |
 | `isolated::profile_queue_dispatches`, `profile::profile_bevy_queue` | Keep for now. The first checks every output slice after direct and indirect dispatch. The second compares images and checks that frozen queues stay frozen. |
@@ -362,13 +362,13 @@ All 24 supervised runs passed and recovered. Each backend reproduced its own 571
 - [x] Isolate CPU checks and shader validation. Preserve the production boundaries, matched inputs and live GPU filters.
 - [x] Compare the inventories and repeat the supervised cases. Record coverage and any remaining dependencies for Checkpoint B.
 
-**Ownership · based on `e8bbfe4`.** [Plan 25’s stored path](plan_00025_compute_rasterisation.md#94f1-results) copies independent winners into pages. The [on-demand path](plan_00025_compute_rasterisation.md#94f3-results) reconstructs them from projected points. Both paths need the same per-instance ranks, tile coordinates, replay order and memory ceilings. The shared [winner fixtures](../../crates/bevy_voxel_anim/src/render/test_support/winners.rs) accept source buffers by rank, leaving the historical scene and its Bevy providers in charge of scheduling.
+**Ownership · based on `e8bbfe4`.** [Plan 25’s stored path](plan_00025_compute_rasterisation.md#94f1-results) copies independent winners into pages. The [on-demand path](plan_00025_compute_rasterisation.md#94f3-results) reconstructs them from projected points. Both paths need the same per-instance ranks, tile coordinates, replay order and memory ceilings. The shared [winner fixtures](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/winners.rs) accept source buffers by rank, leaving the historical scene and its Bevy providers in charge of scheduling.
 
 | Original family | Decision for Checkpoint B |
 | --- | --- |
-| `check::stored` | Move three [budget](../../crates/bevy_voxel_anim/src/render/test_support/winners/budget.rs) and two [directory](../../crates/bevy_voxel_anim/src/render/test_support/winners/directory.rs) tests plus stored shader validation. Keep `verify_bevy_stored` and `verify_bevy_stored_budget` for the independent dense oracle, simultaneous views and recovery after final-tile overflow. |
-| `stored::demand` | Move [shader validation and cache fill](../../crates/bevy_voxel_anim/src/render/test_support/winners/shaders.rs) and the replay threshold test. Keep five demand checks, both isolated producers and `qualify_bevy_cache`. Only `diagnose_bevy_cache` is already shortlisted for archiving. It runs the same exercise with diagnostics enabled. |
-| `stored/paired` | Move [replay slice layout](../../crates/bevy_voxel_anim/src/render/test_support/winners/replay.rs). Keep `demand::matched::trial::verify_bevy_matched` to compare readers using the same producer, including direct writes and 3K’s occupancy queue. |
+| `check::stored` | Move three [budget](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/winners/budget.rs) and two [directory](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/winners/directory.rs) tests plus stored shader validation. Keep `verify_bevy_stored` and `verify_bevy_stored_budget` for the independent dense oracle, simultaneous views and recovery after final-tile overflow. |
+| `stored::demand` | Move [shader validation and cache fill](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/winners/shaders.rs) and the replay threshold test. Keep five demand checks, both isolated producers and `qualify_bevy_cache`. Only `diagnose_bevy_cache` is already shortlisted for archiving. It runs the same exercise with diagnostics enabled. |
+| `stored/paired` | Move [replay slice layout](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/test_support/winners/replay.rs). Keep `demand::matched::trial::verify_bevy_matched` to compare readers using the same producer, including direct writes and 3K’s occupancy queue. |
 
 All ten WGSL files moved byte-for-byte. Both cached resolve variants now check that workgroup initialisation precedes the early return at partial edges. A new CPU test covers the empty offset table, invalid slice lengths and exact binding capacity. The shared transfer reserve remains 64 MiB. No public API or production renderer changed.
 
@@ -802,7 +802,7 @@ The 40 CPU supervisor and series tests passed with `python -B -m unittest discov
 - [x] Extract participant and binning rules.
 - [x] Compare the four live controls on Vulkan and DX12.
 
-[Live mesh](../../crates/bevy_voxel_anim/src/render/surface/tests/oit/live.rs) keeps the material restrictions and compares sparse row-major triangle bins with the full scan, including empty, clipped and partial tiles. The trial still chooses the path and owns rendering. Keep the mesh shader validator with it.
+[Live mesh](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/oit/live.rs) keeps the material restrictions and compares sparse row-major triangle bins with the full scan, including empty, clipped and partial tiles. The trial still chooses the path and owns rendering. Keep the mesh shader validator with it.
 
 ### Stage 3AD — Outline references
 
@@ -926,8 +926,24 @@ The candidates below contain **1,612 Rust code lines** before extracting shared 
 | `sparse_trial/integration/native.rs` and `native/` | 239 | Retire the single-sample Bevy OIT and broadcast comparisons. Preserve the four-sample winner and mesh routing checks under `integration/oit/`. |
 | `occupancy.rs` | 98 | Retire the historical measurement driver. Keep the occupancy calculation used to check independent layers and clipped tiles. |
 
-- [ ] Trace each family's callers, shader includes, scripts and active plan commands. Record the replacement check or historical purpose in the [inventory](ref/plan_00042_renderer_inventory.md). If a production guarantee has no successor, keep its fixture until the replacement passes.
-- [ ] Remove confirmed historical fixtures and their unused helpers. Run the plugin and OIT library suites and compare regular and ignored filters with 4B.
+- [x] Trace each family's callers, shader includes, scripts and active plan commands. Record the replacement check or historical purpose in the [inventory](ref/plan_00042_renderer_inventory.md#stage-4c1-review). If a production guarantee has no successor, keep its fixture until the replacement passes.
+- [x] Remove confirmed historical fixtures and their unused helpers. Run the plugin and OIT library suites and compare regular and ignored filters with 4B.
+
+#### 4C.1 results
+
+Based on `e87f7be`, compared with the [4B tree](#4b-results) at `2123fd6`. The [inventory](ref/plan_00042_renderer_inventory.md#stage-4c1-review) records coverage for each family. The floating-point camera test still checks blending before and after glass. It now shares the panel helper with the output tests. The mixed-view budget, OIT geometry, partial batches, queue limits and cooperative replay checks passed alongside the old fixtures before removal.
+
+| Rust code lines under `src/` | 4B | 4C.1 | Change |
+| --- | ---: | ---: | ---: |
+| `bevy_voxel_anim` | 44,168 | 42,705 | −1,463 |
+| `bevy_msaa_oit` | 2,741 | 2,831 | +90 |
+| Combined | 46,909 | 45,536 | −1,373 |
+
+Removed 527 physical lines from 12 private test shaders (168 WESL and 359 WGSL). Production shader variants remain for 4C.2.
+
+- `cargo test --locked -p bevy_voxel_anim --lib` passed 251 tests and the same suite with `--features visibility-probe` passed 254. Both retained 116 ignored tests. Comparing `--list` and `--ignored --list` against 4B showed the same changes in both builds. The two-ghost, moving pane, deep stack, camera and export controls remain available for Stage 5. No ignored GPU tests ran here.
+- `cargo test --locked -p bevy_msaa_oit --lib` passed all 25 tests. Formatting, the locked workspace check across all targets and strict Clippy with `--no-deps` for the plugin library and OIT tests passed. Standalone plugin test Clippy dropped from 21 findings to 20 with no new findings.
+- Local reports are under `target/renderer-cleanup/e87f7be/`. Historical source links now point to `2123fd6`.
 
 #### 4C.2 — Simplify WESL variants
 

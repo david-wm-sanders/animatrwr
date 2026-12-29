@@ -2,7 +2,6 @@
 //! Run each path in its own release test process on the same idle adapter.
 mod camera_colour;
 use gpu_benchmark::{self as driver, supervision};
-mod occupancy;
 mod output;
 mod sparse_trial;
 
@@ -25,6 +24,30 @@ use bevy::{
 use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
 use profile::report;
 use std::time::Instant;
+
+fn panel(app: &mut App, color: Color, z: f32, x: f32, width: f32, angle: f32) {
+    let world = app.world_mut();
+    let mesh = world
+        .resource_mut::<Assets<Mesh>>()
+        .add(Rectangle::new(width, 60.));
+    let material = world
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial {
+            base_color: color,
+            unlit: true,
+            alpha_mode: if color.alpha() < 1. {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            },
+            ..default()
+        });
+    world.spawn((
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        Transform::from_xyz(x, 1., z).with_rotation(Quat::from_rotation_z(angle)),
+    ));
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Path {
@@ -51,7 +74,6 @@ struct Fixed {
 
 impl Fixed {
     fn new(app: &App, mixed: bool) -> Self {
-        // The explicit camera background fixtures read full Lane records.
         Self::with_output(app, mixed, OutputLayout::Padded)
     }
 

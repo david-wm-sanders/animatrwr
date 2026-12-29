@@ -6,7 +6,7 @@ use super::{
     TileQueue, Work, default,
 };
 use crate::{MsaaOit, experimental::CaptureGrid, geometry::SIDE};
-use bevy::render::render_resource::TextureView;
+use bevy::render::render_resource::{TextureView, WgpuLimits};
 
 // The 256-tile pilot needs a distinct shader layout. All smaller
 // batches retain the ordinary compositor's 128-origin prefix.
@@ -23,7 +23,10 @@ pub(super) fn heads_offset(width: u32) -> u64 {
 }
 
 pub(crate) fn supports_queue(device: &RenderDevice, budget: u32, width: u32) -> bool {
-    let limits = device.limits();
+    fits_queue(&device.limits(), budget, width)
+}
+
+fn fits_queue(limits: &WgpuLimits, budget: u32, width: u32) -> bool {
     (1..=256).contains(&width)
         && budget >= width * MsaaOit::MIN_FRAGMENT_POOL_BYTES
         && limits.max_compute_workgroups_per_dimension >= width * 4
@@ -33,6 +36,34 @@ pub(crate) fn supports_queue(device: &RenderDevice, budget: u32, width: u32) -> 
                 .min(limits.max_buffer_size)
         && limits.max_bindings_per_bind_group > 8
         && limits.max_storage_buffers_per_shader_stage >= 4
+}
+
+#[test]
+fn queue_limits_include_all_sample_dispatches_and_the_origin_table() {
+    let defaults = WgpuLimits::default();
+    for width in [0, 257, u32::MAX] {
+        assert!(!fits_queue(&defaults, u32::MAX, width));
+    }
+    for width in [32, 64, 128, 256] {
+        let budget = width * MsaaOit::MIN_FRAGMENT_POOL_BYTES;
+        let bytes = heads_offset(width) + super::batches::head_bytes(width);
+        let mut limits = WgpuLimits {
+            max_compute_workgroups_per_dimension: 4 * width,
+            max_storage_buffer_binding_size: bytes,
+            max_buffer_size: bytes,
+            ..WgpuLimits::default()
+        };
+        assert!(fits_queue(&limits, budget, width));
+        assert!(!fits_queue(&limits, budget - 1, width));
+        limits.max_compute_workgroups_per_dimension -= 1;
+        assert!(!fits_queue(&limits, budget, width));
+        limits.max_compute_workgroups_per_dimension += 1;
+        limits.max_storage_buffer_binding_size -= 1;
+        assert!(!fits_queue(&limits, budget, width));
+        limits.max_storage_buffer_binding_size += 1;
+        limits.max_buffer_size -= 1;
+        assert!(!fits_queue(&limits, budget, width));
+    }
 }
 
 pub(super) fn capture_group(

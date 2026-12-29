@@ -360,6 +360,36 @@ mod tests {
     }
 
     #[test]
+    fn reject_additive_transmissive_and_biased_materials() {
+        let mesh = Mesh::from(Rectangle::default());
+        let blend = StandardMaterial {
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        };
+        for material in [
+            StandardMaterial {
+                alpha_mode: AlphaMode::Add,
+                ..blend.clone()
+            },
+            StandardMaterial {
+                specular_transmission: 0.25,
+                ..blend.clone()
+            },
+            StandardMaterial {
+                diffuse_transmission: 0.25,
+                ..blend.clone()
+            },
+            StandardMaterial {
+                depth_bias: 1.,
+                ..blend
+            },
+        ] {
+            assert!(triangles(&mesh, &material, &GlobalTransform::IDENTITY).is_none());
+        }
+    }
+
+    #[test]
     fn reject_textured_material_even_when_unlit() {
         let m = StandardMaterial {
             base_color_texture: Some(Handle::default()),

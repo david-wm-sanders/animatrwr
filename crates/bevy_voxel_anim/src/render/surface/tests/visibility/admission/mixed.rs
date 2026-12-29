@@ -23,6 +23,35 @@ pub struct MixedTargets {
     pub output: Lease,
 }
 
+#[test]
+fn mixed_view_and_pending_frame_share_both_limits() {
+    let limits = WgpuLimits::default();
+    let hardware = |pool: &SharedBudget| {
+        pool.hardware_pair(UVec2::splat(256), 16 << 20, &limits)
+            .unwrap()
+    };
+    let frame = |pool: &SharedBudget| pool.reserve_frame(4 << 20, 2048, 8 << 20, None);
+    let probe = SharedBudget::mixed();
+    let view = hardware(&probe);
+    let pending = frame(&probe).unwrap();
+    let (winners, total) = probe.current();
+    drop((pending, view));
+    assert_eq!(probe.current(), (0, 0));
+
+    for pool in [
+        SharedBudget::new(winners - 1, total),
+        SharedBudget::new(winners, total - 1),
+    ] {
+        let held = hardware(&pool);
+        let before = pool.current();
+        assert!(frame(&pool).is_none());
+        assert_eq!(pool.current(), before);
+        drop(held);
+        assert!(frame(&pool).is_some());
+        assert_eq!(pool.current(), (0, 0));
+    }
+}
+
 impl SharedBudget {
     pub(crate) fn hardware_pair(
         &self,

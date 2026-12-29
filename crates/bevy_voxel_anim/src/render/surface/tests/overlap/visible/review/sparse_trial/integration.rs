@@ -1,6 +1,5 @@
 //! Stage 5C. Intersect two half-transparent arms with one ordinary Bevy mesh.
 mod capture;
-mod native;
 mod oit;
 mod reference;
 use super::*;
