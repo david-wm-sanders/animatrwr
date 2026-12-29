@@ -1,13 +1,13 @@
 # animatrwr — Read-only planning helper
 
-**Status** — Proposed · Scope approved in [Plan 23](plan_00023_agent_guidance.md#checkpoint-c-review) · Implementation has not started
+**Status** — Proposed · Scope approved in [Plan 23](archive/plan_00023_agent_guidance.md#checkpoint-c-review) · Implementation has not started
 
 Help a contributor choose the next plan number, find broken links and preview an archive move without changing the checkout. Keep the [planning checklist](../../AGENTS.md#planning-checklist) usable without Python.
 
 ## Handover
 
 - **Resume** — [Stage 1](#stage-1--inventory-and-numbering). Confirm the report format and inventory rules.
-- **Last verified** — [Plan 23's rehearsal](plan_00023_agent_guidance.md#stage-6-results) at `a5e4c04` proposed 965 path edits across 24 files. Sixteen documents matched the eventual text exactly. Eight still needed review.
+- **Last verified** — [Plan 23's rehearsal](archive/plan_00023_agent_guidance.md#stage-6-results) at `a5e4c04` proposed 965 path edits across 24 files. Sixteen documents matched the eventual text exactly. Eight still needed review.
 - **Review** — No implementation approved yet. Stop at Checkpoint A after link checks.
 - **Next action** — Once requested, start with a disposable tree containing an archived plan and an ignored draft with a higher number.
 - **Known limits** — The rehearsal used Windows with simulated POSIX paths. Complex Markdown and a native POSIX filesystem still need testing.
@@ -53,7 +53,7 @@ python scripts/plans.py preview-archive .agent/plans/plan_NNNNN_name.md
 
 ## Stage 4 — Replay and adoption
 
-- [ ] Repeat [the disposable cases](plan_00023_agent_guidance.md#disposable-fixture-results) on Windows and a POSIX host. Verify file bytes, paths, status and index are unchanged after successful, failing and repeated calls, including ignored drafts.
+- [ ] Repeat [the disposable cases](archive/plan_00023_agent_guidance.md#disposable-fixture-results) on Windows and a POSIX host. Verify file bytes, paths, status and index are unchanged after successful, failing and repeated calls, including ignored drafts.
 - [ ] Rehearse `bdd522d^` → `bdd522d` using isolated snapshots. Confirm 00043 was available. Inspect the 169 incoming and 796 outgoing rewrites. Explain differences from the rehearsal. Keep the choice of successor and creation of [Plan 43](plan_00043_voxel_renderer_follow_ups.md) manual.
 - [ ] Compare review effort and missed problems against the written checklist. Document only the commands worth keeping. Record platform and syntax limits.
 

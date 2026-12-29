@@ -72,7 +72,7 @@ Keep [smooth GPU-indirect and model-specific fades](plan_00041_smooth_gpu_indire
 
 | Plan 18 work | Reopen only to answer this question |
 | --- | --- |
-| [Stage 4](archive/plan_00018_voxel_rendering.md#stage-4--compare-billboard-strategies) | Did C3 improve on A + D2 beyond geometry savings? Check [source availability](plan_00023_agent_guidance.md#recovery-gaps) before using both builds from `569c0b0`, 32-byte points and the original 267-model roster. Record vertex invocations, memory, draw and binding counts and independent playback. |
+| [Stage 4](archive/plan_00018_voxel_rendering.md#stage-4--compare-billboard-strategies) | Did C3 improve on A + D2 beyond geometry savings? Check [source availability](archive/plan_00023_agent_guidance.md#recovery-gaps) before using both builds from `569c0b0`, 32-byte points and the original 267-model roster. Record vertex invocations, memory, draw and binding counts and independent playback. |
 | [6A.6–7](archive/plan_00018_voxel_rendering.md#6a6--measure-c-against-b-and-e1) | What did custom bindings save over E1 and shared materials? Keep two children at `b9eacfe`. Stress page churn, device recreation, retained memory and concurrent capture. |
 | [6B.3–4](archive/plan_00018_voxel_rendering.md#6b3--verify-visual-parity-and-visibility) | What changed between two draws and one two-instance draw at `e336454`? Match layer order, depth ties, edge culling, 16,384-quad boundaries, playback and capture before timing. |
 | [Geometry](archive/plan_00018_voxel_rendering.md#other-rendering-experiments) | Compare indexed instancing B with strip C1, generated list C2 with indexed C3, then C1 with C2. Consider distant one-pixel points, native point sprites or mesh shaders only with coverage and portability checks. |
@@ -83,7 +83,7 @@ Pre-6.1's runtime hollowing comparison was deliberately skipped. Keep [hollowrwr
 
 ## Stage 6 — Verify and decide
 
-Keep the [two-character reference discrepancy](archive/plan_00042_renderer_research_cleanup.md#stage-3u--sparse-surface-controls) open. Before attempting historical parity, establish whether the [patched build and original inputs](plan_00023_agent_guidance.md#recovery-gaps) can be recovered. Keep the 266-model ordering trial deferred until its roster matches.
+Keep the [two-character reference discrepancy](archive/plan_00042_renderer_research_cleanup.md#stage-3u--sparse-surface-controls) open. Before attempting historical parity, establish whether the [patched build and original inputs](archive/plan_00023_agent_guidance.md#recovery-gaps) can be recovered. Keep the 266-model ordering trial deferred until its roster matches.
 
 - [ ] Use the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) and [hash-first comparison](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Compare fixed-pose [Photographrwr](../skills/photographrwr/SKILL.md) and F12 captures with approved references. Investigate changed silhouettes, contours, motion, depth and alpha before replacing any evidence.
 - [ ] Check single view, full and partial grids, rotation methods, skinning bypass, bone colours, sticks, transitions, embedded fallback, standalone use and resource cleanup. Distinguish automated checks from user review.

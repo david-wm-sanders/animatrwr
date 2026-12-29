@@ -1,24 +1,24 @@
 # Portable Bevy application architecture for agents
 
-**Status** — Checkpoint A approved alongside [Plan 23](plan_00023_agent_guidance.md#stage-1-results) · Stage 2 next · No skill or reference application created yet
+**Status** — [Stage 2 complete](#stage-2-results) · [Stage 3](#stage-3--workspace-and-plugin-foundations) next · Local draft, distribution pending
 
 Can an agent start in an empty directory and build a small, localised Bevy application with coherent controls, focus and persistent preferences? Give it a short entry point, working examples and a way to verify each integration independently.
 
 ## Handover
 
-- **Resume** — [Stage 2](#stage-2--design-the-portable-skill). Draft the short entry point that routes five common tasks to their references.
-- **Last verified** — [Stage 1 source review](#stage-1-results) at `a6b3e48`. [Checkpoint A](#review-log) approved the cube example.
+- **Resume** — [Stage 3](#stage-3--workspace-and-plugin-foundations). Verify the layered workspace and plugin contracts.
+- **Last verified** — [Stage 2 checks](#stage-2-results) based on `857610f`. The portable Rust tests and bare Cargo workspace passed outside this checkout.
 - **Review** — None pending here. Stop at this plan's Checkpoint B after Stage 4 for review of the workspace, plugin contracts and interaction trace.
-- **Next action** — Start with the new-workspace route. Use [Plan 23's guide trial](plan_00023_agent_guidance.md#2a-results) when drafting the [agent templates](#portable-agent-templates).
-- **Limit** — An independent build remains unverified. Keep repository-specific links here. The skill and example must work without this checkout, game assets, local paths or personal editor instructions.
+- **Next action** — Add the host and simulation manifests to the [workspace guide](../skills/bevy-application-architecture/references/workspace.md) and check feature resolution in isolation.
+- **Limit** — No independent Bevy app has been built yet. Keep repository-specific links here. The skill and example must work without this checkout, game assets, local paths or personal editor instructions.
 
 ## Progress
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Identify reusable conventions](#stage-1--identify-reusable-conventions) | [Complete](#stage-1-results) · Checkpoint A approved |
-| 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | Next · [Workspace patterns](#choose-a-workspace-pattern) and [templates](#portable-agent-templates) |
-| 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | Proposed · [Plugin contracts](#plugin-contracts-and-communication) |
+| 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | [Complete](#stage-2-results) · [Workspace patterns](#choose-a-workspace-pattern) and [templates](#portable-agent-templates) |
+| 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | Next · [Plugin contracts](#plugin-contracts-and-communication) |
 | 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | Proposed · Checkpoint B |
 | 5 | [Settings, errors and testing](#stage-5--settings-errors-and-testing) | Proposed |
 | 6 | [Build the reference application](#stage-6--build-the-reference-application) | Proposed · Checkpoint C |
@@ -38,7 +38,7 @@ For each example, record the behaviour to preserve, why it matters, the smallest
 
 - [x] Trace the [discrete toggle example](../../docs/viewer-development.md#add-a-control) and a modal slider. Note how a disabled action, focus loss and a modal opened during the same frame affect each route.
 - [x] Separate common patterns from application policy. Drop the eight-context layout, renderer profiles, game data, CLI commands and benchmarking infrastructure. Keep optional features such as clipboard support and dynamic linking clearly labelled.
-- [x] Agree the boundary with [Plan 23](plan_00023_agent_guidance.md) and record gaps that need a working experiment.
+- [x] Agree the boundary with [Plan 23](archive/plan_00023_agent_guidance.md) and record gaps that need a working experiment.
 
 ### Stage 1 results
 
@@ -79,11 +79,12 @@ Reviewed the source, manifests and existing test definitions at `a6b3e48`. The [
 
 ## Stage 2 — Design the portable skill
 
-Proposed authoring location, subject to review before distribution.
+The [skill entry point](../skills/bevy-application-architecture/SKILL.md) and its references live together. Distribution remains subject to review.
 
 ```text
 .agent/skills/bevy-application-architecture/
 ├── SKILL.md
+├── agents/openai.yaml
 ├── references/
 │   ├── workspace.md
 │   ├── plugin-architecture.md
@@ -95,12 +96,12 @@ Proposed authoring location, subject to review before distribution.
 ├── templates/
 │   ├── root-AGENTS.md
 │   └── feature-AGENTS.md
-└── examples/
+└── examples/control.rs
 ```
 
-- [ ] Keep the entry point short. Offer routes for creating a workspace, adding a control, adding a locale, persisting a preference and diagnosing input conflicts. Link each route to the smallest set of references needed.
-- [ ] Give each reference a working example, the assumptions behind it, likely symptoms when it breaks and the first useful check. Identify snippets by source file and avoid duplicating complete implementations.
-- [ ] Tell an agent joining an existing project to inspect its lockfile, features, schedules and conventions before recommending changes. Keep setup for a new project separate from migration advice.
+- [x] Keep the entry point short. Offer routes for creating a workspace, adding a control, adding a locale, persisting a preference and diagnosing input conflicts. Link each route to the smallest set of references needed.
+- [x] Give each reference a working example, the assumptions behind it, likely symptoms when it breaks and the first useful check. Identify snippets by source file and avoid duplicating complete implementations.
+- [x] Tell an agent joining an existing project to inspect its lockfile, features, schedules and conventions before recommending changes. Keep setup for a new project separate from migration advice.
 
 ### Choose a workspace pattern
 
@@ -112,15 +113,28 @@ Adapt the [feature-oriented workspace proposal](https://gist.github.com/david-wm
 | B · Layered | A thin binary assembles Bevy plugins. Application modules adapt input, UI and persistence to a small, Bevy-independent simulation library. Useful for tools, editors and reusable logic. | If distinct features repeatedly reach into one another's internals, identify the shared vocabulary before introducing more crates. |
 | C · Feature-oriented | A host composes feature plugins such as combat, inventory and HUD. Independent features can depend on a small shared contracts crate for genuinely shared types. | Keep feature-private data local. If the contracts crate accumulates unrelated policy or changes with every feature, move responsibility back to the owner. |
 
-- [ ] Show the same command in A, B and C with a dependency diagram and one example of a legitimate direct library dependency. Explain runtime versus dev-dependencies. Avoid mandatory feature isolation where one module is an actual consumer of another's public API.
-- [ ] Explain how to move from modules to a library or isolated plugins without changing semantics. Use a real second consumer or dependency conflict to justify each boundary. Check reverse dependencies and compatibility before moving public types.
+- [x] Show the same command in A, B and C with a dependency diagram and one example of a legitimate direct library dependency. Explain runtime versus dev-dependencies. Avoid mandatory feature isolation where one module is an actual consumer of another's public API.
+- [x] Explain how to move from modules to a library or isolated plugins without changing semantics. Use a real second consumer or dependency conflict to justify each boundary. Check reverse dependencies and compatibility before moving public types.
 
 ### Portable agent templates
 
-- [ ] Include the [approved handover pattern](plan_00023_agent_guidance.md#stage-4--handover-convention) for substantial work. Show where to resume, the last verified milestone, pending review, next action and known limitations. Link one active task per area from the root.
-- [ ] Draft a root template with placeholders for entry points, crate responsibilities, dependency directions, current work, common checks and routes to local guidance. Keep host-specific commands, personal preferences and project names out of the portable template.
-- [ ] Draft an optional feature template for a crate or subsystem. Cover its owner, supported entry points, critical ordering and invariants, nearest tests and reasons to inspect consumers. Point to Rustdoc for API details and architecture notes for trade-offs. Include one example of a small module that needs no local guide.
-- [ ] Keep templates inert until deliberately installed. Demonstrate starting from the root and inside the feature directory. Provide explicit navigation when a tool does not discover nested guidance. Check the result against [Plan 23's local guide findings](plan_00023_agent_guidance.md#2a--trial-local-agent-guides) before distribution.
+- [x] Include the [approved handover pattern](archive/plan_00023_agent_guidance.md#stage-4--handover-convention) for substantial work. Show where to resume, the last verified milestone, pending review, next action and known limitations. Link one active task per area from the root.
+- [x] Draft a root template with placeholders for entry points, crate responsibilities, dependency directions, current work, common checks and routes to local guidance. Keep host-specific commands, personal preferences and project names out of the portable template.
+- [x] Draft an optional feature template for a crate or subsystem. Cover its owner, supported entry points, critical ordering and invariants, nearest tests and reasons to inspect consumers. Point to Rustdoc for API details and architecture notes for trade-offs. Include one example of a small module that needs no local guide.
+- [x] Keep templates inert until deliberately installed. Demonstrate starting from the root and inside the feature directory. Provide explicit navigation when a tool does not discover nested guidance. Check the result against [Plan 23's local guide findings](archive/plan_00023_agent_guidance.md#2a--trial-local-agent-guides) before distribution.
+
+### Stage 2 results
+
+Based on `857610f`. The [local skill](../skills/bevy-application-architecture/SKILL.md) routes five tasks to seven references. [Workspace patterns](../skills/bevy-application-architecture/references/workspace.md) follow the same pause command through A, B and C. The layered cube keeps the simulation independent while the host handles focus, presentation and persistence.
+
+| Trial | Result |
+| --- | --- |
+| Skill structure | The bundled `quick_validate.py` passed. All seven references are reachable. The skill contains no project-specific paths or live `AGENTS.md` files. |
+| Standalone example | Copied the skill outside the checkout on Windows. Compiled [control.rs](../skills/bevy-application-architecture/examples/control.rs) with `rustc --edition 2024 --test`. All five checks passed for input coalescing, focused Space, modal boundaries, next-action labels and reversible preview. `rustfmt --edition 2024 --check` passed. |
+| Workspace recipe | Ran `cargo init` and `cargo new` in a separate empty directory. After adding the example manifest entries, `cargo test -p simulation --offline` passed the generated test. `cargo tree -p simulation -e normal --offline` listed only the library. |
+| Template navigation | Substituted paths in memory. The [root template](../skills/bevy-application-architecture/templates/root-AGENTS.md) reached the feature guide and task. The [feature template](../skills/bevy-application-architecture/templates/feature-AGENTS.md) reached the root, API, decision, writer and test. This follows [Plan 23's explicit navigation](archive/plan_00023_agent_guidance.md#2a-results) without depending on editor discovery. |
+
+The examples check decisions in plain Rust. The two FTL fragments share the example's action IDs. Host feature selection, actual widget and input scheduling, generated translations, persistence and the rendered cube remain for Stages 3–6. No global installation or distribution took place.
 
 ## Stage 3 — Workspace and plugin foundations
 
@@ -206,7 +220,7 @@ flowchart LR
 
 | Checkpoint | Evidence | Decision |
 | --- | --- | --- |
-| Scope · 29 December 2026 | [Plan 23](plan_00023_agent_guidance.md) and `bdd522d` | Plan reusable Bevy guidance alongside project-specific workflow improvements. |
+| Scope · 29 December 2026 | [Plan 23](archive/plan_00023_agent_guidance.md) and `bdd522d` | Plan reusable Bevy guidance alongside project-specific workflow improvements. |
 | A · Portable scope | `a6b3e48` · [Two interaction traces](#two-interaction-traces) and [portable scope](#portable-scope) | Approved on 29 December 2026 with Plan 23. Teach immediate commands and editable values through the minimal cube application. |
 | Architecture refinement | `beba90a` · [Workspace patterns](#choose-a-workspace-pattern) | Use B for the cube, teach A and C as alternatives, include both agent templates and document useful public contracts and pure Rust test boundaries. |
 | B · Integration guide | | |
