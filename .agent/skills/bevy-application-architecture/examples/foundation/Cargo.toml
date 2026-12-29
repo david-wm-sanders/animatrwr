@@ -31,6 +31,9 @@ simulation.workspace = true
 bevy_enhanced_input = { version = "=0.27.2", default-features = false, optional = true }
 bevy_fluent_typed = { version = "=0.5.0", features = ["codegen"], optional = true }
 sys-locale = { version = "0.3", optional = true }
+tempfile = { version = "3", optional = true }
+thiserror = { version = "2", optional = true }
+toml_edit = { version = "0.25", optional = true }
 
 [build-dependencies]
 bevy_fluent_typed = { version = "=0.5.0", default-features = false, features = ["build"], optional = true }
@@ -49,6 +52,9 @@ desktop = [
     "dep:bevy_enhanced_input",
     "dep:bevy_fluent_typed",
     "dep:sys-locale",
+    "dep:tempfile",
+    "dep:thiserror",
+    "dep:toml_edit",
 ]
 
 [[bin]]

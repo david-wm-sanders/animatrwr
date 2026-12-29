@@ -15,10 +15,21 @@ playback-cubes = { $count ->
     }
 shortcut-space = Space
 
-## Language dialog
+## Settings
 
-language-open = Language
-language-help = Choose a display language
-language-close = Close (Esc)
+settings-open = Settings
+settings-help = Preview rotation speed or switch language
+settings-speed = Rotation speed (degrees per second)
+settings-reset = Reset speed
+settings-apply = Apply speed
+settings-cancel = Cancel (Esc)
+settings-invalid = Invalid settings. Correct the file and restart before saving.
+settings-read = Cannot read settings. Check the file and restart before saving.
+settings-changed = Settings changed outside the app. Restart to load those changes.
+settings-write = Could not save. Check write access and try Apply again.
+
+## Language
+
+language-heading = Language changes immediately
 language-loading = Loading language…
 language-failed = Could not switch language. Try again.

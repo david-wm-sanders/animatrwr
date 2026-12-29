@@ -28,7 +28,7 @@ See the [English source](../examples/foundation/assets/localizations/translation
 
 ## Switch a mounted control
 
-Startup tries system preferences in order, normalises underscores and accepts exact release tags ignoring case. Unknown tags fall back to `en-GB`. The language dialog allows an explicit session choice. Only debug builds and tests offer `en-XA`. Its data can still be embedded in a release build.
+Startup tries system preferences in order, normalises underscores and accepts exact release tags ignoring case. Unknown tags fall back to `en-GB`. Settings allows an immediate session choice independent of the speed draft. Only debug builds and tests offer `en-XA`. Its data can still be embedded in a release build.
 
 `Switch::request` asks for the new locale and blocks duplicate requests while it loads. Keep reading the published `Controls` resource. On failure, show the error in the old language and allow another choice. On success [presentation](../examples/foundation/src/ui.rs) reads `Playback::paused()` and calls `msg_playback_resume()` or `msg_playback_pause()` on the new resource. Neither the button entity nor the action binding changes.
 

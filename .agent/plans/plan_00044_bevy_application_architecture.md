@@ -1,15 +1,15 @@
 # Portable Bevy application architecture for agents
 
-**Status** — [Stage 4 complete](#stage-4-results) · Checkpoint B awaiting review · Local draft, distribution pending
+**Status** — [Stage 5 complete](#stage-5-results) · [Stage 6](#stage-6--build-the-reference-application) next · Local draft, distribution pending
 
 Can an agent start in an empty directory and build a small, localised Bevy application with coherent controls, focus and persistent preferences? Give it a short entry point, working examples and a way to verify each integration independently.
 
 ## Handover
 
-- **Resume** — [Checkpoint B](#stage-4-results). Review the workspace choice, agent templates and one action from input to translated feedback.
-- **Last verified** — [Stage 4 checks](#stage-4-results) based on `259fd60`. Ten tests passed with desktop features. Six also ran from an empty directory.
-- **Review** — Awaiting approval of the integration guide before Stage 5.
-- **Next action** — After approval, [introduce editable speed and settings](#stage-5--settings-errors-and-testing) alongside the immediate command example.
+- **Resume** — [Stage 6](#stage-6--build-the-reference-application). Verify the reference application independently.
+- **Last verified** — [Stage 5 checks](#stage-5-results) based on `fd797dc`. All 22 desktop-enabled workspace tests passed. The 15 binary tests also ran from an empty directory.
+- **Review** — Checkpoint B approved. The next checkpoint follows Stage 6.
+- **Next action** — Copy the [working example](../skills/bevy-application-architecture/examples/foundation/README.md) into a fresh experiment, verify the release build and prepare the interactive review.
 - **Limit** — Headless tests exercise the real input schedule and mounted widgets. Visual layout, pointer hit testing, Tab traversal and release packaging still need verification.
 
 ## Progress
@@ -19,9 +19,9 @@ Can an agent start in an empty directory and build a small, localised Bevy appli
 | 1 | [Identify reusable conventions](#stage-1--identify-reusable-conventions) | [Complete](#stage-1-results) · Checkpoint A approved |
 | 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | [Complete](#stage-2-results) · [Workspace patterns](#choose-a-workspace-pattern) and [templates](#portable-agent-templates) |
 | 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | [Complete](#stage-3-results) |
-| 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | [Complete](#stage-4-results) · Checkpoint B pending |
-| 5 | [Settings, errors and testing](#stage-5--settings-errors-and-testing) | Proposed |
-| 6 | [Build the reference application](#stage-6--build-the-reference-application) | Proposed · Checkpoint C |
+| 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | [Complete](#stage-4-results) · Checkpoint B approved |
+| 5 | [Settings, errors and testing](#stage-5--settings-errors-and-testing) | [Complete](#stage-5-results) |
+| 6 | [Build the reference application](#stage-6--build-the-reference-application) | Next · Checkpoint C |
 | 7 | [Distribution and maintenance](#stage-7--distribution-and-maintenance) | Proposed · Checkpoint D |
 
 ## Stage 1 — Identify reusable conventions
@@ -205,11 +205,11 @@ Verified outside the checkout on Windows MSVC, based on `259fd60`. Used the exam
 
 ## Stage 5 — Settings, errors and testing
 
-- [ ] Start with embedded, commented TOML defaults. Show precedence from defaults to saved overrides to optional launch overrides. Keep the editable draft separate. Preview rotation speed, cancel to restore it, apply to persist and reset to inherit future defaults. Avoid persisting a temporary launch value.
-- [ ] Keep sparse updates, comment preservation, validation, external edit detection and safe replacement in a focused persistence example. Compare explicit Apply with debounced autosave and an exit flush for immediate controls. Isolate tests from real user settings.
-- [ ] Use `thiserror` to preserve causes and context at the owning layer. Translate recoverable failures at presentation time. Test failed loads and writes without losing a draft or overwriting an invalid file.
-- [ ] Extract useful calculations, validation and state transitions into pure Rust functions. Demonstrate a bounded angular speed and an update from elapsed time and pause state. Keep input collection, queries, resource writes and message dispatch in the Bevy adapter. Return typed outcomes so the UI owns translation.
-- [ ] Teach three verification levels. Give each an expected result and a reason to widen the checks.
+- [x] Start with embedded, commented TOML defaults. Show precedence from defaults to saved overrides to optional launch overrides. Keep the editable draft separate. Preview rotation speed, cancel to restore it, apply to persist and reset to inherit future defaults. Avoid persisting a temporary launch value.
+- [x] Keep sparse updates, comment preservation, validation, external edit detection and safe replacement in a focused persistence example. Compare explicit Apply with debounced autosave and an exit flush for immediate controls. Isolate tests from real user settings.
+- [x] Use `thiserror` to preserve causes and context at the owning layer. Translate recoverable failures at presentation time. Test failed loads and writes without losing a draft or overwriting an invalid file.
+- [x] Extract useful calculations, validation and state transitions into pure Rust functions. Demonstrate a bounded angular speed and an update from elapsed time and pause state. Keep input collection, queries, resource writes and message dispatch in the Bevy adapter. Return typed outcomes so the UI owns translation.
+- [x] Teach three verification levels. Give each an expected result and a reason to widen the checks.
 
 | Level | Starter example | What to verify |
 | --- | --- | --- |
@@ -217,7 +217,20 @@ Verified outside the checkout on Windows MSVC, based on `259fd60`. Used the exam
 | Headless Bevy | Drive a minimal app through multiple updates | Key and button edges, modal conflicts, focus loss, locale changes, preview rollback and persistence with a temporary settings root. |
 | Rendered integration | Windowed review or an offscreen GPU check where available | Visible rotation, focus cues, translated layout and asset packaging. Record which checks need a device or user review. |
 
-- [ ] Start with `cargo check --locked -p <package>` and scoped tests. Include downstream packages for changed contracts, feature combinations for optional integrations and workspace verification for shared configuration. Ensure the selected test actually ran. Keep GPU supervision instructions specific to the host project.
+- [x] Start with `cargo check --locked -p <package>` and scoped tests. Include downstream packages for changed contracts, feature combinations for optional integrations and workspace verification for shared configuration. Ensure the selected test actually ran. Keep GPU supervision instructions specific to the host project.
+
+### Stage 5 results
+
+Extended the [independent example](../skills/bevy-application-architecture/examples/foundation/README.md) based on `fd797dc`. The Settings dialog combines a reversible speed edit and an immediate session language choice. The cube starts at 60°/s with a whole-number range of 0–360°/s. Cancel restores the previous rate without reversing elapsed rotation. An untouched Apply never persists the optional `CUBE_SPEED` launch override. A deliberate speed edit supersedes it for the session after a successful save.
+
+The [settings guide](../skills/bevy-application-architecture/references/settings.md) traces embedded defaults, the draft and the [TOML writer](../skills/bevy-application-architecture/examples/foundation/src/settings/store.rs). The example uses `./cube-settings.toml` for inspection. Reset removes the owned key and its attached comments. The writer checks for external edits before replacement. It cannot exclude another process racing the final rename. Autosave and an exit flush remain optional recipes for immediate preferences.
+
+| Verification in the isolated Windows MSVC workspace | Evidence |
+| --- | --- |
+| [Scoped checks and workspace commands](../skills/bevy-application-architecture/examples/foundation/README.md) with `--offline` | Both package checks passed. Four simulation tests passed independently. Seven workspace tests passed by default and 22 with `desktop`, including the original seven. Formatting, strict Clippy in both configurations, desktop linking and Rustdoc with warnings denied passed. |
+| [Headless schedule](../skills/bevy-application-architecture/examples/foundation/src/tests.rs) | A 100 ms step advanced 9° during preview, 6° on Cancel and 0° on Pause. Tested keyboard adjustment, focus loss, simultaneous Esc and Apply, live translation of the existing draft and error, persistence and restart. |
+| [Temporary file tests](../skills/bevy-application-architecture/examples/foundation/src/settings/tests.rs) | Verified comment preservation, invalid input protection, external edits, typed error sources and retry after a failed write. All 15 binary tests also passed from an empty working directory and left no settings file there. |
+| Portable materials | Five independent `control.rs` tests and the skill validator passed. Interactive rendering and release verification remain in Stage 6. |
 
 ## Stage 6 — Build the reference application
 
@@ -244,6 +257,6 @@ Verified outside the checkout on Windows MSVC, based on `259fd60`. Used the exam
 | Scope · 29 December 2026 | [Plan 23](archive/plan_00023_agent_guidance.md) and `bdd522d` | Plan reusable Bevy guidance alongside project-specific workflow improvements. |
 | A · Portable scope | `a6b3e48` · [Two interaction traces](#two-interaction-traces) and [portable scope](#portable-scope) | Approved on 29 December 2026 with Plan 23. Teach immediate commands and editable values through the minimal cube application. |
 | Architecture refinement | `beba90a` · [Workspace patterns](#choose-a-workspace-pattern) | Use B for the cube, teach A and C as alternatives, include both agent templates and document useful public contracts and pure Rust test boundaries. |
-| B · Integration guide | [Stage 4 results](#stage-4-results) based on `259fd60` | Awaiting review. |
+| B · Integration guide | [Stage 4 results](#stage-4-results) · `fd797dc` | Approved. Extend the same host with a reversible preference. |
 | C · Reference application | | |
 | D · Distribution | | |

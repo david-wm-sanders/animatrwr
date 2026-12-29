@@ -1,23 +1,30 @@
 //! Gather edges in PreUpdate, settle modal ownership in Update, then commit.
 use super::language::{Languages, Locale, Switch};
+use super::settings::Settings;
 use bevy::{
     input_focus::{FocusCause, InputFocus, InputFocusSystems},
     picking::PickingSystems,
     prelude::*,
     ui::InteractionDisabled,
-    ui_widgets::Activate,
+    ui_widgets::{Activate, ValueChange},
     window::PrimaryWindow,
 };
 use bevy_enhanced_input::prelude::*;
 use pause_host::{PauseSet, TogglePause};
+use simulation::Speed;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Control {
     Pause,
     Open,
     Choose(Locale),
+    Reset,
+    Apply,
     Close,
 }
+
+#[derive(Component, Default, Clone)]
+pub(super) struct SpeedSlider;
 
 #[derive(Resource, Default)]
 pub(super) struct Dialog {
@@ -44,6 +51,7 @@ struct ButtonInputId(CustomInput);
 struct Frame {
     button: bool,
     menu: Option<Control>,
+    adjustment: Option<Speed>,
     pause: bool,
 }
 
@@ -53,6 +61,7 @@ pub(super) fn install(app: &mut App) {
         .init_resource::<Dialog>()
         .init_resource::<Frame>()
         .add_observer(activate)
+        .add_observer(adjust)
         .add_systems(Startup, controller)
         .add_systems(
             PreUpdate,
@@ -98,10 +107,24 @@ fn activate(
     };
     match (dialog.open, control) {
         (false, Control::Pause) => frame.button = true,
-        (false, Control::Open) | (true, Control::Choose(_) | Control::Close) => {
+        (true, Control::Close) => frame.menu = Some(Control::Close),
+        (false, Control::Open) | (true, Control::Choose(_) | Control::Apply | Control::Reset)
+            if frame.menu != Some(Control::Close) =>
+        {
             frame.menu = Some(control)
         }
         _ => {}
+    }
+}
+
+fn adjust(
+    event: On<ValueChange<f32>>,
+    sliders: Query<(), With<SpeedSlider>>,
+    dialog: Res<Dialog>,
+    mut frame: ResMut<Frame>,
+) {
+    if dialog.open && sliders.contains(event.source) {
+        frame.adjustment = Speed::new(event.value.into());
     }
 }
 
@@ -125,6 +148,7 @@ fn stage(
     }
     if !window.focused {
         frame.menu = None;
+        frame.adjustment = None;
     }
     if std::mem::take(&mut frame.button) && active {
         inputs.insert(id.0, true.into());
@@ -156,9 +180,12 @@ fn menu(
     mut focus: ResMut<InputFocus>,
     controls: Query<(Entity, &Control)>,
     entities: Query<()>,
-    mut languages: ResMut<Languages>,
-    mut change: ResMut<Switch>,
+    (mut languages, mut change): (ResMut<Languages>, ResMut<Switch>),
+    mut settings: ResMut<Settings>,
 ) {
+    if let Some(speed) = frame.adjustment.take() {
+        settings.preview(speed);
+    }
     match (dialog.open, frame.menu.take()) {
         (false, Some(Control::Open)) => {
             let Some((close, _)) = controls.iter().find(|(_, c)| **c == Control::Close) else {
@@ -168,7 +195,13 @@ fn menu(
             dialog.open = true;
             focus.set(close, FocusCause::Auto);
         }
-        (true, Some(Control::Close)) => {
+        (true, Some(Control::Reset)) => settings.reset(),
+        (true, Some(action @ (Control::Close | Control::Apply))) => {
+            if action == Control::Close {
+                settings.cancel();
+            } else if !settings.apply() {
+                return;
+            }
             dialog.open = false;
             if let Some(prior) = dialog.restore.take().filter(|e| entities.contains(*e)) {
                 focus.set(prior, FocusCause::Auto);

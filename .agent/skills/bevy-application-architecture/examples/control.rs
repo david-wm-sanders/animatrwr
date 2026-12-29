@@ -83,14 +83,15 @@ fn button_offers_next_action() {
 }
 
 // Illustrative bounds in degrees per second. Cancel discards the draft.
-fn preview(saved: u16, draft: Option<u16>) -> u16 {
-    draft.unwrap_or(saved).clamp(0, 360)
+fn preview(saved: u16, draft: Option<u16>) -> Option<u16> {
+    let speed = draft.unwrap_or(saved);
+    (speed <= 360).then_some(speed)
 }
 
 #[test]
 fn preview_is_reversible() {
     let saved = 60;
-    assert_eq!(preview(saved, Some(90)), 90);
-    assert_eq!(preview(saved, Some(400)), 360);
-    assert_eq!(preview(saved, None), 60);
+    assert_eq!(preview(saved, Some(90)), Some(90));
+    assert_eq!(preview(saved, Some(400)), None);
+    assert_eq!(preview(saved, None), Some(60));
 }

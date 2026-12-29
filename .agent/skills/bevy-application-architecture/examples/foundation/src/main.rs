@@ -2,6 +2,7 @@
 
 mod input;
 mod language;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -19,6 +20,7 @@ fn main() {
         .add_plugins(DefaultPlugins)
         .add_plugins((FeathersPlugins, EnhancedInputPlugin, PausePlugin))
         .add_plugins((language::install, input::install, ui::install))
+        .insert_resource(settings::Settings::startup())
         .insert_resource(UiTheme(create_dark_theme()))
         .add_systems(Startup, scene.spawn())
         .add_systems(Update, rotate.after(PauseSet::Apply))
@@ -43,10 +45,16 @@ fn scene() -> impl SceneList {
     }
 }
 
-fn rotate(time: Res<Time>, playback: Res<Playback>, mut cubes: Query<&mut Transform, With<Rotor>>) {
-    if !playback.paused() {
+fn rotate(
+    time: Res<Time>,
+    playback: Res<Playback>,
+    settings: Res<settings::Settings>,
+    mut cubes: Query<&mut Transform, With<Rotor>>,
+) {
+    let angle = settings.speed().radians(time.delta(), playback.paused());
+    if angle != 0.0 {
         for mut transform in &mut cubes {
-            transform.rotate_y(time.delta_secs());
+            transform.rotate_y(angle);
         }
     }
 }

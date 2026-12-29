@@ -18,4 +18,4 @@ In [control.rs](../examples/control.rs), `pause_requested` models the expected r
 
 **Press, hold and release.** A held action can stay `Fired` across updates. Use its value each update for continuous movement. For Pause, `just_pressed` or a virtual edge admits one request. Repeat, idle and release frames never toggle. Release stops a held action and permits a fresh press. Reset on focus loss. Leave typing, clipboard and IME with the text widget.
 
-In the [desktop tests](../examples/foundation/src/tests.rs), follow `opening_and_closing_own_the_frame`. A virtual Pause arrives alongside Space on Language. The dialog opens, so the request is discarded. Space on Close then restores focus without resuming the cube.
+In the [desktop tests](../examples/foundation/src/tests.rs), follow `opening_and_closing_own_the_frame`. A virtual Pause arrives alongside Space on Settings. The dialog opens, so the request is discarded. Space on Cancel then restores focus without resuming the cube.
