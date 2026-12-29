@@ -226,6 +226,7 @@ impl Render {
             Skeleton::Only => SkeletonMode::Only,
         };
         let preferences = options.character.graphics.resolve_capture()?;
+        let ultra = options.character.graphics.ultra();
         let single_file = model.is_some() && matches!(sampling, Sampling::Pose(_));
         validate_output(&output, single_file, options.overwrite)
             .map_err(|error| clap::Error::raw(ErrorKind::ValueValidation, error))?;
@@ -252,6 +253,7 @@ impl Render {
             padding: camera.padding,
         };
         Ok(super::Request::Render {
+            ultra,
             preferences,
             package,
             photo,

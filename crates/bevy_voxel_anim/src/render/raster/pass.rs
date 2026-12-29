@@ -214,12 +214,18 @@ impl CameraPass {
 }
 
 pub(super) fn compose(
-    view: ViewQuery<(Entity, &ViewDepthStencilTexture, &ViewTarget)>,
+    view: ViewQuery<(
+        Entity,
+        &ViewDepthStencilTexture,
+        &ViewTarget,
+        &bevy::render::view::RenderVisibleEntities,
+        Option<&crate::BillboardCapture>,
+    )>,
     views: Res<Views>,
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
-    let (id, depth, target) = view.into_inner();
+    let (id, depth, target, visible, capture) = view.into_inner();
     let Some(layers) = views.active(id) else {
         return;
     };
@@ -246,5 +252,10 @@ pub(super) fn compose(
         camera
             .composed
             .fetch_add(camera.reservation.layout.actors, Relaxed);
+    }
+    if let Some(capture) = capture
+        && !layers.passes.is_empty()
+    {
+        capture.record_surface(visible);
     }
 }

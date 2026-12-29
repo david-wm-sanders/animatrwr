@@ -46,7 +46,7 @@ impl BenchmarkArgs {
         if graphics.ultra() {
             return Err(clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
-                "Ultra is available only in the interactive viewer. Use --graphics high for timed LAB BENCH runs.",
+                "Ultra supports view and render. Use --graphics high for timed LAB BENCH runs.",
             ));
         }
         if self.compact_voxels {

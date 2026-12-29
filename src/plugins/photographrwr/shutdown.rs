@@ -50,7 +50,33 @@ pub fn run_headless_package_with_renderer(
     rotation: bevy_voxel_anim::RotationSettings,
     preferences: bevy_voxel_anim::VoxelRenderPreferences,
 ) -> AppExit {
-    if preferences.direct_capture() {
+    run(package, request, rotation, preferences, None)
+}
+
+/// Require compute rasterisation and Standard composition for every voxel photograph.
+pub fn run_headless_package_with_raster(
+    package: PackageRequest,
+    request: PhotoRequest,
+    rotation: bevy_voxel_anim::RotationSettings,
+) -> AppExit {
+    use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRasterBudget, VoxelRenderPreferences};
+    run(
+        package,
+        request,
+        rotation,
+        VoxelRenderPreferences::new(VoxelPath::ComputeDirect, VoxelFallback::RequireRequested),
+        Some(VoxelRasterBudget(2 << 30)),
+    )
+}
+
+fn run(
+    package: PackageRequest,
+    request: PhotoRequest,
+    rotation: bevy_voxel_anim::RotationSettings,
+    preferences: bevy_voxel_anim::VoxelRenderPreferences,
+    raster: Option<bevy_voxel_anim::VoxelRasterBudget>,
+) -> AppExit {
+    if preferences.gpu_visibility() {
         eprintln!(
             "Photographrwr: GPU visibility is experimental. Choose a verified billboard path."
         );
@@ -81,6 +107,9 @@ pub fn run_headless_package_with_renderer(
     });
 
     let mut app = App::new();
+    if let Some(budget) = raster {
+        app.insert_resource(budget);
+    }
     if let Err(error) = package.configure(&mut app) {
         eprintln!("Photographrwr: {error}");
         return AppExit::error();

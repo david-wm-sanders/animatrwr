@@ -12,6 +12,7 @@ use bevy::{
         mesh::RenderMesh,
         render_asset::RenderAssets,
         render_resource::{BlendState, PipelineCache, TextureFormat},
+        renderer::{RenderAdapter, RenderDevice},
         storage::{GpuShaderBuffer, ShaderBuffer},
         sync_world::RenderEntity,
         texture::GpuImage,
@@ -22,7 +23,9 @@ use bevy::{
     },
 };
 use bevy_voxel_anim::{
-    BillboardCapture, VoxelPath, VoxelRenderIssue, VoxelRenderStatus, VoxelStatusPublished,
+    BillboardCapture, VoxelOutlineSettings, VoxelPath, VoxelRasterBudget, VoxelRasterCamera,
+    VoxelRasterIssue, VoxelRenderIssue, VoxelRenderStatus, VoxelStandardCamera,
+    VoxelStatusPublished,
 };
 
 // Ordinary scene meshes and diagnostic gizmos stay on the default layer (0).
@@ -35,13 +38,75 @@ pub(in crate::plugins) struct PhotoDraws {
     pub size: UVec2,
     pub msaa: Msaa,
     pub billboard: Entity,
-    pub frozen_path: Option<VoxelPath>,
+    pub frozen: Option<Frozen>,
     pub points: AssetId<ShaderBuffer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::plugins) enum Route {
+    Classic,
+    High,
+    Ultra,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct CaptureRenderer<'w> {
+    preferences: Option<Res<'w, bevy_voxel_anim::VoxelRenderPreferences>>,
+    raster: Option<Res<'w, VoxelRasterBudget>>,
+    adapter: Option<Res<'w, RenderAdapter>>,
+    device: Option<Res<'w, RenderDevice>>,
+}
+
+impl CaptureRenderer<'_> {
+    fn route(&self, draws: &PhotoDraws, only: bool) -> Result<Route, &'static str> {
+        if only {
+            return Ok(Route::Classic);
+        }
+        let route = if let Some(frozen) = &draws.frozen {
+            frozen.route
+        } else if self.raster.is_some() {
+            Route::Ultra
+        } else if self
+            .preferences
+            .as_deref()
+            .is_some_and(|p| p.compacts_voxels())
+        {
+            Route::High
+        } else {
+            Route::Classic
+        };
+        if route != Route::Classic
+            && let (Some(adapter), Some(device)) = (&self.adapter, &self.device)
+        {
+            if draws.msaa != Msaa::Sample4
+                || !crate::plugins::supports_linear_colour(
+                    adapter.get_texture_format_features(TextureFormat::Rgba16Float),
+                )
+            {
+                return Err("Standard photographs require 4× MSAA and RGBA16F blending");
+            }
+            if route == Route::High
+                && !VoxelStandardCamera::supports_size(adapter, device, draws.size)
+            {
+                return Err(
+                    "High photographs require 4× MSAA attachments and a supported output size",
+                );
+            }
+        }
+        Ok(route)
+    }
+}
+
+pub(in crate::plugins) struct Frozen {
+    pub path: Option<VoxelPath>,
+    pub route: Route,
+    pub outlines: VoxelOutlineSettings,
 }
 
 #[derive(Resource)]
 pub(in crate::plugins) struct CaptureView {
     pub camera: Entity,
+    route: Route,
     overlay: Option<Entity>,
     target: Handle<Image>,
     size: UVec2,
@@ -105,7 +170,7 @@ fn verify_readback(main: &mut MainWorld, ready: bool) {
     }
     if !ready {
         main.resource_mut::<Preparation>()
-            .fail("Screenshot frame did not submit the expected voxel path");
+            .fail("Screenshot frame did not complete the expected voxel path");
         return;
     }
     check.verified = true;
@@ -147,8 +212,8 @@ fn observe_frame(
     if !main.contains_resource::<CaptureStage>() {
         return;
     }
-    // Only skeleton overlays use stock material pipelines. The voxel draw
-    // acknowledges both instances through BillboardCapture after submission.
+    // Only skeleton overlays use stock material pipelines. A Standard camera
+    // acknowledges its subject after presentation, a Classic one after drawing.
     let ready_for = |camera: Entity, entity: Entity| {
         let key = RetainedViewEntity::new(camera.into(), None, 0);
         let main_entity = bevy::render::sync_world::MainEntity::from(entity);
@@ -164,38 +229,67 @@ fn observe_frame(
     let character_ready = skeleton.is_some_and(|s| s.only)
         || main.get::<RenderEntity>(view.camera).is_some_and(|camera| {
             let camera = camera.id();
-            commands
-                .entity(camera)
-                .insert(BillboardCapture::new(draws.billboard));
+            let mut watch = BillboardCapture::new(draws.billboard);
+            if let Some(frozen) = &draws.frozen {
+                watch = watch.with_outlines(frozen.outlines);
+            }
+            commands.entity(camera).insert(watch);
             assets.buffers.get(draws.points).is_some()
                 && captures
                     .get(camera)
                     .is_ok_and(|c| c.submitted(draws.billboard))
         });
-    let report = main
-        .get_resource::<VoxelRenderStatus>()
-        .and_then(|s| s.view(view.camera))
-        .copied();
+    let status = main.get_resource::<VoxelRenderStatus>();
+    let report = status.and_then(|s| s.view(view.camera)).copied();
     let only = skeleton.is_some_and(|s| s.only);
-    // F12 can arrive before the viewer has published its first report.
-    // The experimental viewer deliberately makes this camera direct.
-    let frozen_path = draws.frozen_path.or_else(|| {
+    // An early F12 request may predate the first live submission report.
+    let frozen_path = draws.frozen.as_ref().and_then(|f| f.path).or_else(|| {
         main.get::<bevy::render::view::NoIndirectDrawing>(view.camera)?;
         report?.available
     });
-    if !only
-        && frozen_path.is_none()
-        && let Some(r) = report
-        && (r.available != Some(r.requested) || r.issue == Some(VoxelRenderIssue::Capacity))
-    {
-        main.resource_mut::<Preparation>().fail(format!(
-            "Cannot photograph using {}: {:?}",
-            r.requested, r.issue
-        ));
-        return;
+    if !only && let Some(r) = report {
+        let required = match view.route {
+            Route::High => Some(VoxelPath::ComputeDirect),
+            Route::Classic if draws.frozen.is_none() => Some(r.requested),
+            _ => None,
+        };
+        if let Some(path) = required
+            && (r.available != required || r.issue == Some(VoxelRenderIssue::Capacity))
+        {
+            main.resource_mut::<Preparation>()
+                .fail(format!("Cannot photograph using {path}: {:?}", r.issue));
+            return;
+        }
     }
-    let path_ready =
-        only || report.is_some_and(|r| matches_path(frozen_path, r.active(), r.requested));
+    let path_ready = only
+        || match view.route {
+            Route::Classic => {
+                report.is_some_and(|r| matches_path(frozen_path, r.active(), r.requested))
+            }
+            Route::High => {
+                status.is_some_and(|s| s.standard(view.camera))
+                    && report.is_some_and(|r| {
+                        r.expected == 1 && r.active() == Some(VoxelPath::ComputeDirect)
+                    })
+            }
+            Route::Ultra => {
+                let raster = status.and_then(|s| s.raster(view.camera));
+                if let Some(reason) = raster.and_then(|r| r.issue)
+                    && !matches!(
+                        reason,
+                        VoxelRasterIssue::Pending | VoxelRasterIssue::Incomplete
+                    )
+                    && (reason != VoxelRasterIssue::Subject || character_ready)
+                {
+                    main.resource_mut::<Preparation>()
+                        .fail(format!("Cannot photograph using Ultra: {reason:?}"));
+                    return;
+                }
+                raster.is_some_and(|r| {
+                    r.matches_request() && r.composed == 1 && r.hidden == 0 && r.partial == 0
+                })
+            }
+        };
     let ready = path_ready
         && assets.images.get(&view.target).is_some()
         && character_ready
@@ -205,6 +299,22 @@ fn observe_frame(
         });
     main.resource_mut::<CaptureStage>().observe_frame(ready);
     verify_readback(&mut main, ready);
+}
+
+/// Bracket the entire windowless run only when launched by the GPU supervisor.
+pub(in crate::plugins) fn supervise(app: &mut App) {
+    use gpu_benchmark::supervision::{self, Phase};
+    if app.get_sub_app(bevy::render::RenderApp).is_some() && supervision::install_if_supervised(app)
+    {
+        app.insert_resource(Phase::Measuring).add_systems(
+            Last,
+            |mut exit: MessageReader<AppExit>, mut phase: ResMut<Phase>| {
+                if exit.read().next().is_some() {
+                    *phase = Phase::Finished;
+                }
+            },
+        );
+    }
 }
 
 pub(in crate::plugins) fn register(app: &mut App) {
@@ -227,7 +337,7 @@ fn setup(
     mut commands: Commands,
     draws: Res<PhotoDraws>,
     skeleton: Option<Res<SkeletonDraw>>,
-    preferences: Option<Res<bevy_voxel_anim::VoxelRenderPreferences>>,
+    renderer: CaptureRenderer,
     mut preparation: ResMut<Preparation>,
     view: Option<Res<CaptureView>>,
     mut images: ResMut<Assets<Image>>,
@@ -246,6 +356,11 @@ fn setup(
         commands.entity(view.camera).insert(pose);
         return;
     }
+    let only = skeleton.as_ref().is_some_and(|s| s.only);
+    let route = match renderer.route(&draws, only) {
+        Ok(route) => route,
+        Err(reason) => return preparation.fail(reason),
+    };
     // The camera holds the strong handle to the single-sample resolve target.
     let target = images.add(Image::new_target_texture(
         draws.size.x,
@@ -272,7 +387,6 @@ fn setup(
             ))
             .id()
     };
-    let only = skeleton.as_ref().is_some_and(|s| s.only);
     let layered = skeleton.is_some() && !only;
     let camera = camera_for(
         if only { sticks::LAYER } else { CAPTURE_LAYER },
@@ -299,19 +413,42 @@ fn setup(
     });
     // StandardMaterial normally tone-maps its colours. The billboard shader
     // writes linear bone colours directly, so match it on the skeleton camera.
-    if skeleton.is_some() {
+    if skeleton.is_some() && route == Route::Classic {
         commands
             .entity(overlay.unwrap_or(camera))
             .insert((Tonemapping::None, DebandDither::Disabled));
     }
-    // F12 needs per-draw acknowledgement even during the GPU visibility experiment.
-    if preferences.is_some_and(|request| request.direct_capture()) {
+    if route != Route::Classic {
+        // The two passes share an intermediate target, including its format.
+        // Only the final camera resolves to the transparent sRGB image.
+        for id in std::iter::once(camera).chain(overlay) {
+            commands.entity(id).insert((
+                bevy::camera::Hdr,
+                Tonemapping::None,
+                DebandDither::Disabled,
+            ));
+        }
+        let mut entity = commands.entity(camera);
+        entity.insert(crate::plugins::standard_camera());
+        if route == Route::Ultra {
+            entity.insert(VoxelRasterCamera);
+        } else {
+            entity.insert(VoxelStandardCamera);
+        }
+    }
+    // Draw all High points in both hosts. The live compaction remap and F7
+    // preview belong to the interactive camera alone.
+    if renderer
+        .preferences
+        .is_some_and(|request| request.direct_capture())
+    {
         commands
             .entity(camera)
             .insert(bevy::render::view::NoIndirectDrawing);
     }
     commands.insert_resource(CaptureView {
         camera,
+        route,
         overlay,
         target,
         size: draws.size,
@@ -383,7 +520,7 @@ fn validate(image: &Image, size: UVec2) -> Result<(), &'static str> {
     if pixels.len() != size.x as usize * size.y as usize * 4 {
         return Err("unexpected RGBA byte count");
     }
-    if !pixels.chunks_exact(4).any(|pixel| pixel[3] != 0) {
+    if !pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0) {
         return Err("no visible foreground");
     }
     Ok(())
@@ -394,7 +531,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn f12_and_headless_cameras_ignore_viewer_proximity_and_contour_routes() {
+    fn capture_uses_frozen_contours_without_viewer_proximity() {
         use bevy_voxel_anim::{
             VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterBudget, VoxelRasterCamera,
             VoxelStandardCamera,
@@ -428,7 +565,15 @@ mod tests {
                     size: UVec2::splat(16),
                     msaa: Msaa::Sample4,
                     billboard: Entity::PLACEHOLDER,
-                    frozen_path,
+                    frozen: frozen_path.map(|path| Frozen {
+                        path: Some(path),
+                        route: match path {
+                            VoxelPath::ComputeDirect => Route::Ultra,
+                            VoxelPath::ComputeIndirect => Route::High,
+                            _ => Route::Classic,
+                        },
+                        outlines: default(),
+                    }),
                     points: AssetId::default(),
                 })
                 .add_systems(Update, setup);
@@ -438,8 +583,14 @@ mod tests {
             assert_eq!(app.world().resource::<CaptureView>().camera, camera);
             assert!(app.world().get::<VoxelCameraFade>(camera).is_none());
             assert!(app.world().get::<VoxelCameraFadeRange>(camera).is_none());
-            assert!(app.world().get::<VoxelRasterCamera>(camera).is_none());
-            assert!(app.world().get::<VoxelStandardCamera>(camera).is_none());
+            assert_eq!(
+                app.world().get::<VoxelRasterCamera>(camera).is_some(),
+                frozen_path == Some(VoxelPath::ComputeDirect)
+            );
+            assert_eq!(
+                app.world().get::<VoxelStandardCamera>(camera).is_some(),
+                frozen_path == Some(VoxelPath::ComputeIndirect)
+            );
         }
     }
 
@@ -471,6 +622,7 @@ mod tests {
         app.init_resource::<Preparation>()
             .insert_resource(CaptureView {
                 camera: Entity::PLACEHOLDER,
+                route: Route::Classic,
                 overlay: None,
                 target: Handle::default(),
                 size: UVec2::new(2, 1),

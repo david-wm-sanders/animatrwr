@@ -43,7 +43,7 @@ Use the same bounds for sliders, TOML validation and saving. The [Interface cont
 
 Keep [Playback](../src/plugins/viewer/settings/playback.rs) edits in the draft until Apply. Set the rate on existing and newly spawned players. Leave the requested startup timestamp and paused frame steps in their original units. Both clip shortcuts and search use [the same transition duration](../src/plugins/viewer/controls.rs). Restore looping and start paused once at launch because enabling looping can restart a finished clip.
 
-The [Appearance tab](../src/plugins/viewer/settings/appearance.rs) previews the clear colour and shared outline settings. Keep Standard pixel limits stored when Classic is active. F12 freezes Classic ink and thickness with a transparent background. Keep CLI exports independent of the interactive snapshot.
+The [Appearance tab](../src/plugins/viewer/settings/appearance.rs) previews the clear colour and shared outline settings. Keep Standard pixel limits stored when Classic is active. F12 freezes ink, thickness and Standard pixel limits with a transparent background. Keep CLI exports independent of the interactive snapshot.
 
 ### Add a preference safely
 

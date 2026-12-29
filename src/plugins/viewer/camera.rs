@@ -8,11 +8,10 @@ use bevy::camera_controller::{
     free_camera::rotate_freecam_to, pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin,
 };
 mod grid;
+use crate::plugins::{standard_camera, supports_linear_colour};
 use bevy::prelude::*;
 use bevy::render::{
-    render_resource::{
-        TextureFormat, TextureFormatFeatureFlags, TextureFormatFeatures, TextureUsages,
-    },
+    render_resource::TextureFormat,
     renderer::RenderAdapter,
     view::{DebandDither, Tonemapping},
 };
@@ -270,18 +269,8 @@ fn pan_orbit_input(
     }
 }
 
-fn supports_linear_colour(features: TextureFormatFeatures) -> bool {
-    features
-        .allowed_usages
-        .contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
-        && features.flags.contains(
-            TextureFormatFeatureFlags::BLENDABLE | TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
-        )
-        && features.flags.sample_count_supported(4)
-}
-
 // Select once from the requested profile. Compaction bypasses and opacity
-// changes must not replace the target. Capture cameras keep their SDR path.
+// changes must not replace the target.
 pub(super) fn configure_camera_colour(
     mut commands: Commands,
     camera: Single<Entity, With<ViewerCamera>>,
@@ -312,22 +301,14 @@ pub(super) fn configure_camera_colour(
         .entity(*camera)
         .insert((bevy::camera::Hdr, Tonemapping::None, DebandDither::Disabled));
     if preferences.compacts_voxels() {
-        let mut settings = Camera3d::default();
-        settings.depth_texture_usages = (TextureUsages::from(settings.depth_texture_usages)
-            | TextureUsages::TEXTURE_BINDING)
-            .into();
         commands
             .entity(*camera)
-            .insert((settings, bevy_voxel_anim::VoxelStandardCamera));
+            .insert((standard_camera(), bevy_voxel_anim::VoxelStandardCamera));
     }
     if raster.is_some() {
-        let mut settings = Camera3d::default();
-        settings.depth_texture_usages = (TextureUsages::from(settings.depth_texture_usages)
-            | TextureUsages::TEXTURE_BINDING)
-            .into();
         commands
             .entity(*camera)
-            .insert((settings, bevy_voxel_anim::VoxelRasterCamera));
+            .insert((standard_camera(), VoxelRasterCamera));
     }
     info!("Viewer camera uses linear RGBA16F with 4× MSAA");
 }
@@ -444,6 +425,9 @@ mod tests {
 
     #[test]
     fn linear_camera_requires_blending_and_four_sample_resolve() {
+        use bevy::render::render_resource::{
+            TextureFormatFeatureFlags, TextureFormatFeatures, TextureUsages,
+        };
         let usages = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
         let flags = TextureFormatFeatureFlags::BLENDABLE
             | TextureFormatFeatureFlags::MULTISAMPLE_X4

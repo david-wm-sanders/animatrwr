@@ -114,8 +114,19 @@ fn shot_stem(package: Option<&str>, model: &str, clip: &str) -> String {
     }
 }
 
+type PhotoCamera = (
+    Entity,
+    &'static Camera,
+    &'static Projection,
+    &'static GlobalTransform,
+    &'static Msaa,
+    Has<bevy_voxel_anim::VoxelStandardCamera>,
+    Has<bevy_voxel_anim::VoxelRasterCamera>,
+);
+
 #[derive(bevy::ecs::system::SystemParam)]
 struct Scene<'w, 's> {
+    outlines: Option<Res<'w, bevy_voxel_anim::VoxelOutlineSettings>>,
     status: Option<Res<'w, bevy_voxel_anim::VoxelRenderStatus>>,
     package: Option<Res<'w, ActivePackage>>,
     loading: Res<'w, CatalogLoading>,
@@ -123,18 +134,7 @@ struct Scene<'w, 's> {
     rotation: Res<'w, bevy_voxel_anim::RotationSettings>,
     selection: Res<'w, ViewerSelection>,
     catalog: Res<'w, LoadedCatalog>,
-    camera: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Camera,
-            &'static Projection,
-            &'static GlobalTransform,
-            &'static Msaa,
-        ),
-        With<ViewerCamera>,
-    >,
+    camera: Query<'w, 's, PhotoCamera, With<ViewerCamera>>,
     characters: Query<
         'w,
         's,
@@ -170,7 +170,7 @@ fn snapshot(
 
 impl Scene<'_, '_> {
     fn freeze(&self, commands: &mut Commands) -> Result<(), Failure> {
-        let (id, camera, projection, transform, msaa) =
+        let (id, camera, projection, transform, msaa, high, ultra) =
             self.camera.single().map_err(|_| Failure::Camera)?;
         let size = camera
             .physical_viewport_size()
@@ -217,15 +217,36 @@ impl Scene<'_, '_> {
             .draws
             .snapshot(children)
             .map_err(|reason| Failure::Technical(reason.to_string()))?;
+        // Mirror a known live fallback, but let a still-warming Standard
+        // camera finish its own pipelines before accepting the photograph.
+        let raster = self.status.as_ref().and_then(|s| s.raster(id));
+        let route = if ultra
+            && raster.is_none_or(|r| {
+                use bevy_voxel_anim::VoxelRasterIssue::{Incomplete, Pending};
+                matches!(r.issue, None | Some(Pending | Incomplete))
+            }) {
+            capture::Route::Ultra
+        } else if high
+            && snapshot.point_count() <= 65_536
+            && frozen_path != Some(bevy_voxel_anim::VoxelPath::VertexDirect)
+        {
+            capture::Route::High
+        } else {
+            capture::Route::Classic
+        };
         let points = snapshot.points();
         let billboard = snapshot.spawn_frozen(commands, capture::CAPTURE_LAYER);
         let mut preparation = Preparation::default();
         preparation.advance("preparing the viewer photograph");
         commands.insert_resource(preparation);
-        info!("F12 rotation={}", *self.rotation);
+        info!("F12 rotation={} route={route:?}", *self.rotation);
         commands.insert_resource(Snapshot(self.directory.0.join(stem)));
         commands.insert_resource(PhotoDraws {
-            frozen_path,
+            frozen: Some(capture::Frozen {
+                path: frozen_path,
+                route,
+                outlines: self.outlines.as_deref().copied().unwrap_or_default(),
+            }),
             transform: transform.compute_transform(),
             projection: projection.clone(),
             size,
@@ -367,6 +388,7 @@ mod tests {
             show_sticks: true,
         })
         .insert_resource(ScreenshotDirectory(directory.to_owned()));
+        capture::supervise(app);
     }
 
     fn tap(world: &mut World, key: KeyCode) {
@@ -388,6 +410,81 @@ mod tests {
         let live = buffers(world.get::<Children>(root).unwrap()[0]);
         assert_eq!(frozen.points, live.points);
         assert_ne!(frozen.poses, live.poses);
+    }
+
+    // Match render shot soldier_cowboy_pink -a running -t 0.2 --size 320x240
+    // --target 0,28,0 --distance 100. Hold the live camera still while saving.
+    #[test]
+    #[ignore = "supervised F12 and Photographrwr comparison with vanilla assets"]
+    fn f12_standard_reference() {
+        use bevy_voxel_anim::{VoxelRasterBudget, VoxelRenderPreferences, VoxelRenderStatus};
+        let mut app = App::new();
+        let root = PathBuf::from(std::env::var_os("RWR_DIR").unwrap());
+        let output = PathBuf::from(std::env::var_os("RWR_CAMERA_OUTPUT").unwrap());
+        let ultra = match std::env::var("RWR_VIEW_PROFILE").unwrap().as_str() {
+            "ultra" => true,
+            "high" => false,
+            _ => panic!("select high or ultra"),
+        };
+        rwr_catalog::integration::configure_rwr_source(&mut app, Some(&root));
+        app.insert_resource(crate::plugins::viewer::ViewerStartup {
+            model: Some("soldier_cowboy_pink".into()),
+            animation: Some("running".into()),
+            time: 0.2,
+            paused: true,
+        });
+        if ultra {
+            app.insert_resource(VoxelRasterBudget(2 << 30))
+                .insert_resource(VoxelRenderPreferences::new(
+                    bevy_voxel_anim::VoxelPath::ComputeDirect,
+                    default(),
+                ));
+        } else {
+            app.insert_resource(VoxelRenderPreferences::compacted());
+        }
+        setup_capture(&mut app, &output);
+        app.add_systems(
+            PostUpdate,
+            (|mut camera: Single<&mut Transform, With<ViewerCamera>>| {
+                **camera = Transform::from_xyz(0., 28., 100.);
+            })
+            .before(TransformSystems::Propagate),
+        );
+        let start = Instant::now();
+        let mut sent = false;
+        let mut composed = false;
+        app.add_systems(PostUpdate, move |world: &mut World| {
+            assert!(start.elapsed() < Duration::from_secs(45));
+            let live = world
+                .query_filtered::<Entity, With<ViewerCamera>>()
+                .single(world)
+                .unwrap();
+            let status = world.resource::<VoxelRenderStatus>();
+            let ready = |camera| {
+                if ultra {
+                    status
+                        .raster(camera)
+                        .is_some_and(|r| r.matches_request() && r.composed == 1)
+                } else {
+                    status.standard(camera)
+                }
+            };
+            if sent {
+                assert!(ready(live), "photograph interrupted live composition");
+                composed |= world
+                    .get_resource::<CaptureView>()
+                    .is_some_and(|view| ready(view.camera));
+                if let Some(notice) = world.remove_resource::<Notice>() {
+                    assert!(notice.result.is_ok(), "{:?}", notice.result);
+                    assert!(composed);
+                    world.write_message(AppExit::Success);
+                }
+            } else if ready(live) {
+                tap(world, KeyCode::F12);
+                sent = true;
+            }
+        });
+        assert_eq!(app.run(), AppExit::Success);
     }
 
     #[test]
@@ -584,7 +681,30 @@ mod tests {
     #[test]
     #[ignore = "requires Vulkan or DX12"]
     fn f12_preserves_moving_pose_during_voxel_compaction() {
-        check_moving_capture(bevy_voxel_anim::VoxelRenderPreferences::compacted(), None);
+        check_moving_capture(
+            bevy_voxel_anim::VoxelRenderPreferences::compacted(),
+            Some(test_ink()),
+        );
+    }
+
+    fn test_ink() -> bevy_voxel_anim::VoxelOutlineSettings {
+        bevy_voxel_anim::VoxelOutlineSettings {
+            colour: Vec3::Y,
+            minimum_width: 2.,
+            ..default()
+        }
+    }
+
+    #[test]
+    #[ignore = "requires Ultra support"]
+    fn f12_preserves_moving_pose_during_compute_rasterisation() {
+        check_moving_capture(
+            bevy_voxel_anim::VoxelRenderPreferences::new(
+                bevy_voxel_anim::VoxelPath::ComputeDirect,
+                default(),
+            ),
+            Some(test_ink()),
+        );
     }
 
     fn check_moving_capture(
@@ -594,6 +714,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
         app.insert_resource(request);
+        if request.path() == bevy_voxel_anim::VoxelPath::ComputeDirect {
+            app.insert_resource(bevy_voxel_anim::VoxelRasterBudget(2 << 30));
+        }
         setup_capture(&mut app, dir.path());
         let start = Instant::now();
         let mut shots = 0;
@@ -606,6 +729,10 @@ mod tests {
                 // Hide the live ink while shot two is in flight. The frozen
                 // draw must retain its original width and colour.
                 settings.enabled = !(shots == 2 && world_has_snapshot);
+                if !settings.enabled {
+                    settings.minimum_width = 1.;
+                    settings.thickness = 0.25;
+                }
                 world.insert_resource(settings);
             }
             if let Ok((entity, mut player)) = world
@@ -706,6 +833,8 @@ mod tests {
         let (pixels, _) = pixels.as_chunks::<4>();
         assert!(pixels.iter().any(|p| p[3] == 0));
         assert!(pixels.iter().any(|p| p[3] == 255));
+        assert!(pixels.iter().all(|p| p[3] != 0 || *p == [0; 4]));
+        assert!(pixels.iter().any(|p| (1..255).contains(&p[3])));
         if custom_ink {
             assert!(
                 pixels

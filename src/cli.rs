@@ -24,6 +24,7 @@ pub(crate) enum Request {
     Viewer(crate::ViewerRequest),
     Packages(DiscoveryOptions, Packages),
     Render {
+        ultra: bool,
         package: PackageRequest,
         photo: PhotoRequest,
         rotation: RotationSettings,

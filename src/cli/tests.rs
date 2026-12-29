@@ -135,18 +135,33 @@ fn high_selects_compaction_with_the_hosts_fallback_policy() {
             assert!(!preferences.gpu_visibility());
         }
     }
-    for command in [
-        "shot costume_panda -o panda.png",
-        "sequence costume_panda -o frames",
-        "catalogue -o photos",
+}
+
+#[test]
+fn standard_exports_require_automatic_submission_and_ignore_viewer_settings() {
+    use bevy_voxel_anim::VoxelFallback;
+
+    let directory = tempfile::tempdir().unwrap();
+    for (command, name) in [
+        ("shot costume_panda", "panda.png"),
+        ("sequence costume_panda", "frames"),
+        ("catalogue", "photos"),
     ] {
-        let args = format!("animatrwr render {command} --graphics high");
-        let err = parse_from(args.split_whitespace()).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
-        assert!(
-            err.to_string()
-                .contains("High is available in view and benchmark only")
-        );
+        let output = directory.path().join(name);
+        for profile in ["high", "ultra"] {
+            let args = format!("{command} --graphics {profile}");
+            let error = render(&format!("{args} --submission indirect"), &output).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+            let Request::Render {
+                preferences, ultra, ..
+            } = render(&args, &output).unwrap()
+            else {
+                panic!("expected a render request")
+            };
+            assert_eq!(preferences.fallback(), VoxelFallback::RequireRequested);
+            assert_eq!(preferences.compacts_voxels(), profile == "high");
+            assert_eq!(ultra, profile == "ultra");
+        }
     }
 }
 
@@ -1359,9 +1374,9 @@ fn ultra_is_a_camera_request_independent_of_billboard_submission() {
         "benchmark",
         "benchmark --headless",
         "benchmark --submission gpu-indirect",
-        "render shot soldier_agent_female -o a.png",
-        "render sequence soldier_agent_female -o seq",
-        "render catalogue -o portraits",
+        "render shot soldier_agent_female -o a.png --submission direct",
+        "render sequence soldier_agent_female -o seq --submission indirect",
+        "render catalogue -o portraits --submission gpu-indirect",
         "packages list",
     ] {
         assert!(

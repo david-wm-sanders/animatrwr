@@ -136,6 +136,7 @@ impl Plugin for PhotographrwrPlugin {
                 ),
             );
         capture::register(app);
+        capture::supervise(app);
     }
 }
 
@@ -147,7 +148,10 @@ fn start_loading(
     device: Res<bevy::render::renderer::RenderDevice>,
     request: Res<PhotoRequest>,
     rotation: Res<bevy_voxel_anim::RotationSettings>,
-    renderer: Res<bevy_voxel_anim::VoxelRenderPreferences>,
+    (renderer, raster): (
+        Res<bevy_voxel_anim::VoxelRenderPreferences>,
+        Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
+    ),
     loader: SelectionLoader,
     mut commands: Commands,
     mut preparation: ResMut<Preparation>,
@@ -164,6 +168,10 @@ fn start_loading(
     println!("Photographrwr rotation={}", *rotation);
     if request.skeleton == SkeletonMode::Only {
         println!("Photographrwr voxel_path=n/a");
+    } else if raster.is_some() {
+        println!("Photographrwr requested_voxel_path=compute-raster outline=Standard");
+    } else if renderer.compacts_voxels() {
+        println!("Photographrwr requested_voxel_path=compute-direct outline=Standard");
     } else {
         println!("Photographrwr requested_voxel_path={}", renderer.path());
     }
@@ -251,6 +259,7 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection, ti
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct CharacterAssets<'w, 's> {
+    renderer: Res<'w, bevy_voxel_anim::VoxelRenderPreferences>,
     rotation: Res<'w, bevy_voxel_anim::RotationSettings>,
     frames: Res<'w, Frames>,
     selection: Res<'w, Selection>,
@@ -285,6 +294,15 @@ impl CharacterAssets<'_, '_> {
         }
         // Validate render-only assets on the spawn frame, before extraction.
         let snapshot = self.draws.snapshot(children)?;
+        if self.request.skeleton != SkeletonMode::Only
+            && self.renderer.compacts_voxels()
+            && count > 65_536
+        {
+            return Err(
+                "High needs at most 65,536 points per character. Try --graphics medium or ultra."
+                    .into(),
+            );
+        }
         let points = snapshot.points();
         if count == 0 || snapshot.point_count() != count || !self.buffers.contains(points) {
             return Err("Missing or inconsistent billboard geometry or point buffer".into());
@@ -332,7 +350,7 @@ impl CharacterAssets<'_, '_> {
         }
         let (transform, projection) = poses.finish()?;
         Ok(Some(PhotoDraws {
-            frozen_path: None,
+            frozen: None,
             transform,
             projection: Projection::Perspective(projection),
             size: UVec2::new(self.request.width, self.request.height),
