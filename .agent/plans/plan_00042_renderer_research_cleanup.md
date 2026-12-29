@@ -16,7 +16,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
 | [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits), [3W](#stage-3w--streaming-surface-readback), [3X](#stage-3x--motion-budgets-ordering-and-resize), [3Y](#stage-3y--mesh-intersections-and-sample-ordering) and [3Z](#stage-3z--native-winners-and-msaa-oit-routing) complete · Checkpoint B approved |
 | [3](#stage-3--rescue-the-regression-suite) | C · Remaining surface controls | [3AA](#stage-3aa--mixed-capture), [3AB](#stage-3ab--tiled-resolve-and-export), [3AC](#stage-3ac--live-mesh-batching), [3AD](#stage-3ad--outline-references) · Checkpoint B approved |
-| [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Next |
+| [4](#stage-4--retire-experiments-in-one-pass) | Remove approved research and verify one cleanup commit | Next |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
 ## Initial survey
@@ -801,17 +801,19 @@ The 40 CPU supervisor and series tests passed with `python -B -m unittest discov
 - Both backends matched before and after for `coverage.bin` (SHA-256 `FA39E52630FBF3077B020B03925A93C36255C0BED0E88BB0EB5AC859628A417A`) and `mixed.rgba` (`D687572742B471863323324A2A444F7A609EB55664B8E91BAC0EB5D2343C6E2B`).
 - Set `RWR_MIXED_RGBA` to each readback and run `cargo test --locked -p animatrwr --lib mixed_transparency_png -- --ignored --nocapture`. The four round trips each returned 41,652 clear, 23,618 fractional and 266 opaque pixels.
 
-**Review proposal.** Start Stage 4 with isolated timing alternatives from the [archive candidates](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Recheck shared shaders and paired controls before each batch. Preserve the unresolved [3U](#stage-3u--sparse-surface-controls) two-character evidence and the current comparison paths. No experiment retired at this checkpoint.
+## Stage 4 — Retire experiments in one pass
 
-## Stage 4 — Retire experiments in batches
+Work across all families without intermediate checkpoints or a build after each removal. Pause only if a removal would put required coverage or a live dependency in doubt. Use `62f9a5c` as the pre-cleanup code reference. Git can revert the whole cleanup commit or restore individual files. The [verified archive](#restoration-results) preserves the original experiments.
 
-- [ ] Remove superseded raster, binning, subgroup and timing comparisons, then historical surface storage, transparency and outline trials. Adjust the order for shared dependencies. Keep each batch independently buildable and reversible.
-- [ ] Remove orphaned trial shaders, hooks, fixtures and development dependencies only after checking all remaining consumers. Preserve the production renderer, diagnostic features, benchmark harness and active OIT crate.
-- [ ] Point live instructions to retained tests. Link historical plan references to the original revision or archive index, preserving the findings and reproduction context. Check archived plans, skills, scripts and documentation for broken paths.
+- [ ] Start with the [19 archive candidates](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Remove superseded raster, binning, subgroup, timing, surface storage, transparency and outline trials covered by the approved inventory. Preserve the [3U](#stage-3u--sparse-surface-controls) two-character evidence and comparison paths.
+- [ ] Resolve shared dependencies across the remaining tests. Remove unused trial shaders, hooks, fixtures and development dependencies after checking their last consumers. Preserve the production renderer, diagnostics, benchmark harness and active OIT crate.
+- [ ] Account for every removed regular and ignored test against the inventory. Update live commands and links in plans, skills, scripts and docs. Point historical references to the original revision or archive index.
+- [ ] Verify the combined change once with workspace formatting, locked checks, tests and Clippy, plus standalone plugin and diagnostic builds. Compare existing lint findings separately. Fix failures and rerun affected checks.
+- [ ] Package the verified cleanup and reference updates in one commit when authorised. Record its revision for Stage 5.
 
 ## Stage 5 — Verify and review
 
-- [ ] Reconcile every retired regular and ignored test with the approved inventory. Run workspace formatting, locked checks, tests and Clippy, plus standalone plugin and diagnostic builds. Compare existing lint findings separately.
+- [ ] Carry forward the Stage 4 inventory and automated results. Repeat affected checks if verification requires further code changes.
 - [ ] Use [hash-first comparisons](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) and the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md#compare-deterministic-captures) for retained Vulkan and DX12 cases. Include unmarked views, Standard contours, fades, budget refusal, fallback and recovery. Investigate mismatches before refreshing any reference.
 - [ ] Report Rust and shader counts, test inventory, deepest path and matched test build times before and after. Keep toolchain, profile, features and cache conditions comparable. Leave the normal development cache intact.
 
