@@ -20,6 +20,22 @@ pub(super) struct Layout {
     pub jobs: u32,
     pub ranges: u32,
     pub blocks: u32,
+    pub skin_groups: UVec3,
+    pub projection_groups: UVec3,
+    pub bin_groups: UVec3,
+}
+
+// Use the fewest rows, then balance their width to minimise padded groups.
+// Logical counts still determine buffer lengths and shader bounds.
+fn linear_dispatch(groups: u32, limit: u32) -> Result<UVec3, Issue> {
+    if groups == 0 || limit == 0 {
+        return Err(Issue::Dispatch);
+    }
+    let rows = groups.div_ceil(limit);
+    if rows > limit {
+        return Err(Issue::Dispatch);
+    }
+    Ok(UVec3::new(groups.div_ceil(rows), rows, 1))
 }
 
 impl Layout {
@@ -49,9 +65,8 @@ impl Layout {
         let tiles = size.map(|n| n.div_ceil(8));
         let blocks = (tiles.element_product() + 1).div_ceil(256);
 
-        if tiles.max_element().max(blocks).max(ranges).max(4)
-            > limits.max_compute_workgroups_per_dimension
-        {
+        let limit = limits.max_compute_workgroups_per_dimension;
+        if tiles.max_element().max(blocks).max(4) > limit {
             return Err(Issue::Dispatch);
         }
         Ok(Self {
@@ -61,11 +76,11 @@ impl Layout {
             jobs,
             ranges,
             blocks,
+            skin_groups: linear_dispatch(jobs, limit)?,
+            projection_groups: linear_dispatch(ranges, limit)?,
+            // Count and scatter traverse the dense ranks across all actors.
+            bin_groups: linear_dispatch(points.div_ceil(128), limit)?,
         })
-    }
-
-    pub fn project(&self) -> UVec3 {
-        UVec3::new(self.points.div_ceil(128), 1, 1)
     }
 
     pub fn buffers(self, size: UVec2) -> [(Slot, u64); 20] {
@@ -175,6 +190,28 @@ pub(super) fn charge(views: impl Iterator<Item = Reservation>, limit: u64) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linear_dispatch_keeps_one_row_until_the_limit() {
+        for groups in [65_534, 65_535] {
+            assert_eq!(
+                linear_dispatch(groups, 65_535),
+                Ok(UVec3::new(groups, 1, 1))
+            );
+        }
+        assert_eq!(
+            linear_dispatch(65_536, 65_535),
+            Ok(UVec3::new(32_768, 2, 1))
+        );
+        assert_eq!(
+            linear_dispatch(65_537, 65_535),
+            Ok(UVec3::new(32_769, 2, 1))
+        );
+        assert_eq!(linear_dispatch(25, 5), Ok(UVec3::new(5, 5, 1)));
+        assert_eq!(linear_dispatch(26, 5), Err(Issue::Dispatch));
+        assert_eq!(linear_dispatch(1, 0), Err(Issue::Dispatch));
+    }
+
     #[test]
     fn mixed_ranges_include_every_partial_job() {
         let mut limits = WgpuLimits::default();
@@ -191,6 +228,12 @@ mod tests {
             Err(Issue::Extent)
         );
         limits.max_compute_workgroups_per_dimension = 20;
+        let split = Layout::new(size, &counts, &limits).unwrap();
+        assert_eq!(split.skin_groups, UVec3::new(5, 1, 1));
+        assert_eq!(split.projection_groups, UVec3::new(11, 2, 1));
+        assert_eq!(split.bin_groups, UVec3::new(19, 1, 1));
+        assert!(layout.buffers(size) == split.buffers(size));
+        limits.max_compute_workgroups_per_dimension = 4;
         assert_eq!(Layout::new(size, &counts, &limits), Err(Issue::Dispatch));
     }
     #[test]
@@ -198,14 +241,30 @@ mod tests {
         let size = UVec2::new(1920, 1080);
         let limits = WgpuLimits {
             max_compute_workgroups_per_dimension: 65_535,
+            max_buffer_size: 4 << 30,
+            max_storage_buffer_binding_size: 2 << 30,
             ..default()
         };
+        let pages = [(BufferId::new(), 80_000_000), (BufferId::new(), 5_440_000)];
+        let rect = UVec4::new(0, 0, size.x, size.y);
         for (actors, points, ranges) in [(50, 200_000, 78_150), (5000, 2000, 80_000)] {
             let counts = vec![points; actors];
             let smaller = Layout::new(size, &counts[..actors / 10], &limits).unwrap();
             assert_eq!(smaller.points, 1_000_000);
             assert_eq!(smaller.ranges * 10, ranges);
-            assert_eq!(Layout::new(size, &counts, &limits), Err(Issue::Dispatch));
+            let layout = Layout::new(size, &counts, &limits).unwrap();
+            assert_eq!(layout.projection_groups, UVec3::new(ranges / 2, 2, 1));
+            assert_eq!(layout.bin_groups, UVec3::new(39_063, 2, 1));
+            assert_eq!(layout.skin_groups.y, 1);
+            // Dispatch fits, but the worst-case ID list still needs 2.56 GB.
+            let estimate = |limits| Reservation::estimate(rect, size, &counts, pages, limits);
+            assert_eq!(estimate(&limits), Err(Issue::Binding));
+            let wide = WgpuLimits {
+                max_storage_buffer_binding_size: 4 << 30,
+                ..limits.clone()
+            };
+            let view = estimate(&wide).unwrap();
+            assert_eq!(charge([view].into_iter(), 2 << 30), Err(Issue::Budget));
         }
     }
     #[test]

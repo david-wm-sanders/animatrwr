@@ -34,7 +34,7 @@ struct Header {
 @group(0) @binding(15) var<storage, read> visibility: array<u32>;
 
 // A rectangular batch selects one actor per Z slice. Mixed batches can
-// instead assign each X workgroup a packed row and local point offset.
+// instead assign each workgroup a packed row and local point offset.
 // Both layouts share clipping, point addressing and output ranks.
 @if(DRAW_TABLE)
 @group(0) @binding(0) var<storage, read> draws: array<Draw>;
@@ -58,18 +58,28 @@ fn select_range(group: u32, lane: u32) -> u32 {
 @compute @workgroup_size(128)
 fn project(@builtin(global_invocation_id) thread: vec3<u32>,
            @builtin(workgroup_id) group: vec3<u32>,
+           @if(VIEW_BATCH) @builtin(num_workgroups) grid: vec3<u32>,
            @builtin(local_invocation_index) lane: u32) {
     var point = thread.x;
     @if(DRAW_TABLE && !POINT_RANGES)
     draw = draws[first_row + thread.z];
-    @if(POINT_RANGES) point = select_range(group.x, lane);
+    // The integrated camera projects only the main layer. Y continues
+    // the range list here, but still selects a layer in other variants.
+    @if(VIEW_BATCH) let layer = 0u;
+    @if(!VIEW_BATCH) let layer = thread.y;
+    @if(VIEW_BATCH) let range_id = group.y * grid.x + group.x;
+    @if(!VIEW_BATCH) let range_id = group.x;
+    @if(POINT_RANGES) {
+        if range_id >= arrayLength(&ranges) { return; }
+        point = select_range(range_id, lane);
+    }
     if point >= draw.count { return; }
     @if(CULL)
     if (visibility[draw.phase >> 5u] & (1u << (draw.phase & 31u))) == 0u { return; }
-    let id = draw.rank_start + thread.y * draw.count + point;
-    let candidate = project_candidate(point, thread.y);
+    let id = draw.rank_start + layer * draw.count + point;
+    let candidate = project_candidate(point, layer);
     records[id] = candidate;
-    @if(VIEW_BATCH) sources[id] = vec2<u32>(ranges[group.x].x, candidate.color);
+    @if(VIEW_BATCH) sources[id] = vec2<u32>(ranges[range_id].x, candidate.color);
 }
 
 fn tile_id(tile: vec2<u32>, side: u32) -> u32 {

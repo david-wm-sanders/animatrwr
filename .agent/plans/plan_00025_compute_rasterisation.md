@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.6D](#96d--measure-the-integrated-route) measured at `7952a67` on `feature/ultra-benchmark`. The [9.7 investigation](#97--scale-the-integrated-renderer) is approved. Start with [9.7A](#97a--dispatch-across-two-dimensions). Keep the 2 GiB budget and Auto policy unchanged. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.7A verified](#97a-results) on `feature/ultra-benchmark` from `a6e1139`. Review the dispatch results before [9.7B](#97b--measure-demand-and-reuse-tile-lists). Keep the 2 GiB budget and Auto policy unchanged. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -65,7 +65,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
-| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch](#97a--dispatch-across-two-dimensions) next · [B · Capacity](#97b--measure-demand-and-reuse-tile-lists) · [C · Recovery](#97c--recover-overflow-in-the-same-frame) · [D · Qualification](#97d--retest-ten-million-points) |
+| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity](#97b--measure-demand-and-reuse-tile-lists) next · [C · Recovery](#97c--recover-overflow-in-the-same-frame) · [D · Qualification](#97d--retest-ten-million-points) |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4330,9 +4330,27 @@ Can Ultra reproduce the [8F stress test](#8f-results) with Bevy composition insi
 
 #### 9.7A — Dispatch across two dimensions
 
-- [ ] Use the device limit in [layout sizing](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) and [pipeline dispatch](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs). Keep one row for small jobs. Split larger jobs across X and Y with one dispatch per kernel. Check skinning jobs, projection ranges and tile count and scatter separately.
-- [ ] Flatten workgroup coordinates in WESL with `group.y * num_workgroups.x + group.x`. Preserve per-actor rounding in [projection](../../crates/bevy_voxel_anim/src/shaders/raster/compact.wesl) and global point order in [count and scatter](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl). Guard padded groups before indexing, respecting barriers and subgroup operations.
-- [ ] Test one below, at and above the row limit. Force short rows on a small scene and compare ranks, winners and colours with one row. Check 78,150 and 80,000 projection ranges without allocating the historical worst-case buffers. Keep binding and budget checks active.
+- [x] Use the device limit in [layout sizing](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) and [pipeline dispatch](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs). Keep one row for small jobs. Split larger jobs across X and Y with one dispatch per kernel. Check skinning jobs, projection ranges and tile count and scatter separately.
+- [x] Flatten workgroup coordinates in WESL with `group.y * num_workgroups.x + group.x`. Preserve per-actor rounding in [projection](../../crates/bevy_voxel_anim/src/shaders/raster/compact.wesl) and global point order in [count and scatter](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl). Guard padded groups before indexing, respecting barriers and subgroup operations.
+- [x] Test one below, at and above the row limit. Force short rows on a small scene and compare ranks, winners and colours with one row. Check 78,150 and 80,000 projection ranges without allocating the historical worst-case buffers. Keep binding and budget checks active.
+
+##### 9.7A results
+
+Based on `a6e1139`. Choose the fewest rows allowed by the device and balance the width across them. Each stage still dispatches once. The skinning and projection kernels check padded workgroups against their respective buffer lengths. Count and fill use the same dense point index and reject lanes past the region's point count. Screen tiles, scan blocks and other renderer paths keep their existing limits.
+
+| Input | Skinning groups | Projection groups | Count and fill groups |
+| --- | ---: | ---: | ---: |
+| 35 × 1,923, forced limit 32 | 18 × 2 | 32 × 18 | 31 × 17 |
+| 50 × 200,000, limit 65,535 | 4,900 × 1 | 39,075 × 2 | 39,063 × 2 |
+| 5,000 × 2,000, limit 65,535 | 5,000 × 1 | 40,000 × 2 | 39,063 × 2 |
+
+The last two rows are host-only layout checks. Both pass dispatch sizing and still reject the 2.56 GB ID list at a 2 GiB binding limit. Simulating a wider binding still fails the aggregate 2 GiB budget. Actual ten-million-point rendering remains pending [9.7B–D](#97b--measure-demand-and-reuse-tile-lists).
+
+**GPU parity.** The [split dispatch regression](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/dispatch.rs) renders 35 paused pink cowboys at 256 × 256 with 4× MSAA. It first uses the device limit, then caps it at 32 to force padding in all three layouts. All 67,305 source ranks retained their owners. BLAKE3 prefixes for the source table (`45a6cacadd71`), raw winners (`b512f6814cb4`), outlined samples (`86c899374c4a`) and final image (`03971d32eb9b`) matched within and across Vulkan and DX12 in debug and release on the RTX 5070 Ti.
+
+**Reproduction.** Build with `cargo test --locked -p bevy_voxel_anim --release --lib --no-run`. Use the [9.6D supervisor](#96d--measure-the-integrated-route), installed vanilla `RWR_DIR`, `RWR_VIEW_HDR=1` and `RWR_VIEW_WIDTH=320`. Run each ignored test in a separate process with `--exact` and prefix `render::raster::tests::plugin::`. Both backends passed `dispatch::verify_split_dispatch`, `verify_bevy_plugin` (budget fallback and recovery) and `composition::verify_scene_composition` (depth and fade). All six release processes recovered. Local logs are under `target/gpu-benchmark/97a/`. The first debug fixture tried to position actors before spawning completed. Set the pending transform instead. The initial Vulkan fallback run lacked the required width and was repeated with the settings above.
+
+**Checks.** `cargo test --locked -p bevy_voxel_anim` passed 270 tests including doctests, with 116 ignored by default. Formatting, locked workspace all-target checking and strict renderer Clippy with and without `visibility-probe` passed. No frame-time claim from these correctness checks.
 
 #### 9.7B — Measure demand and reuse tile lists
 

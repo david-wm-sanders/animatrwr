@@ -98,6 +98,8 @@ After Bevy draws opaque geometry, the [camera pass](../src/render/raster/pass.rs
 | 5. [Draw Standard contours](../src/shaders/raster/contours.wesl) | Read neighbouring winners in a 16×16 pixel block with a four-pixel border. Same-character depth changes can form creases. A nearer character’s exterior ink can cover a rear body or outline if its width reaches the sample. |
 | 6. [Present](../src/shaders/raster/camera.wesl) | Draw one triangle clipped to the viewport. Discard empty samples and write colour and depth for covered samples with a greater-or-equal depth test. Bevy then draws transmissive and transparent geometry. |
 
+The [dispatch layout](../src/render/raster/layout.rs) spreads long lists over multiple workgroup rows when they exceed the device's X limit. Skinning jobs and projection ranges restart at each character. Tile counting and filling share a continuous list of point ranks across characters. Each kernel skips padding in its last row, keeping buffer sizes and rank order independent of dispatch shape.
+
 The CPU orders characters by main-world entity before assigning point ranks. Changing the order in which Bevy reports visible characters therefore leaves depth ties stable. Only the main square enters the tile lists. Standard outlines come from the winning surfaces, so this route needs no second billboard instance.
 
 ### Opting in and checking the result

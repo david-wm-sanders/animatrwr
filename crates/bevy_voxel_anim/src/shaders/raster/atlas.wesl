@@ -41,12 +41,17 @@ fn tag_wave(thread: vec3<u32>, lane: u32, width: u32, pass_index: u32) {
     wave_tags[2u * (region.first + thread.x) + pass_index] = leader | (lane << 8u) | (width << 16u);
 }
 
-fn bin_actor(thread: vec3<u32>, scatter: bool) {
-    let region = regions[thread.y];
+fn bin_actor(thread: vec3<u32>, grid: vec3<u32>, scatter: bool) {
+    // Single-view ranks span one region. Continue the dense point list
+    // across dispatch rows, without the per-actor padding of projection.
+    @if(SINGLE_VIEW) let region = regions[0];
+    @if(SINGLE_VIEW) let point = thread.y * grid.x * 128u + thread.x;
+    @if(!SINGLE_VIEW) let region = regions[thread.y];
+    @if(!SINGLE_VIEW) let point = thread.x;
     // Guard the final partial group against reads from the next actor.
-    @if(MAIN_ONLY) if thread.x >= region.count { return; }
-    @if(!MAIN_ONLY) if thread.x >= 2u * region.count { return; }
-    let rank = region.first + thread.x;
+    @if(MAIN_ONLY) if point >= region.count { return; }
+    @if(!MAIN_ONLY) if point >= 2u * region.count { return; }
+    let rank = region.first + point;
     visit_actor(region, records[rank], rank, scatter);
 }
 
@@ -219,21 +224,23 @@ fn visit_grouped(row_info: Region, b: Candidate, rank: u32, lane: u32) {
 @compute @workgroup_size(128)
 fn count_actor_tiles(
     @builtin(global_invocation_id) thread: vec3<u32>,
+    @builtin(num_workgroups) grid: vec3<u32>,
     @if(WAVE_AUDIT) @builtin(subgroup_invocation_id) lane: u32,
     @if(WAVE_AUDIT) @builtin(subgroup_size) width: u32,
 ) {
     @if(WAVE_AUDIT) tag_wave(thread, lane, width, 0u);
-    bin_actor(thread, false);
+    bin_actor(thread, grid, false);
 }
 
 @compute @workgroup_size(128)
 fn fill_actor_tiles(
     @builtin(global_invocation_id) thread: vec3<u32>,
+    @builtin(num_workgroups) grid: vec3<u32>,
     @if(WAVE_AUDIT) @builtin(subgroup_invocation_id) lane: u32,
     @if(WAVE_AUDIT) @builtin(subgroup_size) width: u32,
 ) {
     @if(WAVE_AUDIT) tag_wave(thread, lane, width, 1u);
-    if atomicLoad(&failed) == 0u { bin_actor(thread, true); }
+    if atomicLoad(&failed) == 0u { bin_actor(thread, grid, true); }
 }
 
 // Both traversals preserve original main/outline ranks for exact depth ties.

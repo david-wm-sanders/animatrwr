@@ -202,14 +202,14 @@ impl Pipelines {
         stage(
             server.load("embedded://bevy_voxel_anim/skin_centres.wesl"),
             "skin_centres",
-            &[],
+            &["VIEW_BATCH"],
             &[
                 (0, Points, Read),
                 (1, Poses, Read),
                 (2, Jobs, Read),
                 (3, Centres, Write),
             ],
-            |l| UVec3::new(l.jobs, 1, 1),
+            |l| l.skin_groups,
         );
         stage(
             bins.clone(),
@@ -223,15 +223,11 @@ impl Pipelines {
                 (2, Points, Read),
                 (3, Records, Write),
             ],
-            |l| UVec3::new(l.ranges, 1, 1),
+            |l| l.projection_groups,
         );
-        stage(
-            atlas.clone(),
-            "count_actor_tiles",
-            FLAGS,
-            BIN,
-            layout::Layout::project,
-        );
+        stage(atlas.clone(), "count_actor_tiles", FLAGS, BIN, |l| {
+            l.bin_groups
+        });
         stage(
             bins.clone(),
             "wave_scan",
@@ -251,13 +247,7 @@ impl Pipelines {
             &[(6, Sums, Write), (7, Status, Write), (8, Ids, Write)],
             |_| UVec3::ONE,
         );
-        stage(
-            atlas,
-            "fill_actor_tiles",
-            FLAGS,
-            BIN,
-            layout::Layout::project,
-        );
+        stage(atlas, "fill_actor_tiles", FLAGS, BIN, |l| l.bin_groups);
         stage(
             module("distribute"),
             "shade_candidates",

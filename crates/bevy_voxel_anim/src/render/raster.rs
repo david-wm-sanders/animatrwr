@@ -132,6 +132,8 @@ fn extract(
 
 #[derive(Resource, Default)]
 pub(super) struct Views {
+    #[cfg(test)]
+    test_group_limit: Option<u32>,
     pipes: Option<pipelines::Pipelines>,
     states: EntityHashMap<Layers>,
     routes: EntityHashMap<Result<(), Issue>>,
@@ -302,12 +304,21 @@ fn prepare(
             .flat_map(|l| &l.passes)
             .map(|pass| pass.reservation),
     );
+    let limits = inputs.device.limits();
+    #[cfg(test)]
+    let limits = WgpuLimits {
+        max_compute_workgroups_per_dimension: views
+            .test_group_limit
+            .unwrap_or(u32::MAX)
+            .min(limits.max_compute_workgroups_per_dimension),
+        ..limits
+    };
     for (&id, p) in &requests.cameras {
         let Ok(camera) = cameras.get(id) else {
             continue;
         };
         let result = if *p {
-            views.select(&inputs, camera, requests.budget, &mut reserved)
+            views.select(&inputs, camera, &limits, requests.budget, &mut reserved)
         } else {
             Err(Issue::Camera)
         };
@@ -344,6 +355,7 @@ impl Views {
             '_,
             CameraInput,
         >,
+        limits: &WgpuLimits,
         budget: u64,
         reserved: &mut Vec<layout::Reservation>,
     ) -> Result<(), Issue> {
@@ -356,8 +368,7 @@ impl Views {
             return Err(Issue::Camera);
         }
         let device = &inputs.device;
-        let limits = device.limits();
-        check_device(device.features(), &limits)?;
+        check_device(device.features(), limits)?;
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
         let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
         if !members.entities_gpu_culling.is_empty() {
@@ -394,7 +405,7 @@ impl Views {
                 camera.physical_target_size.ok_or(Issue::Extent)?,
                 &counts,
                 [points, poses].map(|b| (b.id(), b.size())),
-                &limits,
+                limits,
             )?;
             let replace = layers
                 .passes
