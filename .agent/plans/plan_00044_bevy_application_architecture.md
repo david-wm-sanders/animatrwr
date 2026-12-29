@@ -1,16 +1,16 @@
 # Portable Bevy application architecture for agents
 
-**Status** — [Stage 5 complete](#stage-5-results) · [Stage 6](#stage-6--build-the-reference-application) next · Local draft, distribution pending
+**Status** — [Stage 6 complete](#stage-6-results) · Checkpoint C approved · [Stage 7](#stage-7--distribution-and-maintenance) next
 
 Can an agent start in an empty directory and build a small, localised Bevy application with coherent controls, focus and persistent preferences? Give it a short entry point, working examples and a way to verify each integration independently.
 
 ## Handover
 
-- **Resume** — [Stage 6](#stage-6--build-the-reference-application). Verify the reference application independently.
-- **Last verified** — [Stage 5 checks](#stage-5-results) based on `fd797dc`. All 22 desktop-enabled workspace tests passed. The 15 binary tests also ran from an empty directory.
-- **Review** — Checkpoint B approved. The next checkpoint follows Stage 6.
-- **Next action** — Copy the [working example](../skills/bevy-application-architecture/examples/foundation/README.md) into a fresh experiment, verify the release build and prepare the interactive review.
-- **Limit** — Headless tests exercise the real input schedule and mounted widgets. Visual layout, pointer hit testing, Tab traversal and release packaging still need verification.
+- **Resume** — [Stage 7](#stage-7--distribution-and-maintenance). Choose how to distribute and maintain the portable materials.
+- **Last verified** — [Stage 6 checks](#stage-6-results) based on `4893628`. Clean builds, offscreen checks, the independent extension and the user's interactive review passed.
+- **Review** — Checkpoint C approved. Checkpoint D covers distribution and independent use.
+- **Next action** — Compare bundling the example with linking to a versioned template or maintaining a separate template repository.
+- **Limit** — Verified on Windows MSVC only. The reader's Reverse command lives only in its disposable evaluation copy.
 
 ## Progress
 
@@ -21,8 +21,8 @@ Can an agent start in an empty directory and build a small, localised Bevy appli
 | 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | [Complete](#stage-3-results) |
 | 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | [Complete](#stage-4-results) · Checkpoint B approved |
 | 5 | [Settings, errors and testing](#stage-5--settings-errors-and-testing) | [Complete](#stage-5-results) |
-| 6 | [Build the reference application](#stage-6--build-the-reference-application) | Next · Checkpoint C |
-| 7 | [Distribution and maintenance](#stage-7--distribution-and-maintenance) | Proposed · Checkpoint D |
+| 6 | [Build the reference application](#stage-6--build-the-reference-application) | [Complete](#stage-6-results) · Checkpoint C approved |
+| 7 | [Distribution and maintenance](#stage-7--distribution-and-maintenance) | Next · Checkpoint D |
 
 ## Stage 1 — Identify reusable conventions
 
@@ -234,13 +234,30 @@ The [settings guide](../skills/bevy-application-architecture/references/settings
 
 ## Stage 6 — Build the reference application
 
-- [ ] Prototype [pattern B](#choose-a-workspace-pattern) under ignored `experiments/` as an independent Cargo workspace. Run the simulation library tests alone and verify its normal dependencies exclude Bevy. Copy the workspace outside the repository for verification. No parent manifest, shared build output, path dependencies into this project or loose catalogue files should be necessary.
-- [ ] Render a procedurally generated coloured cube. Support Space and a Feathers pause button, a speed slider in a settings modal, a language picker and translated help. Use the same action and persistence routes described in the guide.
-- [ ] From a clean directory, build and test with the lockfile, run formatting and Clippy, then build a release executable. Check embedded resources from a different working directory. Record platforms actually tested and distinguish manual checks from automated results.
-- [ ] Ask the user to check pointer and keyboard parity, modal focus, expanded text at 800 × 600, live language changes and persistence after restart. Verify the release does not expose the test locale.
-- [ ] Give a fresh reader only the proposed portable materials. Ask them to add a second translated control and a test. Record files consulted, missing steps and any reliance on repository knowledge. Check that the templates help them find both the owner and affected consumers without requiring a full source scan.
+- [x] Prototype [pattern B](#choose-a-workspace-pattern) under ignored `experiments/` as an independent Cargo workspace. Run the simulation library tests alone and verify its normal dependencies exclude Bevy. Copy the workspace outside the repository for verification. No parent manifest, shared build output, path dependencies into this project or loose catalogue files should be necessary.
+- [x] Render a procedurally generated coloured cube. Support Space and a Feathers pause button, a speed slider in a settings modal, a language picker and translated help. Use the same action and persistence routes described in the guide.
+- [x] From a clean directory, build and test with the lockfile, run formatting and Clippy, then build a release executable. Check embedded resources from a different working directory. Record platforms actually tested and distinguish manual checks from automated results.
+- [x] Ask the user to check pointer and keyboard parity, modal focus, expanded text at 800 × 600, live language changes and persistence after restart. Verify the release does not expose the test locale.
+- [x] Give a fresh reader only the proposed portable materials. Ask them to add a second translated control and a test. Record files consulted, missing steps and any reliance on repository knowledge. Check that the templates help them find both the owner and affected consumers without requiring a full source scan.
 
-**Checkpoint C** — Review the working example and clean-room results. Decide which complexity is useful to a new application and which belongs in optional recipes.
+### Stage 6 results
+
+Starting at `4893628`, copied the [standalone workspace](../skills/bevy-application-architecture/examples/foundation/README.md) to ignored `experiments/bevy-guide-44/foundation/` and then outside the repository. Checked all 21 files against the source. Cargo reported only `pause_host` and `simulation` and a separate target directory. Rust and Cargo 1.100.1 on `x86_64-pc-windows-msvc` used cached dependencies with `--offline`.
+
+| Check | Evidence |
+| --- | --- |
+| Dependency boundary | `cargo tree --locked -p simulation -e normal` showed no dependencies. All four library tests passed alone. |
+| Clean build | Ran the [documented checks](../skills/bevy-application-architecture/examples/foundation/README.md), strict Clippy with and without desktop features, and desktop Rustdoc with warnings denied. Seven default tests and 22 desktop-enabled tests passed with none ignored. Repeated the checks after the layout fixes. Both debug and release executables linked. |
+| Packaging and rendering | All 15 binary tests ran again from an empty directory. A temporary harness kept the same scene and UI, replaced the native window with an 800 × 600 image target and rendered both profiles without loose assets. Inspected the cube, focus help, settings, translated Resume state and restored focus. The release picker excluded expanded English. This tests selection, not removal of pseudo-locale data from the binary. |
+| User review | The user reported all checks passed in the standalone executables under ignored `experiments/bevy-guide-44/review/`. This covered Space, badge clicks, Tab, Esc, expanded English at 800 × 600, live switching, speed persistence across restart and the release language list. |
+
+The first offscreen capture showed only the cube. Explicitly marking the [UI camera](../skills/bevy-application-architecture/examples/foundation/src/main.rs) allowed the image target to receive UI. Disabled redundant dithering and set the example window to the review size. The next capture exposed a [Feathers slider](../skills/bevy-application-architecture/examples/foundation/src/ui.rs) stretching vertically across the preview. Turning off flex growth, using a 32 px height and grouping language choices horizontally kept the cube visible. The headless checks had passed before this visual fix.
+
+**Independent reader.** A fresh agent received only the portable skill copy and a request for an R shortcut, translated Reverse button and test. It followed [SKILL.md](../skills/bevy-application-architecture/SKILL.md) through the input, Feathers, plugin, localisation and testing references. The templates prompted ownership and schedule checks. The plugin links located the simulation, host library, input, rotation, UI and tests. The manifest, lockfile, build script, catalogue, language module and both FTL files supplied the remaining context. No source application knowledge was needed.
+
+The reader measured the cube's angle at 100 ms intervals through R, repeat, release, activation, simultaneous inputs and focused Space. The translated caption, badge and accessible name also passed. Its separate copy passed seven default and 23 desktop tests, formatting and desktop Clippy. The reader found that pure decision tests could miss broken UI or FTL. Updated [Feathers](../skills/bevy-application-architecture/references/feathers-ui.md) and [localisation](../skills/bevy-application-architecture/references/localisation.md) to point to real integration tests, verified both filters ran one test each and added a [worked ownership route](../skills/bevy-application-architecture/references/plugin-architecture.md#agent-guidance) for adapting the templates.
+
+**Checkpoint C approved** — Keep one immediate action and one reversible setting in the working example. Keep live language switching, the isolated writer and the focused tests that demonstrate their failure modes. Leave Reverse as an extension exercise. Keep autosave, multi-plugin contracts, alternate workspace layouts and the offscreen harness out of the default setup. Decide where to maintain the example in Stage 7.
 
 ## Stage 7 — Distribution and maintenance
 
@@ -258,5 +275,5 @@ The [settings guide](../skills/bevy-application-architecture/references/settings
 | A · Portable scope | `a6b3e48` · [Two interaction traces](#two-interaction-traces) and [portable scope](#portable-scope) | Approved on 29 December 2026 with Plan 23. Teach immediate commands and editable values through the minimal cube application. |
 | Architecture refinement | `beba90a` · [Workspace patterns](#choose-a-workspace-pattern) | Use B for the cube, teach A and C as alternatives, include both agent templates and document useful public contracts and pure Rust test boundaries. |
 | B · Integration guide | [Stage 4 results](#stage-4-results) · `fd797dc` | Approved. Extend the same host with a reversible preference. |
-| C · Reference application | | |
+| C · Reference application | [Stage 6 results](#stage-6-results) based on `4893628` | Interactive checks passed. Starter scope approved on 29 December 2026. |
 | D · Distribution | | |

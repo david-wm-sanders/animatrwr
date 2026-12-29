@@ -8,7 +8,7 @@ mod tests;
 mod ui;
 
 use bevy::{
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::tonemapping::{DebandDither, Tonemapping},
     feathers::{FeathersPlugins, dark_theme::create_dark_theme, theme::UiTheme},
     prelude::*,
 };
@@ -17,7 +17,14 @@ use pause_host::{PausePlugin, PauseSet, Playback};
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins)
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Cube".into(),
+                resolution: (800, 600).into(),
+                ..default()
+            }),
+            ..default()
+        }))
         .add_plugins((FeathersPlugins, EnhancedInputPlugin, PausePlugin))
         .add_plugins((language::install, input::install, ui::install))
         .insert_resource(settings::Settings::startup())
@@ -33,7 +40,9 @@ struct Rotor;
 fn scene() -> impl SceneList {
     bsn_list! {
         Camera3d
+        IsDefaultUiCamera
         Tonemapping::None
+        DebandDither::Disabled
         Transform::from_xyz(2.0, 1.5, 3.0).looking_at(Vec3::ZERO, Vec3::Y)
         --
         PointLight

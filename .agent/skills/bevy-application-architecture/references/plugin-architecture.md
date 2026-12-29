@@ -35,6 +35,8 @@ Keep systems private. Use `pub(super)` for a parent module or `pub(crate)` for c
 
 Adapt the [root template](../templates/root-AGENTS.md) for the host. Use the [feature template](../templates/feature-AGENTS.md) where a local invariant is easy to miss, such as modal dismissal invalidating gameplay input. A small angle conversion module with one caller and adjacent tests can rely on function documentation.
 
+For a second command in the cube example, fill in the template with the [input producer](../examples/foundation/src/input.rs), [state writer and ordering set](../examples/foundation/src/lib.rs), [rotation](../examples/foundation/src/main.rs) and [presentation](../examples/foundation/src/ui.rs) consumers, and [schedule test](../examples/foundation/src/tests.rs). This gives a reader the route from a shortcut to the changed frame.
+
 - From the root, follow the explicit local guide link to the writer and nearest test, even when the editor discovers only root instructions.
 - Starting inside a feature, follow its link back to the workspace for dependency boundaries and common checks.
 - Copy templates only when requested. Resolve links relative to each installed guide, remove unused sections, replace placeholders and verify both routes. Keep the full handover in the linked task.

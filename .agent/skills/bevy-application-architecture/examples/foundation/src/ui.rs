@@ -102,7 +102,8 @@ fn layout(mut commands: Commands) {
                 --
                 @FeathersSlider { @min: f32::from(Speed::MIN), @max: f32::from(Speed::MAX) }
                 SpeedSlider SliderStep(1.0) SliderPrecision(0)
-                Node { width: px(320) }
+                // Feathers sliders grow along the parent axis, vertical in this column.
+                Node { width: px(320), height: px(32), flex_grow: 0.0 }
                 --
                 Node { column_gap: px(8) }
                 Children [
@@ -114,13 +115,18 @@ fn layout(mut commands: Commands) {
                 ]
                 --
                 @text(CopyFor::Problem)
-                --
-                @text(CopyFor::Language)
             ]
         })
         .id();
+    let languages = commands
+        .spawn_scene(bsn! {
+            ChildOf(panel)
+            Node { column_gap: px(8), align_items: AlignItems::Center }
+            Children [ @text(CopyFor::Language) ]
+        })
+        .id();
     for locale in language::choices() {
-        commands.spawn_scene(bsn! { ChildOf(panel) @button(Control::Choose(locale)) });
+        commands.spawn_scene(bsn! { ChildOf(languages) @button(Control::Choose(locale)) });
     }
     commands.spawn_scene(bsn! { ChildOf(panel) @text(CopyFor::Status) });
 }
