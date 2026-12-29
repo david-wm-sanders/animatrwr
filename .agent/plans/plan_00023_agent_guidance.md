@@ -1,15 +1,16 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — [Stage 3 complete](#stage-3-results) · [Handover convention](#stage-4--handover-convention) next · Checkpoint A approved alongside [Plan 44](plan_00044_bevy_application_architecture.md#stage-1-results)
+**Status** — [Checkpoint B approved](#checkpoint-b-review) · [Stage 5](#stage-5--research-lifecycle) next
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Last verified** — [Stage 3 results](#stage-3-results) against `fbfbf5c`. Focused CPU checks and disposable capture comparisons passed. Historical GPU results were reviewed separately.
-- **Next action** — [Stage 4](#stage-4--handover-convention). Reconstruct the Fluent handover and contrast it with Plan 43's deferred work and unresolved failure.
-- **Next review** — Checkpoint B after Stage 4 covers the local guides, public contracts, decision entries, verification routes and handovers.
-- **Known issue** — An archived plan can contain unchecked historical tasks. Follow its review log and active successor.
+- **Resume** — [Stage 5](#stage-5--research-lifecycle). Choose where to keep experiments and what should survive retirement.
+- **Last verified** — [Stage 4 trials](#stage-4-results) against `1b0bb18` and the archive history. [Stage 3](#stage-3-results) records the verification routes.
+- **Review** — [Checkpoint B approved](#checkpoint-b-review). Stop at Checkpoint C after Stage 6.
+- **Next action** — Trace the renderer cleanup from prototype to retained regression checks.
+- **Known issue** — [20 test lint diagnostics](#restore-strict-clippy-for-the-animation-crate) remain deferred.
 
 ## Progress
 
@@ -18,8 +19,8 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | 1 | [Map existing guidance](#stage-1--map-existing-guidance) | [Complete](#stage-1-results) · Checkpoint A approved |
 | 2 | [Architectural decision references](#stage-2--architectural-decision-references) | Complete · [2A](#2a-results) · [2B](#2b-results) · [2C](#2c-results) |
 | 3 | [Verification matrix](#stage-3--verification-matrix) | [Complete](#stage-3-results) |
-| 4 | [Handover convention](#stage-4--handover-convention) | Next · Checkpoint B |
-| 5 | [Research lifecycle](#stage-5--research-lifecycle) | Proposed |
+| 4 | [Handover convention](#stage-4--handover-convention) | [Complete](#stage-4-results) · [Checkpoint B approved](#checkpoint-b-review) |
+| 5 | [Research lifecycle](#stage-5--research-lifecycle) | Next |
 | 6 | [Planning maintenance](#stage-6--planning-maintenance) | Investigation · Checkpoint C |
 | 7 | [Trial and adoption](#stage-7--trial-and-adoption) | Proposed · Checkpoint D |
 
@@ -226,7 +227,7 @@ The [README matrix](../../README.md#verification-matrix) owns the commands. The 
 
 Keep one short priority link per area in the [suggested tasks table](../../AGENTS.md#suggested-next-tasks). Trial a small block near the top of each active plan using this plan and [Plan 44](plan_00044_bevy_application_architecture.md#handover) as examples.
 
-- [ ] Reconstruct a past handover at [Fluent Stage 4](archive/plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification). Then try [Plan 43](plan_00043_voxel_renderer_follow_ups.md) where a deferred experiment and an unresolved failure have different priorities.
+- [x] Reconstruct a past handover at [Fluent Stage 4](archive/plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification). Then try [Plan 43](plan_00043_voxel_renderer_follow_ups.md#handover) where a deferred experiment and an unresolved failure have different priorities.
 
 | Field | What the next agent needs |
 | --- | --- |
@@ -236,11 +237,38 @@ Keep one short priority link per area in the [suggested tasks table](../../AGENT
 | Suggested next action | One concrete task and the next stop condition |
 | Known issues | Reproducible limitations and links to the evidence, when relevant |
 
-- [ ] Define update triggers. Consider checkpoint decisions, changes of priority, completion and archiving. Keep routine task ticks in the plan.
-- [ ] Use the archive moves at `bdd522d` to check inbound links, links inside moved files, transferred tasks and removal of completed priorities. Preserve historical review logs.
-- [ ] Decide how to resolve stale summaries. Check the latest user direction, the plan's review log and the actual repository state before resuming work.
+- [x] Define update triggers. Consider checkpoint decisions, changes of priority, completion and archiving. Keep routine task ticks in the plan.
+- [x] Use the archive moves at `bdd522d` to check inbound links, links inside moved files, transferred tasks and removal of completed priorities. Preserve historical review logs.
+- [x] Decide how to resolve stale summaries. Check the latest user direction, the plan's review log and the actual repository state before resuming work.
 
-**Checkpoint B** — Review the local guide trials, Rustdoc inventory, decision entries, verification routes and handovers together. Decide which guides to retain, whether OIT needs one and which patterns to carry into Plan 44.
+### Maintaining a handover
+
+Update the block when a milestone passes, a blocker appears or clears, a review changes direction, work pauses or the plan closes. Keep routine ticks and measurements in the stage. Change the root table only when the next task, review or destination changes.
+
+On resuming, check the latest user direction, review log, `git status --short --branch`, current diff and relevant source. Correct a stale summary from that evidence. Distinguish what was approved from what shipped. Ask when a conflict changes scope or authorisation.
+
+Before archiving, record the decision and transfer unresolved tasks to an active plan with links back to evidence. After approval, move the plan, remove completed priorities and check incoming and outgoing links including headings. Preserve historical review logs. Old unchecked tasks alone do not reopen work.
+
+### Stage 4 results
+
+The [root guide](../../AGENTS.md#suggested-next-tasks) now distinguishes three states with one link per area. This plan awaits review, [Plan 44](plan_00044_bevy_application_architecture.md#handover) can start Stage 2 and [Plan 43](plan_00043_voxel_renderer_follow_ups.md#handover) is deferred.
+
+- **Fluent at `1390d8b`.** Compared `git show` snapshots at `66e859e`, `1390d8b` and `41263bf`. The [automated checks](archive/plan_00022_fluent_readability.md#stage-4-results--based-on-cc9701d) had passed. The next action was a user check of live language switching in English at normal size and expanded `en-XA` at 800 × 600, then a stop at Checkpoint B. The earlier smoke check did not cover both sizes. The [archived review log](archive/plan_00022_fluent_readability.md#review-log) records the subsequent sign-off.
+- **Renderer at `1b0bb18`.** If resumed, first investigate the [DX12 GPU-counted moving-grid failure](plan_00043_voxel_renderer_follow_ups.md#stage-1--qualify-billboard-rendering). High uses CPU-counted submission. Keep playback serial. [512 actors](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) is a proposed test point. No GPU runs were needed for this handover.
+
+**Archive audit.** Compared tracked Markdown on both sides of `git diff -M --name-status bdd522d^ bdd522d`. Incoming relative links to Plans 18 and 42 went from 169 in 22 files to 177 in 23 files. All 177 destinations and headings resolved. No links retained the old paths. The [Plan 42 review log](archive/plan_00042_renderer_research_cleanup.md#review-log) survived unchanged. [Plan 18](archive/plan_00018_voxel_rendering.md#review-log) transferred its open production decision to [Plan 43 Stage 6](plan_00043_voxel_renderer_follow_ups.md#stage-6--verify-and-decide).
+
+The moved files contained 1,135 relative links including self-links. The move introduced no new broken destinations. Both snapshots had 190 local evidence links outside Git and three Plan 18 links to the retired `character-uniform` heading. Recover the historical section with `git show 97901f2:docs/workspace-migration.md`.
+
+**Current checks.** `git diff --check` passed. A Python scan resolved 465 local Markdown links and their heading anchors across the three agent guides, README, both architecture documents and Plans 23, 43 and 44.
+
+### Checkpoint B review
+
+Approved on 29 December 2026
+
+1. Keep the [voxel and viewer guides](#2a-results) linked from the root. The OIT crate entry point already covers registration, host responsibilities and diagnostics. Add a guide there only if a recurring gap appears.
+2. Carry selective guide templates, [public plugin contracts](#2b-results), [short decision records](#2c-results), [verification by change type](#stage-3-results) and the five handover fields into [Plan 44](plan_00044_bevy_application_architecture.md#portable-agent-templates). Keep game paths, GPU supervision commands and personal Git preferences local.
+3. Use the handover on substantial plans as they become active. Leave archived plans intact.
 
 ## Stage 5 — Research lifecycle
 
@@ -289,7 +317,7 @@ flowchart LR
 | Scope · 29 December 2026 | `bdd522d` · Existing architecture pages and renderer archive | Pursue project guidance here and reusable Bevy conventions in Plan 44. |
 | A · Scope and ownership | `a6b3e48` · [Four lookup trials](#four-lookup-trials) | Approved on 29 December 2026 with Plan 44. Keep project guidance in its owning documents and link from the root guide. |
 | Stage 2 priority | `beba90a` · [Local guide trial](#2a--trial-local-agent-guides) | Start with the animation crate and viewer. Document supported contracts and prefer scoped tests with wider checks where needed. |
-| B · Formats and placement | | |
+| B · Formats and placement | [Stage 4 results](#stage-4-results) against `1b0bb18` | [Approved](#checkpoint-b-review) on 29 December 2026. Retain both local guides, defer an OIT guide and reuse the portable patterns in Plan 44. |
 | C · Research and maintenance | | |
 | D · Trial and adoption | | |
 

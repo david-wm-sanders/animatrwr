@@ -4,6 +4,16 @@
 
 Use this plan to pick up an unanswered question without replaying the renderer's development history. [Plan 18](archive/plan_00018_voxel_rendering.md#review-log) preserves the original comparisons. The [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) describes the current paths. Keep Auto on Low and ECS playback serial until separately reviewed.
 
+## Handover
+
+- **Resume** — Deferred. If resumed, start with [Stage 1](#stage-1--qualify-billboard-rendering), the DX12 GPU-counted moving-grid failure. The [ECS crossover](#stage-2--find-the-ecs-crossover) is a separate experiment.
+- **Last verified** — `bdd522d` [transferred the open work](#review-log). [Renderer cleanup](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) records retained checks and known differences.
+- **Review** — No run pending. Stop at Review A before recommending a submission path.
+- **Next action** — Check that the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) before comparing DX12 with Vulkan. Isolate one camera first.
+- **Known issue** — Keep DX12 GPU-counted submission out of recommendations pending [diagnosis](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). High uses CPU-counted submission.
+
+Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) for historical filters. See [High and Ultra sign-off](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review), [capture qualification](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) and [fading](plan_00041_smooth_gpu_indirect_and_model_fades.md) for related work.
+
 ## Progress
 
 | Stage | Question | Status |

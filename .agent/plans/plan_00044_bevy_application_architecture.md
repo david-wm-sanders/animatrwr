@@ -6,10 +6,11 @@ Can an agent start in an empty directory and build a small, localised Bevy appli
 
 ## Handover
 
-- **Last verified** — [Stage 1 results](#stage-1-results) at `a6b3e48`. Reviewed existing source and test cases. An independent build remains unverified.
-- **Next action** — [Stage 2](#stage-2--design-the-portable-skill). Draft the short entry point, workspace chooser and [agent templates](#portable-agent-templates). Use [Plan 23's guide trial](plan_00023_agent_guidance.md#2a--trial-local-agent-guides) to refine the templates.
-- **Next review** — Checkpoint B after Stage 4 covers the workspace patterns, public contracts, integration guide and interaction trace.
-- **Boundary** — Keep repository-specific source links in this plan. The eventual skill and example must work without this checkout, its assets, installed games, local paths or personal editor instructions.
+- **Resume** — [Stage 2](#stage-2--design-the-portable-skill). Draft the short entry point that routes five common tasks to their references.
+- **Last verified** — [Stage 1 source review](#stage-1-results) at `a6b3e48`. [Checkpoint A](#review-log) approved the cube example.
+- **Review** — None pending here. Stop at this plan's Checkpoint B after Stage 4 for review of the workspace, plugin contracts and interaction trace.
+- **Next action** — Start with the new-workspace route. Use [Plan 23's guide trial](plan_00023_agent_guidance.md#2a-results) when drafting the [agent templates](#portable-agent-templates).
+- **Limit** — An independent build remains unverified. Keep repository-specific links here. The skill and example must work without this checkout, game assets, local paths or personal editor instructions.
 
 ## Progress
 
@@ -116,6 +117,7 @@ Adapt the [feature-oriented workspace proposal](https://gist.github.com/david-wm
 
 ### Portable agent templates
 
+- [ ] Include the [approved handover pattern](plan_00023_agent_guidance.md#stage-4--handover-convention) for substantial work. Show where to resume, the last verified milestone, pending review, next action and known limitations. Link one active task per area from the root.
 - [ ] Draft a root template with placeholders for entry points, crate responsibilities, dependency directions, current work, common checks and routes to local guidance. Keep host-specific commands, personal preferences and project names out of the portable template.
 - [ ] Draft an optional feature template for a crate or subsystem. Cover its owner, supported entry points, critical ordering and invariants, nearest tests and reasons to inspect consumers. Point to Rustdoc for API details and architecture notes for trade-offs. Include one example of a small module that needs no local guide.
 - [ ] Keep templates inert until deliberately installed. Demonstrate starting from the root and inside the feature directory. Provide explicit navigation when a tool does not discover nested guidance. Check the result against [Plan 23's local guide findings](plan_00023_agent_guidance.md#2a--trial-local-agent-guides) before distribution.
