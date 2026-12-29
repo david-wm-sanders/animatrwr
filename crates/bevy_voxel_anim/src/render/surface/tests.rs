@@ -7,6 +7,7 @@ pub(crate) fn fade_parameters(fade: SurfaceFade) -> Option<Vec4> {
 
 mod composite;
 mod cost;
+mod oit;
 mod overlap;
 mod owners;
 mod parity;

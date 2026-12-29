@@ -1,6 +1,7 @@
 //! Plan 37 5C.3. Supply the mesh compositor with the current view's native
 //! compact winners. No expanded colour or depth image crosses the boundary.
 use super::*;
+use crate::render::surface::tests::oit::{SIDE, pack_moving_clouds};
 use bevy_msaa_oit::{
     MsaaOit, MsaaOitDiagnostics, MsaaOitParticipant, MsaaOitPlugin,
     experimental::{Bindings, FragmentProvider, Gather as GatherFn, ProviderView, Standalone},
@@ -14,8 +15,6 @@ mod limits;
 mod live;
 mod routing;
 pub(super) mod status;
-
-const SIDE: u32 = 8;
 
 #[derive(Component)]
 struct Surfaces {
@@ -130,19 +129,7 @@ fn connect_with_layout(
 }
 
 fn moving_layout(device: &RenderDevice, size: UVec2, clouds: usize) -> Result<Layout, InputError> {
-    // Reserve full small views for moving arms.
-    assert!(size.max_element() <= 512);
-    let limits = device.limits();
-    pack_for(
-        std::iter::repeat_n(URect::from_corners(UVec2::ZERO, size), clouds),
-        size,
-        limits
-            .max_buffer_size
-            .min(limits.max_storage_buffer_binding_size),
-        WinnerFormat::DepthOwner,
-    )
-    .filter(|layout| layout.fits(&limits))
-    .ok_or(InputError::Capacity)
+    pack_moving_clouds(&device.limits(), size, clouds).ok_or(InputError::Capacity)
 }
 
 fn allocate(world: &World, mut layout: Layout) -> Result<(Layout, Scratch), InputError> {

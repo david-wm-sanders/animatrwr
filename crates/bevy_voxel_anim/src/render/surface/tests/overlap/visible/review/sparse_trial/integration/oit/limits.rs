@@ -1,45 +1,6 @@
-//! Plan 37 5C.5. Keep the job and slot directories independent of mesh bins.
+//! Supervised point-page rejection and 32-cloud stack controls.
 use super::*;
-
-const CLOUDS: usize = 32;
-const TILE_COUNT: u32 = (256 / SIDE) * (256 / SIDE);
-
-#[test]
-fn directory_keeps_the_last_cloud_separate_from_mesh_flags() {
-    let limits = WgpuLimits::default();
-    let size = UVec2::splat(256);
-    // Stage 4 reserved the top mask bit for mesh presence. Here every
-    // job has a full tile range, even across that former boundary.
-    for count in [31, 32, 33] {
-        let mut layout = pack_for(
-            std::iter::repeat_n(URect::from_corners(UVec2::ZERO, size), count),
-            size,
-            limits.max_storage_buffer_binding_size,
-            WinnerFormat::DepthOwner,
-        )
-        .unwrap();
-        let words = sparse::directory(&mut layout, SIDE, &limits).unwrap();
-        assert_eq!(words, 1 + u32::try_from(count).unwrap() * TILE_COUNT);
-        assert_eq!(layout.words.last().unwrap()[7], words - TILE_COUNT);
-        assert_eq!(layout.pages.len(), count);
-    }
-}
-
-#[test]
-fn require_room_for_every_cloud_job() {
-    let mut limits = WgpuLimits {
-        max_storage_buffer_binding_size: 2048,
-        max_buffer_size: 2048,
-        ..default()
-    };
-    assert_eq!(size_of::<gather::Job>(), 64);
-    assert!(compact::order_fits(&limits, 1, CLOUDS));
-    limits.max_storage_buffer_binding_size -= 1;
-    assert!(!compact::order_fits(&limits, 1, CLOUDS));
-    limits.max_storage_buffer_binding_size += 1;
-    limits.max_buffer_size -= 1;
-    assert!(!compact::order_fits(&limits, 1, CLOUDS));
-}
+use crate::render::surface::tests::oit::STACK_CLOUDS;
 
 pub(super) fn trial() -> App {
     setup_with(Path::Trial, false, |app| {
@@ -87,10 +48,10 @@ fn native_stack() {
         point.color = LinearRgba::RED;
     }
     let model = app.world_mut().resource_mut::<Assets<_>>().add(arm);
-    for _ in 0..CLOUDS {
+    for _ in 0..STACK_CLOUDS {
         owners::spawn(&mut app, model.clone(), clips.clone(), "swing", 0.);
     }
-    ready(&mut app, Path::Trial, cam, CLOUDS);
+    ready(&mut app, Path::Trial, cam, STACK_CLOUDS);
     supervision::admit(&mut app, &label).unwrap();
     let glass = sloping_wall(&mut app, AlphaMode::Blend);
     let front = Transform::from_xyz(0., 1., 6.).with_scale(Vec3::splat(0.03));
@@ -121,7 +82,7 @@ fn native_stack() {
         .entity_mut(glass)
         .insert(Transform::from_xyz(1.5, 1., 6.).with_scale(Vec3::splat(0.005)));
     let mut first = None;
-    for index in [0, CLOUDS - 1] {
+    for index in [0, STACK_CLOUDS - 1] {
         let world = app.sub_app_mut(RenderApp).world_mut();
         let mut surfaces = world.get_mut::<Surfaces>(view).unwrap();
         surfaces.fades.fill(SurfaceFade::Uniform(0.));

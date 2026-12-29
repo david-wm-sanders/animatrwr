@@ -14,7 +14,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits), [3W](#stage-3w--streaming-surface-readback), [3X](#stage-3x--motion-budgets-ordering-and-resize) and [3Y](#stage-3y--mesh-intersections-and-sample-ordering) complete · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits), [3W](#stage-3w--streaming-surface-readback), [3X](#stage-3x--motion-budgets-ordering-and-resize), [3Y](#stage-3y--mesh-intersections-and-sample-ordering) and [3Z](#stage-3z--native-winners-and-msaa-oit-routing) in progress · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -724,6 +724,29 @@ Default and static-DXC release passed 322 tests each, `visibility-probe` passed 
 **Verification.** All 258 deterministic records matched, including ten overlay hashes. All 20 supervised processes recovered. Maximum sampled board growth was 254 MiB. Default and static-DXC release passed 323 tests each, `visibility-probe` passed 326 and MSAA OIT passed 21. All three inventories showed only two moves and one addition, with 231 ignored filters unchanged. Workspace formatting and strict renderer library Clippy passed. Test Clippy retained 21 warnings.
 
 **3Y review.** Keep the four GPU controls through Checkpoint B. Next review the two ordinary tests and five supervised controls for [native winners and MSAA OIT routing](ref/plan_00042_renderer_inventory.md).
+
+### Stage 3Z — Native winners and MSAA OIT routing
+
+- [x] Trace both CPU limits checks and the five supervised MSAA OIT controls. Preserve the 3Y release executable and its hash before rebuilding.
+- [ ] Record both backend baselines for split pages, native winners, 32 clouds, wall intersections and live changes.
+- [x] Share the moving cloud layout with the shallow directory and job checks. Verify the compact winner storage limit without a device.
+- [ ] Compare test inventories, sample and image results, routing, rejection and recovery. Keep active plugin integration covered.
+
+**Scope · based on `9eb4f87`.** [OIT checks](../../crates/bevy_voxel_anim/src/render/surface/tests/oit.rs) and the [supervised adapter](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit.rs) now share the compact layout for moving clouds. At 256 × 256, one cloud fills 1,024 tiles. Check every directory offset with 31, 32 and 33 overlapping clouds, including the former mesh flag boundary. The 32-cloud fixture needs 2,048 bytes of jobs and 64 MiB of winners at 4× MSAA. Both checks reject a binding or buffer one byte too small. No production or shader changes.
+
+**CPU verification.** Run `cargo test --locked -p bevy_voxel_anim --lib surface::tests::oit`. Default and static-DXC release passed 324 tests each, `visibility-probe` passed 327 and MSAA OIT passed 21. All three inventories showed two moves, one addition and identical names for all 231 ignored filters. Workspace formatting and strict renderer library Clippy passed. Test Clippy retained 21 warnings.
+
+**GPU reproduction.** Use the [Plan 37 controls](archive/plan_00037_unified_transparency.md#5d-results) and [3V release setup](#stage-3v--motion-admission-and-retry-limits). Set `RWR_CAMERA_HDR=1` and use one `tools/gpu-benchmark/supervise.py` process per case and backend with `--peak-mib 4096 --resize-mib 1024 --reserve-mib 2048 --deadline 240`. Prefix the exact ignored filters below with `render::surface::tests::overlap::visible::review::sparse_trial::integration::oit::`.
+
+| Filter | Case | Check |
+| --- | --- | --- |
+| `limits::reject_split_pages` | `oit-pages` | Reject multiple point pages before attaching either route |
+| `native_winners` | `oit-native` | Mixed and standalone routing, image digest and recovery after three rejected frames |
+| `limits::native_stack` | `oit-stack` | 32-cloud image digest and first versus last cloud through glass |
+| `live::intersections` | `oit-wall` | Both camera directions, depth blocking and subpixel coverage |
+| `live::changes` | `oit-live` | Recovery, view isolation, resize and transparent export |
+
+**Interrupted baseline.** Vulkan passed and recovered for `oit-pages` and `oit-native`. The first `oit-stack` child completed 18 frames and matched its expected hash, but the supervisor rejected the run. Board use ended at 2,901 MiB against 2,348 MiB idle, 553 MiB above idle after 10 s. Liftoff was active. Whole-board readings cannot attribute the increase to either process. Exclude that attempt. The original binary, SHA-256, telemetry and test inventories are under `target/renderer-cleanup/9eb4f87/`.
 
 ## Stage 4 — Retire experiments in batches
 
