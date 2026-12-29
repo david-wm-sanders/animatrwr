@@ -1,6 +1,8 @@
 # Viewer controls and localisation
 
-The [viewer](../src/plugins/viewer/) owns input, Feathers UI and Fluent messages. The four workspace libraries have no dependency on these features. Package commands and Photographrwr headless exports return before the viewer starts. Keep terminal diagnostics and CSV output in English.
+The [viewer](../src/plugins/viewer/) owns Enhanced Input bindings, Feathers UI and Fluent messages. Keep those dependencies in the application. Package commands and Photographrwr headless exports return before the viewer starts. Keep terminal diagnostics and CSV output in English.
+
+Viewer rendering paths and live visibility diagnostics are built in. Only the [offline visibility tools](../tools/voxel-visibility/README.md) require `visibility-probe`. See the [renderer architecture](../crates/bevy_voxel_anim/docs/render-architecture.md) for eligibility and fallback.
 
 ## Input and focus
 

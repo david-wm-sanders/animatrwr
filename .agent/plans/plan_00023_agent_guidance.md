@@ -1,15 +1,15 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — [Checkpoint C approved](#checkpoint-c-review) · [Stage 7](#stage-7--trial-and-adoption) next
+**Status** — Complete · [Checkpoint D approved](#checkpoint-d-review) on 29 December 2026
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Resume** — [Stage 7](#stage-7--trial-and-adoption). Adopt the planning and research retirement checklists.
-- **Last verified** — [Archive rehearsal and fixture checks](#stage-6-results) at `a5e4c04`. The read-only trial changed no plans on disk.
-- **Review** — Checkpoint C approved. Stop at Checkpoint D after the adoption trials.
-- **Next action** — Create the separate helper plan, publish the checklists and repeat the lookup trials.
+- **Outcome** — All seven stages complete. The [root guide](../../AGENTS.md) links to the adopted guidance.
+- **Last verified** — [Adoption trials](#stage-7-results) on `9a42f33` with the documentation changes.
+- **Review** — All checkpoints approved. Archiving requires separate approval.
+- **Follow-up** — [Plan 45](plan_00045_planning_helper.md#handover) remains proposed until implementation is requested.
 - **Known issues** — [Historical replay](#recovery-gaps) still depends on local inputs. [20 test lint diagnostics](#restore-strict-clippy-for-the-animation-crate) remain deferred.
 
 ## Progress
@@ -22,7 +22,7 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | 4 | [Handover convention](#stage-4--handover-convention) | [Complete](#stage-4-results) · [Checkpoint B approved](#checkpoint-b-review) |
 | 5 | [Research lifecycle](#stage-5--research-lifecycle) | [Complete](#stage-5-results) |
 | 6 | [Planning maintenance](#stage-6--planning-maintenance) | [Complete](#stage-6-results) · [Checkpoint C approved](#checkpoint-c-review) |
-| 7 | [Trial and adoption](#stage-7--trial-and-adoption) | Next · Checkpoint D |
+| 7 | [Trial and adoption](#stage-7--trial-and-adoption) | [Complete](#stage-7-results) · [Checkpoint D approved](#checkpoint-d-review) |
 
 ## Where guidance belongs
 
@@ -391,13 +391,32 @@ Approved on 29 December 2026
 
 ## Stage 7 — Trial and adoption
 
-- [ ] Apply the agreed documentation changes and link them from the root guide. Remove duplicate instructions once the relevant links are verified.
-- [ ] Repeat the four Stage 1 lookups using tracked files alone. Compare the steps and ambiguities with the baseline. Confirm the reusable Bevy guidance has a clear home in Plan 44.
-- [ ] Repeat the [local guide trials](#2a--trial-local-agent-guides) after adoption. Compare correctness and reading effort, remove duplicated guidance and verify the route from the root in environments that did not automatically load nested instructions.
-- [ ] Verify local links and heading anchors, including archived plan links. Check that the suggested next task is still current and that a pending review is clearly distinguished from permission to proceed.
-- [ ] Test a handover with a pending user check and one after an archive move. A fresh reader should identify the next action, its evidence and where to stop without opening a long research log.
+- [x] Apply the agreed documentation changes and link them from the root guide. Remove duplicate instructions once the relevant links are verified.
+- [x] Repeat the four Stage 1 lookups using tracked files alone. Compare the steps and ambiguities with the baseline. Confirm the reusable Bevy guidance has a clear home in Plan 44.
+- [x] Repeat the [local guide trials](#2a--trial-local-agent-guides) after adoption. Compare correctness and reading effort, remove duplicated guidance and verify the route from the root in environments that did not automatically load nested instructions.
+- [x] Verify local links and heading anchors, including archived plan links. Check that the suggested next task is still current and that a pending review is clearly distinguished from permission to proceed.
+- [x] Test a handover with a pending user check and one after an archive move. A fresh reader should identify the next action, its evidence and where to stop without opening a long research log.
 
-**Checkpoint D** — Review the trial against Stage 1. Retain only additions that help a new contributor find an answer or resume work accurately. Ask before archiving.
+### Stage 7 results
+
+The root guide now owns the [planning](../../AGENTS.md#planning-checklist) and [research retirement](../../AGENTS.md#research-retirement-checklist) checklists. The [viewer guide](../../docs/viewer-development.md) describes dependency ownership without a library count and separates built-in rendering from offline probes. [Plan 44](plan_00044_bevy_application_architecture.md#portable-agent-templates) owns reusable templates. [Plan 45](plan_00045_planning_helper.md) covers the proposed read-only helper.
+
+**Repeat of the [four lookups](#four-lookup-trials).** Started at the root with tracked files on `9a42f33` plus the documentation edits.
+
+| Question | Route and change |
+| --- | --- |
+| Why offline hollowing? | [Workspace architecture](../../docs/architecture.md#why-hollowing-stays-offline) now explains the six changed views and the 1.48% saving, with the original evidence linked. No archive search. |
+| Which discovery checks? | The [verification matrix](../../README.md#verification-matrix) gives both catalogue feature configurations and separates the installed-content check. No manifest lookup. |
+| Where does CPU playback research resume? | [Plan 43's handover](plan_00043_voxel_renderer_follow_ups.md#handover) adds one stop before the ECS section. It distinguishes the deferred crossover from the DX12 failure. Keep playback serial pending measurements. |
+| How is C saved? | The [viewer guide for agents](../../src/plugins/viewer/AGENTS.md#trace-a-control) links the key and button to one action, revalidation and deliberate autosave. The draft editor is outside that route. |
+
+**Local guides.** Followed the explicit root links without relying on automatic discovery. Counted both guides and selected source passages as in [2A](#2a-results). Playback took six files and about 229 lines versus eight and 352 originally. Used `lib.rs` 129–153 and `tests/playback.rs` 45–99 and 139–146. The new standalone reader checks completion after `Animate` in the spawn update. The full host checks `DebugDraw`. The colour toggle took ten files and about 430 lines versus ten and 512 originally. Confirmed the disabled observer filter, merged input, focus and restart checks. The OIT crate entry point still answers the registration question. These were source walkthroughs, without fresh editor sessions or runtime tests.
+
+**Handover and navigation.** Rechecked the outstanding live language switch at `1390d8b` and the subsequent sign-off at `41263bf`. After the renderer archive move, Plan 43 identifies the supervision check, historical failure and Review A stop. The [root priorities](../../AGENTS.md#suggested-next-tasks) separate pending review from proposed work. A Python scan of tracked Markdown plus Plan 45 resolved 531 relative links into the 32 archived plans, including heading targets.
+
+### Checkpoint D review
+
+Approved on 29 December 2026. Retain both local guides, the verification matrix and the short checklists. Keep the OIT guide and dedicated planning skill deferred.
 
 ## Review log
 
@@ -408,7 +427,7 @@ Approved on 29 December 2026
 | Stage 2 priority | `beba90a` · [Local guide trial](#2a--trial-local-agent-guides) | Start with the animation crate and viewer. Document supported contracts and prefer scoped tests with wider checks where needed. |
 | B · Formats and placement | [Stage 4 results](#stage-4-results) against `1b0bb18` | [Approved](#checkpoint-b-review) on 29 December 2026. Retain both local guides, defer an OIT guide and reuse the portable patterns in Plan 44. |
 | C · Research and maintenance | [Recovery](#stage-5-results) and [archive rehearsal](#stage-6-results) at `a5e4c04` | [Approved](#checkpoint-c-review) on 29 December 2026. Adopt short checklists and plan the read-only helper separately. |
-| D · Trial and adoption | | |
+| D · Trial and adoption | [Stage 7 results](#stage-7-results) based on `9a42f33` | [Approved](#checkpoint-d-review) on 29 December 2026. Guidance adopted and plan complete. |
 
 ## Future work
 

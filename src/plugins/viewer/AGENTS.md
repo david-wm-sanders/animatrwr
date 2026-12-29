@@ -25,4 +25,4 @@ cargo test --locked -p animatrwr --lib -- focused_activation_does_not_pause_and_
 ```
 
 For changes to shared input or focus, widen to the viewer suite including search, dialogs and LAB BENCH. For text changes rebuild and run the [localisation and UI checks](../../../docs/viewer-development.md#verify-changes).
-Leave interactive `cargo dev` to the user unless requested. Give a short checklist for the affected key, button, focus, disabled state and saved behaviour.
+For the [user's interactive check](../../../AGENTS.md#verification), cover the affected key, button, focus, disabled state and saved behaviour.
