@@ -1,8 +1,8 @@
 //! Each instance has its own rectangle of screen-tile indices. The GPU
 //! reserves whole tiles in one shared winner pool, regardless of atlas page.
 use super::*;
-use visibility::sparse::budget;
-pub(super) use visibility::sparse::{Budget, directory, extent, retained_budget};
+use visibility::sparse::{Budget, budget};
+pub(super) use visibility::sparse::{directory, extent};
 
 pub(super) struct Pool {
     pub side: u32,

@@ -162,6 +162,8 @@ fn surface_visibility_is_opt_in_for_both_dispatches() {
     }
 }
 
+// Fixed captures retain their own ceiling regardless of the moving view's budget.
+pub const FIXED_LIMIT: u64 = 512 * 1024 * 1024;
 pub const SIZE_4K: UVec2 = UVec2::new(3840, 2160);
 
 pub fn uhd_allowed(scene: &str, mode: &str, pilot: bool) -> bool {

@@ -188,10 +188,10 @@ fn larger_ceiling_is_exclusive_to_temporary_recovery() {
         ..default()
     };
     let mut view = ViewPool::for_view(Entity::PLACEHOLDER, 8);
-    let mut screen = layers(uhd::SIZE_4K, 1);
+    let mut screen = layers(cases::SIZE_4K, 1);
     assert!(screen.bytes > FIXED_POOL_BYTES);
     assert_eq!(view.plan(&mut screen, &limits, true), Some(Storage::Dense));
-    let mut two = layers(uhd::SIZE_4K, 2);
+    let mut two = layers(cases::SIZE_4K, 2);
     assert_eq!(view.plan(&mut two, &limits, true), None);
 
     // Disable tile dispatch to exercise normal dense fallback at 256 MiB.
@@ -229,17 +229,17 @@ fn tiered_resize_caps_existing_demand_and_charges_padded_tiles() {
     for side in [4, 8] {
         let mut view = ViewPool::for_view(Entity::PLACEHOLDER, side);
         view.budget = BudgetPolicy::ResolutionAware;
-        let mut opening = layers(uhd::SIZE_4K, 1);
+        let mut opening = layers(cases::SIZE_4K, 1);
         let Some(Storage::Tiled(first)) = view.plan(&mut opening, &limits, false) else {
             panic!("expected sparse opening");
         };
         assert_eq!(first.capacity, 1);
         view.requested = u32::MAX;
         for size in [
-            uhd::SIZE_4K,
+            cases::SIZE_4K,
             UVec2::new(513, 387),
             UVec2::new(2559, 1439),
-            uhd::SIZE_4K,
+            cases::SIZE_4K,
         ] {
             let mut layout = layers(size, 1);
             let Some(Storage::Tiled(cap)) = view.plan(&mut layout, &limits, false) else {
@@ -259,7 +259,7 @@ fn tiered_reservations_and_retries_respect_each_device_limit() {
     let mut view = ViewPool::for_view(Entity::PLACEHOLDER, 8);
     view.budget = BudgetPolicy::ResolutionAware;
     view.requested = u32::MAX;
-    let mut layout = layers(uhd::SIZE_4K, 2);
+    let mut layout = layers(cases::SIZE_4K, 2);
     let bytes = layout.bytes;
     for limit in [bytes - 1, bytes] {
         for limits in [
@@ -297,11 +297,11 @@ fn complete_screen_layers_are_limited_by_bytes() {
     // Check the last complete layer and the first rejected layer.
     for (budget, size, normal, recovery) in [
         (BudgetPolicy::Fixed, UVec2::new(1920, 1080), 2, 4),
-        (BudgetPolicy::Fixed, uhd::SIZE_4K, 0, 1),
+        (BudgetPolicy::Fixed, cases::SIZE_4K, 0, 1),
         (BudgetPolicy::ResolutionAware, UVec2::new(1280, 720), 4, 9),
         (BudgetPolicy::ResolutionAware, UVec2::new(1920, 1080), 2, 4),
         (BudgetPolicy::ResolutionAware, UVec2::new(2560, 1440), 2, 4),
-        (BudgetPolicy::ResolutionAware, uhd::SIZE_4K, 2, 4),
+        (BudgetPolicy::ResolutionAware, cases::SIZE_4K, 2, 4),
     ] {
         for side in [4, 8] {
             for n in 1..=recovery + 1 {
@@ -368,7 +368,7 @@ fn both_formats_use_sample_offsets_and_checked_stride_limits() {
 
 #[test]
 fn compact_winners_double_slots_only_when_the_byte_limit_binds() {
-    let size = uhd::SIZE_4K;
+    let size = cases::SIZE_4K;
     let mut view = ViewPool::for_view(Entity::PLACEHOLDER, 8);
     let limits = large_device();
     let rect = URect::from_corners(UVec2::ZERO, size);

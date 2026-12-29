@@ -35,7 +35,7 @@ fn estimate(size: UVec2, retained: u64, dense: u64) -> Phases {
         base + packed + readback::LIMIT + (replacement + bins).max(retry + bins).max(comparison);
     // Separate frozen control only. One output, a poison upload before
     // submission OR a serial map afterwards, and the pre-sort owner copy.
-    let fixed_capture = base + packed + bins + 2 * uhd::FIXED_LIMIT + packed.max(readback::LIMIT);
+    let fixed_capture = base + packed + bins + 2 * cases::FIXED_LIMIT + packed.max(readback::LIMIT);
     Phases {
         timing,
         screenshot,
@@ -51,7 +51,7 @@ fn guarded_phase_peaks_for_one_view_and_resize() {
         UVec2::new(513, 387),
         UVec2::new(1920, 1080),
         UVec2::new(2560, 1440),
-        uhd::SIZE_4K,
+        cases::SIZE_4K,
     ] {
         let p = estimate(size, policy.pool_bytes(size), policy.recovery_bytes(size));
         let mib = |bytes: u64| (bytes + EXTERNAL).div_ceil(MIB);
@@ -74,7 +74,7 @@ fn guarded_phase_peaks_for_one_view_and_resize() {
 
 #[test]
 fn compare_equal_coverage_at_both_strides_and_check_concurrent_views() {
-    let size = uhd::SIZE_4K;
+    let size = cases::SIZE_4K;
     let pixels = u64::from(size.element_product());
     for format in [WinnerFormat::Shaded, WinnerFormat::DepthOwner] {
         let layer = pixels * 4 * format.stride();

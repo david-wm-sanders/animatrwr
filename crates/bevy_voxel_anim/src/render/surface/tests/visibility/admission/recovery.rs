@@ -5,21 +5,21 @@ use super::*;
 mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Recovery {
+pub enum Recovery {
     SparseFirst,
     DenseOnly,
     Reject,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Attempt {
+pub enum Attempt {
     Initial,
     DenseControl,
     Replay(u32),
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub(super) enum FrameError {
+pub enum FrameError {
     #[error("surface layout or allocation unsupported, reduce resolution or visible layers")]
     Unsupported,
     #[error("surface demand mapping failed, no complete image available")]
@@ -42,7 +42,7 @@ pub(super) enum FrameError {
 }
 
 impl Attempt {
-    pub(super) fn check(self, used: u32, capacity: u32, entries: u64) -> Result<(), FrameError> {
+    pub fn check(self, used: u32, capacity: u32, entries: u64) -> Result<(), FrameError> {
         if u64::from(used) > entries {
             return Err(FrameError::InvalidCount { used, entries });
         }
@@ -61,7 +61,7 @@ impl Attempt {
 impl ViewPool {
     // Each invocation owns the frame's resources. An error drops the
     // completed gather and its leases before we can admit a replacement.
-    pub(super) fn recover<T>(
+    pub fn recover<T>(
         &mut self,
         mut run: impl FnMut(&mut Self, Attempt) -> Result<T, FrameError>,
     ) -> Result<T, FrameError> {
@@ -81,14 +81,14 @@ impl ViewPool {
         outcome
     }
 
-    pub(super) fn replay(
+    pub fn replay(
         &self,
         layout: &mut Layout,
         limits: &WgpuLimits,
         shared: &SharedBudget,
         work: Work<'_>,
         used: u32,
-    ) -> Result<(Storage, shared::Grant), FrameError> {
+    ) -> Result<(Storage, Grant), FrameError> {
         let size = layout.size;
         let refused = FrameError::Refused {
             used,
@@ -98,7 +98,7 @@ impl ViewPool {
         };
         if !layout.fits(limits)
             || OutputLayout::Packed.bytes(size, limits).is_none()
-            || (layout.format == WinnerFormat::DepthOwner && !compact::supported(limits))
+            || (layout.format == WinnerFormat::DepthOwner && !compact_supported(limits))
         {
             return Err(refused);
         }

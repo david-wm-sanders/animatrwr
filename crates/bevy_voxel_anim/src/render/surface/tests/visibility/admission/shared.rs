@@ -1,11 +1,10 @@
 //! Translate the sparse trial's layout and temporary work into logical byte charges.
 mod tests;
 use super::*;
-use crate::render::test_support::admission::pixels;
-pub(super) use crate::render::test_support::admission::{Grant, Lease, attachment_bytes};
+use crate::render::test_support::admission::{attachment_bytes, pixels};
 
 #[derive(Clone, Copy)]
-pub(super) enum Work<'a> {
+pub enum Work<'a> {
     Screenshot(Scan),
     Readback(Scan),
     // The trial has already charged the pair for the entire serial block.
@@ -15,21 +14,16 @@ pub(super) enum Work<'a> {
 }
 
 impl SharedBudget {
-    pub(super) fn report_readback(&self, device: &RenderDevice) {
-        let (winners, total) = self.current();
-        let allocated = device
-            .wgpu_device()
-            .generate_allocator_report()
-            .map(|report| report.total_allocated_bytes);
-        eprintln!("readback_bytes,winners={winners},account={total},allocator={allocated:?}");
-    }
-
     // One lease per view and physical size, shared by dense and tiled work.
-    pub(super) fn packed_output(&self, size: UVec2, limits: &WgpuLimits) -> Option<Lease> {
+    pub(in crate::render::surface::tests) fn packed_output(
+        &self,
+        size: UVec2,
+        limits: &WgpuLimits,
+    ) -> Option<Lease> {
         self.auxiliary(OutputLayout::Packed.bytes(size, limits)?)
     }
 
-    pub(super) fn admit(
+    pub(in crate::render::surface::tests) fn admit(
         &self,
         layout: &Layout,
         storage: &Storage,

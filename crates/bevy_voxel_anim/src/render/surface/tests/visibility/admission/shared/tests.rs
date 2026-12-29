@@ -168,7 +168,7 @@ fn device_limit_counts_camera_overlap_output_bins_and_other_producers() {
 #[test]
 fn four_k_readback_fits_with_a_bounded_reader() {
     let shared = SharedBudget::default();
-    let size = uhd::SIZE_4K;
+    let size = cases::SIZE_4K;
     let _camera = shared.camera(size).unwrap();
     let limits = WgpuLimits {
         max_storage_buffer_binding_size: 512 * 1024 * 1024,

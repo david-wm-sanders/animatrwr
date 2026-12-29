@@ -1,11 +1,8 @@
 //! Plan 35, 3E.5D. One supervised 4K view at a time. Fixed trials
 //! calibrate before timing. Moving views use separate pool and recovery limits.
 use super::*;
-use visibility::cases::uhd_fits;
+use visibility::cases::{FIXED_LIMIT, uhd_fits};
 pub(super) use visibility::cases::{SIZE_4K, uhd_allowed as allowed};
-
-const MIB: u64 = 1024 * 1024;
-pub(super) const FIXED_LIMIT: u64 = 512 * MIB;
 
 pub(super) fn preflight(app: &App, listed: bool) {
     let world = app.sub_app(RenderApp).world();

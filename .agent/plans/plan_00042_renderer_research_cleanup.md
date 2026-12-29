@@ -14,7 +14,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls) and [3U](#stage-3u--sparse-surface-controls) complete · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls) and [3V](#stage-3v--motion-admission-and-retry-limits) complete · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -129,7 +129,7 @@ The move adds 91 Rust lines for standalone test support, imports and compatibili
 
 `cargo fmt --all --check` and strict plugin library Clippy passed. Test Clippy retained 41 warnings. This step changes CPU-side test accounting only. No additional GPU captures were needed.
 
-The [sparse trial adapter](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/shared.rs) still prices its layouts, passes a previous lease only for tiled storage and reports driver allocations. Its five layout-dependent tests retain coverage of retries, reuse, shrink and regrowth, device limits and 4K readback. The stored-versus-hardware comparison still needs `mixed.rs` for `hardware_pair`. Keep that fixture until its comparison has a successor.
+The [sparse trial adapter](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/shared.rs) prices layouts and passes a previous lease only for tiled storage. [3V](#stage-3v--motion-admission-and-retry-limits) moved the adapter and its tests together. Driver reporting stays in the GPU harness. Its five layout-dependent tests retain coverage of retries, reuse, shrink and regrowth, device limits and 4K readback. The stored-versus-hardware comparison still needs `mixed.rs` for `hardware_pair`. Keep that fixture until its comparison has a successor.
 
 ### Stage 3C — Contour and effect interfaces
 
@@ -618,6 +618,39 @@ The dedicated Vulkan `dense_4k_gpu_pilot` and fixed-grid comparisons still requi
 - Against the older `experiments/gpu-benchmark/parity-small-b197176/` evidence, the single character matched all 12 hashes. All 12 two-character hashes already differed before extraction. The cause remains open. Each current reference, dense and sparse comparison agreed on both APIs.
 
 **3U review.** Keep the GPU controls with their fixtures until Checkpoint B. Next review the [motion family](ref/plan_00042_renderer_inventory.md) in smaller groups, starting with memory admission and retry limits. Preserve the shared reader and masks for the streaming checks.
+
+**3U review approved.** Keep the hardware controls and preserve the open historical comparison above.
+
+### Stage 3V — Motion admission and retry limits
+
+- [x] Reconcile the motion inventory with 3B and trace the shared leases, growth decisions and retry rules.
+- [x] Record supervised moving and stacked controls before extraction on Vulkan and DX12.
+- [x] Move the CPU admission, capacity and replay checks alongside the visibility layouts. Keep the hardware runners and their exact filters.
+- [x] Compare test inventories, byte estimates, demand, retries and dense image parity. Record remaining dependencies for Checkpoint B.
+
+**Scope · based on `d74a0ed`.** Of the original 45 ordinary motion checks, [3B](#stage-3b--shared-admission) moved three and 3V moved 32. Ten remain under `motion::continuous`. All 12 ignored motion filters stay with their GPU fixtures until Checkpoint B.
+
+| Home under [visibility/admission](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission.rs) | Original checks | What they protect |
+| --- | ---: | --- |
+| Module root and [limits](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/limits.rs), including phases | 16 | Directory charges, sample offsets, dense fallback, device limits and resize peaks |
+| [Policy](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/policy.rs) | 6 | Independent view histories, delayed shrinking and regrowth |
+| [Shared charges](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/shared.rs) | 5 | Concurrent cameras, lease lifetime, reuse and readback |
+| [Recovery](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/recovery.rs) | 5 | One replay at the same pose, invalid counts, refused growth and dense recovery |
+
+The new rejection test also checks that a deliberately rejected overflow restores the previous request and leaves the retry count unchanged. The GPU harness still owns allocation, submission and driver reporting. Both paths use the same planning code.
+
+**Reproduction.** Run `cargo test --locked -p bevy_voxel_anim --lib visibility::admission -- --nocapture`. The [phase estimates](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/limits/phases.rs) retain the original calculation. At 4K the moving comparison estimates 4,926 MiB. At equal coverage, six layers require an estimated 4,891 MiB with 16-byte records or 3,372 MiB with 8-byte records. These are CPU estimates. No 4K GPU allocation is needed.
+
+Use the [3A release build](#stage-3a--plugin-regressions) with [local ATL](plan_00025_compute_rasterisation.md#35a-results) and the [3S supervisor settings](#stage-3s--surface-overlap-and-visibility). Run the following filters under `render::surface::tests::overlap::visible::review::sparse_trial::motion` on Vulkan and DX12 with `RWR_CAMERA_HDR=1`.
+
+- `recover_moving_tiles` with `single,256,256,8` and `single,513,387,8` compares 15 poses and camera cuts per run against dense rendering. The initial `single,513,387,4` request was rejected before GPU setup. Only the full grid permits 4-pixel tiles.
+- `overlap::stacked_clouds` with `stacked` tests 32 overlapping surfaces, a refused frame, sparse retry, reuse, explicit rejection and dense recovery.
+
+**Verification.** Default and static-DXC release passed 320 tests each, `visibility-probe` passed 323 and MSAA OIT passed 21. All three inventories matched after the 32 moves and one new test. All 231 ignored filters are unchanged. Workspace formatting and strict renderer library Clippy passed. Test Clippy retained 26 warnings.
+
+All 12 valid supervised runs passed and recovered. Peak board growth was 477 MiB. Both APIs repeated the same 15 demand counts per size and matched dense images, with two retries and three allocations per moving run. Stacked recovery used 7,808 tiles. Its BLAKE3 was `abb21f88258defc8011b8c16a3c162e3f2cd9f2350c7f1a8bf9b717821a6de84` before and after on both APIs. Logs and inventories are under `target/renderer-cleanup/d74a0ed/`. The older two-character discrepancy remains open.
+
+**3V review.** Keep the motion controls and mixed hardware fixture until Checkpoint B. Review the [three streaming checks](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/stream/tests.rs) next, then the seven budget, handover, ordering and resize checks.
 
 ## Stage 4 — Retire experiments in batches
 

@@ -5,14 +5,10 @@ pub(super) use crate::render::test_support::surface::DepthOwner;
 pub(super) use order::Kernels;
 pub(super) use visibility::{
     WinnerFormat,
+    admission::compact_supported as supported,
     gather::fits as order_fits,
     shaders::{self as oit, shader_source},
 };
-
-pub(super) fn supported(limits: &WgpuLimits) -> bool {
-    // Points, centres, jobs, compact input, slots, shaded audit output.
-    limits.max_storage_buffers_per_shader_stage >= 6 && limits.max_bindings_per_bind_group >= 14
-}
 
 impl Frame<'_> {
     // Freeze extraction across both passes. Rebuild jobs from original draw

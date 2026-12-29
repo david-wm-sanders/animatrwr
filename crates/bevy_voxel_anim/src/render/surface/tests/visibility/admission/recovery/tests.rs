@@ -132,6 +132,22 @@ fn invalid_counts_and_changed_replay_never_trigger_a_third_gather() {
 }
 
 #[test]
+fn rejected_overflow_keeps_the_last_request_without_replaying() {
+    let (mut view, _) = fixture(WinnerFormat::DepthOwner, 8);
+    view.recovery = Recovery::Reject;
+    let previous = view.requested;
+    let used = previous + 1;
+    let result = view.recover(|pool, attempt| {
+        assert_eq!(attempt, Attempt::Initial);
+        pool.requested = grow(used);
+        attempt.check(used, previous, 15)
+    });
+    assert_eq!(result, Err(FrameError::Overflow(used)));
+    assert_eq!(view.requested, previous);
+    assert_eq!(view.retries, 0);
+}
+
+#[test]
 fn a_refused_pose_does_not_set_the_next_request() {
     let (mut view, _) = fixture(WinnerFormat::Shaded, 8);
     let previous = view.requested;

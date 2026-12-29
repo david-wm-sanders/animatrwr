@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Clone, Copy, Default, PartialEq)]
-pub(super) enum Policy {
+pub enum Policy {
     Retain,
     Trim,
     /// Shrink on sustained low demand and remember the peak for the next overflow.
@@ -14,7 +14,7 @@ pub(super) enum Policy {
 }
 
 #[derive(Default)]
-pub(super) struct History {
+pub struct History {
     policy: Policy,
     peak: u32,
     last_capacity: u32,
