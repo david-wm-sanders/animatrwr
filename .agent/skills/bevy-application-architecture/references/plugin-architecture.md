@@ -2,16 +2,33 @@
 
 For the [layered pattern](workspace.md), wrap the simulation in a host resource. Keep the rules in ordinary Rust. Keep actions, focus, translation and registration in the Bevy adapter.
 
-| Boundary | Writer | Reader and observable result |
+## Follow one update
+
+The [desktop host](../examples/foundation/src/main.rs) installs `DefaultPlugins` before Feathers and Enhanced Input, then selects a theme before startup. The [pause plugin](../examples/foundation/src/lib.rs) needs only basic scheduling. Its tests substitute `MinimalPlugins` and supply requests directly.
+
+```mermaid
+flowchart TD
+    Host[Host installs plugins] --> Pause[PausePlugin registers Playback, TogglePause and PauseSet]
+    Pause --> Startup[Startup · desktop spawns camera, light, rotor and label]
+    Startup --> Input[Update · host writes accepted requests]
+    Input --> Apply[PauseSet::Apply · consume all and toggle at most once]
+    Apply --> Read[Update · rotate or observe current Playback]
+    Read --> Input
+```
+
+| Boundary | Owner and timing | What a reader sees |
 | --- | --- | --- |
-| Pause request | Collect one press in `PreUpdate` | Gameplay rechecks availability after modal changes in `Update`. Consume or discard the request once. |
-| Paused state | Gameplay calls `Simulation::toggle_pause` | Presentation reads after gameplay. A paused simulation offers Resume in the same update. |
+| `TogglePause` | A host producer writes before `PauseSet::Apply` in `Update`. The plugin reads every pending message each update. | Two accepted presses in one update count once. Keep the reader active. Discard blocked input at the producer so it cannot fire when a modal closes. |
+| `Playback` | Only the plugin's private `apply` system toggles the simulation. | `rotate.after(PauseSet::Apply)` sees the change immediately. A returning reader sees current state without needing old messages. |
+| `Rotor` | The desktop scene marks the cube. Only `rotate` changes its transform during playback. | A paused frame leaves its angle alone. An absent cube requires no queued work. |
 
-A transient request can expire every frame. Decide explicitly what happens when its reader is inactive. Use state for a value that must persist. A buffered message can notify several scheduled readers. An observer can handle widget activation. A simple decision such as `pause_requested` can return its answer directly.
+Registration order matters when a plugin looks up a prerequisite during construction. For per-frame execution, order writers and readers explicitly in the same schedule. Here a message write and a resource mutation are immediate. If a producer queues a component change through `Commands`, ensure deferred work is applied before querying that component.
 
-**First check.** Run [one_toggle and button_offers_next_action](testing.md#run-the-example). In a Bevy host, repeat by advancing one update and asserting state and label. If the label lags, check system ordering. Plugin installation order alone cannot guarantee the writer runs first. Chain systems or order public sets in a shared schedule. Check when deferred changes become visible.
+**First check.** Run `cargo test --locked --test ordering` in the [standalone workspace](../examples/foundation/README.md). The [first test](../examples/foundation/tests/ordering.rs) deliberately registers the reader first. It expects `[true, true]` after two requests and an idle update. Toggling per message produces `[false, false]`. A one-frame lag would give `[false, true]`.
 
-Expose the registration type plus what consumers need to configure, drive or observe the feature. Put prerequisites, schedule and supported extension points in crate Rustdoc. A consumer should be able to use the plugin without importing its private systems.
+When adding [real input](enhanced-input.md#trace-one-frame), collect press edges in `PreUpdate`, recheck availability after modal changes in `Update` and write only accepted requests. Order the label after the same set as rotation and check that it offers Resume immediately. The [plain Rust tests](testing.md#run-the-example) cover the next-action rule separately.
+
+Keep systems private. Use `pub(super)` for a parent module or `pub(crate)` for collaborators inside one crate. Reserve `pub` for the documented host contract. Here the registration type, message, read API and set suffice. Consumers never import `apply` or access the wrapped simulation directly.
 
 ## Agent guidance
 

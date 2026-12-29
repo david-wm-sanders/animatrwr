@@ -10,28 +10,13 @@ Consider one command, `TogglePause`. Space and a button request it. The simulati
 
 For the rotating cube choose B. A window and a plain Rust test both drive the pause rule. Keep focus, keyboard input and file access in the host. A HUD that reads a simulation plugin's public state can depend directly on that plugin. A contracts crate earns its place if it prevents a cycle or serves several independent producers. Move unrelated policy back to its owner.
 
-## Try the command
+## Try the layered workspace
 
 Run the [plain Rust example](testing.md#run-the-example). The `one_toggle` case describes the same behaviour for all three designs. In B the host handles focus and coalescing. Only the operation on the simulation state belongs in the library.
 
-For a fresh B workspace, run these commands from an empty directory outside any parent workspace. Replace the generated library body when introducing the simulation.
+Copy the [foundation example](../examples/foundation/README.md) for a complete Cargo workspace. Its [root manifest](../examples/foundation/Cargo.toml) declares shared dependencies, edition, publication policy and lints. Both packages opt into the workspace lints. The [simulation manifest](../examples/foundation/crates/simulation/Cargo.toml) inherits package metadata without pulling in Bevy. Only the host inherits the Bevy dependency.
 
-```sh
-cargo init --bin --name cube .
-cargo new --lib crates/simulation
-```
-
-In the root `Cargo.toml`, keep the generated package and add the workspace table. Put the path dependency inside the existing dependencies table.
-
-```toml
-[dependencies]
-simulation = { path = "crates/simulation" }
-
-[workspace]
-members = ["crates/simulation"]
-```
-
-Run `cargo test -p simulation` and `cargo tree -p simulation -e normal`. Expect the generated test to pass and no Bevy dependency. If the library pulls in UI code, trace the first normal dependency that imports it. Dependencies used by shipped code belong in normal dependencies. A harness used only by tests or examples can be a dev-dependency.
+The host library exposes the [pause contract](../examples/foundation/src/lib.rs). The desktop binary and integration tests are separate consumers of that API. This gives the host a testable boundary without another package. For one small application, a private module and the same tests may be enough.
 
 ## Extract incrementally
 

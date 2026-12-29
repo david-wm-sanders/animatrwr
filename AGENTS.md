@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Portable Bevy guide | [00044 · Stage 3](.agent/plans/plan_00044_bevy_application_architecture.md#handover) · Verify workspace and plugin foundations. |
+| Portable Bevy guide | [00044 · Stage 4](.agent/plans/plan_00044_bevy_application_architecture.md#handover) · Connect keyboard and Feathers activation to one localised pause action. |
 | Planning helper | [00045 · Read-only plan checks](.agent/plans/plan_00045_planning_helper.md#handover) · Proposed. Implementation awaits a separate request. |
 | Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 

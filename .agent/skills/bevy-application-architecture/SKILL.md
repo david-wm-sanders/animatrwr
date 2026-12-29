@@ -17,6 +17,6 @@ Start with one observable behaviour. Identify which code owns it, which inputs c
 
 For a new project, assemble the smallest working path before adding another plugin. For an existing one, inspect the manifests, lockfile, enabled features, plugin registration, system ordering and nearby tests. Follow the project's conventions. Keep a migration separate from an unrelated feature.
 
-Consult [plugin contracts](references/plugin-architecture.md) when ownership crosses a boundary. Choose a [verification level](references/testing.md) that observes the behaviour. The [runnable example](examples/control.rs) tests decisions in plain Rust. The Bevy integration notes target Bevy 0.20, Enhanced Input 0.27 and bevy_fluent_typed 0.5. Check the host's versions before adapting them.
+Consult [plugin contracts](references/plugin-architecture.md) when ownership crosses a boundary. Choose a [verification level](references/testing.md) that observes the behaviour. Use [control.rs](examples/control.rs) for plain Rust decisions or the [standalone workspace](examples/foundation/README.md) for a tested Bevy schedule and desktop build. Check the host's versions before adapting either example.
 
 When asked for agent guidance, adapt the [root](templates/root-AGENTS.md) and optional [feature](templates/feature-AGENTS.md) templates. Replace every placeholder, check the links from their installed locations and preserve existing instructions.

@@ -1,16 +1,16 @@
 # Portable Bevy application architecture for agents
 
-**Status** — [Stage 2 complete](#stage-2-results) · [Stage 3](#stage-3--workspace-and-plugin-foundations) next · Local draft, distribution pending
+**Status** — [Stage 3 complete](#stage-3-results) · [Stage 4](#stage-4--input-ui-and-localisation) next · Local draft, distribution pending
 
 Can an agent start in an empty directory and build a small, localised Bevy application with coherent controls, focus and persistent preferences? Give it a short entry point, working examples and a way to verify each integration independently.
 
 ## Handover
 
-- **Resume** — [Stage 3](#stage-3--workspace-and-plugin-foundations). Verify the layered workspace and plugin contracts.
-- **Last verified** — [Stage 2 checks](#stage-2-results) based on `857610f`. The portable Rust tests and bare Cargo workspace passed outside this checkout.
+- **Resume** — [Stage 4](#stage-4--input-ui-and-localisation). Wire the input, UI and translation path.
+- **Last verified** — [Stage 3 checks](#stage-3-results) based on `b3e97af`. The independent desktop build linked and four headless tests passed.
 - **Review** — None pending here. Stop at this plan's Checkpoint B after Stage 4 for review of the workspace, plugin contracts and interaction trace.
-- **Next action** — Add the host and simulation manifests to the [workspace guide](../skills/bevy-application-architecture/references/workspace.md) and check feature resolution in isolation.
-- **Limit** — No independent Bevy app has been built yet. Keep repository-specific links here. The skill and example must work without this checkout, game assets, local paths or personal editor instructions.
+- **Next action** — Extend the [standalone host](../skills/bevy-application-architecture/examples/foundation/src/main.rs) with Space and a Feathers button. Route both through the same Enhanced Input action and revalidate before `PauseSet::Apply`.
+- **Limit** — Tests inject accepted commands. Focus, translation and interactive behaviour remain unverified. Keep the example independent of this checkout and personal editor settings.
 
 ## Progress
 
@@ -18,8 +18,8 @@ Can an agent start in an empty directory and build a small, localised Bevy appli
 | --- | --- | --- |
 | 1 | [Identify reusable conventions](#stage-1--identify-reusable-conventions) | [Complete](#stage-1-results) · Checkpoint A approved |
 | 2 | [Design the portable skill](#stage-2--design-the-portable-skill) | [Complete](#stage-2-results) · [Workspace patterns](#choose-a-workspace-pattern) and [templates](#portable-agent-templates) |
-| 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | Next · [Plugin contracts](#plugin-contracts-and-communication) |
-| 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | Proposed · Checkpoint B |
+| 3 | [Workspace and plugin foundations](#stage-3--workspace-and-plugin-foundations) | [Complete](#stage-3-results) |
+| 4 | [Input, UI and localisation](#stage-4--input-ui-and-localisation) | Next · Checkpoint B |
 | 5 | [Settings, errors and testing](#stage-5--settings-errors-and-testing) | Proposed |
 | 6 | [Build the reference application](#stage-6--build-the-reference-application) | Proposed · Checkpoint C |
 | 7 | [Distribution and maintenance](#stage-7--distribution-and-maintenance) | Proposed · Checkpoint D |
@@ -140,15 +140,15 @@ The examples check decisions in plain Rust. The two FTL fragments share the exam
 
 The source lockfile resolves Bevy and Feathers **0.20.1**, `bevy_enhanced_input` **0.27.2** and `bevy_fluent_typed` **0.5.0**. Use this combination first. Record the Rust toolchain, target, features, platform dependencies and successful commands alongside the example.
 
-- [ ] Show a root application and one small library owning simulation state. Explain when a module is enough. Demonstrate workspace dependency and lint inheritance, a lockfile, development profiles and an optional `cargo dev` alias. Keep plain Cargo commands usable.
-- [ ] Derive the required features with the standalone build. Account for windows, platform backends, rendering the cube, scene notation, UI rendering, fonts, picking, focus and Feathers. Check that another workspace member has not silently enabled a missing feature.
-- [ ] Draw the startup and update order. Give one plugin ownership of each resource, message and system set. Explain when registration order matters and where explicit scheduling is necessary. Keep the simulation usable in tests without a window, UI, translator or file access.
+- [x] Show a root application and one small library owning simulation state. Explain when a module is enough. Demonstrate workspace dependency and lint inheritance, a lockfile, development profiles and an optional `cargo dev` alias. Keep plain Cargo commands usable.
+- [x] Derive the required features with the standalone build. Account for windows, platform backends, rendering the cube, scene notation, UI rendering, fonts, picking, focus and Feathers. Check that another workspace member has not silently enabled a missing feature.
+- [x] Draw the startup and update order. Give one plugin ownership of each resource, message and system set. Explain when registration order matters and where explicit scheduling is necessary. Keep the simulation usable in tests without a window, UI, translator or file access.
 
 ### Plugin contracts and communication
 
-- [ ] Provide a compact crate-level Rustdoc example covering entry points, prerequisites, public configuration, components, helpers, notifications, errors and schedule extension points. Document what a host needs to install, configure, control and observe. Omit categories the example does not use.
-- [ ] Keep systems and helpers private by default. Use `pub(super)` or `pub(crate)` for internal collaboration and `pub` for supported consumers. A plugin can expose useful state, messages and system sets alongside its registration type. Show a host using that surface without importing an implementation module.
-- [ ] Trace each cross-feature contract from its producer to its readers. Include the schedule, when data becomes visible, who mutates it and what happens if a consumer is inactive. Show a same-frame ordering test with a failing case such as duplicate pause activation.
+- [x] Provide a compact crate-level Rustdoc example covering entry points, prerequisites, public configuration, components, helpers, notifications, errors and schedule extension points. Document what a host needs to install, configure, control and observe. Omit categories the example does not use.
+- [x] Keep systems and helpers private by default. Use `pub(super)` or `pub(crate)` for internal collaboration and `pub` for supported consumers. A plugin can expose useful state, messages and system sets alongside its registration type. Show a host using that surface without importing an implementation module.
+- [x] Trace each cross-feature contract from its producer to its readers. Include the schedule, when data becomes visible, who mutates it and what happens if a consumer is inactive. Show a same-frame ordering test with a failing case such as duplicate pause activation.
 
 | Need | Bevy 0.20 example or Rust mechanism |
 | --- | --- |
@@ -158,6 +158,17 @@ The source lockfile resolves Bevy and Feathers **0.20.1**, `bevy_enhanced_input`
 | React when an event is triggered | `Event` or entity event and an observer. Explain when deferred commands actually trigger it. |
 | Guarantee ordering between independently registered systems | Public `SystemSet` with explicit order in the relevant schedule |
 | Compute or validate a value for an immediate caller | Ordinary Rust function with typed inputs and a return value |
+
+### Stage 3 results
+
+Verified the [locked example and commands](../skills/bevy-application-architecture/examples/foundation/README.md) based on `b3e97af` in a temporary workspace outside the checkout. Used Rust and Cargo 1.100.1 on Windows MSVC with cached dependencies and `--offline`.
+
+| Check | Result |
+| --- | --- |
+| Dependency boundary | `cargo tree` showed no simulation dependencies. The host alone resolved Bevy with only `std` and the simulation. Building `pause_host` with `desktop` linked the cube scene, Feathers and Enhanced Input with typed Fluent available. No window was opened. |
+| [Plugin schedule](../skills/bevy-application-architecture/references/plugin-architecture.md#follow-one-update) | `cargo test --locked --workspace` passed one plain Rust test, two host integration tests and the public Rustdoc example. A reader that misses the first update sees current playback state on return. |
+| Negative control | In the disposable copy, toggling once per request produced `[false, false]` instead of `[true, true]`. Restoring the source and forcing recompilation restored all four passing checks. |
+| Quality | Formatting, strict Clippy with and without `desktop`, and `cargo doc --locked --workspace --no-deps` with warnings denied passed. |
 
 ## Stage 4 — Input, UI and localisation
 
