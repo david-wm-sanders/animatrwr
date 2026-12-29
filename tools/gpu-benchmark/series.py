@@ -225,7 +225,7 @@ class Series:
                 save(directory / "command.json", record)
                 entry["Observed"] = {key: case.result.get(key) for key in (
                     "idle_adapter", "adapter", "backend", "pacing", "last_frame",
-                    "exit_code", "recovered", "stop_reason", "peak_used_mib")}
+                    "exit_code", "recovered", "recovery", "stop_reason", "peak_used_mib")}
         result = case.result
         if (result["exit_code"] != 0 or result["stop_reason"] or result["recovered"] is not True
                 or not result["last_frame"] or result["backend"] != backend or result["pacing"] != self.pacing

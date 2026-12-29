@@ -119,4 +119,10 @@ def launch(command, directory, backend, grace, case, queue_depth=1):
 if __name__ == "__main__":
     if sys.stdin.buffer.read(1) != b"1":
         sys.exit(1)
-    sys.exit(subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL))
+    with subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL) as workload:
+        # The supervisor owns this wrapper, but the renderer owns the GPU context.
+        root = Path(os.environ["RWR_GPU_GUARD"])
+        pending = root / "workload.pid.tmp"
+        pending.write_text(str(workload.pid), encoding="ascii")
+        pending.replace(root / "workload.pid")
+        sys.exit(workload.wait())

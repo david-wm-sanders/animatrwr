@@ -207,7 +207,8 @@ def fixture_main():
                 self.monitor.query = lambda: [replace(GPU, used=GPU.used+300, free=GPU.free-300)]
             super().recover(baseline)
 
-    with patch.object(series, "Monitor", lambda _: monitor()), patch.object(series, "Run", FakeRecovery), \
+    with patch("supervise.dedicated_bytes", return_value=None), \
+            patch.object(series, "Monitor", lambda _: monitor()), patch.object(series, "Run", FakeRecovery), \
             patch.object(series, "Timing", lambda **_: FAST):
         series.main()
 

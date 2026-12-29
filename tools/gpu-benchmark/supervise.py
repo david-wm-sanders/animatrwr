@@ -11,10 +11,12 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from process_memory import dedicated_bytes
 from process_tree import exclusive, launch
 from telemetry import Budget, Monitor, Stop
 
 ROOT = Path(__file__).resolve().parents[2]
+RECOVERY_MIB = 256
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ class Run:
         self.backend = backend
         self.timing_request = None
         self.boundaries = {}
+        self.recovery = {"scope": "adapter", "limit_mib": RECOVERY_MIB}
         self.result = {
             "case": case, "backend": backend, "command": command, "budget_mib": asdict(budget),
             "timing_seconds": asdict(timing), "pacing": "serial" if queue_depth == 1 else "bounded-2",
@@ -55,6 +58,7 @@ class Run:
             "last_frame": None, "stop_reason": None, "exit_code": None, "recovered": None,
             "test_stop_growth_mib": test_stop_growth_mib,
             "boundaries": self.boundaries,
+            "recovery": self.recovery,
             "settings": {key: os.environ[key] for key in (
                 "RWR_CAMERA_HDR", "RWR_SURFACE_GPU"
             ) if key in os.environ},
@@ -78,6 +82,24 @@ class Run:
             print(f"Warning: {gpu.used} of {gpu.total} MiB dedicated memory used", file=sys.stderr)
         return gpu
 
+    def identify_workload(self):
+        # Only trust disappearance after seeing a live counter for this PID.
+        # Probe at admission, outside the measured window, and retry on the
+        # next request if the driver has not published the instance yet.
+        if self.recovery["scope"] == "process":
+            return
+        try:
+            pid = int((self.directory / "workload.pid").read_text(encoding="ascii"))
+            used = dedicated_bytes(pid)
+        except OSError as error:
+            self.recovery["fallback"] = str(error)
+            return
+        if not used:
+            self.recovery["fallback"] = "No live dedicated memory counter for workload"
+            return
+        self.recovery.pop("fallback", None)
+        self.recovery.update(scope="process", pid=pid, observed_bytes=used)
+
     def admit(self, fields, gpu):
         kind, sequence, backend, vendor, device, bus, name, label = fields
         if (kind == "timing2") != (self.queue_depth == 2):
@@ -88,6 +110,7 @@ class Run:
             raise Stop("Unexpected case sequence or graphics backend")
         self.monitor.match(int(vendor), int(device), bus, self.backend)
         self.budget.check(gpu, preflight=True)
+        self.identify_workload()
         self.request += 1
         if kind in ("timing", "timing2"):
             self.timing_request = self.request
@@ -209,13 +232,26 @@ class Run:
     def recover(self, baseline):
         end = time.monotonic() + self.timing.recovery
         self.result["recovered"] = False
+        limit = self.recovery["limit_mib"]
         while True:
             reading = self.sample("recovery")
-            if reading.used <= baseline.used + 256:
+            delta = reading.used - baseline.used
+            self.recovery["adapter_delta_mib"] = delta
+            if self.recovery["scope"] == "process":
+                # The wrapper and its owned tree have already exited. Only
+                # an absent PID in a working provider counts as disappeared.
+                used = dedicated_bytes(self.recovery["pid"])
+                self.recovery["remaining_bytes"] = used
+                recovered = used is None or used <= limit * 1024**2
+                failure = f"Workload VRAM did not return within {limit} MiB of zero"
+            else:
+                recovered = delta <= limit
+                failure = f"Adapter VRAM did not return within {limit} MiB of idle"
+            if recovered:
                 self.result["recovered"] = True
                 return
             if time.monotonic() >= end:
-                raise Stop("VRAM did not return within 256 MiB of idle")
+                raise Stop(failure)
             time.sleep(self.timing.interval)
 
     def run(self):
