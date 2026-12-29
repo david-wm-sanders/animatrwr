@@ -32,14 +32,17 @@ def rebase(source: str, destination: str, moves: dict[str, str]) -> str:
         return destination
     new_source = moves.get(source, source)
     new_target = moves.get(target, target)
-    if relative_target(new_source, path) == new_target:
+    # The old spelling may temporarily point above the root from a shallower
+    # directory. Compare it lexically, then rebase the validated original target.
+    directory = posixpath.dirname(new_source) or "."
+    if posixpath.normpath(posixpath.join(directory, path)) == new_target:
         return destination
 
     # Keep the spelling of encoded components. Never decode a reserved separator
     # into a different path or reconstruct an empty query/fragment delimiter.
     if re.search(r"%2f|%2e", url.path, re.I) or "<" in destination:
         raise ValueError("ambiguous path encoding or placeholder")
-    parts = posixpath.relpath(new_target, posixpath.dirname(new_source) or ".").split("/")
+    parts = posixpath.relpath(new_target, directory).split("/")
     old_parts = posixpath.normpath(url.path).split("/")
     for i, old in enumerate(reversed(old_parts), 1):
         if i > len(parts) or unquote(old) != parts[-i]:

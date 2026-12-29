@@ -6,7 +6,6 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Planning helper | [00045 · Stage 4](.agent/plans/plan_00045_planning_helper.md#handover) · Replay the historical archive move and check portability before deciding on adoption. |
 | Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 
 Follow the user's current request. Check the handover and review log against the working tree.
@@ -27,9 +26,12 @@ Follow the user's current request. Check the handover and review log against the
 
 ## Planning checklist
 
-1. Check [active](.agent/plans/) and [archived](.agent/plans/archive/) plans on disk, including ignored drafts. Increment the highest ID for `.agent/plans/plan_NNNNN_descriptive_name.md`. Link stages from the progress table.
+Use the [read-only helper](scripts/plans.py) from the workspace root when available. The same checklist works manually.
+
+1. Run `python scripts/plans.py next` just before creation. Increment the highest ID across [active](.agent/plans/) and [archived](.agent/plans/archive/) plans, including ignored drafts. Use `.agent/plans/plan_NNNNN_descriptive_name.md`. Link stages from the progress table.
 2. Tick verified steps as you go. Record revision, commands, results and decisions. Keep the handover current with where to resume, last verified evidence, pending review, next action and limits. Stop at agreed checkpoints.
-3. Before archiving, transfer open work and link back to evidence. Get explicit approval. Review the move, fix incoming and outgoing links, preserve the review log and refresh [priorities](#suggested-next-tasks) whenever the next task changes.
+3. Preview related moves together with `python scripts/plans.py preview-archive PATH [PATH ...]`. Review the diff, transfer open work and link back to evidence. Get explicit approval before moving files. Preserve the review log and refresh [priorities](#suggested-next-tasks).
+4. Run `python scripts/plans.py check` before and after edits. Fix new link failures and review handover warnings. Existing findings are advisory.
 
 ## Research retirement checklist
 

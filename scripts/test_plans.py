@@ -64,11 +64,13 @@ class Checkout(unittest.TestCase):
         return result.stdout + result.stderr
 
     def snapshot(self):
-        return {
-            p.relative_to(self.root): p.read_bytes()
+        paths = {
+            p.relative_to(self.root): p.read_bytes() if p.is_file() else None
             for p in self.root.rglob("*")
-            if p.is_file() and ".git" not in p.parts
-        } | {"index": (self.root / ".git/index").read_bytes()}
+            if ".git" not in p.parts
+        }
+        status = self.git("--no-optional-locks", "status", "--porcelain=v1", "-uall", "--ignored")
+        return paths, status, (self.root / ".git/index").read_bytes()
 
 
 class Numbering(Checkout):
@@ -189,6 +191,7 @@ class Reports(Checkout):
         self.track("AGENTS.md", old)
         before = self.snapshot()
         report = self.report("check", 1)
+        self.assertEqual(report, self.report("check", 1))
         for message in (
             "archived root priority",
             "stage label differs",
@@ -294,6 +297,18 @@ line)
 class Archive(Checkout):
     first = ".agent/plans/plan_00001_first.md"
     second = ".agent/plans/plan_00002_second.md"
+
+    def test_round_trip_preserves_root_links_when_returning_to_shallower_directory(self):
+        archived = ".agent/plans/archive/plan_00001_first.md"
+        source = "[source](../../src/lib.rs#top) [root](../../)"
+        forward = Preview({self.first: archived})
+        moved = forward.rewrite(self.first, source, parse(source))
+        self.assertEqual(moved, "[source](../../../src/lib.rs#top) [root](../../../)")
+        reverse = Preview({archived: self.first})
+        self.assertEqual(reverse.rewrite(archived, moved, parse(moved)), source)
+        self.assertFalse(reverse.uncertain)
+        unsafe = "[unsafe](../../../outside.md)"
+        self.assertEqual(forward.rewrite(self.first, unsafe, parse(unsafe)), unsafe)
 
     def test_only_destinations_change_with_mixed_line_endings(self):
         text = (

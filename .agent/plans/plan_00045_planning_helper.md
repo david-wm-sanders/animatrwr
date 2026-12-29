@@ -1,16 +1,16 @@
 # animatrwr — Read-only planning helper
 
-**Status** — Stage 3 complete · Stage 4 next
+**Status** — Complete · Checkpoint B approved · Native POSIX verification deferred
 
 Help a contributor choose the next plan number, find broken links and preview an archive move without changing the checkout. Keep the [planning checklist](../../AGENTS.md#planning-checklist) usable without Python.
 
 ## Handover
 
-- **Resume** — [Stage 4](#stage-4--replay-and-adoption). Compare the preview with a real historical move.
-- **Last verified** — [Stage 3 results](#stage-3-results) based on `9e7b2f2`. All 24 tests passed on Windows. Live previews preserved the 35 existing broken references.
-- **Review** — Checkpoint A approved the Markdown subset, advisory findings and exit codes. Checkpoint B covers adoption after replay.
-- **Next action** — Run the fixtures on a native POSIX host and replay the Plan 18 and 42 moves in an isolated checkout of `bdd522d^`. Keep successor decisions manual.
-- **Known limits** — Native POSIX testing and the [Plan 23 rehearsal](archive/plan_00023_agent_guidance.md#stage-6-results) remain for Stage 4.
+- **Outcome** — The read-only helper is in use. No active work remains.
+- **Last verified** — [Stage 4 results](#stage-4-results) based on `03cacce`. All 25 Windows tests passed and the replay reproduced all 965 link edits.
+- **Review** — Both checkpoints approved. The [planning checklist](../../AGENTS.md#planning-checklist) now includes all three read-only commands.
+- **Deferred** — [Native POSIX verification](#deferred-native-posix-verification) can resume when a host is available.
+- **Known limits** — Windows verified. The [Markdown subset](#stage-2-results) leaves complex syntax for manual review. A valid historical link can still point to the wrong next task.
 
 ## Progress
 
@@ -19,7 +19,7 @@ Help a contributor choose the next plan number, find broken links and preview an
 | 1 | [Inventory and numbering](#stage-1--inventory-and-numbering) | Complete |
 | 2 | [Link and handover report](#stage-2--link-and-handover-report) | [Complete](#stage-2-results) · Checkpoint A approved |
 | 3 | [Archive preview](#stage-3--archive-preview) | [Complete](#stage-3-results) |
-| 4 | [Replay and adoption](#stage-4--replay-and-adoption) | Pending · Checkpoint B |
+| 4 | [Replay and adoption](#stage-4--replay-and-adoption) | [Windows replay verified](#stage-4-results) · Checkpoint B approved · Native POSIX deferred |
 
 ## Boundaries
 
@@ -99,11 +99,44 @@ Both previews repeated byte-for-byte, including when the two inputs were reverse
 
 ## Stage 4 — Replay and adoption
 
-- [ ] Repeat [the disposable cases](archive/plan_00023_agent_guidance.md#disposable-fixture-results) on Windows and a POSIX host. Verify file bytes, paths, status and index are unchanged after successful, failing and repeated calls, including ignored drafts.
-- [ ] Rehearse `bdd522d^` → `bdd522d` using isolated snapshots. Confirm 00043 was available. Inspect the 169 incoming and 796 outgoing rewrites. Explain differences from the rehearsal. Keep the choice of successor and creation of [Plan 43](plan_00043_voxel_renderer_follow_ups.md) manual.
-- [ ] Compare review effort and missed problems against the written checklist. Document only the commands worth keeping. Record platform and syntax limits.
+- [x] Repeat [the disposable cases](archive/plan_00023_agent_guidance.md#disposable-fixture-results) on Windows. Verify file bytes, paths, status and index are unchanged after successful, failing and repeated calls, including ignored drafts.
+- [x] Rehearse `bdd522d^` → `bdd522d` using isolated snapshots. Confirm 00043 was available. Inspect the 169 incoming and 796 outgoing rewrites. Explain differences from the rehearsal. Keep the choice of successor and creation of [Plan 43](plan_00043_voxel_renderer_follow_ups.md) manual.
+- [x] Compare review effort and missed problems against the written checklist. Document only the commands worth keeping. Record platform and syntax limits.
 
-**Checkpoint B** — Decide whether to adopt the helper, narrow its scope or keep the checklist alone. Any future write mode requires separate review.
+### Stage 4 results
+
+Based on `03cacce`. On Windows, Python 3.14.2 and Git 2.56.1 ran `python -B scripts/test_plans.py -v`. All 25 tests passed, none skipped. Ruff formatting and lint checks passed. The fixtures now compare directory entries, file contents, Git status including ignored drafts and the index bytes.
+
+**Historical replay.** Used two temporary local clones with independent object stores and detached checkouts of `dbabd3d` and `bdd522d` with automatic line-ending conversion disabled. Ran the current helper from each checkout's root. Before the move, `next` found 12 active and 30 archived plans and suggested 00043. After the move, it found 11 active and 32 archived plans and suggested 00044. Both checks reported the same 35 existing failures.
+
+From `dbabd3d`, ran the following with `$helper` pointing at the current checkout's `scripts/plans.py`.
+
+```sh
+python "$helper" preview-archive .agent/plans/plan_00018_voxel_rendering.md .agent/plans/plan_00042_renderer_research_cleanup.md
+```
+
+The preview matched [Plan 23's rehearsal](archive/plan_00023_agent_guidance.md#stage-6-results) exactly on counts. It proposed **169 incoming and 796 outgoing edits across 24 existing files**, with zero new failures. Independently resolving the links before and after the proposal confirmed the intended path, query and fragment for each. Reversing the input order produced the same output. Both clones retained their paths, file hashes, status and index bytes.
+
+Reversing the move **in memory** exposed a defect. From a shallower directory, the old spelling of 615 links appeared to escape the root. The helper now validates the original target first and compares the old spelling lexically from the new location. The regression test failed before the fix. Repeating the replay restored all 24 originals byte-for-byte. The CLI still only previews moves into the archive.
+
+### Adoption recommendation
+
+**Keep the three read-only commands alongside the [manual checklist](../../AGENTS.md#planning-checklist).** Use `next` immediately before creating a plan, `preview-archive` before an approved move and `check` to compare the actual edits with the baseline. Keep `check` advisory for the repository while the 35 inherited failures remain. Avoid a blanket pass requirement that would block unrelated work.
+
+| Compared with the actual commit | What the reviewer still had to decide |
+| --- | --- |
+| 16 of 24 files matched byte-for-byte | Check the move map and mechanical edits. No further wording changes were needed in these files. |
+| Plans 18 and 42 differed | Record archive status, evidence and handover decisions. The helper preserved trailing directory slashes where the commit removed some. |
+| Plans 20, 24, 25, 27 and 34 and the root guide differed | Redirect future work to the correct successor. For example, the original ECS link remained valid in archived Plan 18, but the current task belonged in [Plan 43](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover). |
+| Plan 43 was new | Select the follow-ups and write the new plan. Plan 18 retained 58 unchecked items in 19 sections, Plan 42 had none and Plan 43 started with 22. |
+
+The preview removed the need to calculate each relative path by hand. It flagged both moved root priorities and also an existing citation to archived Plan 36 that remained useful. Review each warning in context. The eight differences were identified by comparison with the later commit, so they do not predict how many files a reviewer may safely skip. No elapsed-time saving was measured.
+
+**Checkpoint B approved** — Adopt all three commands alongside the manual checklist. Any future write mode requires separate review.
+
+### Deferred native POSIX verification
+
+No native POSIX environment was available. When one is available, run `python3 -B scripts/test_plans.py -v` from the repository root with Python 3.11+ and Git supporting `--no-lazy-fetch`. Record the platform, tool versions and outcome. The suite uses symbolic links on POSIX and junctions on Windows.
 
 ## Review log
 
@@ -111,4 +144,4 @@ Both previews repeated byte-for-byte, including when the two inputs were reverse
 | --- | --- |
 | Scope · 29 December 2026 | Plan 23 Checkpoint C approved a separate plan for a read-only helper. |
 | A · Report quality | Approved on 29 December 2026. Keep the documented Markdown subset, advisory findings and exit codes. Report new preview failures separately from existing findings. |
-| B · Adoption | Pending |
+| B · Adoption | Approved on 29 December 2026. Keep all three commands read-only. Contributors own approval, task transfers and actual moves. Native POSIX verification deferred by agreement. |
