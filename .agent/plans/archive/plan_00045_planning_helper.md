@@ -1,14 +1,14 @@
 # animatrwr — Read-only planning helper
 
-**Status** — Complete · Checkpoint B approved · Native POSIX verification deferred
+**Status** — Archived · Checkpoint B approved · Native POSIX verification deferred
 
-Help a contributor choose the next plan number, find broken links and preview an archive move without changing the checkout. Keep the [planning checklist](../../AGENTS.md#planning-checklist) usable without Python.
+Help a contributor choose the next plan number, find broken links and preview an archive move without changing the checkout. Keep the [planning checklist](../../../AGENTS.md#planning-checklist) usable without Python.
 
 ## Handover
 
 - **Outcome** — The read-only helper is in use. No active work remains.
 - **Last verified** — [Stage 4 results](#stage-4-results) based on `03cacce`. All 25 Windows tests passed and the replay reproduced all 965 link edits.
-- **Review** — Both checkpoints approved. The [planning checklist](../../AGENTS.md#planning-checklist) now includes all three read-only commands.
+- **Review** — Both checkpoints approved. The [planning checklist](../../../AGENTS.md#planning-checklist) now includes all three read-only commands.
 - **Deferred** — [Native POSIX verification](#deferred-native-posix-verification) can resume when a host is available.
 - **Known limits** — Windows verified. The [Markdown subset](#stage-2-results) leaves complex syntax for manual review. A valid historical link can still point to the wrong next task.
 
@@ -23,7 +23,7 @@ Help a contributor choose the next plan number, find broken links and preview an
 
 ## Boundaries
 
-Run [the helper](../../scripts/plans.py) from the workspace root with Python 3.11+ and local Git supporting `--no-lazy-fetch`. It prints reports to stdout and diagnostics to stderr. No writes, network access, staging, commits or archive operations. Leave approvals, task transfers and actual edits to the contributor.
+Run [the helper](../../../scripts/plans.py) from the workspace root with Python 3.11+ and local Git supporting `--no-lazy-fetch`. It prints reports to stdout and diagnostics to stderr. No writes, network access, staging, commits or archive operations. Leave approvals, task transfers and actual edits to the contributor.
 
 The helper returns **0** for a usable number or no broken links, **1** for required fixes, missing tracked plans or exhausted numbering, and **2** for invalid usage or an incomplete or ambiguous scan. Review notes, unavailable pins, unsupported syntax, local evidence and open boxes are advisory.
 
@@ -57,15 +57,15 @@ The working tree at `0835a9c` with this change has 85 tracked Markdown files. Th
 | --- | --- |
 | Fix · 35 | 29 links to files deleted in Git history, four missing headings and two invalid pinned line numbers. Three links in Plan 18 still point to `#character-uniform`. Plan 25 points to `#experimental-standard-camera`. |
 | Pinned examples | Plan 18 line 573 requests line 172 of a 167-line file. Plan 25 line 1432 requests line 467 of a 447-line file. Both files exist in their named trees. |
-| Review · 1 | [Plan 25](plan_00025_compute_rasterisation.md#stage-8-handover) line 1257 labels the Stage 8 destination “Stage 7 handover”. Check the intended meaning before editing. |
+| Review · 1 | [Plan 25](../plan_00025_compute_rasterisation.md#stage-8-handover) line 1257 labels the Stage 8 destination “Stage 7 handover”. Check the intended meaning before editing. |
 | Unsupported · 9 | All nine are placeholders in reusable agent templates. Leave them for the reader installing the template. |
 | Local evidence · 318 | All 318 references resolved here. A checkout without captures reports absent local evidence separately. |
 
 The first pass flagged two valid citations to completed stages in archived Plan 44. The final handover also exposed a false positive when asking for review of completed work. Restrict completed-stage warnings to root priorities and active handover instructions marked Resume or Next action. Exclude results, evidence and review destinations. Group unchecked tasks by plan section and show the first line. Archived tasks require judgement before any transfer.
 
-The [parser](../../scripts/plan_markdown.py) supports single-line inline links and images, ATX headings, duplicate suffixes and explicit HTML anchors. It skips fenced, indented and inline code and HTML comments. It reports reference-style links, nested labels, HTML links and incomplete destinations for manual review. Complex nested blocks, multiline spans, Setext headings and exact GitHub slug parity remain outside this subset. Check GitHub blob and tree links pinned by commit ID in the project or its origin. Leave other web links alone.
+The [parser](../../../scripts/plan_markdown.py) supports single-line inline links and images, ATX headings, duplicate suffixes and explicit HTML anchors. It skips fenced, indented and inline code and HTML comments. It reports reference-style links, nested labels, HTML links and incomplete destinations for manual review. Complex nested blocks, multiline spans, Setext headings and exact GitHub slug parity remain outside this subset. Check GitHub blob and tree links pinned by commit ID in the project or its origin. Leave other web links alone.
 
-Ran `python -B scripts/test_plans.py` and Ruff formatting and lint checks. The [fixtures](../../scripts/test_plans.py) include an ignored draft, a linked directory outside the checkout and an unavailable pin. Repeating both commands in the live checkout produced identical reports with no changes to Git status, index bytes, the scripts tree or 128 tracked Markdown and Python files. The live check exits 1 because of the baseline above.
+Ran `python -B scripts/test_plans.py` and Ruff formatting and lint checks. The [fixtures](../../../scripts/test_plans.py) include an ignored draft, a linked directory outside the checkout and an unavailable pin. Repeating both commands in the live checkout produced identical reports with no changes to Git status, index bytes, the scripts tree or 128 tracked Markdown and Python files. The live check exits 1 because of the baseline above.
 
 **Checkpoint A approved** — Use the current Markdown subset for previews. Leave uncertain links for manual review.
 
@@ -77,9 +77,9 @@ Ran `python -B scripts/test_plans.py` and Ruff formatting and lint checks. The [
 
 ### Stage 3 results
 
-Pass one or more active paths to `preview-archive`. The [preview](../../scripts/plan_archive.py) resolves each link in the original tree, maps both ends and edits only the destination span. The move map includes files whose contents would stay identical. The unified diff shows only changed text. Lines with unsupported syntax stay untouched for manual review.
+Pass one or more active paths to `preview-archive`. The [preview](../../../scripts/plan_archive.py) resolves each link in the original tree, maps both ends and edits only the destination span. The move map includes files whose contents would stay identical. The unified diff shows only changed text. Lines with unsupported syntax stay untouched for manual review.
 
-The [report](../../scripts/plans.py) checks the proposed tree in memory and maps baseline findings to their new locations. A complete preview exits **1** for new broken links and **0** if only inherited or advisory findings remain. Invalid inputs, incomplete scans and changes detected during review exit **2** without a diff. Rerun after subsequent edits. There is no apply command. Obtain explicit approval for the real move, then review root priorities and open tasks separately.
+The [report](../../../scripts/plans.py) checks the proposed tree in memory and maps baseline findings to their new locations. A complete preview exits **1** for new broken links and **0** if only inherited or advisory findings remain. Invalid inputs, incomplete scans and changes detected during review exit **2** without a diff. Rerun after subsequent edits. There is no apply command. Obtain explicit approval for the real move, then review root priorities and open tasks separately.
 
 At `9e7b2f2` with these changes, `python -B scripts/test_plans.py` passed 24 tests. Ruff formatting and lint checks passed. Fixtures covered ignored drafts, simultaneous moves, duplicate requests, occupied paths, unstaged edits, mixed line endings, encoded paths, repeated links, a missing final newline and a concurrent edit. An unsupported line deliberately left behind a broken link and correctly returned 1.
 
@@ -99,8 +99,8 @@ Both previews repeated byte-for-byte, including when the two inputs were reverse
 
 ## Stage 4 — Replay and adoption
 
-- [x] Repeat [the disposable cases](archive/plan_00023_agent_guidance.md#disposable-fixture-results) on Windows. Verify file bytes, paths, status and index are unchanged after successful, failing and repeated calls, including ignored drafts.
-- [x] Rehearse `bdd522d^` → `bdd522d` using isolated snapshots. Confirm 00043 was available. Inspect the 169 incoming and 796 outgoing rewrites. Explain differences from the rehearsal. Keep the choice of successor and creation of [Plan 43](plan_00043_voxel_renderer_follow_ups.md) manual.
+- [x] Repeat [the disposable cases](plan_00023_agent_guidance.md#disposable-fixture-results) on Windows. Verify file bytes, paths, status and index are unchanged after successful, failing and repeated calls, including ignored drafts.
+- [x] Rehearse `bdd522d^` → `bdd522d` using isolated snapshots. Confirm 00043 was available. Inspect the 169 incoming and 796 outgoing rewrites. Explain differences from the rehearsal. Keep the choice of successor and creation of [Plan 43](../plan_00043_voxel_renderer_follow_ups.md) manual.
 - [x] Compare review effort and missed problems against the written checklist. Document only the commands worth keeping. Record platform and syntax limits.
 
 ### Stage 4 results
@@ -115,19 +115,19 @@ From `dbabd3d`, ran the following with `$helper` pointing at the current checkou
 python "$helper" preview-archive .agent/plans/plan_00018_voxel_rendering.md .agent/plans/plan_00042_renderer_research_cleanup.md
 ```
 
-The preview matched [Plan 23's rehearsal](archive/plan_00023_agent_guidance.md#stage-6-results) exactly on counts. It proposed **169 incoming and 796 outgoing edits across 24 existing files**, with zero new failures. Independently resolving the links before and after the proposal confirmed the intended path, query and fragment for each. Reversing the input order produced the same output. Both clones retained their paths, file hashes, status and index bytes.
+The preview matched [Plan 23's rehearsal](plan_00023_agent_guidance.md#stage-6-results) exactly on counts. It proposed **169 incoming and 796 outgoing edits across 24 existing files**, with zero new failures. Independently resolving the links before and after the proposal confirmed the intended path, query and fragment for each. Reversing the input order produced the same output. Both clones retained their paths, file hashes, status and index bytes.
 
 Reversing the move **in memory** exposed a defect. From a shallower directory, the old spelling of 615 links appeared to escape the root. The helper now validates the original target first and compares the old spelling lexically from the new location. The regression test failed before the fix. Repeating the replay restored all 24 originals byte-for-byte. The CLI still only previews moves into the archive.
 
 ### Adoption recommendation
 
-**Keep the three read-only commands alongside the [manual checklist](../../AGENTS.md#planning-checklist).** Use `next` immediately before creating a plan, `preview-archive` before an approved move and `check` to compare the actual edits with the baseline. Keep `check` advisory for the repository while the 35 inherited failures remain. Avoid a blanket pass requirement that would block unrelated work.
+**Keep the three read-only commands alongside the [manual checklist](../../../AGENTS.md#planning-checklist).** Use `next` immediately before creating a plan, `preview-archive` before an approved move and `check` to compare the actual edits with the baseline. Keep `check` advisory for the repository while the 35 inherited failures remain. Avoid a blanket pass requirement that would block unrelated work.
 
 | Compared with the actual commit | What the reviewer still had to decide |
 | --- | --- |
 | 16 of 24 files matched byte-for-byte | Check the move map and mechanical edits. No further wording changes were needed in these files. |
 | Plans 18 and 42 differed | Record archive status, evidence and handover decisions. The helper preserved trailing directory slashes where the commit removed some. |
-| Plans 20, 24, 25, 27 and 34 and the root guide differed | Redirect future work to the correct successor. For example, the original ECS link remained valid in archived Plan 18, but the current task belonged in [Plan 43](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover). |
+| Plans 20, 24, 25, 27 and 34 and the root guide differed | Redirect future work to the correct successor. For example, the original ECS link remained valid in archived Plan 18, but the current task belonged in [Plan 43](../plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover). |
 | Plan 43 was new | Select the follow-ups and write the new plan. Plan 18 retained 58 unchecked items in 19 sections, Plan 42 had none and Plan 43 started with 22. |
 
 The preview removed the need to calculate each relative path by hand. It flagged both moved root priorities and also an existing citation to archived Plan 36 that remained useful. Review each warning in context. The eight differences were identified by comparison with the later commit, so they do not predict how many files a reviewer may safely skip. No elapsed-time saving was measured.

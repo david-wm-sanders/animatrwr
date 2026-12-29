@@ -9,7 +9,7 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 - **Outcome** — All seven stages complete. The [root guide](../../../AGENTS.md) links to the adopted guidance.
 - **Last verified** — [Adoption trials](#stage-7-results) on `9a42f33` with the documentation changes.
 - **Review** — All checkpoints and archiving approved. The portable guide is complete in [Plan 44](plan_00044_bevy_application_architecture.md#handover).
-- **Follow-up** — [Plan 45](../plan_00045_planning_helper.md#handover) remains proposed until implementation is requested.
+- **Follow-up** — [Plan 45](plan_00045_planning_helper.md#handover) records adoption of the read-only helper and the deferred native POSIX check.
 - **Known issue** — [Historical replay](#recovery-gaps) still depends on local inputs.
 
 ## Progress
@@ -399,7 +399,7 @@ Approved on 29 December 2026
 
 ### Stage 7 results
 
-The root guide now owns the [planning](../../../AGENTS.md#planning-checklist) and [research retirement](../../../AGENTS.md#research-retirement-checklist) checklists. The [viewer guide](../../../docs/viewer-development.md) describes dependency ownership without a library count and separates built-in rendering from offline probes. [Plan 44](plan_00044_bevy_application_architecture.md#portable-agent-templates) owns reusable templates. [Plan 45](../plan_00045_planning_helper.md) covers the proposed read-only helper.
+The root guide now owns the [planning](../../../AGENTS.md#planning-checklist) and [research retirement](../../../AGENTS.md#research-retirement-checklist) checklists. The [viewer guide](../../../docs/viewer-development.md) describes dependency ownership without a library count and separates built-in rendering from offline probes. [Plan 44](plan_00044_bevy_application_architecture.md#portable-agent-templates) owns reusable templates. [Plan 45](plan_00045_planning_helper.md) documents the read-only helper.
 
 **Repeat of the [four lookups](#four-lookup-trials).** Started at the root with tracked files on `9a42f33` plus the documentation edits.
 
