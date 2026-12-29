@@ -1,12 +1,8 @@
 //! Compile standalone WESL compute kernels without Bevy's asset server or pipeline cache.
-mod raster;
 
 use super::*;
 use crate::render::test_support::shader::{DECODER_MODULE, compile, kernel, validate};
-use bevy::render::render_resource::{
-    BindGroupLayout, ComputePipeline, RawComputePipelineDescriptor, ShaderModuleDescriptor,
-    ShaderSource,
-};
+use bevy::render::render_resource::BindGroupLayout;
 
 #[test]
 fn missing_decoder_names_the_module() {

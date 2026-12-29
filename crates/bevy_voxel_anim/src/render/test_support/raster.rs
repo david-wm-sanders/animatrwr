@@ -193,7 +193,6 @@ pub struct Batch {
 pub struct Frame {
     pub size: UVec2,
     pub centres: Option<Buffer>,
-    pub skin_jobs: u32,
     pub winners: Buffer,
     pub colors: Buffer,
     pub batches: Vec<Batch>,
@@ -232,14 +231,6 @@ impl Frame {
 }
 
 impl Rasteriser {
-    pub fn with_coverage(coverage: Coverage) -> Self {
-        Self::build(coverage, false)
-    }
-
-    pub fn build(coverage: Coverage, fused: bool) -> Self {
-        Self::on_device(coverage, fused, new_device())
-    }
-
     pub fn on_device(coverage: Coverage, fused: bool, gpu: RenderResources) -> Self {
         assert!(!fused || matches!(coverage, Coverage::Billboards { .. }));
         let entry = match coverage {
@@ -439,7 +430,6 @@ impl Rasteriser {
             .as_ref()
             .map(|_| device.create_command_encoder(&default()));
         let mut centre_start = 0u32;
-        let mut skin_jobs = 0;
         let mut batches = Vec::new();
         for draw in draws {
             let point_start = u32::try_from(draw.points.start).unwrap();
@@ -463,7 +453,6 @@ impl Rasteriser {
                 pass.set_pipeline(skin);
                 pass.set_bind_group(0, &*bindings, &[]);
                 pass.dispatch_workgroups(1, 1, 1);
-                skin_jobs += 1;
             }
             let (shift, outline_color) = draw.outline.unwrap_or_default();
             let uniforms = [0, 1, 2, 3].map(|phase| {
@@ -516,7 +505,6 @@ impl Rasteriser {
         Frame {
             size,
             centres,
-            skin_jobs,
             winners,
             colors,
             batches,

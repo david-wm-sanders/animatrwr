@@ -1,5 +1,7 @@
 # animatrwr — Near-camera fading across graphics profiles
 
+> **Historical commands.** Use `8a0f4b2` for the original standalone camera fade check. See the [4B inventory](../ref/plan_00042_renderer_inventory.md#stage-4b-retirements).
+
 **Status** — Complete · Signed off and archived 28 December 2026 · Baseline `51d549b`
 
 Make nearby characters and their ink fade together by default in single view and interactive LAB BENCH. Keep each profile's rendering strategy, preserve explicit opt-outs and leave captures and timed runs alone. The [embedded setting](../../../assets/settings.default.toml) now enables fading on all profiles.
@@ -214,7 +216,7 @@ flowchart TD
 - [ ] If further differences suggest incorrect ownership, read back the affected GPU actor and point IDs. CPU centre-ray predictions cannot identify the exact four MSAA winners.
 - [x] Compare 12.5–25 with 16–30 units in Ultra. Keep the outer distance below half the 65-unit grid spacing. Preserve one opacity per character.
 - [x] Repeat the matched Ultra comparison with proximity disabled to isolate near-plane clipping.
-- [x] Adapt the approach from [the existing fade test](../../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy/view/tests/scene/fade.rs) and the [billboard controls](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity.rs). Check entry and exit, side approaches, feet, torso, head and a stationary camera during playback. Include a large model and an outstretched arm. Record whether the near plane clips either before the capsule can hide the character.
+- [x] Adapt the approach from [the existing fade test](https://github.com/david-wm-sanders/animatrwr/blob/8a0f4b241a7af718b5647bd4515d9f280080e597/crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy/view/tests/scene/fade.rs) and the [billboard controls](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity.rs). Check entry and exit, side approaches, feet, torso, head and a stationary camera during playback. Include a large model and an outstretched arm. Record whether the near plane clips either before the capsule can hide the character.
 
 #### First moving comparison · `a3e016f` plus the probe
 

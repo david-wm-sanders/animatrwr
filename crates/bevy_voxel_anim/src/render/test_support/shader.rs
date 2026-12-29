@@ -14,28 +14,6 @@ pub(in crate::render) const SKINNING: &str = include_str!("../../shaders/animati
 pub(in crate::render) const CONTOURS: &str = include_str!("../../shaders/raster/contours.wesl");
 pub(in crate::render) const ULTRA_CONTOURS: &str = "RINGS,REJECT_EMPTY,SINGLE_VIEW,VIEW_BATCH";
 
-// Keep the original trial sources beside their callers. The paged comparison
-// also imports Hit from trial::effects, so it still needs the resolver entry.
-pub(in crate::render) mod trial {
-    pub(in crate::render) const EFFECTS: &str = include_str!(
-        "../skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl"
-    );
-
-    pub(in crate::render) fn contour_shader() -> String {
-        let body = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/decision/lines.wgsl"
-        ));
-        let header = include_str!(
-            "../skinning/dispatch/tests/standalone/raster/tiles/compact/surface/adapter.wgsl"
-        );
-        format!(
-            "{header}\n{}",
-            body.replace("textureDimensions(scene)", "extent")
-        )
-    }
-}
-
 pub(in crate::render) fn compile(
     entry: &str,
     feature: Option<&str>,
@@ -66,7 +44,6 @@ pub(in crate::render) fn compile(
             "bevy_voxel_anim::shaders::raster::atlas",
             include_str!("../../shaders/raster/atlas.wesl"),
         ),
-        ("bevy_voxel_anim::trial::effects", trial::EFFECTS),
     ] {
         resolver.add_module(path.parse().unwrap(), source.into());
     }

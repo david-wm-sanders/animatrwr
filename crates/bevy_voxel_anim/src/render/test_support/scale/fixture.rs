@@ -19,7 +19,6 @@ pub fn phase_seconds(clip: &AnimationClip, frame: usize) -> f32 {
 }
 
 pub(crate) struct Fixture {
-    pub(crate) points: Vec<VoxelPoint>,
     pub(crate) packed: Box<[VoxelPoint8]>,
     pub(crate) jobs: Vec<[u32; 4]>,
     pub(crate) bounds: Vec<BoneBounds>,
@@ -99,7 +98,6 @@ impl Fixture {
         assert_eq!(points.len(), last.source.end as usize);
         Self {
             packed: pack_points(&points),
-            points,
             jobs,
             bounds,
             origins,
@@ -108,44 +106,12 @@ impl Fixture {
         }
     }
 
-    // Repack the selected draws in render order. Partial grid frames skip
-    // hidden actors and may address non-contiguous slices of the full roster.
-    pub(crate) fn from_instances(points: &[VoxelPoint], draws: &[Instance]) -> Self {
-        let mut selected = Vec::new();
-        let mut jobs = Vec::new();
-        let mut origins = Vec::new();
-        let mut bounds = Vec::new();
-        for draw in draws {
-            let start = u32::try_from(selected.len()).unwrap();
-            let slice = &points[draw.points.clone()];
-            bounds.push(BoneBounds::new(slice));
-            origins.push(draw.world.w_axis.truncate());
-            jobs.push([
-                start,
-                start,
-                u32::try_from(slice.len()).unwrap(),
-                u32::try_from(jobs.len()).unwrap(),
-            ]);
-            selected.extend_from_slice(slice);
-        }
-        Self {
-            packed: pack_points(&selected),
-            points: selected,
-            jobs,
-            origins,
-            bounds,
-            poses: u32::try_from(draws.len()).unwrap(),
-            synthetic: false,
-        }
-    }
-
     pub(crate) fn vanilla(model: &VoxelModelAsset) -> Self {
-        let points = model.points.clone();
+        let points = &model.points;
         let count = u32::try_from(points.len()).unwrap();
         Self {
-            packed: pack_points(&points),
-            bounds: vec![BoneBounds::new(&points)],
-            points,
+            packed: pack_points(points),
+            bounds: vec![BoneBounds::new(points)],
             jobs: vec![[0, 0, count, 0]],
             origins: vec![-model.rest_pose_center],
             poses: 1,

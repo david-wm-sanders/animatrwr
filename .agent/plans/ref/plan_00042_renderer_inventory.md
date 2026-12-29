@@ -1,6 +1,28 @@
 # Renderer research inventory · 9e86b55
 
-> **Stage 4B.** Use the [retention rule](../plan_00042_renderer_research_cleanup.md#4b--retire-historical-implementations) for the next pass. The rows below record the original classification and Stage 3 dependencies. A temporary hold through Checkpoint B has expired.
+> **Stage 4B.** The [retirements](#stage-4b-retirements) below supersede the original classifications and temporary Stage 3 holds. For the earlier 4A removals see [exceptions](#exceptions-to-the-family-defaults).
+
+## Stage 4B retirements
+
+Compare the [4A snapshot](../plan_00042_renderer_research_cleanup.md#stage-4a-recovery-snapshot) at `8a0f4b2` with the [4B results](../plan_00042_renderer_research_cleanup.md#4b-results). Run historical filters from the snapshot. Use `62f9a5c` for earlier 4A removals. Counts below exclude moved checks. Each row describes the implementation retired and the coverage that remains available.
+
+| Retired family | Regular | Ignored | Retained coverage or historical scope |
+| --- | ---: | ---: | --- |
+| Private culling and effect shaders | 4 | 0 | Production depth variants and Standard contour bindings, plus the CPU effect references |
+| Standalone tile lists, surface timings and allocation profiles | 0 | 10 | Coverage, tile and admission fixtures. Use the snapshot for profiling alternative dispatches |
+| Experimental atlas, wave and work scheduling | 13 | 2 | Scale layout, shader bindings, projection ranges and pose batches |
+| Standalone coarse, bone, cluster and page culling | 5 | 8 | Culling masks and depth rejection controls. The three 4A checks for alternative algorithms retire with their kernels |
+| Million-point selection, fusion, waves and timing drivers | 9 | 27 | Retained scale limits, pose crossover benchmarks and subgroup checks. Use the snapshot for `profile_pose_scale` |
+| Trial camera and `TrialSurface` draw route | 8 | 7 | [Production plugin tests](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/) cover camera routing, resident inputs, occlusion, composition, recovery and fallback |
+| Ghost queue, replay and stored versus regenerated winners | 0 | 25 | Keep the two-cloud comparison below, plus queue and winner controls. Use the snapshot for individual implementation comparisons |
+| Sparse mesh batching | 2 | 5 | [OIT crate](../../../crates/bevy_msaa_oit/), native routing, live participant changes and intersection checks |
+| Sparse overdraw, masked formats, sorting and tile profiles | 2 | 8 | Capture, mixed resolve, tile union, crossing, deep stacks and `scene_and_export` |
+| Sparse outline alternatives and wave probes | 13 | 1 | Production contour bindings, fractional coverage, distance and reuse checks |
+| **Retired** | **56** | **93** | **149 filters**, plus one new regular shader check |
+
+**Moves and additions.** Four regular checks in `render::raster::tests::effects::trial` now live in `effects::references` with the same leaf names. The ignored [two-ghost comparison](../../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts/check.rs) is now `render::raster::tests::ghosts::check::verify_bevy_ghosts`. The new `validate_ghost_resolver` validates the assembled mixed WGSL without a GPU. Ordinary and `visibility-probe` lists have identical differences, including ignored status.
+
+## Original inventory
 
 [Plan 42](../plan_00042_renderer_research_cleanup.md#stage-1--classify-the-research) covers 423 tests and 75 shaders. Match the most specific module path first. Counts include the exceptions below. A shader count describes where the source lives, including shaders loaded by other families. Zero often means the family borrows its parent’s fixtures.
 

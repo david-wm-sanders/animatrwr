@@ -1,18 +1,13 @@
-// Plan 25, 9.4. Two independent Stage 8 streams, each with its own
-// one-based 8x8 tile directory. The pixel and lane are viewport-local.
-// Each page already contains one winner per sample, including contours.
-@group(1) @binding(0) var<storage,read> heads_a: array<u32>;
-@group(1) @binding(1) var<storage,read> hits_a: array<vec2u>;
-@group(1) @binding(2) var<storage,read> heads_b: array<u32>;
-@group(1) @binding(3) var<storage,read> hits_b: array<vec2u>;
+// The Standard camera writes every tile in row-major order, with four
+// sample winners per pixel. Each binding belongs to one independent cloud.
+@group(1) @binding(0) var<storage,read> hits_a: array<vec2u>;
+@group(1) @binding(1) var<storage,read> hits_b: array<vec2u>;
 
 fn cloud(id: vec3u, draw: u32) -> Key {
     let tile = id.xy / 8u;
     let slot = tile.y * ((textureDimensions(opaque).x + 7u) / 8u) + tile.x;
-    let head = select(heads_a[slot], heads_b[slot], draw == 1u);
-    if head == 0u { return NO_KEY; }
     let local = id.xy % 8u;
-    let i = ((head-1u)*64u + local.y*8u + local.x)*4u + id.z;
+    let i = (slot * 64u + local.y*8u + local.x)*4u + id.z;
     var hit: vec2u;
     if draw == 0u { hit = hits_a[i]; } else { hit = hits_b[i]; }
     let depth = bitcast<f32>(hit.x);

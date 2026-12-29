@@ -1,10 +1,3 @@
-// Share the camera effect validation and exact sweep endpoints with the
-// compute rasterisation pilot without enabling hardware surface rendering.
-pub(crate) fn fade_parameters(fade: SurfaceFade) -> Option<Vec4> {
-    let request = SurfaceRequest::new(Entity::PLACEHOLDER, fade)?;
-    Some(Vec4::new(request.opacity, request.edge, request.width, 0.))
-}
-
 mod composite;
 mod cost;
 mod oit;

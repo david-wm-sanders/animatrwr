@@ -1,21 +1,14 @@
 //! Check the GPU tile directory against independent per-sample coverage.
 //! Run the dense control and both tiled paths on the same inputs. Only the
 //! verification path reads the directory or the resulting images back.
-mod batch;
 mod blend;
-mod cost;
 mod crossing;
-mod overdraw;
 mod scene;
-mod shared;
-mod sweep;
 use super::*;
 
 use crate::render::surface::tests::oit::tiles::Grid;
 
 impl Grid {
-    // Disjoint panes need at most one node per sample. The overdraw
-    // fixture sizes the same pool for its deepest stack before admission.
     fn capacity(self, case: &Case) -> usize {
         if case.panes.is_empty() { 1 } else { self.nodes }
     }
@@ -31,7 +24,6 @@ struct Tiled<'a> {
     build_masks: ComputePipeline,
     scan_serial: ComputePipeline,
     scan_parallel: ComputePipeline,
-    prefix: ComputePipeline,
     candidate: Dispatch,
     listed: ComputePipeline,
     direct: ComputePipeline,
@@ -53,7 +45,6 @@ enum Dispatch {
     Direct,
     Serial,
     Parallel,
-    Scatter,
 }
 
 impl Dispatch {
@@ -71,21 +62,12 @@ impl Dispatch {
         match self {
             Self::Dense => 0,
             Self::Listed => tiles + 1 + tiles,
-            Self::Scatter => 2 * tiles,
             Self::Direct | Self::Serial | Self::Parallel => tiles,
         }
     }
 }
 
-#[derive(Clone)]
 struct Work {
-    // Sort comparisons share all buffers. Record comparisons also swap
-    // the capture pipeline and node allocation, keeping heads and output.
-    direct: ComputePipeline,
-    packed: Option<RenderPipeline>,
-    // A shared coverage mask uses one head per pixel. Directory creation
-    // and the final blend must both use the shorter prefix.
-    pixel: Option<(ComputePipeline, RenderPipeline)>,
     lists: (Buffer, Buffer),
     output: Buffer,
     dispatch: Dispatch,
@@ -99,39 +81,12 @@ struct Results {
     raw: Vec<[u16; 4]>,
 }
 
-// Untimed validation. Reservation order is arbitrary, but every nonempty
-// tile must own a disjoint span and all samples must partition the pool.
-fn check_spans(count: u32, starts: &[u32], masks: &[u32], ends: &[u32]) {
-    let mut spans = Vec::new();
-    assert_eq!(starts.len(), masks.len() * 256);
-    assert_eq!(ends.len(), masks.len());
-    for ((tile, &mask), &end) in starts.as_chunks::<256>().0.iter().zip(masks).zip(ends) {
-        if mask & MESH == 0 {
-            assert_eq!(end, 0);
-            assert!(tile.iter().all(|&x| x == 0));
-        } else {
-            assert!(tile.is_sorted() && tile[255] <= end && tile[0] < end);
-            spans.push((tile[0], end));
-        }
-    }
-    spans.sort_unstable();
-    let mut cursor = 0;
-    for (start, end) in spans {
-        assert_eq!(cursor, start);
-        cursor = end;
-    }
-    assert_eq!(cursor, count);
-}
-
 fn directory(words: &[u32], dispatch: Dispatch, grid: Grid) -> &[u32] {
     assert_eq!(
         words.len(),
         1 + grid.samples + dispatch.directory_words(grid) as usize
     );
     let (masks, tail) = words[1 + grid.samples..].split_at(grid.count);
-    if dispatch == Dispatch::Scatter {
-        check_spans(words[0], &words[1..=grid.samples], masks, tail);
-    }
     if dispatch != Dispatch::Listed {
         return masks;
     }
@@ -152,11 +107,7 @@ fn directory(words: &[u32], dispatch: Dispatch, grid: Grid) -> &[u32] {
 
 impl<'a> Tiled<'a> {
     fn new(app: &'a App, grid: Grid, candidate: Dispatch) -> Self {
-        Self::with_targets(app, grid, candidate, Targets::Private)
-    }
-
-    fn with_targets(app: &'a App, grid: Grid, candidate: Dispatch, targets: Targets) -> Self {
-        let view = Resolve::new(app, targets);
+        let view = Resolve::new(app, Targets::Private);
         assert_eq!(view.layout.size, UVec2::new(grid.width, grid.height));
         let device = view.world.resource::<RenderDevice>();
         assert!(
@@ -168,11 +119,6 @@ impl<'a> Tiled<'a> {
             .unwrap()
             .upload(device)
             .buffer;
-        let target = (targets == Targets::Camera).then(|| {
-            view.world
-                .get::<bevy::render::view::ViewTarget>(view.world.resource::<Route>().view)
-                .unwrap()
-        });
         Self {
             view,
             grid,
@@ -180,12 +126,11 @@ impl<'a> Tiled<'a> {
             build_masks: pipeline(device, "build_masks"),
             scan_serial: pipeline(device, "scan_serial"),
             scan_parallel: pipeline(device, "scan_parallel"),
-            prefix: pipeline(device, "prefix_tiles"),
             candidate,
             listed: pipeline(device, "resolve_tiles"),
             direct: pipeline(device, "resolve_direct"),
             bins,
-            blend: blend::Blend::new(device, grid.width, target),
+            blend: blend::Blend::new(device, grid.width),
             crossing: None,
         }
     }
@@ -214,7 +159,7 @@ impl<'a> Tiled<'a> {
         pass.set_pipeline(build);
         pass.set_bind_group(0, &*group, &[]);
         let mut groups = self.grid.workgroups();
-        if !matches!(dispatch, Dispatch::Parallel | Dispatch::Scatter) {
+        if dispatch != Dispatch::Parallel {
             groups = groups.map(|n| n.div_ceil(8));
         }
         pass.dispatch_workgroups(groups[0], groups[1], 1);
@@ -265,30 +210,23 @@ impl<'a> Tiled<'a> {
         }
     }
 
-    fn record(
-        &self,
-        encoder: &mut CommandEncoder,
-        inputs: &Inputs,
-        work: &Work,
-        mut boundary: impl FnMut(&mut CommandEncoder),
-    ) {
+    fn record(&self, encoder: &mut CommandEncoder, inputs: &Inputs, work: &Work) {
         let view = &self.view;
         let (kernel, build, groups) = match work.dispatch {
             Dispatch::Dense => (&view.kernel, None, self.grid.workgroups()),
             Dispatch::Listed => (&self.listed, Some(&self.build_list), [64, 1]),
             Dispatch::Direct => (
-                &work.direct,
+                &self.direct,
                 Some(&self.build_masks),
                 self.grid.workgroups(),
             ),
             Dispatch::Serial => (
-                &work.direct,
+                &self.direct,
                 Some(&self.scan_serial),
                 self.grid.workgroups(),
             ),
-            Dispatch::Scatter => (&work.direct, Some(&self.prefix), self.grid.workgroups()),
             Dispatch::Parallel => (
-                &work.direct,
+                &self.direct,
                 Some(&self.scan_parallel),
                 self.grid.workgroups(),
             ),
@@ -300,35 +238,13 @@ impl<'a> Tiled<'a> {
             &inputs.panes,
             &inputs.order,
             &work.lists,
-            if let Some(pipeline) = &work.packed {
-                gpu::Capture::Packed(pipeline)
-            } else {
-                match work.dispatch {
-                    Dispatch::Scatter => gpu::Capture::Count,
-                    Dispatch::Listed | Dispatch::Direct => gpu::Capture::Marked,
-                    _ => gpu::Capture::Lists,
-                }
+            match work.dispatch {
+                Dispatch::Listed | Dispatch::Direct => gpu::Capture::Marked,
+                _ => gpu::Capture::Lists,
             },
         );
-        boundary(encoder);
         if let Some(build) = build {
-            self.build_directory(
-                encoder,
-                heads,
-                work.pixel.as_ref().map_or(build, |p| &p.0),
-                work.dispatch,
-            );
-            boundary(encoder);
-            if work.dispatch == Dispatch::Scatter {
-                view.mesh.capture(
-                    encoder,
-                    &inputs.panes,
-                    &inputs.order,
-                    &work.lists,
-                    gpu::Capture::Scatter,
-                );
-                boundary(encoder);
-            }
+            self.build_directory(encoder, heads, build, work.dispatch);
         }
         let frame = self.frame();
         let group = view.bind(&frame, heads, nodes, output, Vec4::ZERO, kernel);
@@ -338,12 +254,11 @@ impl<'a> Tiled<'a> {
             pass.set_bind_group(0, &*group, &[]);
             pass.dispatch_workgroups(groups[0], groups[1], 4);
         }
-        boundary(encoder);
         self.blend.record(
             encoder,
             view,
             output,
-            build.map(|_| (heads, work.pixel.as_ref().map(|p| &p.1))),
+            build.map(|_| heads),
             inputs.background,
         );
     }
@@ -361,9 +276,6 @@ impl<'a> Tiled<'a> {
 
     fn work(&self, capacity: usize, dispatch: Dispatch) -> Work {
         Work {
-            direct: self.direct.clone(),
-            packed: None,
-            pixel: None,
             lists: self
                 .view
                 .mesh
@@ -389,7 +301,7 @@ impl<'a> Tiled<'a> {
             .resource::<RenderDevice>()
             .create_command_encoder(&default());
         let [full_image, listed_image, direct_image] = [&dense, &listed, &direct].map(|work| {
-            self.record(&mut encoder, &inputs, work, |_| {});
+            self.record(&mut encoder, &inputs, work);
             self.blend.inspect(&mut encoder, view, self.grid)
         });
         queue.submit([encoder.finish()]);

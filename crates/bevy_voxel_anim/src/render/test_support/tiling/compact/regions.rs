@@ -35,13 +35,9 @@ impl TwoLevel {
         fine: &Lists,
         capacity: u32,
     ) -> Regions {
-        let bins = self.coarse.prepare_level(
-            renderer,
-            frame,
-            capacity,
-            Some(fine),
-            PointProjection::Default,
-        );
+        let bins = self
+            .coarse
+            .prepare_level(renderer, frame, capacity, Some(fine));
         let grid = tile_grid(frame.size, SIDE_PX).extend(SLICES);
         assert!(grid.max_element() <= renderer.gpu.0.limits().max_compute_workgroups_per_dimension);
         let groups = self.children.each_ref().map(|pipeline| {

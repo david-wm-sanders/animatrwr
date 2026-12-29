@@ -34,7 +34,6 @@ pub struct Kernels {
 
 pub struct Tiled {
     pub masks: Buffer,
-    pub records: Buffer,
     bins: Vec<BindGroup>,
     shade: BindGroup,
     grid: UVec2,
@@ -112,7 +111,6 @@ impl Kernels {
         );
         Tiled {
             masks,
-            records,
             bins,
             shade,
             grid,

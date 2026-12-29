@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-> **Historical commands.** Use revision `62f9a5c` for `surface_cost`. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults).
+> **Historical commands.** Use revision `62f9a5c` for `surface_cost`. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for `profile_pose_scale` and `preflight_contour_search`. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements).
 
 **Status** — 7C.7D.6 accepted as baseline · High available on Vulkan and DX12 · 16 px retained · 7C.6 deferred · Bevy 0.20.1
 
@@ -570,7 +570,7 @@ Built the workspace libraries with `cargo build --workspace --lib --locked`. A [
 | Test location | Values outside the proposed contract | Proposed migration |
 | --- | --- | --- |
 | [Bounds](../../crates/bevy_voxel_anim/src/bounds.rs#L198) | Fractional Z of 2.5 | Use an integer rest point and retain fractional motion through transforms. |
-| [Hollowing](../../crates/bevy_voxel_anim/src/point_cloud.rs#L172) | Fractional X of 0.5, non-finite NaN and +∞, out-of-range integers 1,000,000 and 16,777,216 | Move rejection coverage to the input boundary. Retain a sparse but valid grid test for the allocation guard. |
+| [Hollowing](https://github.com/david-wm-sanders/animatrwr/blob/1256e24db9d460bbb852648b869e316109cb42b6/crates/bevy_voxel_anim/src/point_cloud.rs#L172) | Fractional X of 0.5, non-finite NaN and +∞, out-of-range integers 1,000,000 and 16,777,216 | Move rejection coverage to the input boundary. Retain a sparse but valid grid test for the allocation guard. |
 
 [Local evidence](../../target/voxel-rendering/6894fa1/audit/) includes [roots](../../target/voxel-rendering/6894fa1/audit/roots.txt), [scan counts](../../target/voxel-rendering/6894fa1/audit/packages.tsv), [model counts](../../target/voxel-rendering/6894fa1/audit/models.tsv), [extrema](../../target/voxel-rendering/6894fa1/audit/stats.tsv), [bone and alpha counts](../../target/voxel-rendering/6894fa1/audit/hist.tsv), [exceptions](../../target/voxel-rendering/6894fa1/audit/outside.tsv), [batch checks](../../target/voxel-rendering/6894fa1/audit/catalogue.txt) and [explicit pairings](../../target/voxel-rendering/6894fa1/audit/pairs.txt).
 
@@ -589,7 +589,7 @@ Exclude `game/vanilla/models/soldier_invisible.xml` during [discovery](../../cra
 | 1 | 0–31 | Existing packed linear RGBA, red in the low byte, alpha in the high byte |
 
 - [x] Enforce the coordinate contract at the public API boundary. Define a checked position type with private storage and fallible construction from signed integers in `bevy_rwr_assets`, which owns `VoxelPoint`. Require it in `VoxelPoint.position` and expose it to `bevy_voxel_anim` callers. A public, unchecked `IVec3` field would still allow invalid values.
-- [x] Validate retained XML coordinates before any float conversion. Return a model load error identifying the voxel, axis, value and allowed range. Preserve unrestricted source coordinates in `rwr_data`. Migrate direct callers, [hollowing](../../crates/bevy_voxel_anim/src/point_cloud.rs), [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), fixtures and public examples. Document the breaking change and a checked construction example in the [migration guide](../../docs/workspace-migration.md).
+- [x] Validate retained XML coordinates before any float conversion. Return a model load error identifying the voxel, axis, value and allowed range. Preserve unrestricted source coordinates in `rwr_data`. Migrate direct callers, [hollowing](https://github.com/david-wm-sanders/animatrwr/blob/1256e24db9d460bbb852648b869e316109cb42b6/crates/bevy_voxel_anim/src/point_cloud.rs), [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), fixtures and public examples. Document the breaking change and a checked construction example in the [migration guide](../../docs/workspace-migration.md).
 - [x] Pack two `u32` words in [point_buffer.rs](../../crates/bevy_voxel_anim/src/point_buffer.rs). Validate bone indices against the supported skeleton and ensure `MAX_BONES` fits five bits. Use one record format for all supported models, with no wider fallback.
 - [x] Decode each coordinate in the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) by masking nine bits and subtracting 256 after conversion to signed or floating point. Reconstruct the rest centre before skinning. Preserve point order, the shared index buffer, pose slots, both passes and all four colour channels.
 - [x] Test every coordinate value on each axis, mixed signs, rejection of −257 and +256, bone indices 0 and 16, invalid bone indices, non-opaque alpha, channel order and consecutive 8-byte records. Verify cache accounting includes the shared index allocation once.

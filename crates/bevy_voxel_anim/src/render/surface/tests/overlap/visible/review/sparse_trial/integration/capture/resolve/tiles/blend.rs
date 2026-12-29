@@ -12,17 +12,9 @@ pub(super) struct Blend {
 
 impl Blend {
     pub(super) fn render(device: &RenderDevice, entry: &str) -> RenderPipeline {
-        Self::render_source(device, entry, shader())
-    }
-
-    pub(super) fn render_source(
-        device: &RenderDevice,
-        entry: &str,
-        source: String,
-    ) -> RenderPipeline {
         let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
             label: Some("consume mixed overlay"),
-            source: ShaderSource::Wgsl(source.into()),
+            source: ShaderSource::Wgsl(shader().into()),
         });
         device.create_render_pipeline(&RawRenderPipelineDescriptor {
             label: Some(entry),
@@ -58,24 +50,13 @@ impl Blend {
         })
     }
 
-    pub(super) fn new(
-        device: &RenderDevice,
-        width: u32,
-        camera: Option<&bevy::render::view::ViewTarget>,
-    ) -> Self {
+    pub(super) fn new(device: &RenderDevice, width: u32) -> Self {
         Self {
-            scene: camera.map(scene::Scene::camera),
+            scene: None,
             full: Self::render(device, "blend_full"),
             tiled: Self::render(device, "blend_tiles"),
             inspect: pipeline(device, "inspect_blend"),
-            target: camera.map_or_else(
-                || gpu::texture(device, TextureFormat::Rgba16Float, width),
-                |v| {
-                    let msaa = v.sampled_main_texture().unwrap();
-                    assert_eq!(msaa.sample_count(), 4);
-                    msaa.create_view(&default())
-                },
-            ),
+            target: gpu::texture(device, TextureFormat::Rgba16Float, width),
         }
     }
 
@@ -84,7 +65,7 @@ impl Blend {
         encoder: &mut CommandEncoder,
         view: &Resolve,
         overlay: &Buffer,
-        heads: Option<(&Buffer, Option<&RenderPipeline>)>,
+        heads: Option<&Buffer>,
         background: Vec4,
     ) {
         let device = view.world.resource::<RenderDevice>();
@@ -92,9 +73,9 @@ impl Blend {
             (6, &view.mesh.opaque),
             (8, overlay.as_entire_binding()),
         ));
-        let pipeline = if let Some((heads, custom)) = heads {
+        let pipeline = if let Some(heads) = heads {
             entries = entries.extend_with_indices(((10, heads.as_entire_binding()),));
-            custom.unwrap_or(&self.tiled)
+            &self.tiled
         } else {
             &self.full
         };

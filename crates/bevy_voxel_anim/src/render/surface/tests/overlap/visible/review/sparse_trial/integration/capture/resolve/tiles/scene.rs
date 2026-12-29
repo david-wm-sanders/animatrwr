@@ -12,16 +12,6 @@ pub(super) struct Scene {
 }
 
 impl Scene {
-    pub(super) fn camera(view: &bevy::render::view::ViewTarget) -> Self {
-        let target = view.main_texture().clone();
-        assert_eq!(target.format(), TextureFormat::Rgba16Float);
-        Self {
-            view: target.create_view(&default()),
-            target,
-            pattern: None,
-        }
-    }
-
     pub(super) fn new(device: &RenderDevice, opaque: bool) -> Self {
         let target = device.create_texture(&TextureDescriptor {
             label: Some("resolved mixed transparency"),

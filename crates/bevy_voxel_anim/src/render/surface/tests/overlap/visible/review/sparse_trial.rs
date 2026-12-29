@@ -3,7 +3,6 @@ mod controls;
 mod correctness;
 mod integration;
 mod motion;
-mod outlines;
 mod uhd;
 use super::*;
 use crate::render::surface::tests::readback::chunks as readback;

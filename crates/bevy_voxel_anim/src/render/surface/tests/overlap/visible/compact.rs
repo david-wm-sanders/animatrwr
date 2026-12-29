@@ -1,7 +1,6 @@
 //! 7A. Winner addresses are in samples. Only byte counts depend on the format.
 use super::*;
 mod order;
-pub(super) use crate::render::test_support::surface::DepthOwner;
 pub(super) use order::Kernels;
 pub(super) use visibility::{
     WinnerFormat,

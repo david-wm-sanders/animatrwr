@@ -17,7 +17,6 @@ pub const VISIBILITY: &str = include_str!(concat!(
     "/src/voxel_visibility.wesl"
 ));
 pub const DEPTH: &str = include_str!("culling/depth.wesl");
-pub const PAGED: &str = include_str!("culling/paged.wesl");
 
 pub struct Camera {
     pub size: UVec2,
@@ -49,9 +48,7 @@ impl Camera {
 }
 
 pub struct View {
-    pub camera: Camera,
     pub frustum: Frustum,
-    pub raster_planes: [Vec4; 5],
     pub eligible: Vec<bool>,
 }
 
@@ -60,19 +57,7 @@ impl View {
         let frustum = camera
             .projection
             .compute_frustum(&GlobalTransform::from(camera.view));
-        // Preserve Bevy's planes for the 7A control. Its fifth plane
-        // uses w + z. The standalone reverse-Z raster accepts z <= w,
-        // so fine tests must keep the w - z plane active at the near edge.
-        let clip = camera.projection.get_clip_from_view() * camera.view.to_matrix().inverse();
-        let near = clip.row(3) - clip.row(2);
-        let mut raster_planes = std::array::from_fn(|i| frustum.half_spaces[i].normal_d());
-        raster_planes[4] = near / near.truncate().length();
-        Self {
-            camera,
-            frustum,
-            raster_planes,
-            eligible,
-        }
+        Self { frustum, eligible }
     }
 }
 
@@ -111,8 +96,6 @@ impl Character {
 pub struct Masks {
     pub stride: usize,
     pub bits: Vec<u32>,
-    // Stage 7A.5 only. One five-bit plane mask per view and original slot.
-    pub planes: Vec<u8>,
 }
 
 impl Masks {
@@ -121,7 +104,6 @@ impl Masks {
         Self {
             stride,
             bits: vec![0; (views + 1) * stride],
-            planes: Vec::new(),
         }
     }
 
@@ -142,10 +124,6 @@ impl Masks {
             }
         }
         masks
-    }
-
-    pub fn has(&self, row: usize, slot: usize) -> bool {
-        self.bits[row * self.stride + slot / 32] & (1 << (slot % 32)) != 0
     }
 }
 

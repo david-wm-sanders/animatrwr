@@ -28,45 +28,21 @@ pub const ENTRIES: [&str; 7] = [
 
 pub struct Compact(pub [ComputePipeline; 7]);
 
-// The fine list owns projection, including when a coarse region pass runs
-// first. A surface trial dispatches one character at a time in draw order.
-pub enum PointProjection<'a> {
-    Default,
-    Probe(&'a ComputePipeline),
-    Sweep(&'a ComputePipeline, &'a Buffer),
-}
-
-impl PointProjection<'_> {
-    pub fn bindings(
-        self,
-        gpu: &RenderResources,
-        frame: &Frame,
-        records: &Buffer,
-        default_kernel: &ComputePipeline,
-    ) -> (ComputePipeline, Vec<BindGroup>) {
-        let kernel = match self {
-            Self::Default => default_kernel,
-            Self::Probe(kernel) | Self::Sweep(kernel, _) => kernel,
-        };
-        let groups = frame
-            .batches
-            .iter()
-            .map(|b| {
-                let source = match (&frame.centres, &self) {
-                    (Some(centres), Self::Default) => (1, centres),
-                    _ => (14, &b.poses),
-                };
-                let inputs = [(0, &b.params), source, (2, &b.points), (3, records)];
-                if let Self::Sweep(_, sweep) = self {
-                    let [draw, poses, points, output] = inputs;
-                    bind(gpu, kernel, &[draw, poses, points, output, (15, sweep)])
-                } else {
-                    bind(gpu, kernel, &inputs)
-                }
-            })
-            .collect();
-        (kernel.clone(), groups)
-    }
+fn projection_groups(
+    gpu: &RenderResources,
+    frame: &Frame,
+    records: &Buffer,
+    kernel: &ComputePipeline,
+) -> Vec<BindGroup> {
+    frame
+        .batches
+        .iter()
+        .map(|b| {
+            let source = frame.centres.as_ref().map_or((14, &b.poses), |c| (1, c));
+            let inputs = [(0, &b.params), source, (2, &b.points), (3, records)];
+            bind(gpu, kernel, &inputs)
+        })
+        .collect()
 }
 
 pub struct Lists {
@@ -146,7 +122,7 @@ impl Compact {
     }
 
     pub fn prepare(&self, renderer: &Rasteriser, frame: &Frame, capacity: u32) -> Lists {
-        self.prepare_level(renderer, frame, capacity, None, PointProjection::Default)
+        self.prepare_level(renderer, frame, capacity, None)
     }
 
     pub fn allocate(renderer: &Rasteriser, bytes: [u64; 6], shared: Option<&Lists>) -> [Buffer; 6] {
@@ -183,7 +159,6 @@ impl Compact {
         frame: &Frame,
         capacity: u32,
         shared: Option<&Lists>,
-        mode: PointProjection,
     ) -> Lists {
         let device = &renderer.gpu.0;
         let side = if shared.is_some() {
@@ -208,8 +183,8 @@ impl Compact {
                 &entries,
             )
         };
-        let (projector, projection) =
-            mode.bindings(&renderer.gpu, frame, &records, &self.0[PROJECT]);
+        let projector = self.0[PROJECT].clone();
+        let projection = projection_groups(&renderer.gpu, frame, &records, &projector);
         let view = &frame.batches[0].params;
         let groups = [
             bind(

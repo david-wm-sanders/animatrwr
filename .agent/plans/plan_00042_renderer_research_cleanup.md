@@ -1,6 +1,6 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · 4A complete · [4B · Retire historical implementations](#4b--retire-historical-implementations) next · Baseline `9e86b55`
+**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · 4A complete · [4B · Retire historical implementations](#4b--retire-historical-implementations) [complete](#4b-results) · Stage 5 next · Baseline `9e86b55`
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
@@ -17,8 +17,8 @@ Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bev
 | [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits), [3W](#stage-3w--streaming-surface-readback), [3X](#stage-3x--motion-budgets-ordering-and-resize), [3Y](#stage-3y--mesh-intersections-and-sample-ordering) and [3Z](#stage-3z--native-winners-and-msaa-oit-routing) complete · Checkpoint B approved |
 | [3](#stage-3--rescue-the-regression-suite) | C · Remaining surface controls | [3AA](#stage-3aa--mixed-capture), [3AB](#stage-3ab--tiled-resolve-and-export), [3AC](#stage-3ac--live-mesh-batching), [3AD](#stage-3ad--outline-references) · Checkpoint B approved |
 | [4A](#4a--retire-profiling-filters) | Retire 19 historical filters and preserve three culling checks | Complete |
-| [4B](#4b--retire-historical-implementations) | Remove historical implementations and keep production regressions | Next · One combined pass |
-| [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
+| [4B](#4b--retire-historical-implementations) | Remove historical implementations and keep production regressions | [Complete](#4b-results) · 34,224 fewer Rust code lines |
+| [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Next · Checkpoint C |
 
 ## Initial survey
 
@@ -79,6 +79,25 @@ Locked offline metadata passed for `x86_64-pc-windows-msvc`. Reused the dependen
 **Inputs outside Git.** Ordinary plugin tests need no installed game or original captures. GPU cases can require a compatible adapter, the supervised harness, Windows ATL for static DXC, `RWR_DIR` pointing at a matching vanilla install and case-specific inputs. The evidence directory contains the inventories and Plan 27 hash manifests from `1504829` and `63fbe4a`. The ZIP contains tracked reference manifests and plans. Preserve the separate evidence directory when transferring the archive. Neither includes the installed game, Cargo caches or raw local GPU runs.
 
 **Checkpoint A** — Review the restoration evidence, keep list and archive candidates together before moving code. Publishing the tag is a separate decision.
+
+### Stage 4A recovery snapshot
+
+Use this snapshot to restore the refactored regression suite immediately before 4B. Use the [first archive](#restoration-results) for the original research implementations. Both ZIPs contain the entire tracked workspace. The tags and ZIPs remain local.
+
+| Item | Verified 29 December 2026 |
+| --- | --- |
+| Stage 4A commit | `8a0f4b241a7af718b5647bd4515d9f280080e597` |
+| Annotated tag | `renderer-research-8a0f4b2` |
+| Source ZIP | `experiments/archive/renderer-research-8a0f4b2.zip` · 8.79 MB |
+| ZIP SHA-256 | `4C27F63A20652A8ED1CA2A26371E6C2440A575E00875E529D09045CF24BC661F` |
+| Test inventories | `experiments/archive/renderer-research-8a0f4b2-evidence/` |
+| SHA-256 of `evidence.sha256` | `B315528ED7F1C012828BE077468402EDBBDBC7443FBDD6F47D8F9EF214D63EFC` |
+
+Created with `git archive --format=zip --output=experiments/archive/renderer-research-8a0f4b2.zip renderer-research-8a0f4b2`. Verified the embedded commit, ZIP integrity and extracted bytes of all 945 files against the tagged tree, including 70 WGSL and 34 WESL shaders. Normalising CRLF for comparison recovered the Git blob IDs of 925 files. The other 20 matched directly. The first ZIP still matches its recorded digest.
+
+**Restore test.** From the extracted root, `cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc` found all eight workspace packages. Using the existing Cargo cache, rebuild with `cargo test --offline --locked -p bevy_voxel_anim --lib --no-run` and repeat with `--features visibility-probe`. Both executables matched the [4A inventories](#4a--retire-profiling-filters) by test name and ignore flag. The default suite passed 326 tests and the probe suite passed 329. Each left 215 ignored tests disabled.
+
+**Recovery.** Check the ZIP with `Get-FileHash -Algorithm SHA256`, then extract to a fresh short directory. The longest extracted path under `%TEMP%\r42b` was 258 characters. Alternatively, from a clone containing the commit, run `git worktree add --detach C:\r42b 8a0f4b241a7af718b5647bd4515d9f280080e597` with an unused path. The external inputs listed above still apply to GPU experiments.
 
 ## Stage 3 — Rescue the regression suite
 
@@ -494,7 +513,7 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - [x] Preserve the 8D and Plan 18 controls. Extract the worker-local and shared-guide pose comparison for CPU verification.
 - [x] Check the inventories, preflight budgets, pose results and GPU pilot hashes. Record what stays with the research until Checkpoint B.
 
-**Scope · `9470031`.** Keep all 15 ignored [strategy profiles](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs) with the historical runner until Checkpoint B. The `view` descendants have their own inventory rows. These entry points depend on clock queries, resident buffers and the alternatives they compare. Moving them wholesale would bring those dependencies into the ordinary suite.
+**Scope · `9470031`.** Keep all 15 ignored [strategy profiles](https://github.com/david-wm-sanders/animatrwr/blob/8a0f4b241a7af718b5647bd4515d9f280080e597/crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs) with the historical runner until Checkpoint B. The `view` descendants have their own inventory rows. These entry points depend on clock queries, resident buffers and the alternatives they compare. Moving them wholesale would bring those dependencies into the ordinary suite.
 
 | Controls | What to preserve |
 | --- | --- |
@@ -804,7 +823,7 @@ The 40 CPU supervisor and series tests passed with `python -B -m unittest discov
 
 ## Stage 4 — Retire renderer research
 
-Use `62f9a5c` for the last source tree with all Stage 3 extractions and historical filters. The [verified archive](#restoration-results) preserves the original experiments at `9e86b55`.
+Use `62f9a5c` for the last source tree with all Stage 3 extractions and historical filters. The [first archive](#restoration-results) preserves the original experiments at `9e86b55`. The [4A snapshot](#stage-4a-recovery-snapshot) preserves the starting point for 4B.
 
 ### 4A — Retire profiling filters
 
@@ -849,13 +868,43 @@ Stage 3 moved tests and built production replacements. Stage 4A removed 1,250 ph
 
 Use the [inventory](ref/plan_00042_renderer_inventory.md) to trace dependencies. Its Stage 3 decisions to keep trials until Checkpoint B are now open for retirement. Preserve explicit ongoing commitments, including the [3U evidence](#stage-3u--sparse-surface-controls), two-ghost and moving-pane comparisons, pose crossover controls, active OIT integration and capture-to-PNG round trip.
 
-- [ ] Trace the retained entry points through module imports, shader includes, scripts and plan commands. Identify the small set of shared providers they require. Record the 4A revision and repeat the baseline count before editing.
-- [ ] **Raster and skinning · 24,393 lines in `standalone/raster/`.** Isolate the ghost fixture, depth snapshot and scene inputs. Use the 3F–3I production successors to retire superseded camera routes and their unused draw hook. Retire historical projection, culling, binning, subgroup, queue and timing implementations by family. Apply the same retention rule to the three culling checks rescued in 4A.
-- [ ] **Surfaces · 15,831 lines in `sparse_trial/`.** Retire superseded storage, replay, transparency, sorting and outline implementations. Keep shared production-facing tests for admission, precision, recovery, ordering, contours and export. Follow dependencies into parent modules and remove orphaned helpers, shaders and development dependencies.
-- [ ] Reconcile removed tests by family against the inventory. Record the production successor or the archived implementation each family tested. Redirect historical commands to the preserved revision and check active filters and links.
-- [ ] Run one combined verification pass using the 4A commands and compare lint findings. Recount with `tokei --files -o json -t Rust crates/bevy_voxel_anim/src`. Include all extracted helpers in the total. Record the net reduction from 78,392 and from 77,468 separately. Moving code to another directory earns no reduction.
+- [x] Preserve [4A at `8a0f4b2`](#stage-4a-recovery-snapshot) and repeat the Tokei baseline before editing. Confirmed 78,392 Rust code lines.
+- [x] Trace the retained entry points through module imports, shader includes, scripts and plan commands. Identify the small set of shared providers they require.
+- [x] **Raster and skinning · 24,393 lines in `standalone/raster/`.** Isolate the ghost fixture, depth snapshot and scene inputs. Use the 3F–3I production successors to retire superseded camera routes and their unused draw hook. Retire historical projection, culling, binning, subgroup, queue and timing implementations by family. Apply the same retention rule to the three culling checks rescued in 4A.
+- [x] **Surfaces · 15,831 lines in `sparse_trial/`.** Retire superseded storage, replay, transparency, sorting and outline implementations. Keep shared production-facing tests for admission, precision, recovery, ordering, contours and export. Follow dependencies into parent modules and remove orphaned helpers, shaders and development dependencies.
+- [x] Reconcile removed tests by family against the inventory. Record the production successor or the archived implementation each family tested. Redirect historical commands to the preserved revision and check active filters and links.
+- [x] Run one combined verification pass using the 4A commands and compare lint findings. Recount with `tokei --files -o json -t Rust crates/bevy_voxel_anim/src`. Include all extracted helpers in the total. Record the net reduction from 78,392 and from 77,468 separately. Moving code to another directory earns no reduction.
 
 Work across both families without intermediate checkpoints. Pause if a required consumer or production guarantee would be lost. Keep the changes together for review before Stage 5.
+
+**Dependency trace.** The two-ghost fixture needs two independent winner buffers, opaque depth, pose sampling and the mixed mesh provider. Use the Standard camera pass for each cloud and keep the independent CPU sample comparison. The three standalone pose controls live under `raster/tests/scale/poses.rs`. Keep the sparse hardware reference, native OIT routing and `scene_and_export` with its capture and resolve inputs. The benchmark skill uses the serial sparse fixture. No launch script invokes the historical scale or fusion drivers.
+
+### 4B results
+
+**Based on `8a0f4b2`.** Tokei counts **44,168 Rust code lines** under `crates/bevy_voxel_anim/src`, including the new fixture and all remaining test helpers. That removes **34,224** since 4A (43.7%) and **33,300** since `9e86b55` (43.0%). Both comparisons meet the 30,000–40,000 target. Use `tokei --files -o json -t Rust crates/bevy_voxel_anim/src` to reproduce the count.
+
+| Area | 4A | 4B |
+| --- | ---: | ---: |
+| `render/skinning/dispatch/tests/` | 24,520 | 117 |
+| `render/surface/tests/` | 28,640 | 18,512 |
+| Of which `sparse_trial/` | 15,831 | 5,710 |
+
+**Scope.** The approved removals cover the standalone raster tree, its private controls, 15 trial camera checks, the `TrialSurface` draw hook and obsolete sparse outline, capture, batching and overdraw variants. The [family inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) records the historical implementations and surviving checks. Restore the [4A snapshot](#stage-4a-recovery-snapshot) for retired experiments. The 190 affected links point to that revision. Active scripts and the serial benchmark example still use retained paths.
+
+**Replacement.** The [ghost fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts.rs) compiled alongside the trial before retirement. It runs two independent Standard camera passes through the same [rasterisation step](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) as the viewer and feeds their sample winners to the mixed MSAA provider. The production pass still presents each layer immediately after rasterisation. Keep the CPU comparison, both camera directions, equal-depth ties, crossing and sloped panes and bounded versus full output. All development dependencies still have consumers. No public API, manifest or lockfile changes.
+
+**Combined verification.** The 4A commands used the same locked workspace. Logs and exact inventories are under `target/renderer-cleanup/8a0f4b2/`. Comparing full names and ignored status gave identical changes in both builds. Retired 56 regular and 93 ignored tests, moved four effect references and one ghost test, and added one regular WGSL validation.
+
+| Check | Passed | Ignored |
+| --- | ---: | ---: |
+| `cargo test --locked -p bevy_voxel_anim --lib` | 271 | 122 |
+| Same with `--features visibility-probe` | 274 | 122 |
+| `cargo test --locked -p bevy_msaa_oit --lib` | 21 | 0 |
+| `cargo test --workspace --locked` | 663 | 165 |
+
+- Formatting, locked workspace check with all targets, strict plugin library Clippy and `git diff --check` passed. The plugin test lint inventory matched all 21 previous findings by file, lint and message (13 chunk conversions, five empty assertions and three unfulfilled expectations).
+- Both strict repository Clippy commands remain blocked. This run reached the 21 plugin test findings as well as existing errors in `hollowrwr`, `rwr_data`, `bevy_rwr_assets` and `rwr_catalog`. The standalone catalogue still reports the same three errors.
+- Stage 5 must run the supervised GPU comparisons, including `verify_bevy_ghosts`, the moving pane and `scene_and_export`. Compiling the GPU fixtures and validating their shaders leaves image parity unverified. Keep the earlier 3U reference discrepancy open.
 
 ## Stage 5 — Verify and review
 

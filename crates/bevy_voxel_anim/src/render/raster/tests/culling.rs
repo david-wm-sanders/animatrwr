@@ -3,12 +3,12 @@ use crate::{
     bounds::BoneBounds,
     render::test_support::{
         culling::{
-            Camera, Character, DEPTH, Masks, PAGED, VISIBILITY, View,
+            Camera, Character, DEPTH, Masks, VISIBILITY, View,
             coverage::{Coverage, SUB},
             hidden, query,
         },
         raster::Instance,
-        shader::{kernel_bindings, trial::EFFECTS, validate},
+        shader::{kernel_bindings, validate},
         tiling::compact::SOURCE,
     },
 };
@@ -128,19 +128,4 @@ fn depth_variants_bind_only_the_levels_they_read() {
         assert_eq!(kernel_bindings(&m, "select_draws"), select);
         assert_eq!(kernel_bindings(&m, "covered"), covered);
     }
-}
-
-#[test]
-fn depth_filter_uses_packed_surface_inputs() {
-    let module = validate(EFFECTS, Some("SCENE_DEPTH")).unwrap();
-    assert_eq!(kernel_bindings(&module, "pack_surface"), [0, 5, 16, 17]);
-}
-
-#[test]
-fn tiled_pair_bindings() {
-    let module = validate(PAGED, None).unwrap();
-    assert_eq!(
-        kernel_bindings(&module, "gather_tiles"),
-        [2, 8, 9, 18, 19, 20, 21, 22, 23]
-    );
 }

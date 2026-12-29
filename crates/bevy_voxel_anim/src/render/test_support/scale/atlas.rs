@@ -3,7 +3,7 @@ use super::{Limits, MIB, PAGE_POINTS, SAMPLES, Stop, TILE_BYTES};
 use crate::render::test_support::{
     raster::{Draw, end_rank},
     tiling::{
-        RECORD, SIDE,
+        SIDE,
         compact::{BLOCK, THREADS, budget},
     },
 };
@@ -62,32 +62,12 @@ pub struct Region {
 pub(crate) enum Style {
     Classic,
     Main,
-    Standard,
-    Enhanced,
-    StandardReject,
-    EnhancedReject,
     StandardCompact,
-    EnhancedCompact,
 }
 
 impl Style {
-    pub(crate) fn filtered(self) -> bool {
-        !matches!(self, Self::Classic | Self::Main)
-    }
-
-    pub fn reject_empty(self) -> bool {
-        matches!(self, Self::StandardReject | Self::EnhancedReject)
-    }
-
     pub fn compact(self) -> bool {
-        matches!(self, Self::StandardCompact | Self::EnhancedCompact)
-    }
-
-    pub fn glow(self) -> bool {
-        matches!(
-            self,
-            Self::Enhanced | Self::EnhancedReject | Self::EnhancedCompact
-        )
+        self == Self::StandardCompact
     }
 
     pub(crate) fn layers(self) -> u32 {
@@ -150,9 +130,6 @@ impl RasterTiles {
 }
 
 pub struct Layout {
-    pub raster: RasterTiles,
-    pub style: Style,
-    pub size: UVec2,
     pub regions: Vec<Region>,
     pub buffers: [u64; 6],
     pub winners: u64,
@@ -161,26 +138,6 @@ pub struct Layout {
 }
 
 impl Layout {
-    // Keep the surface directory at 8 px. Only the count, scan and
-    // scatter buffers are indexed on the finer grid.
-    pub fn subdivide(&mut self, raster: RasterTiles, ids: u32, limit: u32, binding: u64) {
-        assert_eq!(self.raster, RasterTiles::Eight);
-        assert_ne!(raster.bins(), RasterTiles::Eight);
-        let [records, cursors, ..] = self.buffers;
-        // Each 4-byte parent cursor becomes four child cursors.
-        let tiles = u32::try_from(cursors).unwrap();
-        assert!(self.shade.truncate().max_element() <= limit / 2);
-        assert!(tiles.div_ceil(BLOCK) <= limit);
-        self.buffers = budget(
-            tiles,
-            u32::try_from(records / RECORD).unwrap(),
-            ids,
-            binding,
-        )
-        .expect("4 px bin allocation exceeds binding limit");
-        self.raster = raster;
-    }
-
     pub fn new(size: UVec2, requests: &[Request], ids: u32, limits: &Limits) -> Result<Self, Stop> {
         Self::for_style(size, requests, ids, limits, Style::Classic)
     }
@@ -269,9 +226,6 @@ impl Layout {
             return Err(Stop::Binding);
         }
         Ok(Self {
-            raster: RasterTiles::Eight,
-            style,
-            size,
             regions,
             buffers,
             winners,

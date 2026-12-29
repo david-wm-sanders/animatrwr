@@ -49,8 +49,6 @@ pub(in crate::render) fn sweep(t: f32) -> Effect {
 // Independent linear-light reference, before conversion to straight sRGB.
 pub(in crate::render) type Effect = [f32; 4];
 pub(in crate::render) const SOLID: Effect = [1., 0., 0., 0.];
-pub(in crate::render) const OFF: Effect = [0.; 4];
-pub(in crate::render) const HALF: Effect = [0.5, 0., 0., 0.];
 pub(in crate::render) const NEAR: Effect = [1., 0., 0., 1.];
 
 fn smooth(t: f32) -> f32 {

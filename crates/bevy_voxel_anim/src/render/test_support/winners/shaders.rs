@@ -31,7 +31,6 @@ const SOURCE: &str = concat!(
 const DIRECT: &str = include_str!("shaders/direct.wgsl");
 const CACHED: &str = include_str!("shaders/cache.wgsl");
 const TRACE: &str = include_str!("shaders/trace.wgsl");
-pub(in crate::render) const CACHE_BYTES: u32 = 16 * 16 * 4;
 
 fn reads(cached: bool) -> &'static str {
     if cached { CACHED } else { DIRECT }

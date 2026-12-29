@@ -1,9 +1,5 @@
 //! Compare isolated winners with the final resolved frame. Keep the
 //! analytical three-position checks independent of the GPU pages.
-mod bins;
-mod lists;
-mod panes;
-mod stored;
 use super::*;
 use bevy::prelude::{AlphaMode, Mut};
 
@@ -25,7 +21,7 @@ fn change(app: &mut App, cam: Entity) -> Mut<'_, Ghosts> {
 fn shot(app: &mut App, cam: Entity, mixed: bool) -> Vec<u8> {
     app.update();
     let image = screenshot(app, cam);
-    // Repeat mixed fixtures with D.1 scheduling, outside the timed windows.
+    // Compare bounded dispatch with the full view.
     if mixed && ghosts(app, cam).bounded {
         change(app, cam).bounded = false;
         let control = screenshot(app, cam);
@@ -34,10 +30,8 @@ fn shot(app: &mut App, cam: Entity, mixed: bool) -> Vec<u8> {
         change(app, cam).bounded = true;
         app.update();
     }
-    stored::demand::compare(app, cam, &image, mixed);
     let pair = ghosts(app, cam);
     assert_eq!(pair.mixed.load(Ordering::Relaxed), mixed);
-    assert!(pair.pending.lock().unwrap().is_none());
     if mixed {
         assert_eq!(
             app.world().resource::<MsaaOitDiagnostics>().rendered(cam),
@@ -113,17 +107,11 @@ fn compare(app: &App, cam: Entity, image: &[u8], plane: Option<f32>) {
 
 fn compare_coverage(app: &App, cam: Entity, image: &[u8], plane: Option<f32>, half_pane: bool) {
     let pair = ghosts(app, cam);
-    let gpu = &app
-        .sub_app(RenderApp)
-        .world()
-        .resource::<Host>()
-        .pipes
-        .renderer
-        .gpu;
-    let pages = pair
-        .states
-        .each_ref()
-        .map(|s| words::<Pair>(gpu, &s.runner.stream.saved));
+    let gpu = &app.sub_app(RenderApp).world().resource::<Host>().0;
+    let pages: [Vec<[u32; 2]>; 2] = pair.states.each_ref().map(|s| {
+        let bytes = crate::point_pool::tests::read_buffer(gpu, &s.pass.buffers[&Slot::Output]);
+        bytemuck::pod_collect_to_vec(&bytes)
+    });
     let eye = app.world().get::<Transform>(cam).unwrap().translation.z;
     let clip = app.world().get::<BevyCamera>(cam).unwrap().clip_from_view();
     let glass = plane.map(|z| clip.project_point3(Vec3::NEG_Z * (eye - z).abs()).z);
@@ -299,21 +287,11 @@ fn characters(app: &mut App, cam: Entity) {
         .join("media/packages/vanilla/models/soldier_agent_female.xml");
     let agent =
         bevy_rwr_assets::parse_voxel_model(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let id = render_id(app, cam);
     let world = app.sub_app(RenderApp).world();
-    let host = world.resource::<Host>();
-    let key = ghosts(app, cam).states[0].key;
-    let models = [host.model.clone(), agent];
+    let (model, clip) = running_cowboy();
+    let models = [model, agent];
     let origins = models.each_ref().map(|model| -model.rest_pose_center);
-    let states = models.map(|model| {
-        State::for_model(
-            host,
-            key,
-            review(world.get::<ExtractedView>(id).unwrap()),
-            model,
-            host.clip.clone(),
-        )
-    });
+    let states = models.map(|model| Cloud::new(world, model, clip.clone()));
     {
         let mut pair = change(app, cam);
         pair.states = states;
@@ -339,7 +317,7 @@ fn characters(app: &mut App, cam: Entity) {
 #[test]
 #[ignore = "Requires the supervised GPU harness and installed vanilla assets"]
 fn verify_bevy_ghosts() {
-    configured_case(setup, |app| {
+    supervised_device(setup, |app| {
         let cam = camera_pair(app);
         controls(app, cam);
         moving(app, cam);

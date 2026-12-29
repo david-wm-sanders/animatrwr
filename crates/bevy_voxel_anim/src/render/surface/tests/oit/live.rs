@@ -33,7 +33,6 @@ pub fn eligible(m: &StandardMaterial) -> Result<(), &'static str> {
 pub enum Pathway {
     Scan,
     Bins,
-    Reuse,
 }
 
 fn tile(x: u32, y: u32) -> Tile {

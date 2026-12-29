@@ -44,40 +44,14 @@ fn only_fading_surfaces_read_the_opacity_uniform() {
     }
 }
 
-// Plan 25's dense controls still compare against the original outline and
-// projection kernels. Keep their contracts distinct from the viewer's.
-mod trial {
+// CPU references for independent surface effects and packed coverage.
+mod references {
     use super::{array_stride, kernel_bindings, validate};
-    use crate::render::test_support::shader::trial::{EFFECTS, contour_shader};
     use crate::render::test_support::surface::{
         DECODE, DepthOwner, Hit, NEAR, SOLID, compose, shade, sweep,
     };
     use crate::render::test_support::tiling::compact::SOURCE;
     use bevy::prelude::Vec4;
-
-    #[test]
-    fn contour_interface_parses() {
-        let module = naga::front::wgsl::parse_str(&contour_shader()).unwrap();
-        assert_eq!(kernel_bindings(&module, "contour_view"), [0, 1, 2, 3]);
-    }
-
-    #[test]
-    fn effect_bindings_validate() {
-        let staged = validate(EFFECTS, None).unwrap();
-        let fused = validate(EFFECTS, Some("FUSED")).unwrap();
-        assert_eq!(kernel_bindings(&staged, "collect"), [0, 1, 5, 6, 7]);
-        let active = validate(EFFECTS, Some("FUSED,POINT_EFFECTS")).unwrap();
-        assert_eq!(kernel_bindings(&fused, "project_fused"), [0, 2, 3, 14]);
-        assert_eq!(kernel_bindings(&active, "project_fused"), [0, 2, 3, 14, 15]);
-        assert_eq!(kernel_bindings(&fused, "collect_projected"), [5, 6, 7]);
-        assert_eq!(kernel_bindings(&active, "collect_projected"), [5, 6, 7]);
-        assert_eq!(kernel_bindings(&fused, "collect"), [0, 2, 5, 6, 7, 14]);
-        assert_eq!(kernel_bindings(&staged, "pack_surface"), [0, 5, 16]);
-        assert_eq!(kernel_bindings(&staged, "unpack_surface"), [0, 1, 3, 7, 16]);
-        assert_eq!(kernel_bindings(&fused, "unpack_surface"), [0, 3, 7, 16]);
-        // A uniform or capsule fade must not depend on centres or matrices.
-        assert_eq!(kernel_bindings(&staged, "collect_static"), [0, 2, 5, 7]);
-    }
 
     #[test]
     fn height_and_distance_are_independent() {

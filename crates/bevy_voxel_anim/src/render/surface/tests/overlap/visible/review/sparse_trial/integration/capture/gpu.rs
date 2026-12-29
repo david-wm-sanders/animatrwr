@@ -6,12 +6,9 @@ const RGBA: TextureFormat = TextureFormat::Rgba16Float;
 const ID: TextureFormat = TextureFormat::R32Uint;
 
 #[derive(Clone, Copy)]
-pub(super) enum Capture<'a> {
-    Packed(&'a RenderPipeline),
+pub(super) enum Capture {
     Lists,
     Marked,
-    Count,
-    Scatter,
 }
 
 pub(super) struct Trial<'w> {
@@ -22,8 +19,6 @@ pub(super) struct Trial<'w> {
     peel: RenderPipeline,
     collect: RenderPipeline,
     unmarked: Option<RenderPipeline>,
-    count: Option<RenderPipeline>,
-    scatter: Option<RenderPipeline>,
     inspect: ComputePipeline,
     pub(super) opaque: TextureView,
     pub(super) list_depth: TextureView,
@@ -65,16 +60,6 @@ pub(super) fn mesh_pipeline(
     entry: &'static str,
     list: bool,
 ) -> RenderPipeline {
-    mesh_pipeline_with_vertex(device, shader, "vertex", entry, list)
-}
-
-pub(super) fn mesh_pipeline_with_vertex(
-    device: &RenderDevice,
-    shader: &wgpu::ShaderModule,
-    vertex: &'static str,
-    entry: &'static str,
-    list: bool,
-) -> RenderPipeline {
     let targets = [RGBA, ID].map(|format| {
         Some(ColorTargetState {
             format,
@@ -87,7 +72,7 @@ pub(super) fn mesh_pipeline_with_vertex(
         layout: None,
         vertex: RawVertexState {
             module: shader,
-            entry_point: Some(vertex),
+            entry_point: Some("vertex"),
             buffers: &[],
             compilation_options: default(),
         },
@@ -120,28 +105,19 @@ pub(super) fn mesh_pipeline_with_vertex(
 
 impl<'w> Trial<'w> {
     pub(super) fn new(world: &'w World) -> Self {
-        Self::with_capture(world, false, UVec2::splat(SIZE), None)
+        Self::with_capture(world, false, UVec2::splat(SIZE))
     }
 
-    pub(super) fn with_capture(
-        world: &'w World,
-        full_view: bool,
-        size: UVec2,
-        shared_depths: Option<(TextureView, TextureView)>,
-    ) -> Self {
+    pub(super) fn with_capture(world: &'w World, full_view: bool, size: UVec2) -> Self {
         let device = world.resource::<RenderDevice>();
         let shader = device.create_and_validate_shader_module(ShaderModuleDescriptor {
             label: Some("mesh fragments"),
             source: ShaderSource::Wgsl(include_str!("capture.wgsl").into()),
         });
         let pipeline = |entry, list| mesh_pipeline(device, &shader, entry, list);
-        let (opaque, list_depth) = shared_depths.unwrap_or_else(|| {
-            assert_eq!(size.x, size.y);
-            (
-                texture(device, DEPTH, size.x),
-                texture(device, DEPTH, size.x),
-            )
-        });
+        assert_eq!(size.x, size.y);
+        let opaque = texture(device, DEPTH, size.x);
+        let list_depth = texture(device, DEPTH, size.x);
         Self {
             world,
             size,
@@ -150,8 +126,6 @@ impl<'w> Trial<'w> {
             peel: pipeline("peel", false),
             collect: pipeline(if full_view { "collect_view" } else { "collect" }, true),
             unmarked: full_view.then(|| pipeline("collect_dense", true)),
-            count: full_view.then(|| pipeline("count_samples", true)),
-            scatter: full_view.then(|| pipeline("scatter_samples", true)),
             inspect: device.create_compute_pipeline(&RawComputePipelineDescriptor {
                 label: Some("read peel"),
                 layout: None,
@@ -317,36 +291,24 @@ impl<'w> Trial<'w> {
         panes: &Buffer,
         order: &[u32],
         (heads, nodes): &(Buffer, Buffer),
-        mode: Capture<'_>,
+        mode: Capture,
     ) {
         let pipeline = match mode {
-            Capture::Packed(pipeline) => pipeline,
             Capture::Marked => &self.collect,
             Capture::Lists => self.unmarked.as_ref().unwrap_or(&self.collect),
-            Capture::Count => self.count.as_ref().unwrap(),
-            Capture::Scatter => self.scatter.as_ref().unwrap(),
         };
-        let mut entries = DynamicBindGroupEntries::new_with_indices((
+        let entries = BindGroupEntries::with_indices((
             (0, panes.as_entire_binding()),
             (1, &self.opaque),
             (3, heads.as_entire_binding()),
+            (4, nodes.as_entire_binding()),
         ));
-        if !matches!(mode, Capture::Count) {
-            let binding = if matches!(mode, Capture::Packed(_)) {
-                7
-            } else {
-                4
-            };
-            entries = entries.extend_with_indices(((binding, nodes.as_entire_binding()),));
-        }
         let group = self.device.create_bind_group(
             "mesh capture",
             &pipeline.get_bind_group_layout(0).into(),
             &entries,
         );
-        if !matches!(mode, Capture::Scatter) {
-            encoder.clear_buffer(heads, 0, None);
-        }
+        encoder.clear_buffer(heads, 0, None);
         {
             // A depth-only pass with writes disabled. Only the list receives colour.
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {

@@ -42,7 +42,6 @@ pub fn distance2(a: u32, b: u32, width: u32) -> u32 {
 pub struct Projection {
     pub height: f32,
     pub point: f32,
-    pub depth: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -132,7 +131,6 @@ fn fractional_lines_preserve_integer_masks_and_the_far_floor() {
     let mut pose = Projection {
         height: 10.,
         point: 0.3,
-        depth: 1000.,
     };
     for rule in [Rule::Height, Rule::Point] {
         let [inner, outer] = rule.widths(pose);

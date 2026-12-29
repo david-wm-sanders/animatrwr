@@ -182,6 +182,35 @@ impl CameraPass {
             .collect::<Vec<_>>();
         device.create_bind_group("Standard raster", layout, &entries)
     }
+
+    // Keep winner generation independent of presentation. An OIT provider can
+    // consume the same per-sample output without first drawing it as opaque.
+    pub(super) fn rasterise(
+        &self,
+        device: &RenderDevice,
+        depth: &ViewDepthStencilTexture,
+        ctx: &mut RenderContext,
+    ) {
+        let encoder = ctx.command_encoder();
+        for slot in [Slot::Cursors, Slot::Status] {
+            encoder.clear_buffer(&self.buffers[&slot], 0, None);
+        }
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("Rasterise Standard voxels"),
+            ..default()
+        });
+        for (pipeline, bindings, groups) in &self.ready.stages {
+            let group = self.bind(
+                device,
+                &pipeline.get_bind_group_layout(0).into(),
+                bindings,
+                depth,
+            );
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &*group, &[]);
+            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        }
+    }
 }
 
 pub(super) fn compose(
@@ -195,27 +224,7 @@ pub(super) fn compose(
         return;
     };
     for camera in &layers.passes {
-        let encoder = ctx.command_encoder();
-        for slot in [Slot::Cursors, Slot::Status] {
-            encoder.clear_buffer(&camera.buffers[&slot], 0, None);
-        }
-        {
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                label: Some("Rasterise Standard voxels"),
-                ..default()
-            });
-            for (pipeline, bindings, groups) in &camera.ready.stages {
-                let group = camera.bind(
-                    &device,
-                    &pipeline.get_bind_group_layout(0).into(),
-                    bindings,
-                    depth,
-                );
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &*group, &[]);
-                pass.dispatch_workgroups(groups.x, groups.y, groups.z);
-            }
-        }
+        camera.rasterise(&device, depth, &mut ctx);
         let pipeline = &camera.ready.present;
         let group = camera.bind(
             &device,

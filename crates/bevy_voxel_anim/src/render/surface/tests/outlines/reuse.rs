@@ -59,6 +59,17 @@ impl Key {
 fn field_key_separates_appearance_from_geometry() {
     let rev = Revisions::default();
     let base = Key::new(rev, BASE, false);
+    let recoloured = Style {
+        tint: FLASH.tint,
+        intensity: FLASH.intensity,
+        ..BASE
+    };
+    for weighted in [false, true] {
+        assert_eq!(
+            Key::new(rev, BASE, weighted),
+            Key::new(rev, recoloured, weighted)
+        );
+    }
     assert_eq!(base, Key::new(rev, FLASH, false));
     assert_ne!(
         base,

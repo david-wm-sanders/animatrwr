@@ -68,22 +68,6 @@ fn point_page(
 }
 
 fn connect(app: &mut App, camera: Entity, opacity: f32) -> Result<Entity, InputError> {
-    connect_with_layout(app, camera, opacity, None)
-}
-
-pub(super) fn connect_fixed(app: &mut App, camera: Entity, layout: Layout) {
-    let view = connect_with_layout(app, camera, 0.5, Some(layout)).unwrap();
-    let world = app.sub_app(RenderApp).world();
-    let scratch = &world.get::<Surfaces>(view).unwrap().scratch;
-    eprintln!("projected_winner_bytes,{}", scratch.winners.size());
-}
-
-fn connect_with_layout(
-    app: &mut App,
-    camera: Entity,
-    opacity: f32,
-    projected: Option<Layout>,
-) -> Result<Entity, InputError> {
     let world = app.sub_app_mut(RenderApp).world_mut();
     let route = world.resource::<Route>();
     let view = route.view;
@@ -96,21 +80,8 @@ fn connect_with_layout(
     if !compact::order_fits(&limits, 1, route.draws.len()) {
         return Err(InputError::Capacity);
     }
-    let mut mixed = ProviderView::new::<Surfaces>(device)?;
-    let layout = if let Some(layout) = projected {
-        assert_eq!(layout.size, size);
-        assert_eq!(layout.words.len(), route.draws.len());
-        let bounds = layout
-            .regions
-            .iter()
-            .map(|r| r.screen)
-            .reduce(|a, b| a.union(b))
-            .ok_or(InputError::Empty)?;
-        mixed = mixed.with_bounds(bounds);
-        layout
-    } else {
-        moving_layout(device, size, route.draws.len())?
-    };
+    let mixed = ProviderView::new::<Surfaces>(device)?;
+    let layout = moving_layout(device, size, route.draws.len())?;
     let (layout, scratch) = allocate(world, layout)?;
     let surfaces = Surfaces {
         layout,
@@ -194,37 +165,6 @@ fn cloud_only(world: &World, view: Entity, encoder: &mut CommandEncoder) {
     });
     frame.order_compact(encoder, &trial.output, &surfaces.kernels, None);
     trial.blend(world, view, encoder);
-}
-
-pub(super) fn page_count(world: &World) -> usize {
-    world
-        .get::<Surfaces>(world.resource::<Route>().view)
-        .unwrap()
-        .layout
-        .pages
-        .len()
-}
-
-pub(super) fn check_fixed(app: &App, camera: Entity, mixed: bool) {
-    let world = app.sub_app(RenderApp).world();
-    let surfaces = world
-        .get::<Surfaces>(world.resource::<Route>().view)
-        .unwrap();
-    assert_eq!(
-        surfaces.recorded.load(Ordering::Relaxed),
-        driver::completed(app)
-    );
-    assert_eq!(surfaces.mixed.load(Ordering::Relaxed), mixed);
-    let pool = surfaces.scratch.pool.as_ref().unwrap();
-    assert!((1..=pool.capacity).contains(&count(world, pool)));
-    if mixed {
-        assert_eq!(
-            app.world()
-                .resource::<MsaaOitDiagnostics>()
-                .rendered(camera),
-            Some(Ok(()))
-        );
-    }
 }
 
 fn gather_inputs(

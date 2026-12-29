@@ -6,7 +6,6 @@ use crate::render::test_support::{
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Dispatch {
-    Individual,
     Padded,
     Ranges,
 }

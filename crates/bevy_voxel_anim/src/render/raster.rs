@@ -479,6 +479,7 @@ mod tests {
     mod coverage;
     mod culling;
     mod effects;
+    mod ghosts;
     mod plugin;
     mod scale;
     mod subgroups;
