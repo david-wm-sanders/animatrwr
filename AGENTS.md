@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Agent workflow | [00023 · Stage 6](.agent/plans/plan_00023_agent_guidance.md#stage-6--planning-maintenance) · Compare planning maintenance options before Checkpoint C. |
+| Agent workflow | [00023 · Stage 7](.agent/plans/plan_00023_agent_guidance.md#stage-7--trial-and-adoption) · Adopt the checklists and repeat the lookup trials. |
 | Portable Bevy guide | [00044 · Stage 2](.agent/plans/plan_00044_bevy_application_architecture.md#handover) · Design the skill entry point. |
 | Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 

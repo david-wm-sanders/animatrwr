@@ -1,15 +1,15 @@
 # animatrwr — Agent guidance and development workflow
 
-**Status** — [Stage 5 complete](#stage-5-results) · [Stage 6](#stage-6--planning-maintenance) next
+**Status** — [Checkpoint C approved](#checkpoint-c-review) · [Stage 7](#stage-7--trial-and-adoption) next
 
 Can a fresh agent explain a past decision, choose appropriate checks and resume work at the right checkpoint without reading an entire investigation? Keep [AGENTS.md](../../AGENTS.md) short enough to scan before starting a task.
 
 ## Handover
 
-- **Resume** — [Stage 6](#stage-6--planning-maintenance). Compare a checklist, a skill and a read-only planning helper.
-- **Last verified** — [Stage 5 recovery trial](#stage-5-results) at `03da5cf`. All three renderer source archives matched Git.
-- **Review** — [Checkpoint B approved](#checkpoint-b-review). Stop at Checkpoint C after Stage 6.
-- **Next action** — Use the moves of Plans 18 and 42 and the creation of Plan 43 to estimate maintenance costs and time saved.
+- **Resume** — [Stage 7](#stage-7--trial-and-adoption). Adopt the planning and research retirement checklists.
+- **Last verified** — [Archive rehearsal and fixture checks](#stage-6-results) at `a5e4c04`. The read-only trial changed no plans on disk.
+- **Review** — Checkpoint C approved. Stop at Checkpoint D after the adoption trials.
+- **Next action** — Create the separate helper plan, publish the checklists and repeat the lookup trials.
 - **Known issues** — [Historical replay](#recovery-gaps) still depends on local inputs. [20 test lint diagnostics](#restore-strict-clippy-for-the-animation-crate) remain deferred.
 
 ## Progress
@@ -21,8 +21,8 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 | 3 | [Verification matrix](#stage-3--verification-matrix) | [Complete](#stage-3-results) |
 | 4 | [Handover convention](#stage-4--handover-convention) | [Complete](#stage-4-results) · [Checkpoint B approved](#checkpoint-b-review) |
 | 5 | [Research lifecycle](#stage-5--research-lifecycle) | [Complete](#stage-5-results) |
-| 6 | [Planning maintenance](#stage-6--planning-maintenance) | Next · Checkpoint C |
-| 7 | [Trial and adoption](#stage-7--trial-and-adoption) | Proposed · Checkpoint D |
+| 6 | [Planning maintenance](#stage-6--planning-maintenance) | [Complete](#stage-6-results) · [Checkpoint C approved](#checkpoint-c-review) |
+| 7 | [Trial and adoption](#stage-7--trial-and-adoption) | Next · Checkpoint D |
 
 ## Where guidance belongs
 
@@ -336,12 +336,58 @@ Fetch with `git fetch origin tag gpu-benchmark-research-4701dc8` if needed. All 
 
 ## Stage 6 — Planning maintenance
 
-- [ ] Compare a written checklist, a planning skill and a small cross-platform Python helper. Use the moves of Plans 18 and 42 and the creation of Plan 43 as a realistic test case. Estimate upkeep and how often each option saves work.
-- [ ] Consider separate operations for choosing the next number across both directories, creating a plan from a template, checking links and heading anchors, and previewing archive moves with relative link rewrites in both directions.
-- [ ] Flag stale root priorities, references to retired files and unresolved checkboxes for human review. Distinguish historical links, local evidence and pinned Git revisions. Leave interpretation of superseded work and selection of successor tasks to the reviewer.
-- [ ] Specify a read-only report first. Test proposed edits on disposable fixtures covering renamed headings, duplicate anchors, ignored plan files, Windows and POSIX paths, missing targets and unrelated edits. Require an explicit archive decision and reviewable diff before applying a move.
+- [x] Compare a written checklist, a planning skill and a small cross-platform Python helper. Use the moves of Plans 18 and 42 and the creation of Plan 43 as a realistic test case. Estimate upkeep and how often each option saves work.
+- [x] Consider separate operations for choosing the next number across both directories, creating a plan from a template, checking links and heading anchors, and previewing archive moves with relative link rewrites in both directions.
+- [x] Flag stale root priorities, references to retired files and unresolved checkboxes for human review. Distinguish historical links, local evidence and pinned Git revisions. Leave interpretation of superseded work and selection of successor tasks to the reviewer.
+- [x] Specify a read-only report first. Test proposed edits on disposable fixtures covering renamed headings, duplicate anchors, ignored plan files, Windows and POSIX paths, missing targets and unrelated edits. Require an explicit archive decision and reviewable diff before applying a move.
 
-**Checkpoint C** — Choose which workflow to document and whether automation merits a separate implementation task. No tool or personal configuration changes are part of this planning pass.
+### Stage 6 results
+
+**Frequency.** From numbering at `bf045f3` through `a5e4c04`, first-parent history shows 28 new plans in 24 commits and 21 active-to-archive moves in 17 commits. Counted additions and deletions by number with `git log --first-parent --name-status --no-renames`. A rename within the same directory counts as neither. Plan 38 arrived already archived. Squashes hide some activity.
+
+**Archive rehearsal.** Read the Markdown trees either side of `bdd522d` with `git ls-tree` and `git cat-file --batch`. In memory, move Plans 18 and 42 together, resolve each relative destination from its original file, map both ends to their final locations and recompute the relative path. Reversing the moves restored every original document.
+
+| Option | Likely saving | Upkeep and limits |
+| --- | --- | --- |
+| Short checklist in the existing guide | Useful at every handover, especially for approval, ownership and deferred work | Low. Update when the conventions change. Every link calculation still needs doing. |
+| Dedicated planning skill | Could guide frequent multi-plan handovers and less familiar contributors | Moderate. Another entry point, examples and instructions to keep aligned. Little extra value while the procedure fits one checklist. |
+| Small read-only Python helper | Check links on edits and preview archive moves. This rehearsal found 169 incoming and 796 outgoing path edits across 24 existing documents. | Higher. Maintain path and Markdown fixtures as syntax changes. Unsupported cases need explicit review. |
+
+Of the 24 documents, 16 matched the committed text exactly after mechanical rewrites. Eight differed and Plan 43 was new. A valid link to archived Plan 18 would still send someone to the old ECS task. The actual [handover](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) redirects work to Plan 43. Keep that judgement with the reviewer. Time saved remains unmeasured.
+
+### Proposed read-only report
+
+| Operation | Result |
+| --- | --- |
+| Next number | Scan direct plan files in both directories on disk, including ignored drafts. Exclude `ref/`. Report duplicate numbers, malformed names and exhaustion. The next number before `bdd522d` was 00043. At `a5e4c04` it was 00045 across 12 active and 32 archived plans. A suggestion reserves nothing. |
+| Template | Start from a short example with purpose, [handover](#stage-4--handover-convention), linked stages, checks and review log. A future helper could print a draft. Recheck the destination before manual creation. |
+| Check | Group findings by source file, line, original destination and reason. Separate new failures from inherited issues, local evidence and review notes. Include the revision and working-tree scope. |
+| Archive preview | Accept explicit plan paths. Show the proposed move map, a unified diff and unresolved decisions. Preserve anchors, queries, line endings and unrelated edits. Refuse collisions and re-run if inputs change. |
+
+**Report categories**
+
+- **Fix before moving** — New broken relative paths or headings, links relying on an ignored draft, destinations outside the workspace and ambiguous move targets. Show proposed paths relative to the workspace with forward slashes.
+- **Review** — Flag archived priorities, stale stage labels and open boxes by section. Plan 18 retained 58 unchecked items after the move. Plan 42 had none. Plan 43 began with 22. Check the review logs before transferring work. Keep a historical citation when it still explains a decision.
+- **Historical or local** — Report retired paths separately. At `a5e4c04`, all 190 inline links pinned to `8a0f4b2` referenced files present there and absent at HEAD. Check the pinned tree locally when available, otherwise report it as unverified. Treat `target/`, `experiments/` and `renders/` as local evidence. Leave external URLs unchanged.
+
+### Disposable fixture results
+
+Ran a temporary Python comparison in memory with `PureWindowsPath` and `PurePosixPath`. Both produced two inbound and three outgoing edits and reversed exactly. This exercised path syntax on Windows. A native POSIX filesystem and full Markdown parser remain untested.
+
+| Fixture | Outcome |
+| --- | --- |
+| Two simultaneous moves, duplicate headings and a renamed heading | Preserved links between the two plans and the second heading's `#repeat-1` suffix. Flagged the obsolete anchor without guessing its replacement. |
+| Ignored plan and number conflicts | Confirmed the ignore rule with `git check-ignore`. Counted the draft, flagged the dependency and rejected duplicate IDs, 99999 overflow and an occupied destination. |
+| Missing file, pinned source, local capture and absolute Windows path | Reported separately. The first scan also flagged two example links. Excluding fenced and inline code from both scans removed those false alarms. |
+| Unrelated edits and changed input | Preserved the draft text and CRLF endings. Detected a later edit and regenerated the preview from the changed text. |
+
+### Checkpoint C review
+
+Approved on 29 December 2026
+
+1. Adopt the [research retirement checklist](#retirement-checklist) and a short planning checklist in Stage 7. Keep procedures in the existing guides and skills. Defer a dedicated planning skill.
+2. Plan a separate read-only Python helper for numbering, link checks and archive previews. Keep templates manual initially. Report unsupported Markdown for review. No helper or configuration changes were made here.
+3. Keep the archive decision explicit. Review the preview and successor assignments before moving files, then check the actual diff, links and root priorities before staging. Leave writes, approvals and Git operations outside the helper.
 
 ## Stage 7 — Trial and adoption
 
@@ -361,7 +407,7 @@ Fetch with `git fetch origin tag gpu-benchmark-research-4701dc8` if needed. All 
 | A · Scope and ownership | `a6b3e48` · [Four lookup trials](#four-lookup-trials) | Approved on 29 December 2026 with Plan 44. Keep project guidance in its owning documents and link from the root guide. |
 | Stage 2 priority | `beba90a` · [Local guide trial](#2a--trial-local-agent-guides) | Start with the animation crate and viewer. Document supported contracts and prefer scoped tests with wider checks where needed. |
 | B · Formats and placement | [Stage 4 results](#stage-4-results) against `1b0bb18` | [Approved](#checkpoint-b-review) on 29 December 2026. Retain both local guides, defer an OIT guide and reuse the portable patterns in Plan 44. |
-| C · Research and maintenance | | |
+| C · Research and maintenance | [Recovery](#stage-5-results) and [archive rehearsal](#stage-6-results) at `a5e4c04` | [Approved](#checkpoint-c-review) on 29 December 2026. Adopt short checklists and plan the read-only helper separately. |
 | D · Trial and adoption | | |
 
 ## Future work
