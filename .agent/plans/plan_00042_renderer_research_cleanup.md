@@ -1,12 +1,12 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · Stage 3 complete · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · [Plan 27 Stage 2.6](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) signed off · Baseline `9e86b55`
+**Status** — [Checkpoint A approved](#restoration-results) · [Checkpoint B approved](#checkpoint-b-evidence--3aa3ad) · 4A complete · [4B · Retire historical implementations](#4b--retire-historical-implementations) next · Baseline `9e86b55`
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
 Make [the renderer](../../crates/bevy_voxel_anim/src/render/) easier to navigate and maintain. Preserve the experiments in a reproducible source snapshot **(A)** and keep a smaller, permanent regression suite beside the code it protects **(C)**. Defer a [separate research crate (B)](#future-research) until a new experiment needs it.
 
-Use the accepted squash commit on `main` as the cleanup baseline. Preserve the camera, fallback and lifetime checks used to qualify Ultra.
+Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bevy_voxel_anim/src`. Preserve the camera, fallback and lifetime checks used to qualify [Ultra](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release). Report any shortfall with the live dependencies that justify it.
 
 ## Progress
 
@@ -16,7 +16,8 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
 | [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls), [3U](#stage-3u--sparse-surface-controls), [3V](#stage-3v--motion-admission-and-retry-limits), [3W](#stage-3w--streaming-surface-readback), [3X](#stage-3x--motion-budgets-ordering-and-resize), [3Y](#stage-3y--mesh-intersections-and-sample-ordering) and [3Z](#stage-3z--native-winners-and-msaa-oit-routing) complete · Checkpoint B approved |
 | [3](#stage-3--rescue-the-regression-suite) | C · Remaining surface controls | [3AA](#stage-3aa--mixed-capture), [3AB](#stage-3ab--tiled-resolve-and-export), [3AC](#stage-3ac--live-mesh-batching), [3AD](#stage-3ad--outline-references) · Checkpoint B approved |
-| [4](#stage-4--retire-experiments-in-one-pass) | Remove approved research and verify one cleanup commit | Next |
+| [4A](#4a--retire-profiling-filters) | Retire 19 historical filters and preserve three culling checks | Complete |
+| [4B](#4b--retire-historical-implementations) | Remove historical implementations and keep production regressions | Next · One combined pass |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
 ## Initial survey
@@ -801,15 +802,60 @@ The 40 CPU supervisor and series tests passed with `python -B -m unittest discov
 - Both backends matched before and after for `coverage.bin` (SHA-256 `FA39E52630FBF3077B020B03925A93C36255C0BED0E88BB0EB5AC859628A417A`) and `mixed.rgba` (`D687572742B471863323324A2A444F7A609EB55664B8E91BAC0EB5D2343C6E2B`).
 - Set `RWR_MIXED_RGBA` to each readback and run `cargo test --locked -p animatrwr --lib mixed_transparency_png -- --ignored --nocapture`. The four round trips each returned 41,652 clear, 23,618 fractional and 266 opaque pixels.
 
-## Stage 4 — Retire experiments in one pass
+## Stage 4 — Retire renderer research
 
-Work across all families without intermediate checkpoints or a build after each removal. Pause only if a removal would put required coverage or a live dependency in doubt. Use `62f9a5c` as the pre-cleanup code reference. Git can revert the whole cleanup commit or restore individual files. The [verified archive](#restoration-results) preserves the original experiments.
+Use `62f9a5c` for the last source tree with all Stage 3 extractions and historical filters. The [verified archive](#restoration-results) preserves the original experiments at `9e86b55`.
 
-- [ ] Start with the [19 archive candidates](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Remove superseded raster, binning, subgroup, timing, surface storage, transparency and outline trials covered by the approved inventory. Preserve the [3U](#stage-3u--sparse-surface-controls) two-character evidence and comparison paths.
-- [ ] Resolve shared dependencies across the remaining tests. Remove unused trial shaders, hooks, fixtures and development dependencies after checking their last consumers. Preserve the production renderer, diagnostics, benchmark harness and active OIT crate.
-- [ ] Account for every removed regular and ignored test against the inventory. Update live commands and links in plans, skills, scripts and docs. Point historical references to the original revision or archive index.
-- [ ] Verify the combined change once with workspace formatting, locked checks, tests and Clippy, plus standalone plugin and diagnostic builds. Compare existing lint findings separately. Fix failures and rerun affected checks.
-- [ ] Package the verified cleanup and reference updates in one commit when authorised. Record its revision for Stage 5.
+### 4A — Retire profiling filters
+
+- [x] Retire the [19 archive candidates](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Preserve the [3U](#stage-3u--sparse-surface-controls) two-character evidence and comparison paths.
+- [x] Resolve shared dependencies for the 19 filters. Remove unused trial shaders, hooks, fixtures and development dependencies after checking their last consumers. Preserve the production renderer, diagnostics, benchmark harness and active OIT crate.
+- [x] Account for every removed regular and ignored test against the inventory. Update live commands and links in plans, skills, scripts and docs. Point historical references to the original revision or archive index.
+- [x] Verify the combined change once with workspace formatting, locked checks, tests and Clippy, plus standalone plugin and diagnostic builds. Compare existing lint findings separately. Fix failures and rerun affected checks.
+
+#### First pass results · based on `339d102`
+
+The [inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults) records all 19 retired timing and diagnostic filters. Use `62f9a5c` for historical reproduction with the Stage 3 paths. The shared shaders, hardware comparisons, serial queue qualification, deep stacks, matched capacities, recovery and eight-key references remain available. No active script, benchmark skill or application command invoked any of the retired filters.
+
+**Coverage.** Three culling profiles were the only callers of the coarse, bone and cluster validation paths. Preserve these as supervised `verify_*` tests without the timing loops. Compare the fully qualified `--list` and `--ignored --list` results with `target/renderer-cleanup/dd55c89/final/`. Both configurations lost exactly 19 ignored names and gained the three culling checks. Every ordinary test name matched.
+
+| Plugin configuration | Passed | Ignored before → after |
+| --- | ---: | ---: |
+| Default | 326 | 231 → 215 |
+| `visibility-probe` | 329 | 231 → 215 |
+
+**Retained adapter.** The 15 earlier camera checks and the test-only draw hook remain in place. The moving pane and two-ghost comparison still use the adapter. Separate its depth snapshot and scene inputs before retiring the other routes. Keep the existing reference hashes and the open 3U discrepancy unchanged.
+
+**Scope.** The change removes a net 1,250 Rust lines from 24 test and test-support files. The retained checks still use each development dependency. No production, shader, package or version changes. The workspace enables Bevy UI, which exposed a collision between the UI and capture types named `Node`. Import the capture types explicitly so the same fixture builds in both configurations.
+
+**Verification.** Logs and lists are under `target/renderer-cleanup/339d102/`. The ignored GPU checks were compiled and inventoried. Stage 5 covers running the retained cases.
+
+- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and `cargo test --workspace --locked` passed. The workspace ran 718 tests with 258 ignored.
+- `cargo test --locked -p bevy_voxel_anim --lib` passed with defaults and with `--features visibility-probe`. The final executables supplied the lists above. New relative plan links and `git diff --check` passed.
+- `cargo clippy --locked -p bevy_voxel_anim --lib --no-deps -- -D warnings` passed. With `--tests --no-deps --message-format=json`, the plugin matched the 21 prior warnings by file, lint and message.
+- Both [strict repository commands](../../README.md#rust-and-clippy-checks) still fail outside the edited files. Workspace Clippy reported six empty assertions and four unfulfilled expectations in `hollowrwr`, `rwr_data` and `bevy_rwr_assets`. Standalone `rwr_catalog` reported two `map` and `unwrap_or_default` combinations and one empty assertion. Keep those fixes separate.
+
+### 4B — Retire historical implementations
+
+Stage 3 moved tests and built production replacements. Stage 4A removed 1,250 physical lines by Git diff. Across the crate, Tokei still counts **924 more Rust source lines** than at the original baseline. The two largest experimental directories alone contain 40,224 lines, excluding their sibling module files.
+
+| Tokei Rust code lines | At `9e86b55` | After 4A |
+| --- | ---: | ---: |
+| Entire `bevy_voxel_anim/src` | 77,468 | 78,392 |
+| `render/skinning/dispatch/tests/` | 31,675 | 24,520 |
+| `render/surface/tests/` | 29,174 | 28,640 |
+
+**Retention rule.** Keep code that serves a shipped renderer, a permanent regression, an active diagnostic or a benchmark we still use. Archive an obsolete implementation together with its private assertions, alternative algorithms, comparison drivers, shaders and fixtures. A test that only validates a retired algorithm can retire with it. Where a trial is the only check of a production guarantee, extract the smallest useful check against production first.
+
+Use the [inventory](ref/plan_00042_renderer_inventory.md) to trace dependencies. Its Stage 3 decisions to keep trials until Checkpoint B are now open for retirement. Preserve explicit ongoing commitments, including the [3U evidence](#stage-3u--sparse-surface-controls), two-ghost and moving-pane comparisons, pose crossover controls, active OIT integration and capture-to-PNG round trip.
+
+- [ ] Trace the retained entry points through module imports, shader includes, scripts and plan commands. Identify the small set of shared providers they require. Record the 4A revision and repeat the baseline count before editing.
+- [ ] **Raster and skinning · 24,393 lines in `standalone/raster/`.** Isolate the ghost fixture, depth snapshot and scene inputs. Use the 3F–3I production successors to retire superseded camera routes and their unused draw hook. Retire historical projection, culling, binning, subgroup, queue and timing implementations by family. Apply the same retention rule to the three culling checks rescued in 4A.
+- [ ] **Surfaces · 15,831 lines in `sparse_trial/`.** Retire superseded storage, replay, transparency, sorting and outline implementations. Keep shared production-facing tests for admission, precision, recovery, ordering, contours and export. Follow dependencies into parent modules and remove orphaned helpers, shaders and development dependencies.
+- [ ] Reconcile removed tests by family against the inventory. Record the production successor or the archived implementation each family tested. Redirect historical commands to the preserved revision and check active filters and links.
+- [ ] Run one combined verification pass using the 4A commands and compare lint findings. Recount with `tokei --files -o json -t Rust crates/bevy_voxel_anim/src`. Include all extracted helpers in the total. Record the net reduction from 78,392 and from 77,468 separately. Moving code to another directory earns no reduction.
+
+Work across both families without intermediate checkpoints. Pause if a required consumer or production guarantee would be lost. Keep the changes together for review before Stage 5.
 
 ## Stage 5 — Verify and review
 
@@ -829,4 +875,5 @@ Work across all families without intermediate checkpoints or a build after each 
 | --- | --- | --- |
 | A · Archive and inventory | `9e86b55` · [Coverage map](ref/plan_00042_renderer_inventory.md) · [Verified restore](#restoration-results) | Approved. Rescue the five plugin tests first. Leave unresolved cases in place. No removals before Checkpoint B. |
 | B · Regression coverage | [3AA–3AD results](#checkpoint-b-evidence--3aa3ad) and [inventory](ref/plan_00042_renderer_inventory.md) | Approved on 29 December 2026. Keep the unresolved 3U evidence. No experiments retired during Stage 3. |
+| 4B · Scope correction | [4A results](#4a--retire-profiling-filters) | Approved on 29 December 2026. Retire historical implementations by family. Target 30,000–40,000 fewer Rust source lines across the crate. |
 | C · Final verification | | |

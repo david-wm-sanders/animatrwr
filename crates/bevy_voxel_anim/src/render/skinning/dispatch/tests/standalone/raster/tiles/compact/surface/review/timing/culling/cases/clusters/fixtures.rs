@@ -94,7 +94,7 @@ fn shared_ranges_keep_local_ids_and_reject_oversized_lists() {
 
 #[test]
 #[ignore = "supervised Stage 7C GPU replay with vanilla assets and Stage 1 draw CSVs"]
-fn profile_cluster_culling() {
+fn verify_cluster_culling() {
     profile(|app, pipes| {
         let pilot = std::env::var_os("RWR_RASTER_PILOT").is_some();
         let kernels = WIDTHS.map(|width| Kernels::new(&pipes.renderer.gpu, width));
@@ -102,7 +102,7 @@ fn profile_cluster_culling() {
                          points: &[VoxelPoint],
                          draws: &[Instance],
                          views: Vec<View>,
-                         timed: bool| {
+                         require_all: bool| {
             let scratch = Scratch::new(&pipes.renderer, points, draws, views.len());
             let scene = scene(draws, points, views);
             Trial {
@@ -110,7 +110,7 @@ fn profile_cluster_culling() {
                 scene,
                 scratch,
             }
-            .run(app, points, name, &kernels, timed && !pilot);
+            .run(app, points, name, &kernels, require_all && !pilot);
         };
         let (points, pair) = synthetic();
         check(

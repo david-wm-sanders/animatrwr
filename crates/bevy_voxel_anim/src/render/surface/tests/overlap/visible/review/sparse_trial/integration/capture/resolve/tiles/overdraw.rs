@@ -199,19 +199,11 @@ fn time_sort(trial: &Tiled, stack: &Stack, sort: SampleSort, descending: bool, w
     // times both arms directly rather than subtracting unrelated medians.
     let candidate = variant(sort);
     let mut pairs = vec![("aa", &selection, &selection)];
-    let insertion;
-    let four;
-    if sort == SampleSort::InsertEight {
-        pairs.push(("insert", &selection, &candidate));
-    } else {
-        insertion = variant(SampleSort::InsertEight);
-        pairs.push(("network", &selection, &candidate));
-        pairs.push(("from_insert", &insertion, &candidate));
-        if sort == SampleSort::NetworkEight {
-            four = variant(SampleSort::NetworkFour);
-            pairs.push(("from_four", &four, &candidate));
-        }
-    }
+    let insertion = variant(SampleSort::InsertEight);
+    let four = variant(SampleSort::NetworkFour);
+    pairs.push(("network", &selection, &candidate));
+    pairs.push(("from_insert", &insertion, &candidate));
+    pairs.push(("from_four", &four, &candidate));
     pairs.push((cost::STAGES, &selection, &candidate));
     measure_pairs(trial, stack, with_clouds, descending, &pairs);
 }
@@ -239,18 +231,6 @@ fn measure_pairs(
             assert_eq!(attempts, depth * stack.per_layer);
         }
     }
-}
-
-#[test]
-#[ignore = "supervised 4x HDR local sort trial, release only for timings"]
-fn insertion_sort() {
-    compare_sort(SampleSort::InsertEight);
-}
-
-#[test]
-#[ignore = "supervised 4x HDR sorting network trial, release only for timings"]
-fn network_sort() {
-    compare_sort(SampleSort::NetworkFour);
 }
 
 #[test]
@@ -297,11 +277,10 @@ fn compare_sort(sort: SampleSort) {
     let mesh_only = case.starts_with("mesh-");
     let mut stack = Stack::parse(case.strip_prefix("mesh-").unwrap_or(case));
     if stack.depths.last() == Some(&8) {
-        stack.depths = match sort {
-            SampleSort::NetworkFour => &[1, 2, 3, 4, 5, 8],
-            SampleSort::NetworkEight | SampleSort::ScatterEight if mesh_only => &[5, 6, 7, 8],
-            SampleSort::NetworkEight | SampleSort::ScatterEight => &[1, 2, 3, 4, 5, 6, 7, 8],
-            _ => stack.depths,
+        stack.depths = if mesh_only {
+            &[5, 6, 7, 8]
+        } else {
+            &[1, 2, 3, 4, 5, 6, 7, 8]
         };
     }
     let timed = case.contains("-cost,");
@@ -334,9 +313,7 @@ fn compare_sort(sort: SampleSort) {
             && let Some(frame) = &control
         {
             verify_boundary(&trial, frame);
-            if sort != SampleSort::InsertEight {
-                verify_permutations(&trial);
-            }
+            verify_permutations(&trial);
             if sort == SampleSort::ScatterEight {
                 verify_union(&trial, frame);
             }
@@ -350,10 +327,6 @@ fn compare_sort(sort: SampleSort) {
                 trial.direct = sort_pipeline(device, "resolve_direct", method);
                 verify_stack(&trial, control.as_ref(), &stack);
             }
-        } else if sort == SampleSort::NetworkFour && stack.depths.contains(&5) {
-            trial.direct = sort_pipeline(device, "resolve_direct", SampleSort::InsertEight);
-            stack.depths = &[3, 5];
-            verify_stack(&trial, control.as_ref(), &stack);
         }
     }
     driver::summary(&mut app, &label).unwrap();

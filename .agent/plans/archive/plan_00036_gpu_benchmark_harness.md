@@ -1,5 +1,7 @@
 # animatrwr — Common GPU benchmark harness
 
+> **Historical commands.** Use revision `62f9a5c` for `dense_4k_gpu_pilot` and `sparse_surface_cost`. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults).
+
 **Status** — Complete · Checkpoint C signed off · Archived 21 December 2026
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.

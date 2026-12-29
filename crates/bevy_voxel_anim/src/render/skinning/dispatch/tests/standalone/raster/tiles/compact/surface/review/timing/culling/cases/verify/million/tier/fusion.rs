@@ -72,63 +72,6 @@ fn compare<const N: usize>(orders: &[[usize; N]], mut run: impl FnMut(usize, boo
     }
 }
 
-#[test]
-#[ignore = "Plan 38 supervised range projection and tile counting"]
-fn profile_wave_fusion() {
-    profile(|app, pipes| {
-        let (tier, trial, mut runner, passes) = setup(pipes);
-        let counts = CountVariants::new(
-            &pipes.renderer.gpu,
-            &runner.stream.live,
-            &runner.scratch.records[0],
-        );
-        // Each path occupies each position once and follows every other path once.
-        let orders = std::array::from_fn::<_, 6, _>(|i| [0, 1, 5, 2, 4, 3].map(|p| (p + i) % 6));
-        compare(&orders, |path, pilot| {
-            // A/B: existing actor count. C/D: fuse. E/F: count over
-            // the same ranges as C/D. Each pair uses direct then cap 2.
-            let grouped = path % 2 == 1;
-            runner.fused = matches!(path, 2 | 3);
-            counts.select(&mut runner.stream.live, if grouped { 2 } else { 0 });
-            for (batch, variants) in runner.batches.iter_mut().zip(&passes) {
-                variants.select(range_table(batch), runner.fused, path >= 4, grouped);
-            }
-            runner.run(app, pipes, &tier, trial, pilot);
-        });
-    });
-}
-
-#[test]
-#[ignore = "Plan 38 supervised automatic selection with range fusion"]
-fn profile_adaptive_fusion() {
-    use selector::Mode::{Auto, Density, Direct, Grouped};
-    profile(|app, pipes| {
-        let (tier, trial, mut runner, passes) = setup(pipes);
-        runner.fused = true;
-        let mut bins = Some(selector::Bins::fused(passes));
-        let orders = [[0, 1, 3, 2], [1, 2, 0, 3], [2, 3, 1, 0], [3, 0, 2, 1]];
-        compare(&orders.repeat(2), |path, pilot| {
-            let mode = [Auto, Direct, Grouped, Density(4)][path];
-            let selector = bins.as_mut().unwrap();
-            selector.mode = mode;
-            // Timed C and D install once before the clocks, as in 4C.
-            // Pilots check the installed handles on every page for all paths.
-            let fixed = !pilot && matches!(mode, Direct | Grouped);
-            if fixed {
-                for (i, batch) in runner.batches.iter_mut().enumerate() {
-                    selector.select(&mut runner.stream.live, batch, i, None);
-                }
-            } else {
-                std::mem::swap(&mut runner.bins, &mut bins);
-            }
-            runner.run(app, pipes, &tier, trial, pilot);
-            if !fixed {
-                std::mem::swap(&mut runner.bins, &mut bins);
-            }
-        });
-    });
-}
-
 #[derive(Clone, Copy)]
 enum Scatter {
     Direct,
@@ -176,32 +119,6 @@ fn only_adaptive_scatter_follows_the_page_counter() {
         };
         assert_eq!(pages.map(|grouped| policy.grouped(grouped)), expected);
     }
-}
-
-#[test]
-#[ignore = "Plan 38 supervised scatter with automatic fused counting"]
-fn profile_fused_scatter() {
-    profile(|app, pipes| {
-        let (tier, trial, mut runner, passes) = setup(pipes);
-        runner.fused = true;
-        let mut bins = selector::Bins::fused(passes);
-        bins.scatter = Some(ScatterTrial {
-            passes: ScatterVariants::for_fusion(
-                &pipes.renderer.gpu,
-                &runner.stream.live,
-                &runner.scratch.records[0],
-            ),
-            policy: Scatter::Direct,
-        });
-        runner.bins = Some(bins);
-        // All permutations balance position and the preceding path.
-        let orders = balanced_orders();
-        compare(&orders, |path, pilot| {
-            let scatter = runner.bins.as_mut().unwrap().scatter.as_mut().unwrap();
-            scatter.policy = [Scatter::Direct, Scatter::FollowCount, Scatter::Grouped][path];
-            runner.run(app, pipes, &tier, trial, pilot);
-        });
-    });
 }
 
 fn balanced_orders() -> [[usize; 3]; 6] {

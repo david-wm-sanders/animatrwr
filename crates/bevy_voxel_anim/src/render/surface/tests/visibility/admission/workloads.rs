@@ -53,16 +53,13 @@ pub fn workload(subject: &str, size: &str) -> Option<(Workload, UVec2)> {
 
 #[derive(Clone, Copy)]
 pub struct Variant {
-    pub name: &'static str,
     pub policy: BudgetPolicy,
     pub winners: u64,
     pub total: u64,
 }
 
-// Checkpoint C selected this single-view budget for 7C. Keep the original
-// case labels and run order so the 6D measurements remain comparable.
+// Checkpoint C selected this single-view budget for 7C.
 pub const APPROVED: Variant = Variant {
-    name: "middle",
     policy: BudgetPolicy::ResolutionAware,
     winners: MIXED_WINNER_MIB,
     total: MIXED_TOTAL_MIB,

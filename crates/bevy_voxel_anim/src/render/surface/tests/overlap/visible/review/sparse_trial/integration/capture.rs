@@ -3,9 +3,10 @@
 mod gpu;
 mod resolve;
 use super::*;
-use crate::render::surface::tests::transparency::{Hit, SAMPLES, Source, composite};
-
-use crate::render::surface::tests::oit::capture::*;
+use crate::render::surface::tests::{
+    oit::capture::{HEIGHT, LANES, Node, Pane, Reject, Stacks, WIDTH, X, Y, decode, unfold},
+    transparency::{Hit, SAMPLES, Source, composite},
+};
 
 #[test]
 fn validate_capture_shader() {

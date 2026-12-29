@@ -2,13 +2,10 @@
 //! Compare both images with A before warm-up. Keep the timing pipelines
 //! independent of the audit shader, trace binding and per-frame readback.
 use super::*;
-use bevy::{diagnostic::DiagnosticPath, render::diagnostic::RenderDiagnosticsPlugin};
 use bevy_msaa_oit::experimental::StatusBatch;
-use gpu_benchmark::timestamps::{DRAIN, Samples};
 use std::time::Instant;
 
 const SERIAL: usize = 64;
-const PROFILE: usize = 32;
 
 #[derive(Component)]
 pub(super) struct Timed<const CACHE: bool>;
@@ -124,31 +121,7 @@ fn serial(app: &mut App) -> Vec<f64> {
     rows
 }
 
-fn resolve(app: &mut App, label: &str, batches: usize) -> Vec<f64> {
-    let mut paths = vec![DiagnosticPath::const_new(
-        "render/mesh_batches/resolve_0/elapsed_gpu",
-    )];
-    if batches == 2 {
-        paths.push(DiagnosticPath::const_new(
-            "render/mesh_batches/resolve_1/elapsed_gpu",
-        ));
-    }
-    let mut samples = Samples::next(app, PROFILE, paths);
-    let mut rows = Vec::with_capacity(PROFILE);
-    for _ in 0..PROFILE + DRAIN {
-        app.update();
-        if let Some(times) = samples.read(app) {
-            rows.push(times.iter().sum::<f64>() * 1000.);
-        }
-        if samples.complete() {
-            break;
-        }
-    }
-    samples.verify(label);
-    rows
-}
-
-fn window(app: &mut App, label: &str, batches: usize) {
+fn window(app: &mut App, label: &str) {
     for _ in 0..12 {
         app.update();
     }
@@ -156,12 +129,7 @@ fn window(app: &mut App, label: &str, batches: usize) {
     assert!(!world.contains_resource::<StatusBatch>());
     world.insert_resource(StatusBatch::new(world.resource()));
     let first = gpu_benchmark::completed(app);
-    let detailed = app.is_plugin_added::<RenderDiagnosticsPlugin>();
-    let rows = if detailed {
-        resolve(app, label, batches)
-    } else {
-        serial(app)
-    };
+    let rows = serial(app);
     let frames = gpu_benchmark::completed(app) - first;
     let world = app.sub_app_mut(RenderApp).world_mut();
     let status = world.remove_resource::<StatusBatch>().unwrap();
@@ -175,10 +143,8 @@ fn window(app: &mut App, label: &str, batches: usize) {
         .unwrap();
     assert_eq!(flags.len(), frames as usize);
     assert!(flags.iter().all(|&f| f == 0));
-    assert_eq!(rows.len(), if detailed { PROFILE } else { SERIAL });
-    if !detailed {
-        assert_eq!(frames, count(SERIAL));
-    }
+    assert_eq!(rows.len(), SERIAL);
+    assert_eq!(frames, count(SERIAL));
     assert!(rows.iter().all(|x| *x > 0. && x.is_finite()));
     let values: Vec<_> = rows.iter().map(|us| format!("{us:.4}")).collect();
     eprintln!("cache_us,{label},{}", values.join(","));
@@ -252,7 +218,7 @@ fn exercise(app: &mut App) {
             let order = ["01DC", "CD10", "DC01", "10CD"][round % 4];
             for mode in order.chars() {
                 select(app, id, bounds, mode == 'C');
-                window(app, &format!("{case:?},{round},{mode}"), batches);
+                window(app, &format!("{case:?},{round},{mode}"));
             }
         }
         for entity in glass {
@@ -267,16 +233,4 @@ fn exercise(app: &mut App) {
 #[ignore = "Supervised serial A/A and A/B with frozen inputs"]
 fn qualify_bevy_cache() {
     configured_case(setup_stored, exercise);
-}
-
-#[test]
-#[ignore = "Supervised GPU resolve timestamps with frozen inputs"]
-fn diagnose_bevy_cache() {
-    configured_case(
-        |app| {
-            app.add_plugins(RenderDiagnosticsPlugin);
-            setup_stored(app);
-        },
-        exercise,
-    );
 }

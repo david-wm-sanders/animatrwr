@@ -5,30 +5,8 @@ mod handover;
 mod order;
 
 use visibility::admission::workloads::{
-    APPROVED, MIB, PREFERRED, SCAN, SIDE, SMALL, Variant, Workload, budget_case,
+    APPROVED, MIB, PREFERRED, SCAN, SIDE, SMALL, Variant, Workload,
 };
-
-const VARIANTS: [Variant; 4] = [
-    Variant {
-        name: "fixed",
-        policy: BudgetPolicy::Fixed,
-        winners: 3072,
-        total: 4608,
-    },
-    Variant {
-        name: "tiered",
-        policy: BudgetPolicy::ResolutionAware,
-        winners: 3072,
-        total: 4608,
-    },
-    APPROVED,
-    Variant {
-        name: "lower",
-        policy: BudgetPolicy::ResolutionAware,
-        winners: 768,
-        total: 2304,
-    },
-];
 
 impl Variant {
     fn pool(self, app: &mut App, format: WinnerFormat) -> ViewPool {
@@ -43,14 +21,6 @@ impl Variant {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-enum AttachmentMode {
-    #[default]
-    Reuse,
-    // Reproduce the original per-frame allocation cost in the order probe.
-    Fresh,
-}
-
 #[derive(Debug)]
 struct TrialFrame {
     hash: Option<blake3::Hash>,
@@ -59,7 +29,8 @@ struct TrialFrame {
 }
 
 struct ComparisonPipelines {
-    retained: Option<(Attachments, shared::Lease)>,
+    retained: Attachments,
+    _lease: shared::Lease,
     control: Pipelines,
     dense: compact::Kernels,
     tiled: compact::Kernels,
@@ -67,41 +38,30 @@ struct ComparisonPipelines {
 
 impl ComparisonPipelines {
     fn new(app: &App, size: UVec2) -> Self {
-        Self::with_options(app, size, true, AttachmentMode::default())
-    }
-
-    fn with_options(app: &App, size: UVec2, local: bool, mode: AttachmentMode) -> Self {
         let world = app.sub_app(RenderApp).world();
         let device = world.resource::<RenderDevice>();
         // Only serial trials share this pair. Both GPU waits finish before
         // reuse. The pair and its single budget lease expire on resize.
-        let retained = match mode {
-            AttachmentMode::Reuse => {
-                let lease = world
-                    .resource::<SharedBudget>()
-                    .auxiliary(shared::attachment_bytes(size).unwrap())
-                    .unwrap();
-                let extent = Extent3d {
-                    width: size.x,
-                    height: size.y,
-                    depth_or_array_layers: 1,
-                };
-                Some((Attachments::new(device, extent), lease))
-            }
-            AttachmentMode::Fresh => None,
+        let lease = world
+            .resource::<SharedBudget>()
+            .auxiliary(shared::attachment_bytes(size).unwrap())
+            .unwrap();
+        let extent = Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
         };
         Self {
-            retained,
+            retained: Attachments::new(device, extent),
+            _lease: lease,
             control: Pipelines::new(app, size, SIDE),
-            dense: compact::Kernels::new(device, 1, SCAN, local),
-            tiled: compact::Kernels::new(device, SIDE, SCAN, local),
+            dense: compact::Kernels::new(device, 1, SCAN, true),
+            tiled: compact::Kernels::new(device, SIDE, SCAN, true),
         }
     }
 
     fn work(&self) -> Work<'_> {
-        self.retained
-            .as_ref()
-            .map_or(Work::Readback(SCAN), |(a, _)| Work::Retained(SCAN, a))
+        Work::Retained(SCAN, &self.retained)
     }
 
     // A gather must finish and report demand before composing. On overflow
@@ -331,129 +291,4 @@ fn stats(app: &App, view: &ViewPool, label: &str, phase: &str, accepted: usize) 
         "budget_row,{label},{phase},{accepted},{},{},{retained},{peak},{total}",
         view.retries, view.allocations
     );
-}
-
-fn measure(
-    app: &mut App,
-    trial: &ComparisonPipelines,
-    subject: Workload,
-    guard: &mut supervision::Guard,
-    variant: Variant,
-    format: WinnerFormat,
-) {
-    let mut view = variant.pool(app, format);
-    let label = format!("{},{}", variant.name, format.stride());
-    let mut times = Vec::new();
-    for step in 0..60 {
-        let start = Instant::now();
-        let fades = pose(app, subject, step);
-        trial
-            .render(app, &mut view, &fades, false, None)
-            .expect("previously verified pose refused");
-        if step >= 12 {
-            times.push(start.elapsed().as_secs_f64() * 1000.);
-        }
-        guard.progress(driver::completed(app), false).unwrap();
-    }
-    report("serial_ms", &label, &mut times);
-    stats(app, &view, &label, "play", 60);
-}
-
-// Discard the size-specific pipelines and drain submissions before each
-// resize. Retain the same pool and its prediction history across the cut.
-fn round_trip(
-    app: &mut App,
-    camera: Entity,
-    size: UVec2,
-    format: WinnerFormat,
-    mode: AttachmentMode,
-    expected: blake3::Hash,
-) {
-    let mut pool = APPROVED.pool(app, format);
-    let mut hashes = [Some(expected)];
-    for (i, target) in [size, SMALL, size].into_iter().enumerate() {
-        if i > 0 {
-            pool.resize(app, camera, target);
-        }
-        let trial = ComparisonPipelines::with_options(app, target, true, mode);
-        let mut odd = [None];
-        let check = if target == size {
-            &mut hashes
-        } else {
-            &mut odd
-        };
-        let label = format!("resize-{}x{},{}", target.x, target.y, format.stride());
-        assert!(verify(
-            app,
-            &trial,
-            &mut pool,
-            Workload::Grid,
-            check,
-            &label
-        ));
-    }
-}
-
-#[test]
-#[ignore = "supervised serial winner budgets, one scene and resolution per process"]
-fn compare_budgets() {
-    let label = supervised_case();
-    let (subject, size) = budget_case(&label).expect("unsupported budget trial");
-    assert!(std::env::var_os("RWR_SURFACE_GPU").is_none());
-    let (mut app, camera) = scenario(subject);
-    supervision::admit(&mut app, &label).unwrap();
-    if size == uhd::SIZE_4K {
-        uhd::preflight(&app, false);
-    }
-    resize_view(&mut app, camera, size);
-    let mut expected = vec![None; if subject == Workload::Grid { 12 } else { 1 }];
-    let mut accepted = Vec::new();
-    let formats = [WinnerFormat::Shaded, PREFERRED];
-    {
-        let trial = ComparisonPipelines::new(&app, size);
-        for format in formats {
-            for variant in VARIANTS {
-                let mut view = variant.pool(&mut app, format);
-                let name = format!("{},{}", variant.name, format.stride());
-                if verify(&mut app, &trial, &mut view, subject, &mut expected, &name) {
-                    accepted.push((variant, format));
-                }
-            }
-        }
-    }
-    assert!(expected.iter().all(Option::is_some));
-    for format in formats {
-        assert!(
-            accepted
-                .iter()
-                .any(|(v, f)| v.name == APPROVED.name && *f == format)
-        );
-        if subject == Workload::Grid && size != SMALL {
-            round_trip(
-                &mut app,
-                camera,
-                size,
-                format,
-                AttachmentMode::default(),
-                expected[0].unwrap(),
-            );
-        }
-    }
-    // One timing window for the whole matched set. No image readback,
-    // shader compilation or supervisor handshake inside a sample.
-    supervision::admit_timing(&mut app, &label).unwrap();
-    let trial = ComparisonPipelines::new(&app, size);
-    app.update();
-    memory_readings(&mut app, "before");
-    let mut guard = app
-        .sub_app_mut(RenderApp)
-        .world_mut()
-        .remove_resource::<supervision::Guard>()
-        .unwrap();
-    for (variant, format) in accepted {
-        measure(&mut app, &trial, subject, &mut guard, variant, format);
-    }
-    app.sub_app_mut(RenderApp).insert_resource(guard);
-    memory_readings(&mut app, "after");
-    driver::summary(&mut app, &label).unwrap();
 }

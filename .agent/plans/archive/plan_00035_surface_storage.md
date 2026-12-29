@@ -1,5 +1,7 @@
 # animatrwr — Surface storage for point clouds
 
+> **Historical commands.** Use revision `62f9a5c` for the historical surface cost, budget and ordering filters. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults).
+
 **Status** — Closed at `0602958` · [Checkpoint D approved](#7d--handover) · [Shared output verified](#shared-output)
 
 Retain the 8-byte compact winners and shared output for offscreen research. The shaded control remains available. Production integration is a separate decision. [Plan 37](plan_00037_unified_transparency.md#stage-3--merge-by-sample) owns mixed GPU composition and [verification of the mesh storage estimates](plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration). Unchecked research items below remain deferred, including disjoint grouping, additional hardware and cross-backend investigations.

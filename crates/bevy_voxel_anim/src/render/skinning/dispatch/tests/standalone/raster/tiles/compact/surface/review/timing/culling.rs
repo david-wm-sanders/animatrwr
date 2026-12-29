@@ -424,8 +424,8 @@ fn profile_character_culling() {
 }
 
 #[test]
-#[ignore = "supervised release comparison of posed and clip-scoped bounds"]
-fn profile_coarse_culling() {
+#[ignore = "supervised comparison of posed and clip-scoped bounds"]
+fn verify_coarse_culling() {
     profile(cases::run_coarse);
 }
 

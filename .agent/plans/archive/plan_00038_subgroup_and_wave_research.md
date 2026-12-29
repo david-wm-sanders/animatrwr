@@ -1,5 +1,7 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
+> **Historical commands.** Use revision `62f9a5c` for the three fusion profiles. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults).
+
 **Status** — Archived 26 December 2026 · Checkpoint E signed off at `866a508` · [Research handover](#research-handover) · Independent of [Plan 25, Stage 7D](../plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.

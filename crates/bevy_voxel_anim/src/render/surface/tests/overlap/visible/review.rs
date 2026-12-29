@@ -432,79 +432,6 @@ fn replace_target(app: &mut App, camera: Entity, size: UVec2) {
     assert_eq!(driver::completed(app), start + 10);
 }
 
-fn run(path: Path, profile: bool, grid: Scene) {
-    let output = match std::env::var("RWR_SURFACE_OUTPUT").as_deref() {
-        Err(_) | Ok("compact") => OutputLayout::Compact,
-        Ok("padded") => OutputLayout::Padded,
-        Ok("packed") => OutputLayout::Packed,
-        _ => panic!("use compact, padded or packed for RWR_SURFACE_OUTPUT"),
-    };
-    let gather = match std::env::var("RWR_SURFACE_GATHER").as_deref() {
-        Err(_) | Ok("individual") => Gather::Individual,
-        Ok("batched") => Gather::Batched,
-        _ => panic!("use individual or batched for RWR_SURFACE_GATHER"),
-    };
-    let scan = match std::env::var("RWR_SURFACE_TILES").as_deref() {
-        Err(_) | Ok("full") => Scan::Full,
-        Ok("8") => Scan::Tile8,
-        Ok("16") => Scan::Tile16,
-        _ => panic!("use full, 8 or 16 for RWR_SURFACE_TILES"),
-    };
-    let (mut app, camera, count) = scene(path, profile, grid);
-    let adapter = app
-        .sub_app(RenderApp)
-        .world()
-        .resource::<RenderAdapterInfo>();
-    eprintln!(
-        "adapter,{}, {:?},profile={profile}",
-        adapter.name, adapter.backend
-    );
-    for side in [SIZE, 512] {
-        resize(&mut app, camera, side);
-        for mixed in [false, true] {
-            if mixed && path != Path::Trial {
-                continue;
-            }
-            if path == Path::Trial {
-                let mut fixed = Fixed::with_output(&app, mixed, output);
-                eprintln!("output,{output:?},{}", fixed.compositor.trial.output.size());
-                fixed.gather = gather;
-                fixed.scan = scan;
-                eprintln!("scan,{scan:?}");
-                if scan != Scan::Full {
-                    let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
-                    // Do not publish full-scan timings under a tile label.
-                    scan.directory(device, &fixed.layout)
-                        .expect("directory must fit benchmark")
-                        .report();
-                }
-                app.sub_app_mut(RenderApp).insert_resource(fixed);
-            }
-            let label = format!("{path:?},{count},{side},{mixed}");
-            for _ in 0..60 {
-                app.update();
-            }
-            if profile {
-                gpu(&mut app, &label, path, SAMPLES);
-            } else {
-                wall(&mut app, &label);
-            }
-            let render = app.sub_app_mut(RenderApp);
-            if let Some(fixed) = render.world_mut().remove_resource::<Fixed>() {
-                fixed.report_tiles(&label, SAMPLES);
-                let stats = fixed.stats.get().unwrap();
-                eprintln!(
-                    "gather,{label},{gather:?},{},{}",
-                    stats.dispatches, stats.bytes
-                );
-            }
-            if path != Path::Trial {
-                ready(&mut app, path, camera, count);
-            }
-        }
-    }
-}
-
 fn serial_latency(app: &mut App, label: &str, samples: usize) {
     let start = driver::completed(app);
     // Keep the supervisor's file I/O outside the measured interval.
@@ -529,21 +456,6 @@ fn serial_latency(app: &mut App, label: &str, samples: usize) {
         samples
     );
     report("serial_frame_ms", label, &mut times);
-}
-
-fn wall(app: &mut App, label: &str) {
-    serial_latency(app, label, SAMPLES);
-    // Collect allocator peaks outside both timing loops.
-    let mut peak = None;
-    for _ in 0..16 {
-        app.update();
-        let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
-        if let Some(r) = device.wgpu_device().generate_allocator_report() {
-            peak = peak.max(Some(r.total_allocated_bytes));
-        }
-    }
-    eprintln!("memory,{label},{peak:?}");
-    driver::summary(app, label).unwrap();
 }
 
 fn gpu(app: &mut App, label: &str, path: Path, samples: usize) {
@@ -749,23 +661,4 @@ fn trial_releases_the_whole_view_and_recovers() {
     fixed.gather = Gather::Batched;
     app.sub_app_mut(RenderApp).insert_resource(fixed);
     identical(&reference, &screenshot(&mut app, first));
-}
-
-#[test]
-#[ignore = "matched release comparison with vanilla models, an idle GPU and timestamps"]
-fn surface_cost() {
-    let path = match std::env::var("RWR_SURFACE_PATH").as_deref() {
-        Ok("medium") => Path::Medium,
-        Ok("high") => Path::High,
-        Ok("trial") => Path::Trial,
-        _ => panic!("set RWR_SURFACE_PATH to medium, high or trial"),
-    };
-    let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
-    let scene = match std::env::var("RWR_SURFACE_GRID").as_deref() {
-        Ok("partial") => Scene::Partial,
-        Ok("1") => Scene::Full,
-        Err(_) => Scene::Single,
-        _ => panic!("use 1 or partial for RWR_SURFACE_GRID"),
-    };
-    run(path, profile, scene);
 }

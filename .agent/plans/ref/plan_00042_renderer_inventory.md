@@ -1,5 +1,7 @@
 # Renderer research inventory · 9e86b55
 
+> **Stage 4B.** Use the [retention rule](../plan_00042_renderer_research_cleanup.md#4b--retire-historical-implementations) for the next pass. The rows below record the original classification and Stage 3 dependencies. A temporary hold through Checkpoint B has expired.
+
 [Plan 42](../plan_00042_renderer_research_cleanup.md#stage-1--classify-the-research) covers 423 tests and 75 shaders. Match the most specific module path first. Counts include the exceptions below. A shader count describes where the source lives, including shaders loaded by other families. Zero often means the family borrows its parent’s fixtures.
 
 **Keep** preserves the case in place. **Move** preserves its name and inputs under the proposed home. **Replace** proposes a named successor against the production renderer and keeps the original until review. **Archive** preserves the source and historical instructions in the snapshot. **Unresolved** keeps the code in place until its consumers and assertions have successors. Never remove a whole subtree based on one row.
@@ -55,7 +57,9 @@ Start at `render/surface/tests`. The sparse branch starts at `overlap/visible/re
 
 Keep the exact `scene_and_export` GPU filter and both serial and parallel controls. Its [export checks](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/export.rs) compare hardware resolve with four individual lanes and hand premultiplied bytes to [Photographrwr](../../../src/plugins/photographrwr/output.rs) via `RWR_MIXED_RGBA` for `mixed_transparency_png`. Keep the readback and PNG round trip together. See [3AB](../plan_00042_renderer_research_cleanup.md#stage-3ab--tiled-resolve-and-export).
 
-The following **19 ignored tests** are archive candidates. Keep the shader, input and reference helpers shared with retained cases until their last consumer moves.
+[Stage 4A](../plan_00042_renderer_research_cleanup.md#4a--retire-profiling-filters) retired the **19 ignored timing and diagnostic filters** below. The counts above describe the original inventory. Use the [pre-cleanup tree at `62f9a5c`](https://github.com/david-wm-sanders/animatrwr/tree/62f9a5c121b2165a16419c6d749170b5bd866eb1) for the exact commands, paths and shaders after Stage 3. The [verified source archive](../plan_00042_renderer_research_cleanup.md#restoration-results) predates the Stage 3 moves.
+
+Three profiles also checked results against the unculled replay. Their supervised checks remain as `verify_bone_culling`, `verify_cluster_culling` and `verify_coarse_culling`. They retain the pilot and grid inputs, mask and point comparisons and fallback checks. Use the historical revision for timing output. Shared shaders and fixtures stay with their remaining consumers.
 
 | Plan | Candidates | Why |
 | --- | --- | --- |

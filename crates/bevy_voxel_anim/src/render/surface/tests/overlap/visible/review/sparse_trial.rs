@@ -11,7 +11,7 @@ pub(super) use crate::render::test_support::admission::SharedBudget;
 use bevy::render::renderer::RenderQueue;
 pub(super) use motion::Demand;
 use visibility::{
-    cases::{Case, Subject, parity_case, scene_storage},
+    cases::{Subject, parity_case, scene_storage},
     coverage::Winner,
 };
 
@@ -443,84 +443,6 @@ fn visit_poses(mut measure: impl FnMut(&mut App, Entity, Scene, u32) -> u32) {
     }
     assert_eq!(first, Some(last), "tile demand changed on return");
     driver::summary(&mut app, &label).unwrap();
-}
-
-#[test]
-#[ignore = "fixed release timings with installed vanilla content and idle GPU"]
-fn sparse_surface_cost() {
-    let label = supervised_case();
-    let case = Case::parse(&label).expect("use --case scene,width,height,dense|8|4,warmup,samples");
-    let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
-    run_cost(&label, &case, profile);
-}
-
-// Plan 36: keep the interrupted workload separate from the ordinary 1080p
-// selectors. The supervisor also checks the actual adapter before admission.
-#[test]
-#[ignore = "one supervised Vulkan 4K profiling pilot on an idle GPU"]
-fn dense_4k_gpu_pilot() {
-    let label = supervised_case();
-    assert_eq!(label, "full,3840,2160,dense,3,8");
-    assert_eq!(std::env::var("WGPU_BACKEND").as_deref(), Ok("vulkan"));
-    assert_eq!(std::env::var("RWR_SURFACE_GPU").as_deref(), Ok("1"));
-    let case = Case {
-        scene: Scene::Full,
-        size: UVec2::new(3840, 2160),
-        tile: None,
-        warmup: 3,
-        samples: 8,
-    };
-    run_cost(&label, &case, true);
-}
-
-fn run_cost(label: &str, case: &Case, profile: bool) {
-    let (mut app, camera, expected) = scene(Path::Trial, profile, case.scene);
-    let adapter = app
-        .sub_app(RenderApp)
-        .world()
-        .resource::<RenderAdapterInfo>();
-    eprintln!(
-        "adapter,{}, {:?},profile={profile}",
-        adapter.name, adapter.backend
-    );
-    let scan = scene_scan(case.scene);
-    resize_view(&mut app, camera, case.size);
-    supervision::admit_timing(&mut app, label).unwrap();
-    let tiles = case.tile.map(|side| (side, calibrate(&mut app, side)));
-    // Preserve the original dense versus sparse cost comparison.
-    let mut fixed = fixture(&app, scan, tiles);
-    fixed.enable_compaction(&app);
-    let status = app
-        .world()
-        .resource::<VoxelRenderStatus>()
-        .view(camera)
-        .unwrap();
-    assert_eq!(status.submitted(), 0, "draws escaped the atlas");
-    assert!(!fixed.draws.is_empty(), "no sparse control draws");
-    assert_eq!(fixed.draws.len(), status.expected);
-    // Grid visibility can change with the aspect ratio.
-    if case.scene == Scene::Single {
-        assert_eq!(fixed.draws.len(), expected);
-    }
-    app.sub_app_mut(RenderApp).insert_resource(fixed);
-    let setup = driver::completed(&app);
-    for _ in 0..case.warmup {
-        app.update();
-    }
-    assert_eq!(driver::completed(&app), setup + case.warmup);
-    let world = app.sub_app(RenderApp).world();
-    check_pool(world, world.resource::<Fixed>());
-    driver::summary(&mut app, "warmup").unwrap();
-    memory_readings(&mut app, "before");
-    if profile {
-        gpu(&mut app, label, Path::Trial, case.samples);
-    } else {
-        serial_latency(&mut app, label, case.samples);
-        driver::summary(&mut app, label).unwrap();
-    }
-    memory_readings(&mut app, "after");
-    let fixed = take(&mut app);
-    check_pool(app.sub_app(RenderApp).world(), &fixed);
 }
 
 #[test]

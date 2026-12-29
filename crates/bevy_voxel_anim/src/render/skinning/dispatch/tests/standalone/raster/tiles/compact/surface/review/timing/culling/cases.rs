@@ -165,7 +165,7 @@ impl Comparison {
             eprintln!("survivors,{name},{v},{n},{p},{counts:?}");
             app.update();
         }
-        if timed {
+        if timed && scene.coarse.is_none() {
             let baseline = std::slice::from_ref(&all);
             measure(
                 app,
@@ -335,24 +335,14 @@ fn grids(
     let prepare = |views: Vec<View>, name: &str| {
         let mut scene = Scene::new(draws, pose(), views);
         if let Some(motion) = motion {
-            let make = || {
-                draws
-                    .iter()
-                    .zip(&bones)
-                    .zip(motion)
-                    .map(|((draw, b), m)| coarse::Bound::new(draw, b, *m))
-                    .collect::<Vec<_>>()
-            };
-            let bounds = make();
-            let select = || coarse::select(&scene.views, &bounds);
-            scene.coarse = Some(select());
-            let sphere = nanos(&|| {
-                std::hint::black_box(make());
-            });
-            let classify = nanos(&|| {
-                std::hint::black_box(select());
-            });
-            eprintln!("sphere_host,{name},{sphere},{classify}");
+            let bounds = draws
+                .iter()
+                .zip(&bones)
+                .zip(motion)
+                .map(|((draw, b), m)| coarse::Bound::new(draw, b, *m))
+                .collect::<Vec<_>>();
+            scene.coarse = Some(coarse::select(&scene.views, &bounds));
+            return scene;
         }
         let bounds = nanos(&|| {
             std::hint::black_box(pose());
@@ -421,14 +411,11 @@ fn roster(app: &mut App, pipes: &Pipelines, coarse: bool) {
     }
     let mut roster = None;
     let mut spheres = std::collections::HashMap::new();
-    let mut build_ns = 0;
     let mut reference = Vec::new();
     grid::visit_with(
         |start, model, clip| {
             if coarse {
-                let now = Instant::now();
                 let sphere = coarse::Motion::new(model, &[clip]);
-                build_ns += now.elapsed().as_nanos();
                 assert!(spheres.insert(start, sphere).is_none());
             }
         },
@@ -442,10 +429,6 @@ fn roster(app: &mut App, pipes: &Pipelines, coarse: bool) {
     );
     let (points, full) = roster.unwrap();
     let motion = coarse.then(|| {
-        eprintln!(
-            "precompute,{build_ns},{}",
-            spheres.len() * size_of::<Option<coarse::Motion>>()
-        );
         eprintln!(
             "fallbacks,{}",
             spheres.values().filter(|s| s.is_none()).count()

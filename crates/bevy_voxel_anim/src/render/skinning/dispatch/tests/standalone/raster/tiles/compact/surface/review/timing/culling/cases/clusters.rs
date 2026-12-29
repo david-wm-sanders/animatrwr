@@ -156,7 +156,7 @@ impl<'a> Trial<'a> {
         points: &[VoxelPoint],
         name: &str,
         kernels: &[Kernels],
-        timed: bool,
+        require_all: bool,
     ) {
         let gpu = &self.pipes.renderer.gpu;
         let baseline = self.scene.replay(self.pipes, &self.scratch, Selection::Cpu);
@@ -174,7 +174,7 @@ impl<'a> Trial<'a> {
         app.update();
         for k in kernels {
             let label = format!("{name}-{}", k.width);
-            let mut runs = Vec::new();
+            let mut verified = 0;
             for spatial in [false, true] {
                 let order = if spatial { "morton" } else { "source" };
                 let data = Layout::new(points, self.scene.draws, k.width, spatial);
@@ -185,8 +185,7 @@ impl<'a> Trial<'a> {
                     ("mask", Method::Mask),
                     ("list", Method::List),
                 ] {
-                    let prepare = || Work::new(&self.scene, &data, method, MAX_GROUPS);
-                    let Some(work) = prepare() else {
+                    let Some(work) = Work::new(&self.scene, &data, method, MAX_GROUPS) else {
                         // Oversized lists revert to the complete posed replay.
                         baseline.check(gpu);
                         bones::compare(gpu, &self.scratch, &records, name);
@@ -199,13 +198,6 @@ impl<'a> Trial<'a> {
                     if method == Method::List {
                         assert_eq!(mask_counts, Some((work.active, work.points)));
                     }
-                    let cpu = if timed {
-                        nanos(&|| {
-                            std::hint::black_box(prepare());
-                        })
-                    } else {
-                        0
-                    };
                     let replay = self.replay(k, &data, &work, method);
                     self.verify(&replay, &data, &work, &centres, &records, name);
                     app.update();
@@ -213,21 +205,14 @@ impl<'a> Trial<'a> {
                     let jobs = work.jobs.len();
                     let traffic = jobs * 8 + work.mask.len() * 4;
                     eprintln!(
-                        "clusters,{label},{id},{cpu},{jobs},{traffic},{},{},{},{}",
+                        "clusters,{label},{id},{jobs},{traffic},{},{},{},{}",
                         work.active[0], work.active[1], work.points[0], work.points[1]
                     );
-                    runs.push((id, replay));
+                    verified += 1;
                 }
             }
-            if timed {
-                assert_eq!(runs.len(), 6);
-                let control = std::slice::from_ref(&baseline);
-                let mut variants = vec![("posed", control), ("repeat", control)];
-                variants.extend(
-                    runs.iter()
-                        .map(|(id, replay)| (id.as_str(), std::slice::from_ref(replay))),
-                );
-                measure(app, gpu, &label, &variants);
+            if require_all {
+                assert_eq!(verified, 6);
             }
         }
     }

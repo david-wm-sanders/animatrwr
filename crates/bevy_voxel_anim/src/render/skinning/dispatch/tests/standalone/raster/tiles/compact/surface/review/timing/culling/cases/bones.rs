@@ -372,7 +372,6 @@ impl TrialB<'_> {
         points: &[VoxelPoint],
         draws: &[Instance],
         views: Vec<View>,
-        timed: bool,
     ) {
         let pipes = self.pipes;
         let r = &pipes.renderer;
@@ -417,9 +416,6 @@ impl TrialB<'_> {
             ("ranges", &ranges, &subset),
             ("refresh", &refreshed, &subset),
         ] {
-            let cpu = nanos(&|| {
-                std::hint::black_box(prepare(variant != "five"));
-            });
             let mut e = gpu.0.create_command_encoder(&default());
             e.clear_buffer(&scratch.centres, 0, None);
             gpu.1.submit([e.finish()]);
@@ -448,29 +444,13 @@ impl TrialB<'_> {
             }
             compare(gpu, &scratch, &records, name);
             eprintln!(
-                "bounds,{name},{variant},{},{},{},{},{cpu}",
+                "bounds,{name},{variant},{},{},{},{}",
                 work.tests.len(),
                 work.bounds(),
                 work.plane_limit(),
                 path.upload
             );
             app.update();
-        }
-        if timed {
-            let ref_frames = std::slice::from_ref(&baseline);
-            measure(
-                app,
-                gpu,
-                name,
-                &[
-                    ("posed", ref_frames),
-                    ("repeat", ref_frames),
-                    ("five", std::slice::from_ref(&five.replay)),
-                    ("reduced", std::slice::from_ref(&indicated.replay)),
-                    ("ranges", std::slice::from_ref(&ranges.replay)),
-                    ("refresh", std::slice::from_ref(&refreshed.replay)),
-                ],
-            );
         }
     }
 }

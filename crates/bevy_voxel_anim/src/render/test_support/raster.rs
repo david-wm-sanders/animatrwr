@@ -57,7 +57,6 @@ pub enum Phase {
     Depth,
     Owner,
     Resolve,
-    Project,
     Packed,
 }
 
@@ -233,10 +232,6 @@ impl Frame {
 }
 
 impl Rasteriser {
-    pub fn new() -> Self {
-        Self::with_coverage(Coverage::Centre)
-    }
-
     pub fn with_coverage(coverage: Coverage) -> Self {
         Self::build(coverage, false)
     }

@@ -1,5 +1,4 @@
-//! 8D.6b. Compare wave reductions against identical near-first lists.
-//! Independently compare cooperative writes with unsorted packed B.
+//! Validate the feature gates and shader bindings for the wave shading controls.
 use super::*;
 use wgpu::Features;
 
@@ -27,13 +26,6 @@ impl Trial {
         Self::Combine,
     ];
 
-    fn sorted(self) -> bool {
-        matches!(
-            self,
-            Self::Near | Self::Portable | Self::Wave | Self::Later | Self::Vote
-        )
-    }
-
     pub(in super::super::super) fn flags(self, base: &str) -> String {
         let extra = match self {
             Self::Original | Self::Near => "",
@@ -60,54 +52,6 @@ impl Trial {
 pub(in super::super::super) fn supported(features: Features) -> bool {
     let packed = Features::SHADER_INT64 | Features::SHADER_INT64_ATOMIC_ALL_OPS;
     features.contains(Features::SUBGROUP) && features.contains(packed)
-}
-
-pub(crate) fn variants(
-    gpu: &RenderResources,
-    live: &Live,
-    records: &Buffer,
-    output: &Buffer,
-) -> [Variant; 8] {
-    assert!(supported(gpu.0.features()));
-    let p = &live.page;
-    assert!(p.local_offsets && p.layout.raster == RasterTiles::Eight);
-    assert_eq!(p.ids.size(), output.size());
-    assert!(p.headers.size() / 8 <= u64::from(gpu.0.limits().max_compute_workgroups_per_dimension));
-    assert!(u32::try_from(output.size() / 4 * 256).is_ok());
-    let near = ordering_pass(gpu, p, records, output, Order::Near);
-    Trial::ALL.map(|trial| {
-        let ids = if trial.sorted() { output } else { &p.ids };
-        let flags = trial.flags("PACKED,LOCAL_OFFSETS");
-
-        let audit = trial.audit().map(|(feature, size)| {
-            let buffer = gpu.0.create_buffer(&BufferDescriptor {
-                label: Some("Wave shading counters"),
-                size,
-                mapped_at_creation: false,
-                usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST | BufferUsages::STORAGE,
-            });
-            let pass = PackedShade::compile(
-                gpu,
-                live,
-                records,
-                ids,
-                "shade_candidates",
-                &format!("{flags},{feature}"),
-                Some(&buffer),
-            );
-            (pass, buffer)
-        });
-        Variant {
-            order: if trial.sorted() {
-                Order::Near
-            } else {
-                Order::Original
-            },
-            pass: if trial.sorted() { near.clone() } else { None },
-            shade: PackedShade::compile(gpu, live, records, ids, "shade_candidates", &flags, None),
-            audit,
-        }
-    })
 }
 
 #[test]

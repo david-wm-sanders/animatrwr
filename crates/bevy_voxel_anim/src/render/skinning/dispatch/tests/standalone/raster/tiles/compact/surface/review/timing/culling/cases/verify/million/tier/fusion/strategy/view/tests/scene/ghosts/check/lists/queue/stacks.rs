@@ -102,11 +102,8 @@ fn measure(
     cam: Entity,
     route: Route,
     layers: usize,
-    gpu: &RenderResources,
     scheduler: Option<&Arc<Scheduler>>,
-    clock: Option<&Arc<QueueClock>>,
 ) {
-    let detailed = app.is_plugin_added::<RenderDiagnosticsPlugin>();
     let label = format!("{layers},{route:?}");
     for _ in 0..8 {
         app.update();
@@ -114,24 +111,7 @@ fn measure(
     let before = gpu_benchmark::completed(app);
     let records = || scheduler.map_or(0, |s| s.records.load(Ordering::Relaxed));
     let start = records();
-    if detailed {
-        if let Some(timer) = clock {
-            timer.next.store(0, Ordering::Relaxed);
-        }
-        diagnostics(app, &label, route);
-        if let Some(timer) = clock {
-            timer.report(gpu, &label);
-        }
-        let profile = app.sub_app(RenderApp).world().resource::<CpuProfile>();
-        let counts = profile.last_bins().unwrap();
-        assert!(counts.references >= 2 * layers);
-        if route.queued() {
-            assert_eq!(profile.batch_instances(), 2 * layers as u64);
-        }
-        eprintln!("stack_bins,{label},{counts:?}");
-    } else {
-        serial(app, &label);
-    }
+    serial(app, &label);
     let frames = gpu_benchmark::completed(app) - before;
     assert_eq!(
         records() - start,
@@ -157,18 +137,13 @@ fn exercise_stack(app: &mut App) {
         fragment_pool_bytes: POOL_BYTES,
     });
     let id = render_id(app, cam);
-    let detailed = app.is_plugin_added::<RenderDiagnosticsPlugin>();
     let w = app.sub_app_mut(RenderApp).world_mut();
     let renderer = &w.resource::<Host>().pipes.renderer;
     let gpu = renderer.gpu.clone();
     let mut provider = ProviderView::new::<Ghosts>(w.resource::<RenderDevice>()).unwrap();
     provider.set_queue_front_replay(front);
-    let clock = (detailed && route.queued()).then(|| Arc::new(QueueClock::new(&gpu)));
-    let scheduler = install_queue(renderer, route, &mut provider, clock.clone());
+    let scheduler = install_queue(renderer, route, &mut provider);
     let evidence = evidence(&gpu, &mut provider);
-    if detailed {
-        w.init_resource::<CpuProfile>();
-    }
     for &layers in pane_counts() {
         for z in [12., -12.] {
             change(app, cam).positions = if matches!(layers, 7 | 14) && z < 0. {
@@ -190,15 +165,7 @@ fn exercise_stack(app: &mut App) {
             if let Some(ref audit) = evidence {
                 check_jobs(&gpu, audit, layers);
             } else if z > 0. {
-                measure(
-                    app,
-                    cam,
-                    route,
-                    layers,
-                    &gpu,
-                    scheduler.as_ref(),
-                    clock.as_ref(),
-                );
+                measure(app, cam, route, layers, scheduler.as_ref());
             }
             let w = app.sub_app_mut(RenderApp).world_mut();
             if route == Route::Batched {
@@ -220,16 +187,4 @@ fn exercise_stack(app: &mut App) {
 #[ignore = "supervised 4x hardware mesh capture and independent compute surfaces"]
 fn qualify_bevy_stacks() {
     configured_case(setup, exercise_stack);
-}
-
-#[test]
-#[ignore = "supervised 4x deep stack GPU timings"]
-fn diagnose_bevy_stacks() {
-    configured_case(
-        |app| {
-            app.add_plugins(RenderDiagnosticsPlugin);
-            setup(app);
-        },
-        exercise_stack,
-    );
 }

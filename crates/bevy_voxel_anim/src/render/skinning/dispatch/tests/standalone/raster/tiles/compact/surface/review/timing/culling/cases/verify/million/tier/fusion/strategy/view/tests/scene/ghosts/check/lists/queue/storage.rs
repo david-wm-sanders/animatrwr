@@ -161,14 +161,9 @@ impl Scheduler {
             &pack,
             &[(5, &commands), (6, &headers), (7, &mapping), (8, &rects)],
         );
-        let clock = self.clock.clone();
         let records = self.records.clone();
         let record = Arc::new(move |e: &mut CommandEncoder| {
-            let interval = clock.as_ref().and_then(|clock| clock.begin(e));
             flat::dispatch(e, &pack, &group, UVec3::new(batches, 1, 1));
-            if let Some((queries, end)) = interval {
-                e.write_timestamp(queries, end);
-            }
             records.fetch_add(1, Ordering::Relaxed);
         });
         // Occupancy cannot overflow a list. Seed capture with an immutable
@@ -266,10 +261,8 @@ impl Scheduler {
         );
         let append = self.append.pipeline.clone();
         let pack = self.pack.clone();
-        let clock = self.clock.clone();
         let records = self.records.clone();
         let record = Arc::new(move |e: &mut CommandEncoder| {
-            let interval = clock.as_ref().and_then(|clock| clock.begin(e));
             e.clear_buffer(&counts, 0, None);
             e.clear_buffer(&overflow, 0, None);
             flat::dispatch(e, &append, &append_group, UVec3::new(jobs, 1, 1));
@@ -277,9 +270,6 @@ impl Scheduler {
                 retry.record(e);
             }
             flat::dispatch(e, &pack, &pack_group, UVec3::new(batches, 1, 1));
-            if let Some((queries, end)) = interval {
-                e.write_timestamp(queries, end);
-            }
             records.fetch_add(1, Ordering::Relaxed);
         });
         Ok(Storage {

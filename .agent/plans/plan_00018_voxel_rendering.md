@@ -1,5 +1,7 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
+> **Historical commands.** Use revision `62f9a5c` for `surface_cost`. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults).
+
 **Status** — 7C.7D.6 accepted as baseline · High available on Vulkan and DX12 · 16 px retained · 7C.6 deferred · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.

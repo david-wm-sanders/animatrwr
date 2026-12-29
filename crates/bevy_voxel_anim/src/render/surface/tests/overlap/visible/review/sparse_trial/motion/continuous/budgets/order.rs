@@ -2,7 +2,7 @@
 //! The Bevy diagnostic scope ends before either submission. Keep all query
 //! resolves and CPU maps after the final frame of each block.
 use super::*;
-use visibility::admission::workloads::{order_options, tile_capacity, workload};
+use visibility::admission::workloads::{tile_capacity, workload};
 
 const WARMUP: u8 = 12;
 const SAMPLES: u8 = 48;
@@ -231,96 +231,6 @@ fn matched_slots() {
             "matched_tiles,{i},{},{capacity},{occupied},{}",
             format.stride(),
             tiles.len()
-        );
-    }
-    app.sub_app_mut(RenderApp).insert_resource(guard);
-    memory_readings(&mut app, "after");
-    driver::summary(&mut app, &label).unwrap();
-}
-
-#[test]
-#[ignore = "supervised Vulkan format order and pass isolation"]
-fn investigate_order() {
-    let label = supervised_case();
-    let (mode, base) = label.split_once(',').unwrap();
-    let (resize, attachments) = match mode {
-        "order" => (false, AttachmentMode::Fresh),
-        "resized" => (true, AttachmentMode::Fresh),
-        "reuse" => (true, AttachmentMode::Reuse),
-        _ => panic!("expected order, resized or reuse"),
-    };
-    let (size, reverse, local) =
-        order_options(&format!("order,{base}")).expect("forward|reverse|exact,small|1080|1440|4k");
-    let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
-    let (mut app, camera) = scenario(Workload::Grid);
-    supervision::admit(&mut app, &label).unwrap();
-    if size == uhd::SIZE_4K {
-        uhd::preflight(&app, false);
-    }
-    resize_view(&mut app, camera, size);
-    let mut formats = [WinnerFormat::Shaded, WinnerFormat::DepthOwner];
-    let mut expected = [None; 12];
-    {
-        let trial = ComparisonPipelines::with_options(&app, size, local, attachments);
-        for format in formats {
-            let variants = if resize {
-                &VARIANTS[..]
-            } else {
-                std::slice::from_ref(&APPROVED)
-            };
-            for &variant in variants {
-                let mut pool = variant.pool(&mut app, format);
-                assert!(verify(
-                    &mut app,
-                    &trial,
-                    &mut pool,
-                    Workload::Grid,
-                    &mut expected,
-                    &format!("{},{}", variant.name, format.stride())
-                ));
-            }
-        }
-    }
-    if resize {
-        assert_ne!(size, SMALL);
-        for format in formats {
-            round_trip(
-                &mut app,
-                camera,
-                size,
-                format,
-                attachments,
-                expected[0].unwrap(),
-            );
-        }
-    }
-    if reverse {
-        formats.reverse();
-    }
-    supervision::admit_timing(&mut app, &label).unwrap();
-    let trial = ComparisonPipelines::with_options(&app, size, local, attachments);
-    app.update();
-    memory_readings(&mut app, "before");
-    let mut guard = app
-        .sub_app_mut(RenderApp)
-        .world_mut()
-        .remove_resource::<supervision::Guard>()
-        .unwrap();
-    // Match the original 4 x 60 updates per format at constant caps.
-    for (i, format) in formats
-        .into_iter()
-        .flat_map(|f| std::iter::repeat_n(f, 4))
-        .enumerate()
-    {
-        let view = APPROVED.pool(&mut app, format);
-        window(
-            &mut app,
-            &trial,
-            &mut guard,
-            view,
-            i,
-            profile,
-            Workload::Grid,
         );
     }
     app.sub_app_mut(RenderApp).insert_resource(guard);

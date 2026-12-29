@@ -44,7 +44,6 @@ struct Scheduler {
     gate: ComputePipeline,
     pack: ComputePipeline,
     route: qualify::Route,
-    clock: Option<Arc<qualify::QueueClock>>,
     persistent: bool,
     inline: bool,
     records: Arc<AtomicUsize>,
@@ -66,7 +65,6 @@ impl Scheduler {
         eprintln!("queue_layout,{width},{POOL_BYTES}");
         Self {
             width,
-            clock: None,
             persistent: false,
             inline: false,
             records: default(),

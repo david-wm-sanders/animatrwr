@@ -1,5 +1,7 @@
 # animatrwr — Unified transparency for point clouds and meshes
 
+> **Historical commands.** Use revision `62f9a5c` for `insertion_sort` and `network_sort`. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults).
+
 **Status** — Archived 22 December 2026 · Stage 5J.4 approved · Bevy 0.20.1
 
 Can a transparent pane pass through two fading characters while preserving the right colour at every covered sample? Build a shared ordering and composition step that accepts mesh fragments from hardware and cloud winners from either hardware or compute.
