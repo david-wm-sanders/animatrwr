@@ -135,6 +135,8 @@ fn extract(
 pub(super) struct Views {
     #[cfg(test)]
     test_group_limit: Option<u32>,
+    #[cfg(test)]
+    test_routing: &'static [&'static str],
     // The renderer and strict LAB BENCH stay fixed until qualification.
     #[cfg(any(test, feature = "visibility-probe"))]
     trial: Option<capacity::Trial>,
@@ -441,6 +443,8 @@ impl Views {
         for (i, (rows, counts, alpha)) in opaque.into_iter().chain(fading).enumerate() {
             let fade = alpha.is_some();
             let mut layout = layout::Layout::new(view.viewport.zw(), &counts, limits)?;
+            #[cfg(test)]
+            layout.configure_routing(self.test_routing, limits)?;
             let role = trial.map(|_| fade);
             let previous = layers.matching(i, role);
             let old = previous.as_ref().map(|p| p.reservation);

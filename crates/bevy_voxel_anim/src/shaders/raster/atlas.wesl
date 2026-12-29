@@ -1,7 +1,7 @@
 // Stage 8B.1. Bin one or both footprints of every actor in the page.
 // Reuse the flat scan over concatenated *actor* tiles. Two characters
 // covering the same screen pixel never share a header or a winner.
-import bevy_voxel_anim::shaders::raster::compact::{TILE, records, tile_header, ids, cursors, failed, rejected, keys};
+import bevy_voxel_anim::shaders::raster::compact::{TILE, records, tile_header, ids, cursors, failed, rejected, keys, headers};
 import bevy_voxel_anim::shaders::raster::footprint::{draw, locations, sample_xy};
 import bevy_voxel_anim::shaders::raster::candidate::Candidate;
 
@@ -55,6 +55,54 @@ fn bin_actor(thread: vec3<u32>, grid: vec3<u32>, scatter: bool) {
     visit_actor(region, records[rank], rank, scatter);
 }
 
+// The alternate cutoffs are confined to the supervised single-view trial.
+@if(FINE16) const FINE_LIMIT = 16u;
+@if(FINE32) const FINE_LIMIT = 32u;
+@if(FINE128) const FINE_LIMIT = 128u;
+@if(!FINE16 && !FINE32 && !FINE128) const FINE_LIMIT = 64u;
+@if(COARSE4) const REGION_LIMIT = 4u;
+@if(COARSE16) const REGION_LIMIT = 16u;
+@if(!COARSE4 && !COARSE16) const REGION_LIMIT = 64u;
+
+fn region_bin(extent: vec2<u32>, tile: vec2<u32>) -> u32 {
+    return extent.x * extent.y + (tile.y / 8u) * ((extent.x + 7u) / 8u) + tile.x / 8u;
+}
+
+// Headers are ordered fine, regional, global. On overflow discard the fine
+// prefix and rebase the surviving lists. If even those exceed capacity,
+// collapse all oversized footprints to one global entry per source point.
+fn collapse_regions(first: u32, global: u32) -> bool {
+    let tail = tile_header(global);
+    return tail.offset + tail.count - first > arrayLength(&ids);
+}
+
+@if(REGIONAL)
+fn bin_large(extent: vec2<u32>, start: vec2<u32>, last: vec2<u32>,
+             rank: u32, scatter: bool, recovering: bool) {
+    let global = arrayLength(&headers) - 1u;
+    var base = 0u;
+    if recovering {
+        base = tile_header(extent.x * extent.y).offset;
+        if collapse_regions(base, global) {
+            ids[atomicAdd(&cursors[global], 1u)] = rank;
+            return;
+        }
+    }
+    let span = last / 8u - start / 8u + 1u;
+    if span.x * span.y > REGION_LIMIT {
+        let slot = atomicAdd(&cursors[global], 1u);
+        if scatter { ids[tile_header(global).offset - base + slot] = rank; }
+        return;
+    }
+    for (var y = start.y / 8u; y <= last.y / 8u; y++) {
+        for (var x = start.x / 8u; x <= last.x / 8u; x++) {
+            let bin = region_bin(extent, vec2<u32>(x, y) * 8u);
+            let slot = atomicAdd(&cursors[bin], 1u);
+            if scatter { ids[tile_header(bin).offset - base + slot] = rank; }
+        }
+    }
+}
+
 // Count and scatter must agree on clipping, tile edges and actor ownership.
 fn visit_actor(row_info: Region, b: Candidate, rank: u32, scatter: bool) {
     let region = raster_region(row_info);
@@ -71,13 +119,16 @@ fn visit_actor(row_info: Region, b: Candidate, rank: u32, scatter: bool) {
     }
     // The single-view host cannot read a failed page back before presenting.
     // Keep large footprints once in an extra bin shared by every tile. Thus
-    // no point can consume more than 64 references, even inside the actor.
+    // the default caps each point at 64 references even inside the actor.
     @if(SINGLE_VIEW) {
         let span = last - start + 1u;
-        if span.x * span.y > 64u {
-            let wide = region.extent.x * region.extent.y;
-            let slot = atomicAdd(&cursors[wide], 1u);
-            if scatter { ids[tile_header(wide).offset + slot] = rank; }
+        if span.x * span.y > FINE_LIMIT {
+            @if(REGIONAL) bin_large(region.extent, start, last, rank, scatter, false);
+            @if(!REGIONAL) {
+                let wide = region.extent.x * region.extent.y;
+                let slot = atomicAdd(&cursors[wide], 1u);
+                if scatter { ids[tile_header(wide).offset + slot] = rank; }
+            }
             return;
         }
     }
@@ -255,11 +306,14 @@ fn recover_point(rank: u32) {
     if any(b.hi <= b.lo) { return; }
     let last = b.hi - vec2<u32>(1u);
     let span = last / (256u * TILE) - b.lo / (256u * TILE) + 1u;
-    if span.x * span.y > 64u {
+    if span.x * span.y > FINE_LIMIT {
         // Even on a miss there is space for one entry per source point.
         // Keep large squares tile-parallel and start the shared list at 0.
-        let wide = region.extent.x * region.extent.y;
-        ids[atomicAdd(&cursors[wide], 1u)] = rank;
+        @if(REGIONAL) bin_large(region.extent, b.lo / (256u * TILE), last / (256u * TILE), rank, true, true);
+        @if(!REGIONAL) {
+            let wide = region.extent.x * region.extent.y;
+            ids[atomicAdd(&cursors[wide], 1u)] = rank;
+        }
         return;
     }
     let key = (u64(b.depth) << 32u) | u64(rank + 1u);

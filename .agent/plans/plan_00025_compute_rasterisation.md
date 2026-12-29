@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.7D ready for review](#97d-results) on `feature/ultra-benchmark` from `8123583`. Both layouts composed ten million points, but the 5,000-actor case missed 60 Hz. Review the 4× pool and direct recovery as the 64-tile control for [regional lists](#97e--bin-oversized-voxels-by-region). Ordinary Ultra and strict timings still use fixed capacity. Keep the 2 GiB budget and Auto policy. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.7F next](#97f--choose-flat-or-regional-bins-per-view) on `feature/ultra-benchmark`. Compare adaptive selection with both fixed routes after the [9.7E review](#97e-results). Ordinary Ultra and strict timings still use fixed capacity. Keep the 2 GiB budget and Auto policy. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -65,7 +65,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
-| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Review qualification](#97d-results) · [E · Regional lists](#97e--bin-oversized-voxels-by-region) |
+| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Qualification verified](#97d-results) · [E · Regional trial verified](#97e-results) · [F · Select a route](#97f--choose-flat-or-regional-bins-per-view) |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4510,12 +4510,72 @@ Full-grid peak allocations fell by about **132 MiB** on both backends, consisten
 
 At 1440p, frame 45 of the [9.7B zoom sweep](#97b-results) stored only 5,162 IDs, including 1,520 shared entries. The [current shader](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl) visits those entries from all 57,600 tiles. That implies 87,552,000 candidate visits before local clipping. Measure the time separately. [4D.2](#4d2-results) favoured flat lists for grids and two levels for large close-ups.
 
-- [ ] **E.1 · Establish the cost.** Use D's 64-tile control. Compare experimental cutoffs 16, 32, 64 and 128 on identical poses. Isolate routing from allocation changes with sufficient capacity and checked prefix bounds for each variant. Keep 64 as the shipping cutoff.
-- [ ] **E.2 · Route selectively.** Keep ordinary footprints in 8 × 8 px tile lists. For footprints over 64 tiles, test one ID per touched 64 × 64 px region. Reserve the global list for exceptionally broad footprints. Choose that crossover from measured region counts and traversal cost. Route each candidate through exactly one tier. Preserve the per-point reservation bound or revise admission and recovery before testing.
-- [ ] Have each tile read its own list, its enclosing region's list and the global list directly. Avoid expanding regional IDs back into fine lists. Check clipped edge regions, exact boundaries, empty local lists with regional hits, identical count and scatter decisions, ties, MSAA coverage and overflow across all three tiers.
-- [ ] **E.3 · Compare.** Repeat D's mixed-distance scenes, extreme zoom, fading and distant controls on Vulkan and DX12. Compare winners, depth and outlined hashes first. Separately collect per-tier IDs, candidate visits, rejected bounds, atomic operations, prefix and header storage, binning and shading times, median and p95 frame times. Include the overhead when no regional entries exist.
+- [x] **E.1 · Establish the cost.** Use D's 64-tile control. Compare experimental cutoffs 16, 32, 64 and 128 on identical poses. Isolate routing from allocation changes with sufficient capacity and checked prefix bounds for each variant. Keep 64 as the shipping cutoff.
+- [x] **E.2 · Route selectively.** Keep ordinary footprints in 8 × 8 px tile lists. For footprints over 64 tiles, test one ID per touched 64 × 64 px region. Reserve the global list for exceptionally broad footprints. Choose that crossover from measured region counts and traversal cost. Route each candidate through exactly one tier. Preserve the per-point reservation bound or revise admission and recovery before testing.
+- [x] Have each tile read its own list, its enclosing region's list and the global list directly. Avoid expanding regional IDs back into fine lists. Check clipped edge regions, exact boundaries, empty local lists with regional hits, identical count and scatter decisions, ties, MSAA coverage and overflow across all three tiers.
+- [x] **E.3 · Compare.** Repeat D's mixed-distance scenes, extreme zoom, fading and distant controls on Vulkan and DX12. Compare winners, depth and outlined hashes first. Separately collect per-tier IDs, candidate visits, rejected bounds, atomic operations, prefix and header storage, binning and shading times, median and p95 frame times. Include the overhead when no regional entries exist.
 
 **Review after E** — Retain selective regions only if close-ups improve without compromising common grid workloads, memory bounds or same-frame correctness. Keep the flat 64-tile route as the reference pending review.
+
+##### 9.7E results
+
+**Routing.** The [supervised experiment](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/routing.rs) on `e03dabc` leaves the ordinary renderer on flat 64. [Count and scatter](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) share a half-open footprint test. Up to 64 touched 8 × 8 px tiles use fine IDs. Larger footprints enter one list per touched 64 × 64 px region up to the experimental limit, then one global list instead. Each tile reads its own, its region’s and the global list. [Contours](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) include the neighbouring regions when rejecting empty blocks.
+
+The existing checked scan covers the extra headers. The per-point bound stays 64 for the regional designs. Only the flat 128 comparison tightens the point limit for u32 prefix safety. Headers, cursors and block prefixes together cost 6,128 extra bytes at 1080p and 11,052 at 1440p. The ID pool was held at 16 MiB across routes outside forced misses. ID demand still matters. At 1440p zoom the total grew from 5,162 to 10,692 even as visits fell by 99.5%. Both fit the cowboy’s initial adaptive reservation of 123,072 IDs.
+
+**Overflow.** The GPU still resolves fine footprints directly on a miss. It subtracts the fine prefix to fit the remaining lists at the front of the same pool. If those lists alone exceed capacity, every oversized point instead gets one global ID. [Shading](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl) reads the actual scatter count in that case. No additional winner surface or CPU decision. Measure miss frequency separately from the cost of deliberately short allocations.
+
+**Parity and memory.** All seven routes matched the control’s combined BLAKE3 of raw winners, depth and outlined samples in [36 frozen runs](ref/plan_00025_97e_checks.csv). The two APIs also matched each other. All 120 forced misses returned status 2 and matched the same frame. Two additional boundary runs exercised clipped final regions, an exact 64 px edge and its 1/256 px extension, sample positions, ties, and both overflow branches down to a pool of one ID per point. The largest board increase during the sweep was 1,010 MiB. Applying [D’s initial capacity](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) to the captured demand predicts the same misses for both designs, only the nine-character overlap at each resolution. Frozen frames cannot establish moving miss frequency.
+
+**Work.** The [per-tier counts](ref/plan_00025_97e_routes.csv) reconstruct visits, bounds rejections and atomic operations from the GPU’s projected rectangles and four sample locations. The test checks every header, block-local offset and scatter cursor against that reconstruction. These describe shader operations. Hardware counters may differ. At 1440p zoom the regional route replaced 1,520 global IDs with 7,050 regional IDs, alongside 3,642 fine IDs. Rejections fell from 87,393,148 to 290,300. Count and scatter increments rose from 10,324 to 21,384 while covered sample updates stayed at 33,850,733.
+
+| 1440p zoom, frame 45 | Tile visits to candidates | Vulkan shade (ms) | DX12 shade (ms) |
+| --- | ---: | ---: | ---: |
+| Flat 16 | 91,872,092 | 1.005 | 1.085 |
+| Flat 32 | 90,778,162 | 1.006 | 1.093 |
+| Flat 64 | 87,555,642 | 0.999 | 1.097 |
+| Flat 128 | 11,534,971 | 0.744 | 0.777 |
+| Regional 4 | 23,096,442 | 0.834 | 0.877 |
+| Regional 16 | 452,794 | 0.678 | 0.721 |
+| Regional 64 | 452,794 | 0.674 | 0.720 |
+
+[GPU timings](ref/plan_00025_97e_times.csv) average two medians in opposite order. At 1440p the count through scatter interval for zoom rose by 0.002 ms on each API. With the pool one ID short the same interval includes direct recovery and rose from 0.616 to 0.661 ms on Vulkan and 0.763 to 0.766 ms on DX12. The corresponding shade times fell from 0.988 to 0.670 and 1.150 to 0.690 ms. Recovery still pays for direct sample writes.
+
+The 64-region cap was strongest on the 1440p overlap, cutting visits from 378.71 million to 2.34 million and shading from 4.316 to 2.019 ms on Vulkan and 4.457 to 2.124 ms on DX12. Two exceptions matter. On the deliberately narrow 0.19 rad camera, regional 16 beat 64 on both APIs despite more visits. At 1080p zoom, regional 64 reduced visits from 11.60 million to 160,018 but shading rose from 0.459 to 0.505 ms and 0.517 to 0.533 ms. Removing the global list also lets contours skip empty blocks. We did not time that contribution separately.
+
+**Warmed frames.** The first sweep block sometimes ran slowly, including on distant grids. [Repeat measurements](ref/plan_00025_97e_pairs.csv) use three flat/flat pairs followed by flat/regional, regional/flat, regional/flat and flat/regional. Each cell gives the median change in drained frame time across the four pairs, followed by the largest absolute difference in the three control pairs. Negative means regional 64 was faster. The control differences give a rough indication of noise.
+
+| Frozen view | Vulkan change / control (ms) | DX12 change / control (ms) |
+| --- | ---: | ---: |
+| 1080p zoom | −0.241 / 0.083 | −0.277 / 0.075 |
+| 1080p zoom, forced miss | −0.375 / 0.056 | −0.279 / 0.063 |
+| 1080p full grid | +0.003 / 0.138 | −0.047 / 0.714 |
+| 1080p partial grid | −0.061 / 0.248 | −0.003 / 0.084 |
+| 1440p zoom | −0.810 / 0.075 | −0.896 / 0.020 |
+| 1440p zoom, forced miss | −0.999 / 0.254 | −0.880 / 0.096 |
+| 1440p one close among 100 | −0.463 / 0.102 | −0.641 / 0.070 |
+| 1440p full grid | +0.063 / 0.077 | +0.163 / 0.092 |
+| 1440p partial grid | −0.057 / 0.404 | +0.052 / 0.089 |
+
+The 1440p zoom p95 improved by 0.857 ms on Vulkan and 0.834 ms on DX12. Neither grid had oversized IDs. DX12 full grid at 1440p slowed in all four pairs, with a median increase of 0.163 ms and p95 increase of 0.269 ms. Shading alone changed by just −0.001 ms there. The frame regression is worth investigating. Its source is unresolved.
+
+**Recommendation for review.** Keep flat 64 as the default and retain regional 64 for close-ups and mixed distances. Before promotion, test a cheap per-view choice that keeps the flat shaders on distant grids. Try the previous completed oversized count with hysteresis and a flat first frame. Both routes must remain correct on camera cuts, stale feedback and overflow. Measure moving miss frequency and time contours separately before attributing the DX12 grid cost.
+
+**Reproduce.** On the RTX 5070 Ti, use the [D supervisor settings](#97d-results), HDR Ultra with Standard contours and 4× MSAA. Build `cargo test --locked --release -p bevy_voxel_anim --lib --no-run`. Run the resulting binary under the supervisor with `--ignored --test-threads=1 --nocapture --exact render::raster::tests::plugin::routing::<test>`. Give each process a fresh directory under `target/gpu-benchmark/97e/`. Repeat on Vulkan and DX12 with DXC.
+
+- Run `boundaries` at `RWR_VIEW_WIDTH=1920`. Run `compare_routes` with widths 1920 and 2560, one `RWR_SCENE` per process. Use `zoom`, `near`, `fade`, `giant`, `ties`, `crowd20`, `crowd100`, `full` and `partial`. The sweep (SHA-256 prefix `E7EDBD79DF7A`) warms eight updates, records 36 drained frame intervals, then samples 12 GPU intervals separately per route. Repeat in reverse order. Forced timing legs use one ID less than each route needs.
+- Run `confirm_routes` at both widths for zoom and both grids, plus 2560 for crowd100. This build (`F1A0A9532CC9`) restores the original flat contour header lookup and adds paired checks. It warms 96 updates, then 24 per leg before measuring 36. No GPU timestamps in these legs. The raw and outlined hashes matched the sweep.
+- Exclude the 320 px pilots. The first pilot read a stale status during shader changes. The corrected test waits an update before checking readiness. Formatting, locked all-target workspace check and strict renderer Clippy with and without `visibility-probe` passed. The default renderer suite passed 274 including doctests, 128 ignored. GPU checks ran separately. No interactive viewer check.
+
+#### 9.7F — Choose flat or regional bins per view
+
+Decide whether switching buys enough to justify a second set of pipelines. Compare always flat 64, always regional 64 and adaptive routing. Keep ordinary Ultra unchanged during the trial.
+
+- [ ] **F.1 · Select without waiting.** Start flat. Reuse completed GPU feedback to detect oversized footprints, distinguishing the regional lists from the last global bin. Add hysteresis, keep the last choice while feedback is pending, and avoid reallocating on switches. Keep capacity decisions independent. Test transitions and limits.
+- [ ] **F.2 · Check moving views.** Compare raw winners, depth and outlined samples against flat 64 on both APIs. Include zoom in and out, camera cuts, a fading surface, and overflow. Record transitions, feedback delay and the frequency of capacity misses.
+- [ ] **F.3 · Measure and decide.** Use supervised Vulkan and DX12 runs at 1080p and 1440p. Compare E’s grids, close-up, mixed crowd and motion with matched warm-ups, control pairs and reversed order. Measure contours separately from shading. Report median, p95, noise, switching overhead, memory and remaining limits.
+
+**Review after F** — Prefer always regional if its common-case cost is negligible or switching adds more cost than it saves. Prefer adaptive only if it reliably preserves the close-up wins and protects distant grids. Keep flat if neither qualifies. Decide together before production changes.
 
 ## Stage 10 — Evaluate a reusable renderer
 
@@ -4563,7 +4623,8 @@ At 1440p, frame 45 of the [9.7B zoom sweep](#97b-results) stored only 5,162 IDs,
 | 9.7A · Dispatch | [Verified](#97a-results) at `1f789ef` | Approved proceeding to demand measurement. |
 | 9.7B · Capacity | [Measurements and replays](#97b-results) based on `1f789ef` | Approved 4×, a 1 MiB floor capped at worst case, 50% growth headroom and delayed shrink. Keep 64 tiles through qualification, then investigate selective regional lists. |
 | 9.7C · Recovery | [Paired GPU checks](#97c-results) based on `ed90b45` | Carried direct recovery and the adaptive pool into D. |
-| 9.7D · Integrated scale | [Replays, viewer and stress tests](#97d-results) based on `8123583` | Awaiting review of the 64-tile control before E. |
+| 9.7D · Integrated scale | [Replays, viewer and stress tests](#97d-results) based on `8123583` | Carried the flat 64-tile route and direct recovery into E as the control. |
+| 9.7E · Regional bins | [Seven routes and warmed pairs](#97e-results) from `e03dabc` | Flat 64 remains the default. Approved testing adaptive selection in F before deciding on regional 64. |
 | E · Integration and reuse | | |
 
 ## Future possibilities

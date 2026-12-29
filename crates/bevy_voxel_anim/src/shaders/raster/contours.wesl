@@ -1,7 +1,7 @@
 // One workgroup per actor, 16 x 16 screen block and MSAA sample.
 // The halo addresses adjacent tiles of THIS actor only. Keep the
 // colour with the source depth until all pages reach resolve_screen.
-import bevy_voxel_anim::shaders::raster::atlas::{Region, regions, opaque};
+import bevy_voxel_anim::shaders::raster::atlas::{Region, regions, opaque, region_bin};
 import bevy_voxel_anim::shaders::raster::candidate::{points, body_colour};
 import bevy_voxel_anim::shaders::raster::compact::Header;
 import bevy_voxel_anim::shaders::common::colour::linear_rgba8;
@@ -46,6 +46,9 @@ fn row_count(row: Region, block: vec2<u32>, i: u32) -> u32 {
             let x = block.x * 2u + j - 1u;
             if x < row.extent.x {
                 @if(!FOUR_PX) occupied |= bins[row.base + y * row.extent.x + x].count;
+                // The regional header is also valid on recovery, even if
+                // the scatter had to store its IDs in the shared list.
+                @if(REGIONAL) occupied |= bins[region_bin(row.extent, vec2<u32>(x, y))].count;
                 // An 8 px surface tile is empty only if all four bins are empty.
                 @if(FOUR_PX) {
                     let first = (row.base + y * row.extent.x) * 4u + x * 2u;
@@ -64,7 +67,8 @@ fn row_count(row: Region, block: vec2<u32>, i: u32) -> u32 {
 fn empty_block(row: Region, block: vec2<u32>, thread: u32) -> bool {
     if thread < 4u { nearby[thread] = row_count(row, block, thread); }
     // One uniform branch for the whole group before the depth barriers.
-    @if(SINGLE_VIEW) if thread == 0u { nearby[0] |= bins[row.extent.x * row.extent.y].count; }
+    @if(SINGLE_VIEW && !REGIONAL) if thread == 0u { nearby[0] |= bins[row.extent.x * row.extent.y].count; }
+    @if(REGIONAL) if thread == 0u { nearby[0] |= bins[arrayLength(&bins) - 1u].count; }
     let rows = workgroupUniformLoad(&nearby);
     return (rows[0] | rows[1] | rows[2] | rows[3]) == 0u;
 }

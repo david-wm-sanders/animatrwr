@@ -14,6 +14,8 @@ pub(super) const MAX_REFERENCES: u32 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Layout {
+    #[cfg(test)]
+    pub regional_bins: u32,
     pub ids: u32,
     pub tiles: UVec2,
     pub points: u32,
@@ -71,6 +73,8 @@ impl Layout {
             return Err(Issue::Dispatch);
         }
         Ok(Self {
+            #[cfg(test)]
+            regional_bins: 0,
             ids: points * MAX_REFERENCES,
             tiles,
             points,
@@ -85,6 +89,21 @@ impl Layout {
         })
     }
 
+    #[cfg(test)]
+    pub fn configure_routing(&mut self, flags: &[&str], limits: &WgpuLimits) -> Result<(), Issue> {
+        if flags.contains(&"FINE128") && self.points > u32::MAX / 128 {
+            return Err(Issue::Extent);
+        }
+        if flags.contains(&"REGIONAL") {
+            self.regional_bins = self.tiles.map(|n| n.div_ceil(8)).element_product();
+            self.blocks = (self.tiles.element_product() + self.regional_bins + 1).div_ceil(256);
+            if self.blocks > limits.max_compute_workgroups_per_dimension {
+                return Err(Issue::Dispatch);
+            }
+        }
+        Ok(())
+    }
+
     pub fn buffers(self, size: UVec2) -> [(Slot, u64); 20] {
         use Slot::{
             Centres, Cursors, Draw, DrawSize, Headers, Ids, Jobs, Output, Paint, Ranges, Raw,
@@ -92,6 +111,9 @@ impl Layout {
         };
         let n = u64::from(self.points);
         let tiles = u64::from(self.tiles.element_product());
+        let bins = tiles + 1;
+        #[cfg(test)]
+        let bins = bins + u64::from(self.regional_bins);
         let plane = u64::from(size.element_product()) * 16;
         [
             (Rect, 16),
@@ -106,8 +128,8 @@ impl Layout {
             (Jobs, u64::from(self.jobs) * 16),
             (Centres, n * 16),
             (Records, n * 24),
-            (Cursors, (tiles + 1) * 4),
-            (Headers, (tiles + 1) * 8),
+            (Cursors, bins * 4),
+            (Headers, bins * 8),
             (Sums, u64::from(self.blocks) * 4),
             (Status, 4),
             (Ids, u64::from(self.ids) * 4),

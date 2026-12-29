@@ -43,7 +43,7 @@ pub(super) struct Snapshot {
     pool: bevy::render::render_resource::BufferId,
     output: bevy::render::render_resource::BufferId,
     pub(super) samples: blake3::Hash,
-    demand: u32,
+    pub(super) demand: u32,
     ids: u32,
     shared: u32,
 }

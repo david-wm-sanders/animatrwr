@@ -8,6 +8,7 @@ mod occlusion;
 mod qualification;
 mod recovery;
 mod resident;
+mod routing;
 mod view;
 use crate::{
     VoxelPath, VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRenderPreferences,

@@ -44,6 +44,10 @@ struct Draw {
 const _: () = assert!(size_of::<Draw>() == 208);
 
 pub(super) struct CameraPass {
+    #[cfg(test)]
+    pub stamps: Option<(wgpu::QuerySet, u32)>,
+    #[cfg(test)]
+    pub frozen_records: bool,
     pub reservation: Reservation,
     pub composed: AtomicU32,
     rect: UVec4,
@@ -98,6 +102,8 @@ impl CameraPass {
             let usage = if matches!(
                 slot,
                 Slot::Jobs
+                    | Slot::Records
+                    | Slot::Cursors
                     | Slot::Sources
                     | Slot::Scene
                     | Slot::Raw
@@ -119,6 +125,10 @@ impl CameraPass {
             buffers.insert(slot, buffer);
         }
         Self {
+            #[cfg(test)]
+            stamps: None,
+            #[cfg(test)]
+            frozen_records: false,
             reservation,
             feedback,
             buffers,
@@ -235,7 +245,21 @@ impl CameraPass {
             label: Some("Rasterise Standard voxels"),
             ..default()
         });
-        for (pipeline, bindings, groups) in &self.ready.stages {
+        for (stage, (pipeline, bindings, groups)) in self.ready.stages.iter().enumerate() {
+            #[cfg(not(test))]
+            let _ = stage;
+            #[cfg(test)]
+            {
+                if self.frozen_records && stage == 2 {
+                    continue;
+                }
+                // Adaptive pipeline boundaries before counting, shading and contours.
+                if let Some((queries, first)) = &self.stamps
+                    && let Some(i) = [3, 8, 9].iter().position(|&s| s == stage)
+                {
+                    pass.write_timestamp(queries, first + u32::try_from(i).unwrap());
+                }
+            }
             let group = self.bind(
                 device,
                 &pipeline.get_bind_group_layout(0).into(),

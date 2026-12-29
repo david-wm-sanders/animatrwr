@@ -160,12 +160,39 @@ const RECOVERY_BIN: &[Entry] = &[
 
 impl Pipelines {
     pub fn queue(cache: &PipelineCache, server: &AssetServer, adaptive: bool) -> Self {
+        Self::queue_with(cache, server, adaptive, &[])
+    }
+
+    pub(super) fn queue_with(
+        cache: &PipelineCache,
+        server: &AssetServer,
+        adaptive: bool,
+        routing: &[&'static str],
+    ) -> Self {
         let mut stages = Vec::new();
         let mut stage = |shader: Handle<Shader>,
                          name: &'static str,
                          flags: &[&'static str],
                          bindings: &'static [Entry],
                          groups: fn(&layout::Layout) -> UVec3| {
+            #[cfg(test)]
+            let bindings = if name == "shade_candidates" && routing.contains(&"REGIONAL") {
+                // Recovery may collapse the regional lists. Only that shader
+                // needs the final global cursor as an additional binding.
+                const REGIONAL: &[Entry] = &{
+                    let mut entries = [(4, Cursors, Write); SHADE.len() + 1];
+                    entries.split_at_mut(SHADE.len()).0.copy_from_slice(SHADE);
+                    entries
+                };
+                REGIONAL
+            } else {
+                bindings
+            };
+            let extra = if flags.contains(&"SINGLE_VIEW") {
+                routing
+            } else {
+                &[]
+            };
             let id = cache.queue_compute_pipeline(ComputePipelineDescriptor {
                 // The scan claims lane ranges from zero and packed depth
                 // arbitration starts with no winner in each sample.
@@ -174,7 +201,7 @@ impl Pipelines {
                 layout: vec![layout(name, ShaderStages::COMPUTE, bindings)],
                 shader,
                 entry_point: Some(name.into()),
-                shader_defs: flags.iter().map(|&f| f.into()).collect(),
+                shader_defs: flags.iter().chain(extra).map(|&f| f.into()).collect(),
                 ..default()
             });
             stages.push(Stage {
