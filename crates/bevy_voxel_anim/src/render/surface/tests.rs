@@ -224,8 +224,10 @@ fn assert_unchanged(app: &mut App, camera: Entity, baseline: &[u8]) {
     let pixels = capture(app, camera);
     assert_eq!(pixels.len(), baseline.len());
     let changed = pixels
-        .chunks_exact(4)
-        .zip(baseline.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(baseline.as_chunks::<4>().0)
         .enumerate()
         .filter(|(_, (a, b))| a != b)
         .collect::<Vec<_>>();
@@ -284,7 +286,9 @@ fn headless_surface_lifetime_preserves_opaque_draw() {
     let baseline = capture(&mut app, camera);
     assert!(
         baseline
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel != &baseline[..4])
     );
     assert!(surfaces(&app).views.is_empty());

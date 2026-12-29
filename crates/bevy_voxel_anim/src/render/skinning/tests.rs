@@ -43,7 +43,7 @@ fn ranges_follow_visible_slots_across_views_holes_and_reuse() {
     assert_eq!(map_ranges(&mut ranges, [(1, 2)].into_iter(), 10), Some(2));
     assert_eq!(ranges, [0..0, 0..2]);
     assert_eq!(map_ranges(&mut ranges, [(4, 0)].into_iter(), 10), Some(0));
-    assert!(ranges.is_empty());
+    assert_eq!(ranges, []);
     assert_eq!(map_ranges(&mut ranges, views.into_iter(), 9), None);
     let overflow = [(0, u32::MAX as usize), (1, 1)];
     assert_eq!(
@@ -84,7 +84,7 @@ fn gpu_scratch_separates_shared_models_and_replaces_buffers() {
     assert_ne!(grown.id(), first.id());
     assert_eq!(grown.size(), 562_443 * CENTRE_BYTES);
     scratch.update(device, [(0, 562_442), (1, 2)].into_iter());
-    assert!(scratch.ranges.is_empty());
+    assert_eq!(scratch.ranges, []);
     assert_eq!(scratch.buffer.as_ref().unwrap().id(), grown.id());
 
     // Simulate render startup after device loss, then prepare the same

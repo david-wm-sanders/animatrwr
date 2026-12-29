@@ -58,7 +58,9 @@ fn report_gpu(world: &World, set: &wgpu::QuerySet, label: &str) {
     assert!(period > 0.);
     for (offset, name) in [(0, "gather_gpu_ms"), (2, "order_gpu_ms")] {
         let mut times: Vec<_> = stamps
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|s| {
                 assert!(
                     s[offset + 1] > s[offset],

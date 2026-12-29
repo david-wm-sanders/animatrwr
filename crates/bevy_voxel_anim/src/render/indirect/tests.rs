@@ -164,7 +164,7 @@ fn gpu_arguments_preserve_order_across_growth_and_clear_invalid_frames() {
     groups.upload(&gpu.0, &gpu.1);
     assert!(groups.arguments.is_empty());
     assert!(groups.runs.is_empty());
-    assert!(groups.members.is_empty());
+    assert_eq!(groups.members, []);
 }
 
 #[test]

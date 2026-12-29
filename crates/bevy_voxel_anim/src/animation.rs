@@ -289,10 +289,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "Quarter-second steps and clamped endpoints are exact"
-    )]
     fn loops_in_both_directions_and_clamps_at_completion() {
         let mut clip = AnimationClip {
             looped: true,

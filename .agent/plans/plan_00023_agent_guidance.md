@@ -10,7 +10,7 @@ Can a fresh agent explain a past decision, choose appropriate checks and resume 
 - **Last verified** — [Adoption trials](#stage-7-results) on `9a42f33` with the documentation changes.
 - **Review** — All checkpoints approved. Archiving requires separate approval.
 - **Follow-up** — [Plan 45](plan_00045_planning_helper.md#handover) remains proposed until implementation is requested.
-- **Known issues** — [Historical replay](#recovery-gaps) still depends on local inputs. [20 test lint diagnostics](#restore-strict-clippy-for-the-animation-crate) remain deferred.
+- **Known issue** — [Historical replay](#recovery-gaps) still depends on local inputs.
 
 ## Progress
 
@@ -150,7 +150,7 @@ cargo test --locked -p animatrwr --lib -- core_spawns_one_draw_and_reports_compl
 cargo clippy --locked -p bevy_voxel_anim --lib --test playback --examples -- -D warnings
 ```
 
-**Lint limitation.** Focused strict Clippy passed. The all-target run flagged [20 unit-test diagnostics](#future-work) in unchanged code.
+**Lint follow-up.** Focused strict Clippy passed. The all-target run flagged [20 unit-test diagnostics](#restore-strict-clippy-for-the-animation-crate), resolved after Checkpoint D.
 
 ### 2C — Explain decisions
 
@@ -221,7 +221,7 @@ The [README matrix](../../README.md#verification-matrix) owns the commands. The 
 
 **Known failure reporting trial · historical evidence only.** [Plan 42 Stage 5](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) at `c4c7e11` recorded 74 passes, two reproduced failures and no new failures on an RTX 5070 Ti, driver 617.42. All 38 supervised processes per backend recovered. [`scheduled_opaque_parity`](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review.rs) requires `assert_eq!(mismatches, 0, "opaque renderer comparisons failed")`. Medium matched High. Trial differed from Medium by one encoded level on Vulkan and DX12. All six cases per backend matched [Stage 3T at `98b1ae0`](archive/plan_00042_renderer_research_cleanup.md#stage-3t--surface-review-controls). Keep the assertion and references intact. The historical 266-model ordering replay was deferred on the 274-model roster.
 
-**Scope.** Used `--ignored --list` to confirm opt-in filters. Checked 342 local links and anchors in the README, agent guides, architecture pages and this plan. `git diff --check` passed. No installed-content, GPU, FFmpeg, interactive or timing runs were needed for these documentation changes. The [Stage 2B lint findings](#future-work) remain deferred.
+**Scope.** Used `--ignored --list` to confirm opt-in filters. Checked 342 local links and anchors in the README, agent guides, architecture pages and this plan. `git diff --check` passed. No installed-content, GPU, FFmpeg, interactive or timing runs were needed for these documentation changes. The [Stage 2B lint findings](#restore-strict-clippy-for-the-animation-crate) were deferred at this stage.
 
 ## Stage 4 — Handover convention
 
@@ -429,11 +429,11 @@ Approved on 29 December 2026. Retain both local guides, the verification matrix 
 | C · Research and maintenance | [Recovery](#stage-5-results) and [archive rehearsal](#stage-6-results) at `a5e4c04` | [Approved](#checkpoint-c-review) on 29 December 2026. Adopt short checklists and plan the read-only helper separately. |
 | D · Trial and adoption | [Stage 7 results](#stage-7-results) based on `9a42f33` | [Approved](#checkpoint-d-review) on 29 December 2026. Guidance adopted and plan complete. |
 
-## Future work
+## Completed follow-up
 
 ### Restore strict Clippy for the animation crate
 
-Deferred during [Stage 2B](#2b-results). Clippy 0.1.100 reported the following when compiling the `bevy_voxel_anim` library test target. With `-D warnings` these diagnostics block the check.
+Reproduced the [Stage 2B](#2b-results) diagnostics on `4b0a93f` with Clippy 0.1.100. The optional [visibility replay](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/replay.rs) added one fixed-size chunk and one empty-slice diagnostic.
 
 | Diagnostic | Count | Follow-up |
 | --- | ---: | --- |
@@ -441,5 +441,6 @@ Deferred during [Stage 2B](#2b-results). Clippy 0.1.100 reported the following w
 | `clippy::assert_is_empty` | 5 | Compare collections with an empty value using `assert_eq!` so failures print unexpected entries. Check [pending uploads](../../crates/bevy_voxel_anim/src/point_pool/tests.rs), dirty rows, indirect members and skinning ranges. |
 | `unfulfilled_lint_expectations` | 3 | Review stale `#[expect(clippy::float_cmp)]` annotations in [playback](../../crates/bevy_voxel_anim/src/animation.rs) and [transport](../../crates/bevy_voxel_anim/src/rotation/transport.rs). Keep the exact endpoint assertions. |
 
-- [ ] Reproduce with `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings`. Review suggestions on the active toolchain and fix the affected tests separately.
-- [ ] Run `cargo test --locked -p bevy_voxel_anim --lib` and repeat strict all-target Clippy. Keep the workspace lint policy intact.
+- [x] Fixed the tests and probe, preserving exact comparisons and the handling of incomplete chunks. No lint policy changes.
+- [x] `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` passed with default features and with `--all-features`. `cargo fmt -p bevy_voxel_anim -- --check` passed.
+- [x] `cargo test --locked -p bevy_voxel_anim --lib` passed 249 tests with default features and 252 with `--all-features`. Both runs left 115 tests ignored.

@@ -260,7 +260,7 @@ fn character_slots_follow_render_entities_across_views_and_captures() {
     assert_eq!(table.rows.len(), 1);
     assert_eq!(table.dirty, [false]);
     table.sync(3);
-    assert!(table.dirty.is_empty());
+    assert_eq!(table.dirty, Vec::<bool>::new());
     assert!(table.slots.is_empty() && table.rows.is_empty() && table.free.is_empty());
 }
 

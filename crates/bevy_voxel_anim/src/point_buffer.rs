@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(VoxelPoint8::min_size().get(), 8);
         assert_eq!(<[VoxelPoint8; 2]>::min_size().get(), 16);
         assert_eq!(data.len(), points.len() * 8);
-        for (point, record) in points.iter().zip(data.chunks_exact(8)) {
+        for (point, record) in points.iter().zip(data.as_chunks::<8>().0) {
             let word = u32::from_le_bytes(record[..4].try_into().unwrap());
             let xyz =
                 [0, 9, 18].map(|shift: u32| i32::try_from((word >> shift) & 511).unwrap() - 256);

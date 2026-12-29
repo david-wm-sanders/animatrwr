@@ -149,14 +149,11 @@ fn packed_layers_match_individual_widths_and_preserve_all_pose_bits() {
                 assert_eq!(data.packed_pose_palette_bias & 0xffff, slot);
                 assert_eq!((data.packed_pose_palette_bias >> 16) & 1, palette);
                 let bits = data.packed_widths.to_le_bytes();
-                for (width, bytes) in [size, size + 2. * offset]
+                for (width, &bytes) in [size, size + 2. * offset]
                     .into_iter()
-                    .zip(bits.chunks_exact(2))
+                    .zip(bits.as_chunks::<2>().0)
                 {
-                    assert_eq!(
-                        f16::from_le_bytes(bytes.try_into().unwrap()),
-                        f16::from_f32(width * 10.)
-                    );
+                    assert_eq!(f16::from_le_bytes(bytes), f16::from_f32(width * 10.));
                 }
             }
             assert!(pack(65_536).is_none());

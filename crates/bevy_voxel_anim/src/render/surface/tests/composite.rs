@@ -217,7 +217,7 @@ fn sweep_follows_the_posed_local_height_of_each_winning_point() {
         let half = render(0.5);
         let mut tip = false;
         let mut outline = false;
-        for (pixel, lanes) in half.chunks_exact(4).zip(&samples) {
+        for (pixel, lanes) in half.as_chunks::<4>().0.iter().zip(&samples) {
             let mut alpha = 0.;
             for lane in lanes {
                 if lane.owner == 0 {

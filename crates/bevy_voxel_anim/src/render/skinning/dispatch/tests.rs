@@ -72,10 +72,12 @@ fn read_centres(world: &World, gpu: &RenderResources, entity: Entity) -> Vec<Vec
     let range = &scratch.ranges[slot as usize];
     let bytes = read_buffer(gpu, scratch.buffer.as_ref().unwrap());
     bytes
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .skip(range.start as usize)
         .take(range.len())
-        .map(bytemuck::pod_read_unaligned)
+        .map(|centre| bytemuck::pod_read_unaligned(centre))
         .collect()
 }
 
