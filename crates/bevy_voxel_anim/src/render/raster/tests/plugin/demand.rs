@@ -52,7 +52,7 @@ fn measure(app: &App, camera: Entity, case: &str, frame: u16) -> (u64, u32, Opti
     let reserved = pass.buffers[&Slot::Ids].size() / 4;
     assert!(total > 0 && total <= reserved);
     let baseline = reserved == u64::from(layout.points) * 64;
-    if baseline {
+    if baseline || pass.feedback.is_some() {
         eprintln!(
             "demand,{case},{frame},{},{},{total},{shared},{reserved}",
             layout.actors, layout.points
@@ -173,24 +173,40 @@ pub(super) fn grid_camera(app: &mut App, camera: Entity, scale: f32) {
 #[test]
 #[ignore = "Supervised installed vanilla 274-model LAB BENCH reference"]
 fn grid() {
+    grid_sweep(false);
+}
+
+#[test]
+#[ignore = "Supervised adaptive replay of the 9.7B grid trace"]
+fn adaptive_grid() {
+    grid_sweep(true);
+}
+
+fn grid_sweep(adaptive: bool) {
     let (mut app, camera) = host();
     let (_, clip) = running_cowboy();
     let (actors, points) = roster(&mut app, &clip);
-    let size = u64::try_from(points).unwrap() * 3 * 4;
-    app.insert_resource(VoxelRasterBudget((2 << 30) - size));
-    let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
-    let limits = device.limits();
-    assert!(
-        size <= limits
-            .max_buffer_size
-            .min(limits.max_storage_buffer_binding_size)
-    );
-    let mut pool = device.create_buffer(&BufferDescriptor {
-        label: Some("9.7B reusable grid IDs"),
-        size,
-        usage: BufferUsages::STORAGE,
-        mapped_at_creation: false,
-    });
+    let mut pool = if adaptive {
+        super::recovery::force(&mut app, None);
+        None
+    } else {
+        let size = u64::try_from(points).unwrap() * 3 * 4;
+        app.insert_resource(VoxelRasterBudget((2 << 30) - size));
+        let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
+        let limits = device.limits();
+        assert!(
+            size <= limits
+                .max_buffer_size
+                .min(limits.max_storage_buffer_binding_size)
+        );
+        Some(device.create_buffer(&BufferDescriptor {
+            label: Some("9.7B reusable grid IDs"),
+            size,
+            usage: BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        }))
+    };
+    let mut previous = None;
     for (case, scale) in [("full", 1.), ("partial", 0.3)] {
         supervision::admit(&mut app, case).unwrap();
         grid_camera(&mut app, camera, scale);
@@ -204,7 +220,21 @@ fn grid() {
                     clip.end_time * f32::from(frame - 4) / 44.,
                 );
             }
-            grid_sample(&mut app, camera, case, frame, &mut pool);
+            if let Some(pool) = &mut pool {
+                grid_sample(&mut app, camera, case, frame, pool);
+            } else {
+                app.update();
+                let (_, _, hash) = measure(&app, camera, case, frame);
+                let views = app.sub_app(RenderApp).world().resource::<Views>();
+                let ids =
+                    &views.active(render_id(&app, camera)).unwrap().passes[0].buffers[&Slot::Ids];
+                if previous.replace(ids.id()).is_some_and(|id| id != ids.id()) {
+                    eprintln!("resize,{case},{frame},{}", ids.size());
+                }
+                if let Some(hash) = hash {
+                    eprintln!("reuse,{case},{frame},{},{hash}", ids.size());
+                }
+            }
         }
     }
     lifetime::settled(&mut app, 1);
@@ -213,7 +243,20 @@ fn grid() {
 #[test]
 #[ignore = "Supervised zoom and private fade with the installed running cowboy"]
 fn zoom() {
+    zoom_sweep(false);
+}
+
+#[test]
+#[ignore = "Supervised adaptive replay of the 9.7B zoom and fade trace"]
+fn adaptive_zoom() {
+    zoom_sweep(true);
+}
+
+fn zoom_sweep(adaptive: bool) {
     let (mut app, camera) = host();
+    if adaptive {
+        super::recovery::force(&mut app, None);
+    }
     let (model, clip) = running_cowboy();
     // The fade measures distance from the skeleton capsule. The hat and
     // other off-centre voxels shift the ordinary rest-pose bounding box.

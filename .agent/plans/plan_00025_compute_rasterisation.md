@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.7C ready for review](#97c-results) on `feature/ultra-benchmark` from `ed90b45`. Decide whether to carry adaptive lists and direct recovery into [9.7D qualification](#97d--retest-ten-million-points). The ordinary renderer and strict timings still use fixed capacity. Keep the 64-tile cutoff, 2 GiB budget and Auto policy through D. [Regional lists](#97e--bin-oversized-voxels-by-region) follow. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.7D ready for review](#97d-results) on `feature/ultra-benchmark` from `8123583`. Both layouts composed ten million points, but the 5,000-actor case missed 60 Hz. Review the 4× pool and direct recovery as the 64-tile control for [regional lists](#97e--bin-oversized-voxels-by-region). Ordinary Ultra and strict timings still use fixed capacity. Keep the 2 GiB budget and Auto policy. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -65,7 +65,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
-| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Review recovery](#97c-results) · [D · Qualification](#97d--retest-ten-million-points) · [E · Regional lists](#97e--bin-oversized-voxels-by-region) |
+| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Review qualification](#97d-results) · [E · Regional lists](#97e--bin-oversized-voxels-by-region) |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4445,13 +4445,66 @@ These are short, serial CPU + GPU wall measurements with a device wait and hashi
 
 #### 9.7D — Retest ten million points
 
-- [ ] Qualify normal gameplay first. Keep the 64-tile cutoff fixed. Compare worst-case capacity with C at 1080p and 1440p against the [9.7B traces and sample hashes](#97b-results). Include full and partial motion, solo zoom, private fade, abrupt camera cuts and one close actor among 20 and 100 characters. Measure actual submitted points, peak demand, resizes and same-frame recoveries.
-- [ ] Recalculate admission with the approved 4× pool. The 577,013-point grid starts at 8.80 MiB for IDs and ten million points at 160 MB. Include an overlapping replacement, concurrent capture and a private pass. Check 4K admission before allocation and record any whole-view fallback separately.
-- [ ] Preflight both 8F distributions, 50 × 200,000 and 5,000 × 2,000. Check model and page limits, dispatch dimensions, binding sizes and peak reservations before allocation. Ramp from one million to ten million visible input points. Record any blocked tier and the last verified size.
-- [ ] Follow the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12 at 1,920 × 1,080, 4× MSAA, Standard outlines. Verify hashes and complete composition before timing. Report median, p95, frames over 16.67 ms, peak allocations, board growth and recovery. Keep standalone 8F timings separate.
-- [ ] Repeat the matched 9.6D cowboy, grid and fade controls against `7952a67`. Separate reserved ID bytes from measured memory growth. Record the stable 64-tile control for E.
+- [x] Qualify normal gameplay first. Keep the 64-tile cutoff fixed. Compare worst-case capacity with C at 1080p and 1440p against the [9.7B traces and sample hashes](#97b-results). Include full and partial motion, solo zoom, private fade, abrupt camera cuts and one close actor among 20 and 100 characters. Measure actual submitted points, peak demand, resizes and same-frame recoveries.
+- [x] Recalculate admission with the approved 4× pool. The 577,013-point grid starts at 8.80 MiB for IDs and ten million points at 160 MB. Include an overlapping replacement, concurrent capture and a private pass. Check 4K admission before allocation and record any whole-view fallback separately.
+- [x] Preflight both 8F distributions, 50 × 200,000 and 5,000 × 2,000. Check model and page limits, dispatch dimensions, binding sizes and peak reservations before allocation. Ramp from one million to ten million visible input points. Record any blocked tier and the last verified size.
+- [x] Follow the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12 at 1,920 × 1,080, 4× MSAA, Standard outlines. Verify hashes and complete composition before timing. Report median, p95, frames over 16.67 ms, peak allocations, board growth and recovery. Keep standalone 8F timings separate.
+- [x] Repeat the matched 9.6D cowboy, grid and fade controls against `7952a67`. Separate reserved ID bytes from measured memory growth. Record the stable 64-tile control for E.
 
 **Review after D** — Check ordinary frame times, peak memory and recovery behaviour before changing how oversized footprints are binned. Treat ten million points as a stress target.
+
+##### 9.7D results
+
+Working tree on `8123583`, RTX 5070 Ti, 4× MSAA, Standard outlines. **Both layouts composed ten million submitted points on both APIs.** Keep the 4× trial and 64-tile cutoff as E’s control. The 5,000-actor case missed 60 Hz even with no oversized entries. Investigate per-actor work separately before attributing that gap to binning. Ordinary Ultra and strict LAB BENCH still use fixed capacity.
+
+**Gameplay first.** In the [adaptive replays](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/demand.rs), all 896 actor, point and ID counts matched the [B traces](ref/plan_00025_tile_demand.csv) across 1080p and 1440p on both APIs. All 24 recorded outlined hashes matched. Full and partial grid motion, solo zoom and private fade stayed within capacity. [Abrupt cuts](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/recovery.rs) reused the full-grid pool through partial and back. One close cowboy moved through distances 100, 48, 35, 26, 16 and 100 among distant actors. All 48 crowd comparisons matched fixed raw and outlined samples. No pool resize during either crowd sweep or recovery in these checks.
+
+| Submitted workload | Peak IDs at 1080p / 1440p | Initial adaptive IDs |
+| --- | ---: | ---: |
+| 274 models, 577,013 points | 705,591 / 751,266 | 2,308,052 |
+| 20 cowboys, 38,460 points | 127,172 / 121,291 | 262,144 |
+| 100 cowboys, 192,300 points | 373,330 / 400,145 | 769,200 |
+
+**Admission.** Conservative grid reservations in MiB below include shared pages once. Replacement grows the ID pool by 50% while the old pool is live. Capture assumes another grid at the same resolution. The private pass has one cowboy. At 4K the three combinations above 2 GiB fail admission in the CPU test. No 4K GPU allocation or observed fallback is claimed here.
+
+| Size | Grid | During replacement | With private pass | With capture | With both |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p | 333 | 347 | 627 | 662 | 955 |
+| 1440p | 561 | 574 | 1,083 | 1,118 | 1,639 |
+| 2160p | 1,212 | 1,226 | 2,385 | 2,420 | 3,593 |
+
+**Integrated scale.** The [qualification fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) checks poses, dispatch, buffers, bindings and the view budget against device limits before spawning. It shares one synthetic model per workload, advances independent running phases through serial ECS playback and applies the 8F motion adjustment. The timed interval includes that setup per frame, Bevy composition and a GPU wait. The standalone 8F numbers use a different host. At 1080p, one, five and ten million points all passed. The [per-run CSV](ref/plan_00025_97d_scale.csv) includes four BLAKE3 hashes over raw and outlined samples, identical at the device dispatch limit and a forced 2,048-group limit and across APIs.
+
+| Ten million points | Median range (ms) | Worst p95 (ms) | Over 16.67 ms / 72 | Peak allocated (MiB) | Peak board growth (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan, 50 × 200,000 | 5.65–5.66 | 6.38 | 0 | 1,115 | 1,766 |
+| DX12, 50 × 200,000 | 6.08–6.19 | 7.04 | 0 | 1,121 | 1,780 |
+| Vulkan, 5,000 × 2,000 | 19.03–19.17 | 23.35 | 72 | 1,117 | 1,757 |
+| DX12, 5,000 × 2,000 | 19.64–19.82 | 23.39 | 71 | 1,124 | 1,727 |
+
+The 40 million ID pool costs **160 MB** against the fixed 2.56 GB. Peak demand was 13,576,212 and 13,652,136 IDs respectively. Logical view estimates were 906 and 914 MiB, reaching 1,657 and 1,666 MiB with overlapping dispatch layouts and a reused ID pool. Peak allocations come from wgpu during timing. Board growth covers the whole supervised process including verification. Every scale phase used zero shared IDs. No measured frame required direct recovery or lost composition.
+
+**Viewer controls.** Matched the [9.6D setup](#96d--measure-the-integrated-route) against the original `7952a67` release test binary. All 15 catalogue and six fade frames per backend matched byte for byte. The [viewer CSV](ref/plan_00025_97d_viewer.csv) records two runs per side including paused controls. Values below are the mean of the two medians in ms. The pair uses 800 × 600, the playing cases 1080p.
+
+| Scene | Vulkan fixed → adaptive | DX12 fixed → adaptive |
+| --- | ---: | ---: |
+| Running cowboy | 2.673 → 2.753 | 3.146 → 3.275 |
+| Full grid | 3.398 → 3.494 | 3.717 → 3.824 |
+| Partial grid | 4.160 → 4.284 | 4.324 → 4.226 |
+| Paused opaque pair | 2.178 → 2.211 | 2.658 → 2.695 |
+| Paused private fade | 2.516 → 2.456 | 3.068 → 3.118 |
+
+Full-grid peak allocations fell by about **132 MiB** on both backends, consistent with 140.87 → 8.80 MiB reserved for IDs. The moving full grid cost roughly 0.1 ms more on each API. These short runs compare complete builds and cannot isolate feedback cost. None of the 3,840 adaptive intervals exceeded 16.67 ms or required recovery. The original executable did not emit over-budget counts. Board growth in the CSV is per process and repeats across its scenes.
+
+**Implication for E.** On a capacity miss, [recovery](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) bypasses the local lists for footprints touching up to 64 tiles. Larger footprints still take one shared ID each. [Shading](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl) merges the two sets of winners. Regional bins could reduce shared traversal during recovery if their storage is guaranteed to fit. Keep the one-ID shared route as a fallback when regional references would exceed capacity. Retest forced misses separately and measure their frequency as well as their cost.
+
+**Reproduce.** Use the [9.6D supervisor](#96d--measure-the-integrated-route) with 4,864 MiB peak, 1,536 MiB resize, 2,048 MiB reserve and a 300 s deadline. Set `RWR_VIEW_HDR=1`, `RWR_VIEW_PROFILE=ultra`, installed vanilla `RWR_DIR` and DXC for DX12. Use a fresh directory under `target/gpu-benchmark/97d/` per process. Run exact ignored names with one test thread.
+
+- Build `cargo test --locked -p bevy_voxel_anim --lib --no-run`. Use prefix `render::raster::tests::plugin::` and run `demand::adaptive_grid`, `demand::adaptive_zoom`, `recovery::grid` and `recovery::crowd` with `RWR_VIEW_WIDTH` 1920 and 2560. Run `qualification::preflight` separately without a GPU.
+- After 320 px pilots, build with `--release` (SHA-256 prefix `ACF8F9B83B9A`). Run `qualification::scale_dense` and `qualification::scale_many` at 1920 with `RWR_SCALE` 1, 5 and 10. Repeat 10 in reverse backend and workload order. Each run verifies four phases twice, warms 12 frames and times 36.
+- Build `cargo test --release --locked -p animatrwr --lib --no-run --features visibility-probe` (`03F015DF7064`). Set `RWR_ADAPTIVE_TILES=1` only for the candidate. Use prefix `plugins::viewer::tests::offscreen::colour::raster::`, compare `raster_catalogue` and `raster_fade` with `RWR_CAMERA_OUTPUT` set, then run `raster_intervals` and `raster_pair_intervals` in fixed, adaptive, adaptive, fixed order. Exclude setup failures from evidence. The corrected host installs the trial during render startup. Use exact filters because `raster_fade_visibility` requires High.
+
+**Checks.** `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict all-target renderer Clippy with and without `visibility-probe` passed. The default renderer suite passed 274 tests including doctests, with 125 ignored. The viewer library passed 215 with 30 ignored. Supervised GPU tests above ran separately. Additional strict viewer Clippy remains blocked by two existing catalogue findings and 18 application findings outside the changed files. No interactive `cargo dev` run.
 
 #### 9.7E — Bin oversized voxels by region
 
@@ -4509,7 +4562,8 @@ At 1440p, frame 45 of the [9.7B zoom sweep](#97b-results) stored only 5,162 IDs,
 | 9.6B.3F · Viewer and LAB BENCH | [Automated checks](#96b3f--verify-the-viewer-and-lab-bench) based on `7ac8fea` · 40 captures, 14 supervised runs | Overlap fix approved after the interactive review. Native proximity was verified in [Plan 39](archive/plan_00039_compute_camera_fade.md). |
 | 9.7A · Dispatch | [Verified](#97a-results) at `1f789ef` | Approved proceeding to demand measurement. |
 | 9.7B · Capacity | [Measurements and replays](#97b-results) based on `1f789ef` | Approved 4×, a 1 MiB floor capped at worst case, 50% growth headroom and delayed shrink. Keep 64 tiles through qualification, then investigate selective regional lists. |
-| 9.7C · Recovery | [Paired GPU checks](#97c-results) based on `ed90b45` | Review direct recovery and the adaptive pool before D. Keep ordinary Ultra fixed pending qualification. |
+| 9.7C · Recovery | [Paired GPU checks](#97c-results) based on `ed90b45` | Carried direct recovery and the adaptive pool into D. |
+| 9.7D · Integrated scale | [Replays, viewer and stress tests](#97d-results) based on `8123583` | Awaiting review of the 64-tile control before E. |
 | E · Integration and reuse | | |
 
 ## Future possibilities

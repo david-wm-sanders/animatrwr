@@ -136,7 +136,7 @@ pub(super) struct Views {
     #[cfg(test)]
     test_group_limit: Option<u32>,
     // The renderer and strict LAB BENCH stay fixed until qualification.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "visibility-probe"))]
     trial: Option<capacity::Trial>,
     pipes: Option<pipelines::Pipelines>,
     states: EntityHashMap<Layers>,
@@ -148,6 +148,34 @@ struct Layers {
     passes: Vec<pass::CameraPass>,
     hidden: usize,
     partial: usize,
+}
+
+/// Select adaptive lists before a supervised render host queues its first view.
+#[cfg(feature = "visibility-probe")]
+pub fn enable_adaptive_tile_trial(render_app: &mut bevy::app::SubApp) {
+    use bevy::render::{RenderStartup, init_gpu_resource};
+    render_app.add_systems(
+        RenderStartup,
+        (|mut views: ResMut<Views>| views.trial = Some(default()))
+            .after(init_gpu_resource::<Views>),
+    );
+}
+
+/// Require completed, in-capacity feedback for every pass after a serial drain.
+#[cfg(feature = "visibility-probe")]
+pub fn adaptive_tiles_fit(render_world: &World, view: Entity) -> bool {
+    render_world
+        .resource::<Views>()
+        .active(view)
+        .is_some_and(|layers| {
+            !layers.passes.is_empty()
+                && layers.passes.iter().all(|pass| {
+                    pass.feedback
+                        .as_ref()
+                        .and_then(capacity::Feedback::completed)
+                        .is_some_and(|demand| demand <= pass.reservation.layout.ids)
+                })
+        })
 }
 
 impl Views {
@@ -397,9 +425,9 @@ impl Views {
         } = inputs.partition(id, visible, buffers, poses.size())?;
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "visibility-probe"))]
         let trial = self.trial;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "visibility-probe")))]
         let trial: Option<capacity::Trial> = None;
         let layers = self.states.entry(id).or_default();
         if trial.is_some() && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {

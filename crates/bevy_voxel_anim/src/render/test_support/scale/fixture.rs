@@ -32,7 +32,7 @@ pub(crate) struct Fixture {
 // This keeps the same set of XY centres before deformation.
 const GAP: u32 = 4;
 
-fn spacing(extent: UVec3) -> UVec2 {
+pub(in crate::render) fn spacing(extent: UVec3) -> UVec2 {
     let cells = extent.truncate() / Shape::Many.extent().truncate();
     extent.truncate() + cells * GAP
 }
@@ -206,10 +206,7 @@ impl Fixture {
         if !self.synthetic {
             return *row;
         }
-        row.map(|skin| {
-            let (_, rotation, shift) = skin.to_scale_rotation_translation();
-            Mat4::from_rotation_translation(Quat::IDENTITY.slerp(rotation, 0.01), shift * 0.015)
-        })
+        adapt_synthetic(row)
     }
 
     pub(crate) fn draws(&self, poses: &[[Mat4; MAX_BONES]], overlap: bool) -> Vec<Instance> {
@@ -229,4 +226,11 @@ impl Fixture {
             })
             .collect()
     }
+}
+
+pub(in crate::render) fn adapt_synthetic(row: &[Mat4; MAX_BONES]) -> [Mat4; MAX_BONES] {
+    row.map(|skin| {
+        let (_, rotation, shift) = skin.to_scale_rotation_translation();
+        Mat4::from_rotation_translation(Quat::IDENTITY.slerp(rotation, 0.01), shift * 0.015)
+    })
 }

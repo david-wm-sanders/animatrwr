@@ -1,0 +1,310 @@
+//! Plan 25, 9.7D. Reuse the 8F synthetic geometry and motion under
+//! production ECS playback, visibility, camera admission and composition.
+use super::{activate, demand, recovery, running_cowboy, selected};
+use crate::{
+    VoxelAnimSet,
+    components::{AnimationPlayer, SkeletonData},
+    render::{
+        raster::{
+            Views, audit, capacity,
+            layout::{Layout, Reservation, charge},
+        },
+        test_support::{
+            camera::render_id,
+            scale::{
+                Geometry, Shape, Workload,
+                fixture::{PHASE_COUNT, adapt_synthetic, patch, spacing},
+            },
+        },
+    },
+    spawn_voxel_character_with_playback,
+};
+use bevy::{
+    prelude::*,
+    render::{
+        RenderApp,
+        render_resource::{BufferId, WgpuLimits},
+        renderer::RenderDevice,
+    },
+};
+use bevy_rwr_assets::VoxelAnimationAsset;
+use gpu_benchmark::supervision;
+use std::time::Instant;
+
+const BUDGET: u64 = 2 << 30;
+const HD: UVec2 = UVec2::new(1920, 1080);
+
+fn reservation(
+    size: UVec2,
+    counts: &[u32],
+    pages: [(BufferId, u64); 2],
+    limits: &WgpuLimits,
+) -> Reservation {
+    let mut l = Layout::new(size, counts, limits).unwrap();
+    l.ids = capacity::initial(l.points).unwrap();
+    Reservation::with_layout(UVec4::new(0, 0, size.x, size.y), size, l, pages, limits)
+        .unwrap()
+        .with_feedback()
+}
+
+fn check_scale(w: &Workload, size: UVec2, limits: &WgpuLimits) -> Reservation {
+    assert!(w.actors.next_power_of_two() <= crate::poses::MAX_POSE_SLOTS);
+    let points = u64::from(w.per_actor);
+    assert!(u32::try_from(points * 6).is_ok());
+    assert!(points.next_power_of_two().max(16384) * 6 * 4 <= limits.max_buffer_size);
+    let pose_bytes =
+        u64::from(w.actors.next_power_of_two()) * size_of::<crate::poses::Pose>() as u64;
+    let pages = [(BufferId::new(), points * 8), (BufferId::new(), pose_bytes)];
+    let view = reservation(size, &vec![w.per_actor; w.actors as usize], pages, limits);
+    let live = charge([view].into_iter(), BUDGET).unwrap();
+    assert_eq!(view.layout.points, w.points);
+    // Verify with a smaller group limit. The outgoing and incoming
+    // layouts overlap, retaining the same ID pool and its mailbox.
+    let split_limits = WgpuLimits {
+        max_compute_workgroups_per_dimension: 2048,
+        ..limits.clone()
+    };
+    let split = reservation(
+        size,
+        &vec![w.per_actor; w.actors as usize],
+        pages,
+        &split_limits,
+    );
+    let extra = split.admit(Some(view), true, &[view], BUDGET).unwrap();
+    let peak = charge([view, extra].into_iter(), BUDGET).unwrap();
+    eprintln!(
+        "preflight,{},{},{live},{peak},{:?}",
+        w.points, w.actors, view.layout
+    );
+    view
+}
+
+#[test]
+fn preflight() {
+    let limits = WgpuLimits {
+        max_storage_buffer_binding_size: 2 << 30,
+        max_buffer_size: 4 << 30,
+        ..default()
+    };
+    for shape in [Shape::Dense, Shape::Many] {
+        for m in [1, 5, 10] {
+            let w = Workload::new(m * 1_000_000, shape, Geometry::Shared).unwrap();
+            check_scale(&w, HD, &limits);
+        }
+    }
+    let pages = [(BufferId::new(), 5_227_200 - 1088), (BufferId::new(), 1088)];
+    // Round every actor up for a conservative job and projection count.
+    let mut counts = [1_u32; 274];
+    counts[0] = 577_013 - 273;
+    for size in [HD, UVec2::new(2560, 1440), HD * 2] {
+        let grid = reservation(size, &counts, pages, &limits);
+        let private = reservation(size, &[1923], pages, &limits);
+        let mut grown = grid.layout;
+        grown.ids += grown.ids / 2;
+        let replacement = Reservation::with_layout(
+            UVec4::new(0, 0, size.x, size.y),
+            size,
+            grown,
+            pages,
+            &limits,
+        )
+        .unwrap()
+        .with_feedback()
+        .admit(Some(grid), true, &[grid], BUDGET)
+        .unwrap();
+        let mut totals = Vec::new();
+        for views in [
+            vec![grid],
+            vec![grid, replacement],
+            vec![grid, private],
+            vec![grid, grid],
+            vec![grid, grid, private],
+        ] {
+            let bytes = charge(views.iter().copied(), u64::MAX).unwrap();
+            assert_eq!(charge(views.into_iter(), BUDGET).is_ok(), bytes <= BUDGET);
+            totals.push(bytes);
+        }
+        assert_eq!(totals[2] > BUDGET, size.x == 3840);
+        assert_eq!(totals[3] > BUDGET, size.x == 3840);
+        eprintln!("admission,{size:?},{totals:?}");
+    }
+}
+
+fn spawn(app: &mut App, cam: Entity, shape: Shape, w: &Workload, expansion: f32) {
+    let (mut model, clip) = running_cowboy();
+    let extent = shape.extent();
+    model.points.clear();
+    patch(&mut model.points, extent, 0);
+    assert_eq!(model.points.len(), w.per_actor as usize);
+    let end = clip.end_time;
+    let asset = app.world_mut().resource_mut::<Assets<_>>().add(model);
+    let animations = app
+        .world_mut()
+        .resource_mut::<Assets<_>>()
+        .add(VoxelAnimationAsset {
+            clips: vec![clip],
+            name_to_index: [("running".into(), 0)].into(),
+        });
+    let origin = UVec2::new(w.columns - 1, w.rows - 1).as_vec2() * 0.5;
+    let mut commands = app.world_mut().commands();
+    for i in 0..w.actors {
+        let cell = w.actor(i).unwrap().cell;
+        let pos = (cell.as_vec2() - origin) * spacing(extent).as_vec2();
+        let phase =
+            f32::from(u16::try_from(i).unwrap()) / f32::from(u16::try_from(w.actors).unwrap());
+        spawn_voxel_character_with_playback(
+            &mut commands,
+            asset.clone(),
+            animations.clone(),
+            Transform::from_translation(pos.extend(0.)),
+            AnimationPlayer {
+                clip_name: "running".into(),
+                time: phase * end,
+                playing: false,
+                speed: 1.,
+            },
+        );
+    }
+    app.world_mut().flush();
+    app.world_mut().entity_mut(cam).insert((
+        Transform::from_xyz(0., 0., 5500.),
+        Projection::Perspective(PerspectiveProjection {
+            fov: 2. * ((4.5_f32.to_radians() * 0.5).tan() * expansion).atan(),
+            far: 12000.,
+            ..default()
+        }),
+    ));
+    // Keep independent clocks at identical phases on both APIs.
+    app.add_systems(
+        Update,
+        (move |mut actors: Query<&mut AnimationPlayer>, mut step: Local<u16>| {
+            let phase = f32::from(*step % 4) * 0.25;
+            let count = f32::from(u16::try_from(actors.iter().len()).unwrap());
+            for (i, mut actor) in actors.iter_mut().enumerate() {
+                actor.time = (phase + f32::from(u16::try_from(i).unwrap()) / count).fract() * end;
+            }
+            *step = (*step + 1) % 4;
+        })
+        .after(VoxelAnimSet::Spawn)
+        .before(VoxelAnimSet::Animate),
+    );
+    app.add_systems(
+        Update,
+        (|mut poses: Query<&mut SkeletonData>| {
+            for mut pose in &mut poses {
+                pose.skin_matrices = adapt_synthetic(&pose.skin_matrices);
+            }
+        })
+        .after(VoxelAnimSet::Animate)
+        .before(VoxelAnimSet::UploadMaterials),
+    );
+}
+
+fn check_frame(app: &App, cam: Entity, expected: &Workload) -> u32 {
+    let views = app.sub_app(RenderApp).world().resource::<Views>();
+    let layers = views.active(render_id(app, cam)).unwrap();
+    let [pass] = &layers.passes[..] else {
+        panic!("expected one pass")
+    };
+    let l = pass.reservation.layout;
+    assert_eq!((l.actors, l.points), (expected.actors, expected.points));
+    assert_eq!(
+        pass.composed.load(std::sync::atomic::Ordering::Relaxed),
+        l.actors
+    );
+    let demand = pass.feedback.as_ref().unwrap().completed().unwrap();
+    assert!(demand > 0 && demand <= l.ids);
+    demand
+}
+
+fn qualify(shape: Shape) {
+    let m = std::env::var("RWR_SCALE").unwrap().parse::<u32>().unwrap();
+    let expansion = match m {
+        1 => 1.,
+        5 => 2.,
+        10 => 2.8,
+        _ => panic!("unsupported tier"),
+    };
+    let w = Workload::new(m * 1_000_000, shape, Geometry::Shared).unwrap();
+    let (mut app, cam) = demand::host();
+    let device = app
+        .sub_app(RenderApp)
+        .world()
+        .resource::<RenderDevice>()
+        .clone();
+    let view = app.world().get::<Camera>(cam).unwrap();
+    let size = view.viewport.as_ref().unwrap().physical_size;
+    let planned = check_scale(&w, size, &device.limits());
+    supervision::admit(&mut app, "scale").unwrap();
+    recovery::force(&mut app, None);
+    spawn(&mut app, cam, shape, &w, expansion);
+    activate(&mut app, cam);
+    let mut hashes = Vec::new();
+    for split in [false, true] {
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .resource_mut::<Views>()
+            .test_group_limit = split.then_some(2048);
+        for _ in 0..PHASE_COUNT {
+            let frame = recovery::frame(&mut app, cam, "scale");
+            check_frame(&app, cam, &w);
+            hashes.push(frame[0].samples);
+        }
+    }
+    assert_eq!(hashes[..PHASE_COUNT], hashes[PHASE_COUNT..]);
+    assert!(hashes[..PHASE_COUNT].windows(2).all(|p| p[0] != p[1]));
+    eprintln!("phases,{:?}", &hashes[..PHASE_COUNT]);
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .resource_mut::<Views>()
+        .test_group_limit = None;
+    for _ in 0..12 {
+        app.update();
+        check_frame(&app, cam, &w);
+    }
+    let inventory = audit::inspect(&app, "scale");
+    assert_eq!(
+        inventory.estimate,
+        charge([planned].into_iter(), BUDGET).unwrap()
+    );
+    supervision::admit_timing(&mut app, "scale").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    let mut samples = [0.; 36];
+    let mut peak = 0;
+    let mut ids = 0;
+    for time in &mut samples {
+        let now = Instant::now();
+        app.update();
+        *time = now.elapsed().as_secs_f64() * 1000.;
+        assert!(selected(&app, cam));
+        ids = ids.max(check_frame(&app, cam, &w));
+        peak = peak.max(
+            device
+                .wgpu_device()
+                .generate_allocator_report()
+                .unwrap()
+                .total_allocated_bytes,
+        );
+    }
+    supervision::boundary(&mut app, "after").unwrap();
+    samples.sort_by(f64::total_cmp);
+    eprintln!(
+        "scale-result,{shape:?},{m},{},{ids},{peak},{:.5},{:.5},{}",
+        w.actors,
+        samples[17].midpoint(samples[18]),
+        samples[34],
+        samples.iter().filter(|&&ms| ms > 16.67).count()
+    );
+}
+
+#[test]
+#[ignore = "Supervised integrated 8F dense actors"]
+fn scale_dense() {
+    qualify(Shape::Dense);
+}
+
+#[test]
+#[ignore = "Supervised integrated 8F many actors"]
+fn scale_many() {
+    qualify(Shape::Many);
+}

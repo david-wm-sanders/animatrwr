@@ -69,6 +69,13 @@ fn start_sized(external: bool, timed: bool, size: UVec2) -> (App, Entity) {
     }
     app.finish();
     app.cleanup();
+    if env::var_os("RWR_ADAPTIVE_TILES").is_some() {
+        assert_eq!(profile(), "ultra");
+        #[cfg(feature = "visibility-probe")]
+        bevy_voxel_anim::diagnostics::enable_adaptive_tile_trial(app.sub_app_mut(RenderApp));
+        #[cfg(not(feature = "visibility-probe"))]
+        panic!("adaptive tests require visibility-probe");
+    }
     gpu_benchmark::supervision::admit(&mut app, "viewer").unwrap();
     app.update();
     if timed {
@@ -792,11 +799,21 @@ fn intervals(
     }
     let mut prior = report(app, cam).unwrap();
     let mut samples = Vec::with_capacity(120);
+    #[cfg(feature = "visibility-probe")]
+    let adaptive = env::var_os("RWR_ADAPTIVE_TILES").is_some();
     let mut peak = 0;
     for _ in 0..120 {
         let start = Instant::now();
         app.update();
         samples.push(start.elapsed().as_secs_f64() * 1000.);
+        #[cfg(feature = "visibility-probe")]
+        if adaptive {
+            let view = app.world().get::<RenderEntity>(cam).unwrap().id();
+            assert!(bevy_voxel_anim::diagnostics::adaptive_tiles_fit(
+                app.sub_app(RenderApp).world(),
+                view
+            ));
+        }
         let next = report(app, cam).unwrap();
         assert!(
             next.complete
@@ -821,6 +838,10 @@ fn intervals(
         peak = peak.max(allocated(app));
     }
     samples.sort_by(f64::total_cmp);
+    eprintln!(
+        "over-budget,{scene},{playing},{}",
+        samples.iter().filter(|&&ms| ms > 16.67).count()
+    );
     eprintln!(
         "profile,{},{scene},{playing},{},{:.5},{:.5},{peak}",
         profile(),

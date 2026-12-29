@@ -39,16 +39,16 @@ fn cost(app: &mut App, camera: Entity, case: &str) {
 }
 
 #[derive(Debug)]
-struct Snapshot {
+pub(super) struct Snapshot {
     pool: bevy::render::render_resource::BufferId,
     output: bevy::render::render_resource::BufferId,
-    samples: blake3::Hash,
+    pub(super) samples: blake3::Hash,
     demand: u32,
     ids: u32,
     shared: u32,
 }
 
-fn frame(app: &mut App, camera: Entity, case: &str) -> Vec<Snapshot> {
+pub(super) fn frame(app: &mut App, camera: Entity, case: &str) -> Vec<Snapshot> {
     let started = std::time::Instant::now();
     app.update();
     let world = app.sub_app(RenderApp).world();
@@ -161,7 +161,7 @@ fn compare(actual: &[Snapshot], expected: &[Snapshot]) {
     }
 }
 
-fn force(app: &mut App, ids: Option<u32>) {
+pub(super) fn force(app: &mut App, ids: Option<u32>) {
     let mut views = app
         .sub_app_mut(RenderApp)
         .world_mut()
@@ -298,6 +298,84 @@ fn grid() {
         let after = frame(&mut app, camera, "cut");
         compare(&after, &expected);
         assert_eq!(after[0].pool, first[0].pool);
+    }
+    lifetime::settled(&mut app, 1);
+}
+
+#[test]
+#[ignore = "Supervised close actor in a distant crowd, fixed versus adaptive"]
+fn crowd() {
+    let (mut app, cam) = demand::host();
+    let (model, clip) = running_cowboy();
+    let mut actors = Vec::new();
+    for i in 0..100_i16 {
+        let actor = spawn_actor(&mut app, model.clone(), clip.clone(), 0.35);
+        app.world_mut().flush();
+        if i != 0 {
+            let offset = Vec3::new(
+                (f32::from(i % 10) - 4.5) * 65.,
+                (f32::from(i / 10) - 4.5) * 65.,
+                -900.,
+            );
+            app.world_mut()
+                .get_mut::<PendingVoxelCharacter>(actor)
+                .unwrap()
+                .transform
+                .translation += offset;
+        }
+        actors.push(actor);
+    }
+    super::update_until(&mut app, |a| {
+        actors.iter().all(|&id| {
+            a.world()
+                .get::<crate::components::SkeletonData>(id)
+                .is_some()
+        })
+    });
+    let run = |app: &mut App, n: usize, adaptive: bool| {
+        for (i, &actor) in actors.iter().enumerate() {
+            app.world_mut().entity_mut(actor).insert(if i < n {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+        }
+        scene(app, cam, 100., false);
+        app.update();
+        activate(app, cam);
+        let mut pool = None;
+        [100., 48., 35., 26., 16., 100.].map(|distance| {
+            scene(app, cam, distance, false);
+            let result = frame(
+                app,
+                cam,
+                if adaptive {
+                    "adaptive-crowd"
+                } else {
+                    "fixed-crowd"
+                },
+            );
+            let pass = &result[0];
+            if pool.replace(pass.pool).is_some_and(|id| id != pass.pool) {
+                eprintln!("resize,crowd,{distance},{}", pass.ids);
+            }
+            assert_eq!(
+                app.world()
+                    .resource::<crate::VoxelRenderStatus>()
+                    .raster(cam)
+                    .unwrap()
+                    .expected,
+                n
+            );
+            result
+        })
+    };
+    let controls = [20, 100].map(|n| run(&mut app, n, false));
+    force(&mut app, None);
+    for (n, expected) in [20, 100].into_iter().zip(controls) {
+        for (a, b) in run(&mut app, n, true).iter().zip(expected) {
+            compare(a, &b);
+        }
     }
     lifetime::settled(&mut app, 1);
 }

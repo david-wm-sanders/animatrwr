@@ -5,6 +5,7 @@ mod demand;
 mod dispatch;
 mod lifetime;
 mod occlusion;
+mod qualification;
 mod recovery;
 mod resident;
 mod view;

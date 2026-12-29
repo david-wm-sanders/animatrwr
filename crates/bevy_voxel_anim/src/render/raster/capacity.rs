@@ -117,6 +117,12 @@ pub(super) struct Feedback {
 }
 
 impl Feedback {
+    #[cfg(any(test, feature = "visibility-probe"))]
+    pub fn completed(&self) -> Option<u32> {
+        let demand = self.sample.load(Ordering::Acquire);
+        (demand < PENDING).then_some(demand)
+    }
+
     pub fn new(device: &RenderDevice, fade: bool) -> Self {
         Self {
             fade,
