@@ -2,6 +2,7 @@
 //! Decide ownership once per view, before either opaque submission path queues.
 #[cfg(test)]
 pub(in crate::render) mod audit;
+mod capacity;
 mod layout;
 mod pass;
 mod pipelines;
@@ -134,6 +135,9 @@ fn extract(
 pub(super) struct Views {
     #[cfg(test)]
     test_group_limit: Option<u32>,
+    // The renderer and strict LAB BENCH stay fixed until qualification.
+    #[cfg(test)]
+    trial: Option<capacity::Trial>,
     pipes: Option<pipelines::Pipelines>,
     states: EntityHashMap<Layers>,
     routes: EntityHashMap<Result<(), Issue>>,
@@ -393,57 +397,48 @@ impl Views {
         } = inputs.partition(id, visible, buffers, poses.size())?;
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
+        #[cfg(test)]
+        let trial = self.trial;
+        #[cfg(not(test))]
+        let trial: Option<capacity::Trial> = None;
         let layers = self.states.entry(id).or_default();
+        if trial.is_some() && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {
+            layers.passes.swap(0, 1);
+        }
         layers.hidden = hidden;
         layers.partial = usize::from(private.is_some());
         let opaque = (!rows.is_empty()).then_some((rows, counts, None));
         let fading = private.map(|(row, count, alpha)| (vec![row], vec![count], Some(alpha)));
         let mut used = 0;
         for (i, (rows, counts, alpha)) in opaque.into_iter().chain(fading).enumerate() {
-            let reservation = layout::Reservation::estimate(
-                view.viewport,
-                camera.physical_target_size.ok_or(Issue::Extent)?,
-                &counts,
-                [points, poses].map(|b| (b.id(), b.size())),
-                limits,
-            )?;
-            let replace = layers
-                .passes
-                .get(i)
-                .is_none_or(|old| old.reservation != reservation);
-            let charged = layout::charge(
-                reserved
-                    .iter()
-                    .copied()
-                    .chain(replace.then_some(reservation)),
-                budget,
-            )?;
-            let pipes = self
-                .pipes
-                .get_or_insert_with(|| pipelines::Pipelines::queue(&inputs.cache, &inputs.server));
-            let ready = pipes
-                .ready(&inputs.cache, &reservation.layout, alpha.is_some())
-                .ok_or_else(|| pipes.unavailable(&inputs.cache))?;
-            if replace {
-                debug!(
-                    "Standard raster camera {id:?}: {} actors, {} points, {charged} bytes including shared pages and replacements",
-                    reservation.layout.actors, reservation.layout.points
-                );
-                reserved.push(reservation);
-                let pass = pass::CameraPass::new(
-                    device,
-                    reservation,
-                    [points.clone(), poses.clone()],
-                    ready,
-                );
-                if let Some(old) = layers.passes.get_mut(i) {
-                    *old = pass;
-                } else {
-                    layers.passes.push(pass);
-                }
-            } else {
-                layers.passes[i].ready = ready;
+            let fade = alpha.is_some();
+            let mut layout = layout::Layout::new(view.viewport.zw(), &counts, limits)?;
+            let role = trial.map(|_| fade);
+            let previous = layers.matching(i, role);
+            let old = previous.as_ref().map(|p| p.reservation);
+            if let Some(trial) = trial {
+                layout.ids = trial.choose(layout.points, previous)?;
             }
+            let target = camera.physical_target_size.ok_or(Issue::Extent)?;
+            let pages = [points, poses].map(|b| (b.id(), b.size()));
+            let estimate =
+                |l| layout::Reservation::with_layout(view.viewport, target, l, pages, limits);
+            let (reservation, extra) =
+                capacity::admit(layout, old, trial.is_some(), reserved, budget, estimate)?;
+            let pipes = self.pipes.get_or_insert_with(|| {
+                pipelines::Pipelines::queue(&inputs.cache, &inputs.server, trial.is_some())
+            });
+            let ready = pipes
+                .ready(&inputs.cache, &reservation.layout, fade)
+                .ok_or_else(|| pipes.unavailable(&inputs.cache))?;
+            if old != Some(reservation) {
+                debug!(
+                    "Standard raster camera {id:?}: {} actors, {} points, {} tile IDs, {} new private bytes",
+                    layout.actors, layout.points, reservation.layout.ids, extra.private
+                );
+                reserved.push(extra);
+            }
+            layers.install(i, device, [points, poses], ready, reservation, role);
             let pass = &mut layers.passes[i];
             pass.composed.store(0, Relaxed);
             if let Some(alpha) = alpha {
@@ -459,6 +454,60 @@ impl Views {
         }
         layers.passes.truncate(used);
         Ok(())
+    }
+}
+
+impl Layers {
+    fn matching(&mut self, i: usize, role: Option<bool>) -> Option<&mut pass::CameraPass> {
+        self.passes
+            .get_mut(i)
+            .filter(|p| p.feedback.as_ref().map(|f| f.fade) == role)
+    }
+
+    fn install(
+        &mut self,
+        i: usize,
+        device: &RenderDevice,
+        pages: [&bevy::render::render_resource::Buffer; 2],
+        ready: pipelines::Ready,
+        reservation: layout::Reservation,
+        role: Option<bool>,
+    ) {
+        let old = self.matching(i, role).map(|p| p.reservation);
+        let layout = reservation.layout;
+        if old.is_none_or(|r| !reservation.same_scratch(r)) {
+            let reuse = role.is_some() && old.is_some_and(|r| r.layout.ids == layout.ids);
+            let ids = reuse.then(|| self.passes[i].buffers[&pipelines::Slot::Ids].clone());
+            let feedback = if reuse {
+                self.passes[i].feedback.take()
+            } else {
+                role.map(|fade| capacity::Feedback::new(device, fade))
+            };
+            let pass = pass::CameraPass::new(
+                device,
+                reservation,
+                pages.map(Clone::clone),
+                ready,
+                ids,
+                feedback,
+            );
+            if let Some(old) = self.passes.get_mut(i) {
+                *old = pass;
+            } else {
+                self.passes.push(pass);
+            }
+        } else {
+            let pass = &mut self.passes[i];
+            if pass.reservation != reservation {
+                pass.buffers.insert(
+                    pipelines::Slot::Ids,
+                    pass::CameraPass::allocate_ids(device, layout.ids),
+                );
+                pass.feedback = role.map(|fade| capacity::Feedback::new(device, fade));
+                pass.reservation = reservation;
+            }
+            pass.ready = ready;
+        }
     }
 }
 

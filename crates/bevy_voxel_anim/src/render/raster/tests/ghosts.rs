@@ -96,7 +96,7 @@ impl Cloud {
                 false,
             )
             .unwrap();
-        let pass = CameraPass::new(device, reservation, inputs, ready);
+        let pass = CameraPass::new(device, reservation, inputs, ready, None, None);
         Self {
             pass,
             model,
@@ -370,6 +370,7 @@ fn camera_pair(app: &mut App) -> Entity {
     let pipes = Pipelines::queue(
         world.resource::<PipelineCache>(),
         world.resource::<AssetServer>(),
+        false,
     );
     world.insert_resource(GhostPipelines(pipes));
     update_until(app, |app| {

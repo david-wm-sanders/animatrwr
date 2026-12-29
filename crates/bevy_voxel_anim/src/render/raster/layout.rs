@@ -10,10 +10,11 @@ use std::collections::HashSet;
 pub(super) const CHUNK: u32 = 2048;
 // Matches visit_actor in atlas.wesl. Larger footprints use a single
 // entry in the last bin. Even a full list must fit in a u32 prefix sum.
-const MAX_REFERENCES: u32 = 64;
+pub(super) const MAX_REFERENCES: u32 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Layout {
+    pub ids: u32,
     pub tiles: UVec2,
     pub points: u32,
     pub actors: u32,
@@ -70,6 +71,7 @@ impl Layout {
             return Err(Issue::Dispatch);
         }
         Ok(Self {
+            ids: points * MAX_REFERENCES,
             tiles,
             points,
             actors,
@@ -108,7 +110,7 @@ impl Layout {
             (Headers, (tiles + 1) * 8),
             (Sums, u64::from(self.blocks) * 4),
             (Status, 4),
-            (Ids, n * u64::from(MAX_REFERENCES) * 4),
+            (Ids, u64::from(self.ids) * 4),
             (Scene, plane),
             (Raw, tiles * 2048),
             (Output, tiles * 2048),
@@ -122,14 +124,31 @@ pub(super) struct Reservation {
     pub size: UVec2,
     pub target: UVec2,
     pub inputs: [(BufferId, u64); 2],
-    private: u64,
+    pub(super) private: u64,
 }
 
 impl Reservation {
+    #[cfg(test)]
     pub fn estimate(
         rect: UVec4,
         target: UVec2,
         counts: &[u32],
+        inputs: [(BufferId, u64); 2],
+        limits: &WgpuLimits,
+    ) -> Result<Self, Issue> {
+        Self::with_layout(
+            rect,
+            target,
+            Layout::new(rect.zw(), counts, limits)?,
+            inputs,
+            limits,
+        )
+    }
+
+    pub fn with_layout(
+        rect: UVec4,
+        target: UVec2,
+        layout: Layout,
         inputs: [(BufferId, u64); 2],
         limits: &WgpuLimits,
     ) -> Result<Self, Issue> {
@@ -140,7 +159,6 @@ impl Reservation {
         {
             return Err(Issue::Extent);
         }
-        let layout = Layout::new(size, counts, limits)?;
         let limit = limits
             .max_buffer_size
             .min(limits.max_storage_buffer_binding_size);
@@ -167,6 +185,50 @@ impl Reservation {
             inputs,
             private,
         })
+    }
+
+    pub fn same_scratch(self, mut previous: Self) -> bool {
+        previous.layout.ids = self.layout.ids;
+        previous.layout == self.layout
+            && previous.size == self.size
+            && previous.target == self.target
+            && previous.inputs == self.inputs
+    }
+
+    // Old reservations are already charged. Only count newly allocated
+    // storage when replacing IDs or carrying the pool into a new layout.
+    fn additional(mut self, old: Option<Self>, adaptive: bool) -> Self {
+        if let Some(previous) = old {
+            let bytes = u64::from(self.layout.ids) * 4;
+            let same_ids = previous.layout.ids == self.layout.ids;
+            if self.same_scratch(previous) {
+                self.private = if same_ids {
+                    0
+                } else {
+                    bytes + super::capacity::FEEDBACK_BYTES
+                };
+            } else if adaptive && same_ids {
+                self.private -= bytes + super::capacity::FEEDBACK_BYTES;
+            }
+        }
+        self
+    }
+
+    pub fn with_feedback(mut self) -> Self {
+        self.private += super::capacity::FEEDBACK_BYTES;
+        self
+    }
+
+    pub fn admit(
+        self,
+        old: Option<Self>,
+        adaptive: bool,
+        held: &[Self],
+        budget: u64,
+    ) -> Result<Self, Issue> {
+        let extra = self.additional(old, adaptive);
+        charge(held.iter().copied().chain([extra]), budget)?;
+        Ok(extra)
     }
 }
 

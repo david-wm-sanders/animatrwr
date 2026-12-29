@@ -108,7 +108,7 @@ fn grid_sample(app: &mut App, camera: Entity, case: &str, frame: u16, buffer: &m
     }
 }
 
-fn host() -> (App, Entity) {
+pub(super) fn host() -> (App, Entity) {
     // The compute fallback also installs extraction of private fade requests.
     let mut app = lifetime::host(VoxelPath::ComputeDirect);
     app.insert_resource(VoxelRasterBudget(2 << 30));
@@ -123,11 +123,7 @@ fn pose(app: &mut App, actors: &[Entity], time: f32) {
     }
 }
 
-#[test]
-#[ignore = "Supervised installed vanilla 274-model LAB BENCH reference"]
-fn grid() {
-    let (mut app, camera) = host();
-    let (_, clip) = running_cowboy();
+pub(super) fn roster(app: &mut App, clip: &bevy_rwr_assets::AnimationClip) -> (Vec<Entity>, usize) {
     let root = std::path::PathBuf::from(std::env::var_os("RWR_DIR").unwrap())
         .join("media/packages/vanilla/models");
     let mut paths: Vec<_> = std::fs::read_dir(root)
@@ -148,7 +144,7 @@ fn grid() {
         let model = bevy_rwr_assets::parse_voxel_model(&xml).unwrap();
         points += model.points.len();
         let i = u16::try_from(actors.len()).unwrap();
-        let actor = spawn_actor(&mut app, model, clip.clone(), 0.35);
+        let actor = spawn_actor(app, model, clip.clone(), 0.35);
         app.world_mut().flush();
         // Match the viewer's 17-column grid and uncentred model origins.
         let position = Vec3::new(f32::from(i % 17) - 8., 0., f32::from(i / 17) - 8.);
@@ -159,6 +155,27 @@ fn grid() {
         actors.push(actor);
     }
     assert_eq!((actors.len(), points), (274, 577_013));
+    (actors, points)
+}
+
+pub(super) fn grid_camera(app: &mut App, camera: Entity, scale: f32) {
+    let target = Vec3::Y * 27.5;
+    let offset = Vec3::new(0.65, 0.8, 0.65) * (1933.75 * scale);
+    app.world_mut().entity_mut(camera).insert((
+        Transform::from_translation(target + offset).looking_at(target, Vec3::Y),
+        Projection::Perspective(PerspectiveProjection {
+            far: 7735.,
+            ..default()
+        }),
+    ));
+}
+
+#[test]
+#[ignore = "Supervised installed vanilla 274-model LAB BENCH reference"]
+fn grid() {
+    let (mut app, camera) = host();
+    let (_, clip) = running_cowboy();
+    let (actors, points) = roster(&mut app, &clip);
     let size = u64::try_from(points).unwrap() * 3 * 4;
     app.insert_resource(VoxelRasterBudget((2 << 30) - size));
     let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
@@ -176,15 +193,7 @@ fn grid() {
     });
     for (case, scale) in [("full", 1.), ("partial", 0.3)] {
         supervision::admit(&mut app, case).unwrap();
-        let target = Vec3::Y * 27.5;
-        let offset = Vec3::new(0.65, 0.8, 0.65) * (1933.75 * scale);
-        app.world_mut().entity_mut(camera).insert((
-            Transform::from_translation(target + offset).looking_at(target, Vec3::Y),
-            Projection::Perspective(PerspectiveProjection {
-                far: 7735.,
-                ..default()
-            }),
-        ));
+        grid_camera(&mut app, camera, scale);
         activate(&mut app, camera);
         pose(&mut app, &actors, 0.35);
         for frame in 0..48 {

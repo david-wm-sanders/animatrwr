@@ -108,6 +108,14 @@ pub(super) struct Ready {
     pub bindings: &'static [Entry],
 }
 
+const PROJECT: &[Entry] = &[
+    (0, Table, Read),
+    (19, Ranges, Read),
+    (20, Sources, Write),
+    (1, Centres, Read),
+    (2, Points, Read),
+    (3, Records, Write),
+];
 const SHADE: &[Entry] = &[
     (0, Draw, Uniform),
     (3, Records, Write),
@@ -139,9 +147,19 @@ const BIN: &[Entry] = &[
     (16, Region, Read),
 ];
 const FLAGS: &[&str] = &["MAIN_ONLY", "LOCAL_OFFSETS", "SINGLE_VIEW"];
+const RECOVERY_BIN: &[Entry] = &[
+    (3, Records, Write),
+    (4, Cursors, Write),
+    (5, Headers, Write),
+    (6, Sums, Write),
+    (7, Status, Write),
+    (8, Ids, Write),
+    (16, Region, Read),
+    (21, Raw, Write),
+];
 
 impl Pipelines {
-    pub fn queue(cache: &PipelineCache, server: &AssetServer) -> Self {
+    pub fn queue(cache: &PipelineCache, server: &AssetServer, adaptive: bool) -> Self {
         let mut stages = Vec::new();
         let mut stage = |shader: Handle<Shader>,
                          name: &'static str,
@@ -165,7 +183,7 @@ impl Pipelines {
                 id,
             });
         };
-        let camera = Self::kernels(server, &mut stage);
+        let camera = Self::kernels(server, adaptive, &mut stage);
         Self {
             stages,
             present: super::super::standard::present(cache, &camera, false),
@@ -175,6 +193,7 @@ impl Pipelines {
 
     fn kernels(
         server: &AssetServer,
+        adaptive: bool,
         mut stage: impl FnMut(
             Handle<Shader>,
             &'static str,
@@ -215,14 +234,7 @@ impl Pipelines {
             bins.clone(),
             "project",
             &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH"],
-            &[
-                (0, Table, Read),
-                (19, Ranges, Read),
-                (20, Sources, Write),
-                (1, Centres, Read),
-                (2, Points, Read),
-                (3, Records, Write),
-            ],
+            PROJECT,
             |l| l.projection_groups,
         );
         stage(atlas.clone(), "count_actor_tiles", FLAGS, BIN, |l| {
@@ -247,11 +259,38 @@ impl Pipelines {
             &[(6, Sums, Write), (7, Status, Write), (8, Ids, Write)],
             |_| UVec3::ONE,
         );
-        stage(atlas, "fill_actor_tiles", FLAGS, BIN, |l| l.bin_groups);
+        if adaptive {
+            stage(
+                atlas.clone(),
+                "clear_recovery",
+                &["RECOVER"],
+                &[(9, Raw, Write), (11, Status, Read)],
+                |l| l.tiles.extend(1),
+            );
+            stage(
+                atlas,
+                "fill_actor_tiles",
+                &["MAIN_ONLY", "LOCAL_OFFSETS", "SINGLE_VIEW", "RECOVER"],
+                RECOVERY_BIN,
+                |l| l.bin_groups,
+            );
+        } else {
+            stage(atlas, "fill_actor_tiles", FLAGS, BIN, |l| l.bin_groups);
+        }
         stage(
             module("distribute"),
             "shade_candidates",
-            &["PACKED", "LOCAL_OFFSETS", "SKIP_EMPTY", "SINGLE_VIEW"],
+            if adaptive {
+                &[
+                    "PACKED",
+                    "LOCAL_OFFSETS",
+                    "SKIP_EMPTY",
+                    "SINGLE_VIEW",
+                    "RECOVER",
+                ]
+            } else {
+                &["PACKED", "LOCAL_OFFSETS", "SKIP_EMPTY", "SINGLE_VIEW"]
+            },
             SHADE,
             |l| l.tiles.extend(1),
         );

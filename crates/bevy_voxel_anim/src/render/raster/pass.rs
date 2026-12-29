@@ -2,6 +2,7 @@
 //! and may change independently of the point and pose pages.
 use super::{
     Character, ExtractedView, RenderDevice, RenderQueue, Views,
+    capacity::Feedback,
     layout::{CHUNK, Reservation},
     pipelines::{Entry, Ready, Slot},
 };
@@ -48,27 +49,51 @@ pub(super) struct CameraPass {
     rect: UVec4,
     pub(super) buffers: HashMap<Slot, Buffer>,
     pub(super) ready: Ready,
+    pub(super) feedback: Option<Feedback>,
 }
 
 impl CameraPass {
+    pub fn allocate_ids(device: &RenderDevice, ids: u32) -> Buffer {
+        device.create_buffer(&BufferDescriptor {
+            label: Some("Standard camera scratch"),
+            size: u64::from(ids) * 4,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
     pub fn new(
         device: &RenderDevice,
         reservation: Reservation,
         inputs: [Buffer; 2],
         ready: Ready,
+        ids: Option<Buffer>,
+        feedback: Option<Feedback>,
     ) -> Self {
         use Slot::{Draw, DrawSize, Points, Poses, Rect};
         let [points, poses] = inputs;
         let mut buffers = HashMap::new();
         buffers.insert(Points, points);
         buffers.insert(Poses, poses);
+        let ids = ids.unwrap_or_else(|| Self::allocate_ids(device, reservation.layout.ids));
+        buffers.insert(Slot::Ids, ids);
         for (slot, size) in reservation.layout.buffers(reservation.size) {
+            if slot == Slot::Ids {
+                continue;
+            }
             let usage = if matches!(slot, Draw | Rect | DrawSize | Slot::Opacity) {
                 BufferUsages::UNIFORM
             } else {
                 BufferUsages::STORAGE
             };
-            // Only the test harness reads back intermediate results.
+            let usage = if feedback.is_some()
+                && matches!(slot, Slot::Headers | Slot::Sums | Slot::Status)
+            {
+                usage | BufferUsages::COPY_SRC
+            } else {
+                usage
+            };
+            // Fixed-capacity controls also read back intermediate results.
             #[cfg(test)]
             let usage = if matches!(
                 slot,
@@ -95,6 +120,7 @@ impl CameraPass {
         }
         Self {
             reservation,
+            feedback,
             buffers,
             ready,
             rect: UVec4::ZERO,
@@ -219,6 +245,10 @@ impl CameraPass {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &*group, &[]);
             pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        }
+        drop(pass);
+        if let Some(feedback) = &self.feedback {
+            feedback.sample(encoder, &self.buffers);
         }
     }
 }

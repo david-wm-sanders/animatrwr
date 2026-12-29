@@ -95,6 +95,8 @@ fn visit_range(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
     // the caller's barrier and publish zero winners over the previous frame.
     @if(SKIP_EMPTY) if header.count == 0u { return; }
     @if(SKIP_EMPTY && LOCAL_OFFSETS) header.offset += sums[tile / BLOCK];
+    // On a capacity miss the shared bin is the only list in the pool.
+    @if(RECOVER) if rejected == 2u { header.offset = 0u; }
     // 8D review. Only packed shading gives all active lanes the same tile.
     // The workgroup lane identifies the first active invocation even on
     // machines where the subgroup width or the lane mapping differs.
@@ -151,7 +153,13 @@ fn publish_parent(actor: u32, tile: u32, origin: vec2<u32>, lane: u32) {
     let pixel = origin + vec2<u32>(lane % TILE, lane / TILE);
     for (var s = 0u; s < 4u; s++) {
         let slot = lane * 4u + s;
-        let pair = result(slot);
+        var pair = result(slot);
+        @if(RECOVER) if rejected == 2u {
+            // Each lane owns this pixel after the scatter dispatch. Merge
+            // the local winner with the shared one before scene depth.
+            let local = keys[tile * 256u + slot].yx;
+            if local.x > pair.x || (local.x == pair.x && local.y > pair.y) { pair = local; }
+        }
         var priority = 0u;
         if pair.y != 0u && pair.x >= opaque[(pixel.y * draw.size.x + pixel.x) * 4u + s] {
             priority = pair.y;
@@ -176,6 +184,9 @@ fn shade_candidates(@builtin(workgroup_id) group: vec3<u32>,
         reduce_pixel(lane);
         workgroupBarrier();
         if active_tile { visit_tail(tile, origin, lane); }
+    }
+    @if(RECOVER) if live && rejected == 2u {
+        visit(region.extent.x * region.extent.y, origin, lane, false, 0u, TILE, LANES);
     }
     @if(SINGLE_VIEW) if active_tile {
         visit(region.extent.x * region.extent.y, origin, lane, false, 0u, TILE, LANES);

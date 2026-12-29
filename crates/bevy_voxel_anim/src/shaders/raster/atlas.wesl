@@ -232,6 +232,51 @@ fn count_actor_tiles(
     bin_actor(thread, grid, false);
 }
 
+// A capacity miss (status 2) leaves valid counts but no usable local
+// lists. Clear packed winners only in that case, before any atomic writes.
+@if(RECOVER) @compute @workgroup_size(8, 8)
+fn clear_recovery(@builtin(workgroup_id) group: vec3<u32>,
+                  @builtin(num_workgroups) grid: vec3<u32>,
+                  @builtin(local_invocation_index) lane: u32) {
+    if rejected != 2u { return; }
+    let first = ((group.y * grid.x + group.x) * 64u + lane) * 4u;
+    for (var s = 0u; s < 4u; s++) { keys[first + s] = vec2<u32>(0u); }
+}
+
+// A separate pipeline binds the same raw surface as atomic depth/rank
+// pairs. Rank is one-based and occupies the low word, just as in packed
+// workgroup arbitration. No temporary full-screen allocation is needed.
+@if(RECOVER) @group(0) @binding(21) var<storage, read_write> direct: array<atomic<u64>>;
+@if(RECOVER)
+fn recover_point(rank: u32) {
+    let region = regions[0];
+    if rank >= region.count { return; }
+    let b = records[rank];
+    if any(b.hi <= b.lo) { return; }
+    let last = b.hi - vec2<u32>(1u);
+    let span = last / (256u * TILE) - b.lo / (256u * TILE) + 1u;
+    if span.x * span.y > 64u {
+        // Even on a miss there is space for one entry per source point.
+        // Keep large squares tile-parallel and start the shared list at 0.
+        let wide = region.extent.x * region.extent.y;
+        ids[atomicAdd(&cursors[wide], 1u)] = rank;
+        return;
+    }
+    let key = (u64(b.depth) << 32u) | u64(rank + 1u);
+    for (var y = b.lo.y / 256u; y <= last.y / 256u; y++) {
+        for (var x = b.lo.x / 256u; x <= last.x / 256u; x++) {
+            let tile = (y / TILE) * region.extent.x + x / TILE;
+            let first = ((tile * TILE + y % TILE) * TILE + x % TILE) * 4u;
+            for (var s = 0u; s < 4u; s++) {
+                let p = vec2<u32>(x, y) * 256u + locations[s];
+                if all(p >= b.lo) && all(p < b.hi) {
+                    atomicMax(&direct[first + s], key);
+                }
+            }
+        }
+    }
+}
+
 @compute @workgroup_size(128)
 fn fill_actor_tiles(
     @builtin(global_invocation_id) thread: vec3<u32>,
@@ -240,7 +285,11 @@ fn fill_actor_tiles(
     @if(WAVE_AUDIT) @builtin(subgroup_size) width: u32,
 ) {
     @if(WAVE_AUDIT) tag_wave(thread, lane, width, 1u);
-    if atomicLoad(&failed) == 0u { bin_actor(thread, grid, true); }
+    let status = atomicLoad(&failed);
+    if status == 0u { bin_actor(thread, grid, true); }
+    @if(RECOVER) if status == 2u {
+        recover_point(thread.y * grid.x * 128u + thread.x);
+    }
 }
 
 // Both traversals preserve original main/outline ranks for exact depth ties.

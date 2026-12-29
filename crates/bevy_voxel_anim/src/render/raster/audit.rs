@@ -68,12 +68,13 @@ pub fn inspect(app: &App, label: &str) -> Inventory {
             });
             let output = pass.buffers[&Slot::Output].id();
             assert!(outputs.insert(output));
-            let private = pass
-                .buffers
-                .values()
-                .filter(|b| !pages.contains(&b.id()))
-                .map(|b| b.size())
-                .sum::<u64>();
+            let private = u64::from(pass.feedback.is_some()) * super::capacity::FEEDBACK_BYTES
+                + pass
+                    .buffers
+                    .values()
+                    .filter(|b| !pages.contains(&b.id()))
+                    .map(|b| b.size())
+                    .sum::<u64>();
             let target = u64::from(r.target.x) * u64::from(r.target.y) * 68;
             cameras.insert(
                 id,

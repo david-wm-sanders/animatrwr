@@ -5,6 +5,7 @@ mod demand;
 mod dispatch;
 mod lifetime;
 mod occlusion;
+mod recovery;
 mod resident;
 mod view;
 use crate::{
