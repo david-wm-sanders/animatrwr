@@ -308,7 +308,7 @@ pub(super) fn compose(
     let Some(layers) = views.active(id) else {
         return;
     };
-    for camera in &layers.passes {
+    for (index, camera) in layers.passes.iter().enumerate() {
         camera.rasterise(&device, depth, &mut ctx);
         let pipeline = &camera.ready.present;
         let group = camera.bind(
@@ -328,6 +328,22 @@ pub(super) fn compose(
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
+        drop(pass);
+        if index == 0
+            && let Some(glow) = &layers.glow
+        {
+            glow.record(
+                &mut ctx,
+                &device,
+                target,
+                depth,
+                &camera.buffers[&Slot::Output],
+                crate::render::glow::Source::Raster(
+                    &camera.buffers[&Slot::Raw],
+                    &camera.buffers[&Slot::Sources],
+                ),
+            );
+        }
         camera
             .composed
             .fetch_add(camera.reservation.layout.actors, Relaxed);

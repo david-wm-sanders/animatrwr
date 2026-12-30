@@ -148,6 +148,7 @@ pub(super) struct Views {
 
 #[derive(Default)]
 struct Layers {
+    glow: Option<super::glow::Pass>,
     passes: Vec<pass::CameraPass>,
     hidden: usize,
     partial: usize,
@@ -223,6 +224,7 @@ impl Views {
 
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    selection: Res<'w, super::glow::Selection>,
     outlines: Res<'w, crate::VoxelOutlineSettings>,
     device: Res<'w, RenderDevice>,
     queue: Res<'w, RenderQueue>,
@@ -236,6 +238,7 @@ struct Inputs<'w, 's> {
 }
 #[derive(Default)]
 struct Partition {
+    selection: Option<u32>,
     rows: Vec<Character>,
     counts: Vec<u32>,
     private: Option<(Character, u32, f32)>,
@@ -262,6 +265,7 @@ impl Inputs<'_, '_> {
             .collect();
         let mut hidden = 0;
         let mut private = None;
+        let mut selection = None;
         let mut rows = Vec::with_capacity(members.len());
         let mut counts = Vec::with_capacity(members.len());
         for (entity, _) in members {
@@ -292,6 +296,9 @@ impl Inputs<'_, '_> {
                     }
                 }
                 _ => {
+                    if self.selection.matches(entity) {
+                        selection = u32::try_from(rows.len()).ok();
+                    }
                     counts.push(count);
                     rows.push(row);
                 }
@@ -299,6 +306,7 @@ impl Inputs<'_, '_> {
         }
 
         Ok(Partition {
+            selection,
             rows,
             counts,
             private,
@@ -448,6 +456,7 @@ impl Views {
             .ok_or(Issue::Pending)?
             .buffer;
         let Partition {
+            selection,
             rows,
             counts,
             private,
@@ -516,11 +525,22 @@ impl Views {
             used += 1;
         }
         layers.passes.truncate(used);
+        layers.select_glow(inputs, view, selection.filter(|_| capture.is_none()));
         Ok(())
     }
 }
 
 impl Layers {
+    fn select_glow(&mut self, inputs: &Inputs, view: &ExtractedView, selection: Option<u32>) {
+        self.glow = inputs.selection.prepare(
+            self.glow.take(),
+            view,
+            selection,
+            false,
+            (&inputs.device, &inputs.queue, &inputs.server, &inputs.cache),
+        );
+    }
+
     #[cfg(test)]
     fn selector(&mut self, i: usize, role: Option<bool>) -> capacity::Selector {
         self.matching(i, role)

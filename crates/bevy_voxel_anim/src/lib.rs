@@ -82,6 +82,7 @@ mod render;
 mod rotation;
 mod strategy;
 pub use render::diagnostics;
+pub use render::glow::VoxelSelectionGlow;
 pub use render::indirect::standard::VoxelStandardCamera;
 pub use render::raster::{
     VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRasterReport,

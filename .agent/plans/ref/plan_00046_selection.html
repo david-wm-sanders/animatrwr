@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en-GB"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Selection glow · animatrwr</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101218;color:#eeeef2;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1296px;margin:auto;padding:28px}header,nav,figcaption{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,figcaption{justify-content:space-between}header{border-bottom:1px solid #333849;padding-bottom:18px}
+h1{margin:0;font-size:26px}small,b{font:600 12px/1.6 ui-monospace,Consolas,monospace;letter-spacing:.06em;color:#8be5d5}
+button,select{font:inherit;color:inherit;background:#252a36;border:1px solid #383e4e;cursor:pointer;border-radius:7px;padding:7px 12px}
+button:hover,select:hover{background:#34394b}button[aria-pressed=true]{background:#a0eddc;color:#102623;border-color:#a0eddc}
+nav{margin:16px 0}section{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+figure{border:1px solid #373c49;border-radius:10px;background:#1a1d26;overflow:hidden;margin:0}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated}figcaption{padding:11px 14px}
+p{color:#b6bfd1}#detail{max-width:802px;margin:auto}[hidden]{display:none!important}
+@media(max-width:780px){section{grid-template-columns:1fr}main{padding:14px}}
+</style>
+<main>
+<header><div><small>ANIMATRWR &nbsp; / &nbsp; PLAN 46 &nbsp; · &nbsp; STAGE 2</small><h1>Selection glow</h1></div>
+<div><select id="api" aria-label="Backend"><option value="vulkan">Vulkan</option><option value="dx12">DX12</option></select>
+<select id="gfx" aria-label="Graphics"><option value="high">High</option><option value="ultra">Ultra</option></select>
+<select id="bg" aria-label="Background"><option value="dark">Dark ground</option><option value="light">Light ground</option></select></div></header>
+<nav><button value="cowboy">Cowboy</button><button value="panda">Panda</button><button value="pair">Rear panda</button><button value="grid">LAB BENCH</button>
+<select id="layout" aria-label="View"><option value="all">Compare crops</option><option value="0">Full · Standard</option><option value="1">Full · Unblurred</option><option value="2">Full · Soft glow</option></select></nav>
+<section id="crops"></section><figure id="detail" hidden><canvas width="800" height="600"></canvas></figure>
+<p id="caption" aria-live="polite"></p>
+<p>Captured GPU output at 800 × 600 with 4× MSAA. Standard shows the same frame after removing the selection. The browser only crops and magnifies.</p>
+</main>
+<script>
+const frames=/*FRAMES*/{};
+const $=id=>document.getElementById(id);
+let scene='cowboy', ticket=0;
+const canvases=['Standard','Unblurred','Soft glow'].map((title,i)=>{
+  const item=document.createElement('figure');
+  item.innerHTML='<canvas width="400" height="500"></canvas><figcaption>'+title+'<b>'+(i===0?'OFF':i===1?'DISTANCE':'DISTANCE + BLUR')+'</b></figcaption>';
+  $('crops').append(item);
+  return item.querySelector('canvas');
+});
+async function load(key){
+  const bytes=Uint8Array.from(atob(frames[key]),c=>c.charCodeAt(0));
+  const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  return new ImageData(new Uint8ClampedArray(raw),800,600);
+}
+async function render(){
+  const now=++ticket;
+  for(const button of document.querySelectorAll('button'))button.setAttribute('aria-pressed',button.value===scene);
+  const key=[$('api').value,$('gfx').value,scene,$('bg').value].join('-');
+  const images=await Promise.all(['','-raw','-blur'].map(s=>load(key+s)));
+  if(now!==ticket)return;
+  const detail=$('layout').value;
+  $('detail').hidden=detail==='all';
+  $('crops').hidden=detail!=='all';
+  const grid=scene==='grid';
+  const src=document.querySelector('#detail canvas').getContext('2d');
+  let x=400,y=300;
+  if(grid){
+    const original=new Uint32Array(images[0].data.buffer), glow=new Uint32Array(images[2].data.buffer);
+    let n=0,sx=0,sy=0;
+    for(let i=0;i<glow.length;i++)if(original[i]!==glow[i]){sx+=i%800;sy+=Math.floor(i/800);n++}
+    x=Math.round(sx/n);y=Math.round(sy/n);
+  }
+  images.forEach((image,i)=>{
+    src.putImageData(image,0,0);
+    const ctx=canvases[i].getContext('2d');
+    ctx.imageSmoothingEnabled=false;
+    if(grid)ctx.drawImage(src.canvas,x-50,y-62,100,125,0,0,400,500);
+    else ctx.drawImage(src.canvas,200,50,400,500,0,0,400,500);
+  });
+  if(detail!=='all')src.putImageData(images[Number(detail)],0,0);
+  $('caption').textContent=(grid?'6 px · 274 actors'+(detail==='all'?' · 4× crop':''):'12 px')+'  /  75% strength  /  running · 0.20 s';
+}
+for(const button of document.querySelectorAll('button'))button.onclick=()=>{scene=button.value;render()};
+for(const select of document.querySelectorAll('select'))select.onchange=render;
+render();
+</script></html>

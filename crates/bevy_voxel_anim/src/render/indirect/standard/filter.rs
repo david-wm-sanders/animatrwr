@@ -114,11 +114,11 @@ pub(super) struct Scratch {
     pub size: UVec2,
     extent: Buffer,
     rect: Buffer,
-    owner: TextureView,
+    pub(super) owner: TextureView,
     colour: TextureView,
-    depth: TextureView,
+    pub(super) depth: TextureView,
     paint: Buffer,
-    output: Buffer,
+    pub(super) output: Buffer,
 }
 fn storage(device: &RenderDevice, size: u64) -> Buffer {
     device.create_buffer(&BufferDescriptor {

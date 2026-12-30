@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — Checkpoint A approved on `e037987`. [Stage 2](#stage-2--one-selected-actor) is next. Prototype a steady selection glow for one actor on High and Ultra. Open `renders/outline-46/index.html` locally or [rebuild the reviewer](#reproduce-the-review). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). Keep the [Photographrwr default](../../README.md#headless-png-export) independent of this investigation.
+**Handover** — [Stage 2](#stage-2--one-selected-actor) verified on base `5a312f5`. Review the real High and Ultra captures in `renders/outline-46-selection/index.html` or [rebuild the comparison](#stage-2-evidence). Carry the blurred variant into [Stage 3](#stage-3--depth-overlap-and-motion) for depth, multiple owners and motion. Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -9,8 +9,8 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
-| 2 | [One selected actor](#stage-2--one-selected-actor) | Next |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Pending · Checkpoint B |
+| 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Review captures |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Next · Checkpoint B |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
@@ -81,9 +81,35 @@ The [builder](ref/plan_00046_review.cjs) uses Node 24 built-ins and writes a fre
 
 ## Stage 2 — One selected actor
 
-- [ ] Reuse Standard’s surface ownership, depth and full-resolution ink. Keep black interior creases and independent exterior colour. Store effect properties per actor, separately from point records.
-- [ ] Start with the approved half-resolution Euclidean jump flood, Gaussian falloff, separable blur and bilinear reconstruction. Compare with an unblurred control. Restrict dispatch to affected bounds plus the full halo and blur radius.
-- [ ] Specify linear premultiplied colour and coverage at each boundary. Keep solid contours sharp. Verify that disabling the effect restores the exact Standard image and releases unused scratch storage.
+- [x] Reuse Standard’s surface ownership, depth and full-resolution ink. Keep black interior creases and independent exterior colour. Store effect properties per actor, separately from point records.
+- [x] Start with the approved half-resolution Euclidean jump flood, Gaussian falloff, separable blur and bilinear reconstruction. Compare with an unblurred control. Restrict dispatch to affected bounds plus the full halo and blur radius.
+- [x] Specify linear premultiplied colour and coverage at each boundary. Keep solid contours sharp. Verify that disabling the effect restores the exact Standard image and releases unused scratch storage.
+
+### Stage 2 prototype
+
+Attach [`VoxelSelectionGlow`](../../crates/bevy_voxel_anim/src/render/glow.rs) to one actor root. Default strength is 75% with a cyan tint, 12 px radius and smoothing enabled. The grid fixture sets 6 px explicitly. Removing the component, zero strength, zero radius, multiple selections or an ineligible actor leaves Standard alone. There is no new viewer control or export option.
+
+1. Read the opaque Standard winners. High identifies the hardware slot and Ultra identifies the draw through its winning point. A half-resolution cell takes the nearest selected body sample among four pixels × four MSAA samples. Match its depth to the presented surface so background geometry cannot seed through an opaque wall.
+2. The [selection shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) jumps 8, 4, 2 and 1 half-texels between two pages. Gaussian falloff produces scalar coverage. The unblurred control skips the two five-tap binomial passes. Both variants reconstruct coverage bilinearly. Neither filters scene colour.
+3. Convert the tint to linear RGB, premultiply by strength and multiply all four channels by coverage. Blend over the linear RGBA16F target with reverse-depth testing and no depth writes. Skip each occupied Standard sample, including exterior ink. Draw the private fade afterwards. Stage 3 will test depth boundaries and moving owners.
+
+### Stage 2 evidence
+
+The [fixture](ref/plan_00046_capture.rs) used the Stage 1 cameras and actors. A three-frame Vulkan High pilot preceded four supervised runs of 38 captures each. All five passed the memory and recovery guards. All 76 pairs matched byte for byte across Vulkan and DX12 within their respective profiles. All 56 Standard hashes matched [Stage 1](ref/plan_00046_hashes.csv), including 48 removals and eight unselected grid controls. Each selected scene differed from Standard and its unblurred control.
+
+The work rectangle projects the posed bounds and adds the radius plus 8 px for filtering and alignment. Missing bounds or a camera-plane crossing conservatively use the full viewport. The two half-resolution pages use 16 bytes per half-resolution cell in total, plus a 64-byte uniform. They can grow while active. Both named allocations disappeared after each removal. Reported live allocations for the dark cowboy were about 539 kB on Vulkan and 655 kB on DX12, dropping to 9 kB and 131 kB respectively for the grid selection. These are allocator readings, not whole-device VRAM or timing results.
+
+The blur softens the steps around the hat and the distant cowboy while keeping the crease and silhouette ink sharp. The glow is subtler against light ground. The rear panda does not tint the foreground cowboy. This prototype protects **all** occupied samples, including actors behind the selection. It picks the nearest contributing depth for the filtered field. Check this conservative policy against a depth-aware reference in Stage 3.
+
+To repeat, follow [Stage 1](#reproduce-the-review) with `$env:RWR_46_GLOW='1'`, a fresh output root such as `target/gpu-benchmark/46b`, and expect three pilot frames and 38 frames per complete case. Inspect the `selection` log lines for positive live bytes and zero remaining after removal. Remove the temporary include and environment flag afterwards. The [GPU comparison](ref/plan_00046_selection.html) only displays captured pixels. Its builder checks the original hashes before writing a new page.
+
+```powershell
+node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46b renders/outline-46-selection --selection
+cargo test --offline --locked --release -p bevy_voxel_anim --lib
+cargo clippy --offline --locked -p bevy_voxel_anim --tests -- -D warnings
+```
+
+The release library suite passed 291 tests with 137 ignored. This includes both WESL binding variants and conservative bounds at odd viewport edges. Strict Clippy passed. The supervised runs above exercised the separate ignored viewer fixture. Interactive checks and performance measurements remain outside this stage.
 
 ## Stage 3 — Depth, overlap and motion
 

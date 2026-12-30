@@ -81,7 +81,65 @@ fn outline_selection_reference() {
                     eprintln!("grid selected {transform:?}");
                 }
             }
-            frame(&mut app, cam, &format!("{name}-{bg}"), expected);
+            if env::var_os("RWR_46_GLOW").is_some() && name != "others" {
+                use bevy_voxel_anim::VoxelSelectionGlow;
+                let key = if matches!(name, "pair" | "panda" | "rear") {
+                    bear
+                } else {
+                    pink
+                };
+                let selected = actors.iter().find(|a| a.1 == key).unwrap().0;
+                let mut samples = vec![];
+                let scratch = |app: &App| {
+                    app.world()
+                        .resource::<RenderDevice>()
+                        .wgpu_device()
+                        .generate_allocator_report()
+                        .unwrap()
+                        .allocations
+                        .iter()
+                        .filter(|a| {
+                            matches!(
+                                a.name.as_str(),
+                                "Half-resolution selection pages" | "Selection parameters"
+                            )
+                        })
+                        .map(|a| a.size)
+                        .sum::<u64>()
+                };
+                for (suffix, blur) in [("raw", false), ("blur", true)] {
+                    app.world_mut()
+                        .entity_mut(selected)
+                        .insert(VoxelSelectionGlow {
+                            radius: if grid { 6. } else { 12. },
+                            blur,
+                            ..default()
+                        });
+                    samples.push(frame(
+                        &mut app,
+                        cam,
+                        &format!("{name}-{bg}-{suffix}"),
+                        expected,
+                    ));
+                }
+                let live = scratch(&app);
+                app.world_mut()
+                    .entity_mut(selected)
+                    .remove::<VoxelSelectionGlow>();
+                let restored = frame(&mut app, cam, &format!("{name}-{bg}"), expected);
+                eprintln!(
+                    "selection {name}-{bg} live={live} released={}",
+                    scratch(&app)
+                );
+                assert_eq!(scratch(&app), 0);
+                assert!(
+                    samples.iter().all(|pixels| *pixels != restored),
+                    "{name}: missing glow"
+                );
+                assert!(samples[0] != samples[1], "{name}: no blur difference");
+            } else {
+                frame(&mut app, cam, &format!("{name}-{bg}"), expected);
+            }
             if env::var_os("RWR_46_PILOT").is_some() {
                 gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
                 return;

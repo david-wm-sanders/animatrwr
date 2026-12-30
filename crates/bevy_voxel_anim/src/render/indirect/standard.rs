@@ -77,6 +77,7 @@ struct Draw {
 }
 
 struct Frame {
+    selection: Option<u32>,
     direct: bool,
     opaque: Vec<Draw>,
     private: Vec<(Draw, Buffer)>,
@@ -87,6 +88,7 @@ struct Frame {
 
 #[derive(Default)]
 struct CameraState {
+    glow: Option<crate::render::glow::Pass>,
     scratch: Option<filter::Scratch>,
     frame: Option<Frame>,
     presented: AtomicBool,
@@ -150,6 +152,7 @@ type CameraData = (
 );
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    selection: Res<'w, crate::render::glow::Selection>,
     outlines: Res<'w, crate::VoxelOutlineSettings>,
     cache: Res<'w, PipelineCache>,
     device: Res<'w, RenderDevice>,
@@ -181,7 +184,15 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
     for view in &input.views {
         let camera = cameras.entry(view.0).or_default();
         camera.presented.store(false, Relaxed);
+        let extracted = view.1;
         camera.frame = standard.prepare(&input, view, &mut camera.scratch);
+        camera.glow = input.selection.prepare(
+            camera.glow.take(),
+            extracted,
+            camera.frame.as_ref().and_then(|f| f.selection),
+            true,
+            (&input.device, &input.queue, &input.server, &input.cache),
+        );
         if camera.frame.is_none() {
             camera.scratch = None;
         }
@@ -229,6 +240,25 @@ impl Standard {
 
         Some((ordinary, compact, filter))
     }
+    fn supported(
+        input: &Inputs,
+        view: &ExtractedView,
+        msaa: Msaa,
+        depth: &ViewDepthStencilTexture,
+    ) -> bool {
+        let size = view.viewport.zw();
+        msaa.samples() == 4
+            && view.target_format == TextureFormat::Rgba16Float
+            && view.viewport.xy() == UVec2::ZERO
+            && depth.texture().width() == size.x
+            && depth.texture().height() == size.y
+            && depth
+                .texture()
+                .usage()
+                .contains(TextureUsages::TEXTURE_BINDING)
+            && filter::supported(&input.adapter, &input.device, size)
+    }
+
     fn prepare(
         &mut self,
         input: &Inputs,
@@ -240,17 +270,7 @@ impl Standard {
         scratch: &mut Option<filter::Scratch>,
     ) -> Option<Frame> {
         let size = view.viewport.zw();
-        if msaa.samples() != 4
-            || view.target_format != TextureFormat::Rgba16Float
-            || view.viewport.xy() != UVec2::ZERO
-            || depth.texture().width() != size.x
-            || depth.texture().height() != size.y
-            || !depth
-                .texture()
-                .usage()
-                .contains(TextureUsages::TEXTURE_BINDING)
-            || !filter::supported(&input.adapter, &input.device, size)
-        {
+        if !Self::supported(input, view, *msaa, depth) {
             return None;
         }
         let draws = visible.get::<BillboardDraw>()?;
@@ -272,6 +292,7 @@ impl Standard {
         // incomplete phase cannot take ownership of the camera.
         let mut by_main = bevy::platform::collections::HashMap::<_, Draw>::default();
         let mut styles = vec![];
+        let mut selection = None;
         let mut private = Vec::new();
         let mut hidden = 0;
         for &(entity, main) in &draws.entities_cpu_culling {
@@ -302,6 +323,9 @@ impl Standard {
             if let Some((order, alpha)) = fade {
                 private.push((order, draw, alpha?));
             } else {
+                if capture.is_none() && input.selection.matches(entity) {
+                    selection = Some(slot);
+                }
                 by_main.insert(main, draw);
             }
         }
@@ -332,6 +356,7 @@ impl Standard {
             .collect();
         Self::scratch(scratch, size, &input.device).upload(&input.device, &input.queue, &styles);
         Some(Frame {
+            selection,
             direct,
             opaque,
             private,
@@ -394,6 +419,16 @@ fn compose(
         }
         drop(pass);
         scratch.present(&mut ctx, &device, target, depth, &frame.filter, None);
+        if let Some(glow) = &state.glow {
+            glow.record(
+                &mut ctx,
+                &device,
+                target,
+                depth,
+                &scratch.output,
+                crate::render::glow::Source::Hardware(&scratch.owner, &scratch.depth),
+            );
+        }
     }
     for (draw, alpha) in &frame.private {
         let mut pass = scratch.begin(&mut ctx);

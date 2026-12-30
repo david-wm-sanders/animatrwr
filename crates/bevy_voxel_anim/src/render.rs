@@ -7,6 +7,7 @@ pub mod diagnostics;
 mod dither;
 mod draw;
 mod extract;
+pub(crate) mod glow;
 pub(crate) mod indirect;
 mod pipeline;
 mod queue;
@@ -196,6 +197,7 @@ pub(super) fn register(app: &mut App) {
     bevy::asset::embedded_asset!(app, "shaders/raster/camera.wesl");
     bevy::asset::embedded_asset!(app, "shaders/raster/distribute.wesl");
     bevy::asset::embedded_asset!(app, "shaders/raster/contours.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/raster/selection.wesl");
     bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
     if app.get_sub_app(RenderApp).is_none() {
         // Asset-only hosts may install ShaderLoader later. Embed without loading.
@@ -230,6 +232,8 @@ pub(super) fn register(app: &mut App) {
     }
     app.sub_app_mut(RenderApp)
         .init_resource::<crate::VoxelOutlineSettings>()
+        .init_gpu_resource::<glow::Selection>()
+        .add_systems(ExtractSchedule, glow::extract)
         .init_gpu_resource::<characters::CharacterTable>()
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()
         .init_gpu_resource::<VoxelBindGroups>()
