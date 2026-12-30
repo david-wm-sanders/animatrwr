@@ -37,6 +37,11 @@ pub(super) struct PoseState {
 }
 
 impl PoseState {
+    #[cfg(test)]
+    pub(crate) fn pending(&self) -> bool {
+        self.pending
+    }
+
     fn can_defer(&self, policy: PoseEvaluationPolicy) -> bool {
         let Some(distance) = self.outside_distance else {
             return false;
@@ -97,7 +102,18 @@ pub(super) fn animate_skeletons(
             state.outside_distance = None;
         }
         if !refresh && (!state.pending || defer) && unchanged_pause(&actor) {
+            #[cfg(test)]
+            profile::REUSED.record();
             continue;
+        }
+        #[cfg(test)]
+        {
+            if actor.2.playing || actor.5.outgoing.is_some() {
+                profile::ADVANCED.record();
+            }
+            if defer {
+                profile::DEFERRED.record();
+            }
         }
         let (message, updated) = playback.evaluate((!defer).then_some(&mut sampler), actor);
         let pending = !updated;

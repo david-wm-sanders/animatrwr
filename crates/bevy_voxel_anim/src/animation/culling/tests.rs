@@ -62,6 +62,27 @@ fn pending(app: &App, root: Entity) -> bool {
 }
 
 #[test]
+fn outline_padding_admits_a_point_outside_the_unexpanded_view() {
+    use bevy::{camera::visibility::RenderLayers, ecs::system::SystemState, math::Affine3A};
+
+    let mut app = plugin_tests::full_host();
+    let cam = camera(&mut app, Transform::IDENTITY);
+    let clip = app.world().get::<Camera>(cam).unwrap().clip_from_view();
+    let mut state = SystemState::<views::Cameras>::new(app.world_mut());
+    let cameras = state.get(app.world()).unwrap();
+    // Isolate the four-pixel exterior plus one sample guard from hysteresis.
+    let views = cameras.current([0.; 2]);
+    let admitted = |pixels: f32| {
+        let x = 100. * (1. + pixels / 960.) / clip.x_axis.x;
+        let sphere =
+            views::Sphere::new(Affine3A::IDENTITY, Vec3::new(x, 0., -100.), 0., 0., 0.).unwrap();
+        views::outside(&views, &RenderLayers::default(), sphere, true).is_none()
+    };
+    assert!(admitted(4.));
+    assert!(!admitted(6.));
+}
+
+#[test]
 fn current_transforms_projection_and_parenting_override_last_frame() {
     let (mut app, cam, root) = actor();
     let at = |x| Transform::from_xyz(x, 2., 10.);

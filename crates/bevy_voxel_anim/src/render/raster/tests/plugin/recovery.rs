@@ -55,6 +55,17 @@ pub(super) fn frame(app: &mut App, camera: Entity, case: &str) -> Vec<Snapshot> 
     let device = world.resource::<RenderDevice>();
     device.poll(gpu_benchmark::readback_wait()).unwrap();
     let elapsed = started.elapsed();
+    snapshot(app, camera, case, elapsed)
+}
+
+pub(super) fn snapshot(
+    app: &App,
+    camera: Entity,
+    case: &str,
+    elapsed: std::time::Duration,
+) -> Vec<Snapshot> {
+    let world = app.sub_app(RenderApp).world();
+    let device = world.resource::<RenderDevice>();
     let layers = world
         .resource::<Views>()
         .active(render_id(app, camera))

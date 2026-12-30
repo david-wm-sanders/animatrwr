@@ -7,9 +7,9 @@ Use this plan to pick up an unanswered question without replaying the renderer's
 ## Handover
 
 - **Resume** — [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) owns the ECS crossover and Rayon/SIMD comparisons. The separate [Stage 1](#stage-1--qualify-billboard-rendering) investigation remains deferred.
-- **Last verified** — [H.1A paused pose reuse](plan_00025_compute_rasterisation.md#97h1a--reuse-unchanged-paused-poses) on `25b131a` with implementation changes. Settled pause evaluated zero of 1,024 actors on both APIs.
-- **Review** — [H.1E](plan_00025_compute_rasterisation.md#97h1e--verify-and-review-before-h2) decides which serial optimisations to keep before H.2. The crossover is still unknown.
-- **Next action** — Continue with [H.1E](plan_00025_compute_rasterisation.md#97h1e--verify-and-review-before-h2) after [H.1D](plan_00025_compute_rasterisation.md#97h1d--cull-animation-with-conservative-bounds). For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
+- **Last verified** — [H.1E](plan_00025_compute_rasterisation.md#97h1e--verify-and-review-before-h2) on `923e8bd` with test instrumentation. Both APIs matched the two-camera replay. Off-centre views saved work at 512 and 1,024 actors. Full grids paid for selection even when paused.
+- **Review** — [H.1E](plan_00025_compute_rasterisation.md#97h1e--verify-and-review-before-h2) approved reuse and opt-in selection. LAB BENCH keeps `WhenVisible` pending the worker comparison.
+- **Next action** — Compare serial and parallel playback under both policies in [H.2](plan_00025_compute_rasterisation.md#97h2--compare-bevy-batches-under-both-policies). Count evaluated poses separately from advancing clocks. For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
 - **Known issue** — Keep DX12 GPU-counted submission out of recommendations pending [diagnosis](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). High uses CPU-counted submission.
 
 Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) for historical filters. See [High and Ultra sign-off](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review), [capture qualification](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) and [fading](plan_00041_smooth_gpu_indirect_and_model_fades.md) for related work.
@@ -19,7 +19,7 @@ Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement i
 | Stage | Question | Status |
 | --- | --- | --- |
 | [1](#stage-1--qualify-billboard-rendering) | Can we explain the DX12 failure and trust fallback and reporting? | Proposed first · Review A |
-| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | [Serial profile complete](plan_00025_compute_rasterisation.md#97h1-results) · Review B pending |
+| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | [H.2 next](plan_00025_compute_rasterisation.md#97h2--compare-bevy-batches-under-both-policies) · Review B pending |
 | [3](#stage-3--reduce-pose-and-upload-work) | Can we avoid or accelerate the remaining CPU work? | Conditional |
 | [4](#stage-4--evaluate-poses-on-the-gpu) | Would GPU sampling pay for the extra data and consumers? | Conditional |
 | [5](#stage-5--check-visibility-and-sample-costs) | Can High do less work without losing coverage? | Deferred · Coordinate with Plan 34 |
@@ -43,9 +43,10 @@ Use [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-c
 The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) showed no parallel frame-time win. The 500–5,000 actor standalone fixtures benefited from parallel ranges. Those workloads differ. **512 actors is a test point**, and the switching threshold remains unknown.
 
 - [x] Measure serial ECS frames at 274, 512 and 1,024 evaluated actors, including off-camera actors. Compare synchronised and independent clocks, mixed rigs, pause, clip changes and cold transport guides. [H.1](plan_00025_compute_rasterisation.md#97h1-results) also measured 50 and 5,000 actors.
-- [ ] Follow [H.1A–E](plan_00025_compute_rasterisation.md#97h1a--reuse-unchanged-paused-poses) for paused poses, bounds, staging and visibility-aware evaluation. Keep clocks and events current for off-camera actors. Use the approved serial baseline and count actual pose evaluations when comparing workers.
-- [ ] Narrow any crossover with intermediate counts after the worker comparison.
+- [x] Follow [H.1A–E](plan_00025_compute_rasterisation.md#97h1a--reuse-unchanged-paused-poses) for paused poses, bounds, staging and visibility-aware evaluation. Keep clocks and events current for off-camera actors.
+- [ ] Compare serial and parallel evaluation under `WhenVisible` and `Always` across full, partial and off-centre views. Include selection cost and count actual evaluations. Review the grid policy after the comparison.
 - [ ] Compare serial playback with Bevy workers in 16-actor batches, worker-computed bounds and same-frame guide sharing. Hold worker count, renderer and uploader fixed. Measure 64-row staging separately. Reuse the [retained pose checks](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) for parity. The retired `profile_pose_scale` harness is available at `renderer-research-8a0f4b2` if needed.
+- [ ] Narrow any crossover with intermediate counts after the worker comparison.
 - [ ] If a crossover repeats beyond A/A variation, grow and shrink the population. Compare separate entry and exit thresholds. Check p95, guide lifetime, completion order, bounds, pose hashes and visible results.
 
 **Review B** — Keep serial playback unless matched full frames justify switching. Stop further pose work if sampling and uploads are already negligible.

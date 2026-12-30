@@ -1,8 +1,9 @@
 //! Plan 25 H.1. One serial Ultra host per supervised run. Rewind the
 //! players before repeating the workload with per-actor instrumentation.
+mod parity;
 use super::{activate, demand, qualification, running_cowboy, selected};
 use crate::{
-    PoseSampler, RotationMethod, RotationSettings, VoxelRasterBudget,
+    PoseEvaluationPolicy, PoseSampler, RotationMethod, RotationSettings, VoxelRasterBudget,
     animation::profile as meter,
     components::{AnimationPlayer, ClipTransition, SkeletonData},
     render::{
@@ -206,7 +207,7 @@ impl Scene {
         let wait = serial_wait(app).as_nanos();
         assert_eq!(completed(app), before + 1);
         let visible = self.visible(app);
-        if phase == "partial" {
+        if matches!(phase, "partial" | "fringe") {
             assert!(visible > 0 && visible < u32::from(self.count));
         } else {
             assert_eq!(visible, u32::from(self.count));
@@ -224,15 +225,21 @@ impl Scene {
             builds,
             rebuilds,
             compares,
+            selection,
+            advanced,
+            deferred,
+            reused,
+            misses,
         ] = drain();
         assert_eq!([play.1, bounds.1, upload.1, extract.1], [1; 4]);
         if detail {
+            assert_eq!(bones.1 + deferred.1 + reused.1, u64::from(self.count));
             if matches!(phase, "pause" | "warm") {
                 assert_eq!((bones.1, guides.1, writes.1), (0, 0, 0));
             } else if phase == "mixed" {
                 assert_eq!(bones.1, u64::from(self.count / 2));
             } else {
-                assert_eq!(bones.1, u64::from(self.count));
+                assert_eq!(bones.1 + deferred.1, u64::from(self.count));
             }
             if phase == "cold" {
                 assert!(builds.1 > 0);
@@ -246,7 +253,7 @@ impl Scene {
             usize::from(self.count) * size_of::<crate::poses::Pose>()
         };
         eprintln!(
-            "pose,{phase},{step},{detail},{visible},{wall},{prep},{wait},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{bytes}",
+            "pose,{phase},{step},{detail},{visible},{wall},{prep},{wait},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{bytes},{},{},{},{},{}",
             play.0,
             bones.0,
             guides.0,
@@ -260,7 +267,12 @@ impl Scene {
             writes.1,
             builds.1,
             rebuilds.1,
-            compares.1
+            compares.1,
+            selection.0,
+            advanced.1,
+            deferred.1,
+            reused.1,
+            misses.1
         );
     }
 
@@ -273,7 +285,10 @@ impl Scene {
             for _ in 0..12 {
                 app.update();
             }
-            drain();
+            let [.., (build_ns, misses)] = drain();
+            if misses > 0 {
+                eprintln!("misses,{phase},{misses},{build_ns}");
+            }
             for step in 0..48 {
                 self.sample(app, phase, step, detail);
             }
@@ -298,7 +313,7 @@ impl Scene {
     }
 }
 
-fn drain() -> [(u64, u64); 12] {
+fn drain() -> [(u64, u64); 17] {
     use meter::{
         ADAPT, BONES, BOUNDS, BUILDS, CLOCK_OVERRIDE, EXTRACT, GUIDES, PLAYBACK, UPLOAD, WRITES,
     };
@@ -315,6 +330,11 @@ fn drain() -> [(u64, u64); 12] {
         &BUILDS,
         &meter::REBUILDS,
         &meter::COMPARES,
+        &meter::SELECT,
+        &meter::ADVANCED,
+        &meter::DEFERRED,
+        &meter::REUSED,
+        &meter::MISSES,
     ]
     .map(meter::Meter::take)
 }
@@ -362,23 +382,58 @@ fn serial() {
     meter::ENABLED.store(true, Relaxed);
     if fixture {
         scene.series(&mut app, "fixture");
-    } else {
-        scene.series(&mut app, "sync");
-        scene.series(&mut app, "independent");
-        if matches!(scene.count, 274 | 512 | 1024) {
-            scene.series(&mut app, "pause");
-            scene.series(&mut app, "mixed");
-            scene.series(&mut app, "blend");
-            scene.switches(&mut app);
-            demand::grid_camera(
-                &mut app,
-                camera,
-                0.3 * f32::from((scene.count - 1).isqrt() + 1) / 17.,
-            );
-            scene.series(&mut app, "partial");
+    } else if std::env::var_os("RWR_POSE_PAIRS").is_some() {
+        // Same entity order for every rewind. Change a policy value in
+        // place so the archetype and playback query order stay identical.
+        let world = app.world_mut();
+        let roots = world
+            .query_filtered::<Entity, With<AnimationPlayer>>()
+            .iter(world)
+            .collect::<Vec<_>>();
+        for root in roots {
+            world.entity_mut(root).insert(PoseEvaluationPolicy::Always);
         }
+        for run in ["A0", "A1", "A2", "B2", "B3", "A3", "A4", "B4", "B5", "A5"] {
+            eprintln!("run,{run}");
+            let world = app.world_mut();
+            for mut policy in world.query::<&mut PoseEvaluationPolicy>().iter_mut(world) {
+                *policy = if run.starts_with('A') {
+                    PoseEvaluationPolicy::Always
+                } else {
+                    PoseEvaluationPolicy::WhenVisible
+                };
+            }
+            scene.matrix(&mut app, true);
+        }
+    } else {
+        scene.matrix(&mut app, false);
     }
     meter::DETAIL.store(false, Relaxed);
     meter::ENABLED.store(false, Relaxed);
     supervision::boundary(&mut app, "after").unwrap();
+}
+
+impl Scene {
+    fn matrix(&self, app: &mut App, paired: bool) {
+        let scale = f32::from((self.count - 1).isqrt() + 1) / 17.;
+        demand::grid_camera(app, self.camera, scale);
+        self.series(app, "sync");
+        self.series(app, "independent");
+        if matches!(self.count, 274 | 512 | 1024) {
+            self.series(app, "pause");
+            self.series(app, "mixed");
+            self.series(app, "blend");
+            self.switches(app);
+            demand::grid_camera(app, self.camera, 0.3 * scale);
+            self.series(app, "partial");
+            if paired {
+                demand::grid_camera(app, self.camera, 0.18 * scale);
+                app.world_mut()
+                    .get_mut::<Transform>(self.camera)
+                    .unwrap()
+                    .translation += Vec3::new(430., 0., -430.) * scale;
+                self.series(app, "fringe");
+            }
+        }
+    }
 }

@@ -54,6 +54,8 @@ impl ClipBounds {
             return radius;
         }
         #[cfg(test)]
+        let _miss = super::profile::MISSES.start();
+        #[cfg(test)]
         let start = std::time::Instant::now();
         let radius = clip_radius(model, clip);
         self.radii.insert(key, radius);
@@ -138,6 +140,8 @@ pub(crate) fn select(
     mut actors: Query<Character, Without<ChildOf>>,
     draws: Query<Draw>,
 ) {
+    #[cfg(test)]
+    let _timer = super::profile::SELECT.start();
     if playback.models.is_changed() || playback.animations.is_changed() {
         cache.radii.clear();
         return;
