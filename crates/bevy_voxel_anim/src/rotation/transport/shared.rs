@@ -119,6 +119,7 @@ impl PoseSampler {
         weight: f32,
     ) -> Option<Quat> {
         let pool = self.pool.as_ref()?;
+        let _guide = crate::animation::profile::GUIDES.detail();
         // Neither the frozen index nor a worker's own misses need a lock.
         if let Some(g) = pool
             .ready
@@ -131,6 +132,7 @@ impl PoseSampler {
         }
         let mut build = || {
             self.builds += 1;
+            crate::animation::profile::BUILDS.record();
             Guide::build(sample, stick, self.settings.range).map(Arc::new)
         };
         let guide = if let Some(requests) = &pool.requests {

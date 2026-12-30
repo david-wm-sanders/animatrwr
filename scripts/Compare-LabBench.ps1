@@ -17,6 +17,8 @@ the median paired change against the largest absolute A/A change.
 The compact-indirect path requests --graphics high.
 Compare it with compute-indirect on the same binary. Both use CPU-counted
 runs. The candidate compacts points within each draw on the GPU.
+The compute-raster path requests --graphics ultra and requires complete
+composition with zero ordinary billboard submissions.
 
 Current releases report the actual render path and submission counters.
 Check legacy submission paths separately on the actual binaries.
@@ -58,12 +60,12 @@ param(
     [Parameter(ParameterSetName='Control')]
     [Parameter(ParameterSetName='Overlay')]
     [Parameter(ParameterSetName='Build')]
-    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect')][string] $RenderPath,
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect','compute-raster')][string] $RenderPath,
     [Parameter(Mandatory, ParameterSetName='Overlay')][switch] $CompareOverlay,
     [Parameter(Mandatory, ParameterSetName='Path')]
-    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect')][string] $BaselinePath,
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect','compute-raster')][string] $BaselinePath,
     [Parameter(Mandatory, ParameterSetName='Path')]
-    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect')][string] $CandidatePath,
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect','compute-raster')][string] $CandidatePath,
     [Parameter(Mandatory)][string] $Output,
     [ValidateRange(1,100)][int] $Pairs = 3,
     [ValidateSet('quick','standard')][string] $Preset = 'quick',

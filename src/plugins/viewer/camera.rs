@@ -75,7 +75,9 @@ impl Plugin for ViewerCameraPlugin {
                     sync_free_camera_input
                         .after(switch_controller)
                         .after(super::ViewerSet::Search),
-                    refresh_orbit_target.after(VoxelAnimSet::Spawn),
+                    refresh_orbit_target
+                        .after(VoxelAnimSet::Spawn)
+                        .before(VoxelAnimSet::Animate),
                 ),
             );
     }

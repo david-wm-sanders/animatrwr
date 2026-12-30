@@ -130,7 +130,7 @@ pub(crate) fn spawn_paused_arm(world: &mut World) -> Entity {
     root
 }
 
-fn trace(app: &mut App) -> Vec<SkeletonData> {
+fn trace(app: &mut App, force_evaluation: bool) -> Vec<SkeletonData> {
     assert_eq!(app.get_added_plugins::<VoxelPlaybackPlugin>().len(), 1);
     assert_eq!(app.get_added_plugins::<RwrAssetPlugin>().len(), 1);
     let interval = Duration::from_millis(250);
@@ -138,6 +138,13 @@ fn trace(app: &mut App) -> Vec<SkeletonData> {
     let root = spawn_paused_arm(app.world_mut());
     let mut poses = Vec::new();
     let mut step = |app: &mut App, time: f32, finished: bool| {
+        // The reference host always follows the original serial path, even
+        // during a hold. Spawn publishes the first player inside Update.
+        if force_evaluation
+            && let Some(mut player) = app.world_mut().get_mut::<AnimationPlayer>(root)
+        {
+            player.set_changed();
+        }
         app.update();
         let world = app.world();
         let player = world.get::<AnimationPlayer>(root).unwrap();
@@ -213,8 +220,11 @@ fn trace(app: &mut App) -> Vec<SkeletonData> {
     poses
 }
 
-fn full_host() -> App {
-    let mut full = App::new();
+pub(crate) fn full_host() -> App {
+    full_host_with(App::new())
+}
+
+pub(crate) fn full_host_with(mut full: App) -> App {
     full.add_plugins((
         MinimalPlugins,
         AssetPlugin::default(),
@@ -231,8 +241,44 @@ fn full_host() -> App {
 fn standalone_matches_rendered_poses_and_completion_in_both_directions() {
     let mut standalone = App::new();
     standalone.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
-    let expected = trace(&mut full_host());
-    let actual = trace(&mut standalone);
+    let expected = trace(&mut full_host(), true);
+    assert_eq!(
+        standalone
+            .world()
+            .resource::<VoxelPlaybackStatus>()
+            .effective,
+        VoxelPlaybackExecution::Serial
+    );
+    check_trace(&mut standalone, &expected);
+}
+
+#[test]
+fn playback_choice_is_shared_by_both_plugins_and_frozen_at_registration() {
+    let expected = trace(&mut full_host(), true);
+    let mut standalone = App::new();
+    standalone
+        .insert_resource(VoxelPlaybackExecution::Parallel)
+        .add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
+    let mut rendered = App::new();
+    rendered.insert_resource(VoxelPlaybackExecution::Parallel);
+    let mut rendered = full_host_with(rendered);
+    let status = *standalone.world().resource::<VoxelPlaybackStatus>();
+    assert_eq!(status.requested, VoxelPlaybackExecution::Parallel);
+    for app in [&mut standalone, &mut rendered] {
+        app.insert_resource(VoxelPlaybackExecution::Serial);
+        check_trace(app, &expected);
+        assert_eq!(*app.world().resource::<VoxelPlaybackStatus>(), status);
+    }
+    assert!(!standalone.world().contains_resource::<PoseTable>());
+    assert!(
+        !standalone
+            .world()
+            .contains_resource::<Assets<ShaderBuffer>>()
+    );
+}
+
+fn check_trace(app: &mut App, expected: &[SkeletonData]) {
+    let actual = trace(app, false);
     assert_eq!(actual.len(), expected.len());
     for (a, b) in actual.iter().zip(expected) {
         assert_eq!(a.particle_positions, b.particle_positions);

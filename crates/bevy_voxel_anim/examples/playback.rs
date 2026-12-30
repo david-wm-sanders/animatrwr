@@ -1,4 +1,6 @@
 //! Run with `cargo run -p bevy_voxel_anim --example playback`.
+//! To request workers, run
+//! `cargo run -p bevy_voxel_anim --features parallel-playback --example playback -- --parallel`.
 //! Advance a bundled arm in 100 ms steps and print its tip position for one loop.
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 use bevy_voxel_anim::prelude::*;
@@ -7,6 +9,10 @@ use std::time::{Duration, Instant};
 #[expect(clippy::print_stdout, reason = "The example prints the arm trajectory")]
 fn main() -> Result<(), String> {
     let mut app = App::new();
+    let parallel = std::env::args_os().skip(1).any(|arg| arg == "--parallel");
+    if parallel {
+        app.insert_resource(VoxelPlaybackExecution::Parallel);
+    }
     // For rendering, use DefaultPlugins, VoxelAnimPlugin and a Camera3d.
     app.add_plugins((
         MinimalPlugins,
@@ -16,10 +22,12 @@ fn main() -> Result<(), String> {
         },
         VoxelPlaybackPlugin,
     ))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-        100,
-    )));
+    // Asset loading may take several updates. Start every run at the same pose.
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
 
+    if parallel {
+        eprintln!("{:?}", app.world().resource::<VoxelPlaybackStatus>());
+    }
     let world = app.world_mut();
     let server = world.resource::<AssetServer>();
     let model = server.load("arm.model");
@@ -50,6 +58,11 @@ fn main() -> Result<(), String> {
                 .get(2)
                 .ok_or("Arm has no tip particle")?;
             println!("{:.1}s  tip {tip}", player.time);
+            if frames == 0 {
+                app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                    100,
+                )));
+            }
             frames += 1;
         } else {
             if start.elapsed() >= Duration::from_secs(10) {

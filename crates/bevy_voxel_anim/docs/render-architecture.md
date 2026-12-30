@@ -73,7 +73,7 @@ The capture checks both the subject recorded by `BillboardCapture` and the camer
 
 ## Experimental Ultra camera
 
-[animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) or a photograph into this route for Ultra with automatic submission. This includes interactive LAB BENCH. Timed Ultra benchmarks remain unavailable.
+[animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) or a photograph into this route for Ultra with automatic submission. Timed LAB BENCH also requests this camera. The [benchmark audit](../../../src/plugins/viewer/benchmark/renderer.rs) matches the raster and billboard reports by camera, device generation and frame. A measured Ultra frame requires complete opaque composition and zero billboard draws, including on grid entry. The point pool uploads new ranges after buffer growth and before raster admission.
 
 ```powershell
 cargo dev -- view soldier_cowboy_pink -a running --graphics ultra
@@ -93,10 +93,16 @@ After Bevy draws opaque geometry, the [camera pass](../src/render/raster/pass.rs
 | --- | --- |
 | 1. [Snapshot](../src/shaders/raster/camera.wesl) | Copy the four opaque scene depths at each viewport pixel. A wall can occlude part of a voxel along an edge. |
 | 2. [Skin](../src/skin_centres.wesl) and [project](../src/shaders/raster/compact.wesl) | Skin up to 2,048 points per job into per-view centres. Project ranges of up to 128 points into screen-facing squares. Keep the source character and colour for each point. |
-| 3. [Build tile lists](../src/shaders/raster/atlas.wesl) | Count references per 8×8 pixel tile. Two [prefix scans](../src/shaders/raster/compact.wesl) turn counts into offsets, then a fill pass writes point IDs. Squares spanning more than 64 tiles go once into a shared list checked by every tile. |
+| 3. [Build tile lists](../src/shaders/raster/atlas.wesl) | Assign each projected square to one tier. Count its references, use two [prefix scans](../src/shaders/raster/compact.wesl) to find offsets, then fill the lists with point IDs. |
 | 4. [Choose winners](../src/shaders/raster/distribute.wesl) | Test square coverage at each sample. A 64-bit atomic maximum selects the nearest point (largest reverse-Z depth), then the highest rank on a tie. Reject winners behind opaque scene depth. |
 | 5. [Draw Standard contours](../src/shaders/raster/contours.wesl) | Read neighbouring winners in a 16×16 pixel block with a four-pixel border. Same-character depth changes can form creases. A nearer character’s exterior ink can cover a rear body or outline if its width reaches the sample. |
 | 6. [Present](../src/shaders/raster/camera.wesl) | Draw one triangle clipped to the viewport. Discard empty samples and write colour and depth for covered samples with a greater-or-equal depth test. Bevy then draws transmissive and transparent geometry. |
+
+**Regional 64** keeps each point in at most 64 lists. A square touching up to 64 fine tiles gets one ID per 8×8 px tile it touches. Larger squares get one ID per 64×64 px region they touch, up to 64 regions. Anything larger goes once into the global list. Each tile checks its own list, its enclosing region and the global list. Contours also check regions touched by the block’s border before skipping empty space. This works independently for the opaque batch and a fading character.
+
+The [capacity policy](../src/render/raster/capacity.rs) follows the render device’s storage-buffer limit per shader stage. Eight bindings support a fixed 64 IDs per point. Nine or more support adaptive allocation, starting at four IDs per point with a 1 MiB floor capped at the fixed size. Each pass has its own pool. Completed demand samples guide growth and delayed shrinking. If the pool fills, the GPU can collapse regional lists or recover directly in the same frame. The CPU never needs to wait for a sample to decide which pixels to draw.
+
+The [dispatch layout](../src/render/raster/layout.rs) spreads long lists over multiple workgroup rows when they exceed the device's X limit. Skinning jobs and projection ranges restart at each character. Tile counting and filling share a continuous list of point ranks across characters. Each kernel skips padding in its last row, keeping buffer sizes and rank order independent of dispatch shape.
 
 The CPU orders characters by main-world entity before assigning point ranks. Changing the order in which Bevy reports visible characters therefore leaves depth ties stable. Only the main square enters the tile lists. Standard outlines come from the winning surfaces, so this route needs no second billboard instance.
 
@@ -121,7 +127,7 @@ commands.spawn((
 ));
 ```
 
-The [storage estimate](../src/render/raster/layout.rs) counts shared input pages once and charges each view for its targets and scratch buffers. Compatible frames reuse buffers. During a resize, old and replacement allocations can overlap. The viewer allows 2 GiB in total. Leave headroom for the rest of the scene and driver.
+The [storage estimate](../src/render/raster/layout.rs) counts shared input pages once and charges each view for its targets and scratch buffers. Compatible frames reuse buffers. During a resize, old and replacement allocations can overlap. [animatrwr](../../../src/plugins/mod.rs) allows 3 GiB across Ultra views, including a live 4K viewer and its frozen F12 camera. The budget limits admission. Buffers are allocated on demand and individual device limits still apply. Leave headroom for the rest of the scene and driver.
 
 Inspect [`VoxelRenderStatus::raster(camera)`](../src/render/status.rs) for the previous frame. Check the frame and device generation, then require `matches_request()` for a strict comparison. It confirms the composite recorded every expected character, with nonempty membership, zero billboard submissions and no fallback or issue. Inspect `issue` and `fallback` when it fails. The ordinary `view(camera)` counts billboard work only. Allow a deadline for shader warm-up.
 

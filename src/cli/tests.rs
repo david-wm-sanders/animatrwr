@@ -1401,6 +1401,8 @@ fn ultra_is_a_camera_request_independent_of_billboard_submission() {
         "view --graphics ultra",
         "view --graphics ultra --submission auto",
         "view --graphics ultra --near-camera-fade",
+        "benchmark --graphics ultra",
+        "benchmark --headless --graphics ultra",
     ] {
         let request = viewer(args);
         assert!(request.ultra);
@@ -1410,13 +1412,20 @@ fn ultra_is_a_camera_request_independent_of_billboard_submission() {
             bevy_voxel_anim::VoxelPath::ComputeDirect
         );
         assert!(!request.preferences.compacts_voxels());
+        if args.starts_with("benchmark") {
+            assert_eq!(
+                request.preferences.fallback(),
+                bevy_voxel_anim::VoxelFallback::RequireRequested
+            );
+        }
     }
     for args in [
         "view --submission direct",
         "view --submission indirect",
         "view --submission gpu-indirect",
-        "benchmark",
-        "benchmark --headless",
+        "benchmark --submission direct",
+        "benchmark --headless --submission indirect",
+        "benchmark --compact-voxels",
         "benchmark --submission gpu-indirect",
         "render shot soldier_agent_female -o a.png --submission direct",
         "render sequence soldier_agent_female -o seq --submission indirect",

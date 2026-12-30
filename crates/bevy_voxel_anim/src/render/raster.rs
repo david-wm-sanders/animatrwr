@@ -2,6 +2,7 @@
 //! Decide ownership once per view, before either opaque submission path queues.
 #[cfg(test)]
 pub(in crate::render) mod audit;
+mod capacity;
 mod layout;
 mod pass;
 mod pipelines;
@@ -31,7 +32,7 @@ use bevy::{
 };
 use std::sync::atomic::Ordering::Relaxed;
 
-/// Request the experimental Standard rasteriser on this perspective HDR
+/// Request the Standard compute rasteriser on this perspective HDR
 /// camera. Requires 4× MSAA, sampleable depth and a [`VoxelRasterBudget`].
 #[derive(Component, Default)]
 pub struct VoxelRasterCamera;
@@ -132,6 +133,14 @@ fn extract(
 
 #[derive(Resource, Default)]
 pub(super) struct Views {
+    #[cfg(test)]
+    test_group_limit: Option<u32>,
+    #[cfg(test)]
+    test_routing: Option<&'static [&'static str]>,
+    #[cfg(test)]
+    test_flat: Option<pipelines::Pipelines>,
+    #[cfg(any(test, feature = "visibility-probe"))]
+    capacity_override: Option<capacity::Policy>,
     pipes: Option<pipelines::Pipelines>,
     states: EntityHashMap<Layers>,
     routes: EntityHashMap<Result<(), Issue>>,
@@ -142,6 +151,35 @@ struct Layers {
     passes: Vec<pass::CameraPass>,
     hidden: usize,
     partial: usize,
+}
+
+/// Require adaptive lists in a supervised comparison, even if the device
+/// would normally select fixed capacity. Unsupported requests report Device.
+#[cfg(feature = "visibility-probe")]
+pub fn enable_adaptive_tile_trial(render_app: &mut bevy::app::SubApp) {
+    use bevy::render::{RenderStartup, init_gpu_resource};
+    render_app.add_systems(
+        RenderStartup,
+        (|mut views: ResMut<Views>| views.capacity_override = Some(capacity::Policy::Adaptive))
+            .after(init_gpu_resource::<Views>),
+    );
+}
+
+/// Require completed, in-capacity feedback for every pass after a serial drain.
+#[cfg(feature = "visibility-probe")]
+pub fn adaptive_tiles_fit(render_world: &World, view: Entity) -> bool {
+    render_world
+        .resource::<Views>()
+        .active(view)
+        .is_some_and(|layers| {
+            !layers.passes.is_empty()
+                && layers.passes.iter().all(|pass| {
+                    pass.feedback
+                        .as_ref()
+                        .and_then(capacity::Feedback::completed)
+                        .is_some_and(|demand| demand <= pass.reservation.layout.ids)
+                })
+        })
 }
 
 impl Views {
@@ -302,12 +340,21 @@ fn prepare(
             .flat_map(|l| &l.passes)
             .map(|pass| pass.reservation),
     );
+    let limits = inputs.device.limits();
+    #[cfg(test)]
+    let limits = WgpuLimits {
+        max_compute_workgroups_per_dimension: views
+            .test_group_limit
+            .unwrap_or(u32::MAX)
+            .min(limits.max_compute_workgroups_per_dimension),
+        ..limits
+    };
     for (&id, p) in &requests.cameras {
         let Ok(camera) = cameras.get(id) else {
             continue;
         };
         let result = if *p {
-            views.select(&inputs, camera, requests.budget, &mut reserved)
+            views.select(&inputs, camera, &limits, requests.budget, &mut reserved)
         } else {
             Err(Issue::Camera)
         };
@@ -318,19 +365,40 @@ fn prepare(
         .retain(|id, _| views.routes.get(id) == Some(&Ok(())));
 }
 
-fn check_device(features: WgpuFeatures, limits: &WgpuLimits) -> Result<(), Issue> {
+fn check_device(
+    features: WgpuFeatures,
+    limits: &WgpuLimits,
+    storage_buffers: u32,
+) -> Result<(), Issue> {
     let required = WgpuFeatures::SHADER_INT64
         | WgpuFeatures::SHADER_INT64_ATOMIC_ALL_OPS
         | WgpuFeatures::SHADER_INT64_ATOMIC_MIN_MAX
         | WgpuFeatures::SUBGROUP;
     if !features.contains(required)
-        || limits.max_storage_buffers_per_shader_stage < 8
+        || limits.max_storage_buffers_per_shader_stage < storage_buffers
         || limits.max_compute_invocations_per_workgroup < 256
         || limits.max_compute_workgroup_size_x < 256
         || limits.max_compute_workgroup_size_y < 16
         || limits.max_compute_workgroup_storage_size < 8192
     {
         return Err(Issue::Device);
+    }
+    Ok(())
+}
+
+fn check_camera(
+    camera: &ExtractedCamera,
+    view: &ExtractedView,
+    settings: &Camera3d,
+    msaa: Msaa,
+) -> Result<(), Issue> {
+    if camera.schedule != Core3d.intern()
+        || msaa.samples() != 4
+        || view.target_format != TextureFormat::Rgba16Float
+        || !TextureUsages::from(settings.depth_texture_usages)
+            .contains(TextureUsages::TEXTURE_BINDING)
+    {
+        return Err(Issue::Camera);
     }
     Ok(())
 }
@@ -344,20 +412,25 @@ impl Views {
             '_,
             CameraInput,
         >,
+        limits: &WgpuLimits,
         budget: u64,
         reserved: &mut Vec<layout::Reservation>,
     ) -> Result<(), Issue> {
-        if camera.schedule != Core3d.intern()
-            || msaa.samples() != 4
-            || view.target_format != TextureFormat::Rgba16Float
-            || !TextureUsages::from(settings.depth_texture_usages)
-                .contains(TextureUsages::TEXTURE_BINDING)
-        {
-            return Err(Issue::Camera);
-        }
+        check_camera(camera, view, settings, *msaa)?;
         let device = &inputs.device;
-        let limits = device.limits();
-        check_device(device.features(), &limits)?;
+        let routing = pipelines::REGIONAL_64;
+        #[cfg(test)]
+        let routing = self.test_routing.unwrap_or(routing);
+        let policy =
+            capacity::Policy::for_device(limits.max_storage_buffers_per_shader_stage, routing);
+        #[cfg(any(test, feature = "visibility-probe"))]
+        let policy = self.capacity_override.unwrap_or(policy);
+        let adaptive = policy != capacity::Policy::Fixed;
+        check_device(
+            device.features(),
+            limits,
+            pipelines::required_storage_buffers(adaptive, routing),
+        )?;
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
         let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
         if !members.entities_gpu_culling.is_empty() {
@@ -383,71 +456,128 @@ impl Views {
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
         let layers = self.states.entry(id).or_default();
+        if adaptive && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {
+            layers.passes.swap(0, 1);
+        }
         layers.hidden = hidden;
         layers.partial = usize::from(private.is_some());
         let opaque = (!rows.is_empty()).then_some((rows, counts, None));
         let fading = private.map(|(row, count, alpha)| (vec![row], vec![count], Some(alpha)));
         let mut used = 0;
         for (i, (rows, counts, alpha)) in opaque.into_iter().chain(fading).enumerate() {
-            let reservation = layout::Reservation::estimate(
-                view.viewport,
-                camera.physical_target_size.ok_or(Issue::Extent)?,
-                &counts,
-                [points, poses].map(|b| (b.id(), b.size())),
-                &limits,
-            )?;
-            let replace = layers
-                .passes
-                .get(i)
-                .is_none_or(|old| old.reservation != reservation);
-            let charged = layout::charge(
-                reserved
-                    .iter()
-                    .copied()
-                    .chain(replace.then_some(reservation)),
-                budget,
-            )?;
-            let pipes = self
-                .pipes
-                .get_or_insert_with(|| pipelines::Pipelines::queue(&inputs.cache, &inputs.server));
-            let ready = pipes
-                .ready(&inputs.cache, &reservation.layout, alpha.is_some())
-                .ok_or_else(|| pipes.unavailable(&inputs.cache))?;
-            if replace {
+            let fade = alpha.is_some();
+            let mut layout =
+                layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
+            let role = adaptive.then_some(fade);
+            let previous = layers.matching(i, role);
+            let old = previous.as_ref().map(|p| p.reservation);
+            layout.ids = policy.choose(&layout, previous)?;
+            #[cfg(test)]
+            let selector = self.test_flat.as_ref().map(|_| layers.selector(i, role));
+            let target = camera.physical_target_size.ok_or(Issue::Extent)?;
+            let pages = [points, poses].map(|b| (b.id(), b.size()));
+            let estimate =
+                |l| layout::Reservation::with_layout(view.viewport, target, l, pages, limits);
+            let (reservation, extra) =
+                capacity::admit(layout, old, adaptive, reserved, budget, estimate)?;
+            let pipes = self.pipes.get_or_insert_with(|| {
                 debug!(
-                    "Standard raster camera {id:?}: {} actors, {} points, {charged} bytes including shared pages and replacements",
-                    reservation.layout.actors, reservation.layout.points
+                    "Ultra tile capacity: {policy:?} ({} storage buffers per stage)",
+                    limits.max_storage_buffers_per_shader_stage
                 );
-                reserved.push(reservation);
-                let pass = pass::CameraPass::new(
-                    device,
-                    reservation,
-                    [points.clone(), poses.clone()],
-                    ready,
+                pipelines::Pipelines::queue_with(&inputs.cache, &inputs.server, adaptive, routing)
+            });
+            // Both routes scan the full reservation. Flat uses the first
+            // non-fine header as its global bin and leaves the rest empty.
+            #[cfg(test)]
+            let pipes = match (&self.test_flat, selector) {
+                (Some(flat), Some(s)) if !s.regional => flat,
+                _ => pipes,
+            };
+            let ready = pipes
+                .ready(&inputs.cache, &reservation.layout, fade)
+                .ok_or_else(|| pipes.unavailable(&inputs.cache))?;
+            if old != Some(reservation) {
+                debug!(
+                    "Standard raster camera {id:?}: {} actors, {} points, {} tile IDs, {} new private bytes",
+                    layout.actors, layout.points, reservation.layout.ids, extra.private
                 );
-                if let Some(old) = layers.passes.get_mut(i) {
-                    *old = pass;
-                } else {
-                    layers.passes.push(pass);
-                }
-            } else {
-                layers.passes[i].ready = ready;
+                reserved.push(extra);
             }
+            layers.install(i, device, [points, poses], ready, reservation, role);
             let pass = &mut layers.passes[i];
-            pass.composed.store(0, Relaxed);
-            if let Some(alpha) = alpha {
-                inputs.queue.write_buffer(
-                    &pass.buffers[&pipelines::Slot::Opacity],
-                    0,
-                    bytemuck::bytes_of(&alpha),
-                );
+            #[cfg(test)]
+            if let Some(feedback) = &mut pass.feedback {
+                feedback.selector = selector.map(|s| (s, layout.tiles.element_product()));
             }
             let outlines = capture.and_then(|c| c.outlines).unwrap_or(*inputs.outlines);
+            pass.prepare_opacity(&inputs.queue, alpha);
             pass.update(&inputs.queue, view, &rows, &counts, outlines);
             used += 1;
         }
         layers.passes.truncate(used);
         Ok(())
+    }
+}
+
+impl Layers {
+    #[cfg(test)]
+    fn selector(&mut self, i: usize, role: Option<bool>) -> capacity::Selector {
+        self.matching(i, role)
+            .and_then(|p| p.feedback.as_ref()?.selector)
+            .map_or_default(|(s, _)| s)
+    }
+
+    fn matching(&mut self, i: usize, role: Option<bool>) -> Option<&mut pass::CameraPass> {
+        self.passes
+            .get_mut(i)
+            .filter(|p| p.feedback.as_ref().map(|f| f.fade) == role)
+    }
+
+    fn install(
+        &mut self,
+        i: usize,
+        device: &RenderDevice,
+        pages: [&bevy::render::render_resource::Buffer; 2],
+        ready: pipelines::Ready,
+        reservation: layout::Reservation,
+        role: Option<bool>,
+    ) {
+        let old = self.matching(i, role).map(|p| p.reservation);
+        let layout = reservation.layout;
+        if old.is_none_or(|r| !reservation.same_scratch(r)) {
+            let reuse = role.is_some() && old.is_some_and(|r| r.layout.ids == layout.ids);
+            let ids = reuse.then(|| self.passes[i].buffers[&pipelines::Slot::Ids].clone());
+            let feedback = if reuse {
+                self.passes[i].feedback.take()
+            } else {
+                role.map(|fade| capacity::Feedback::new(device, fade))
+            };
+            let pass = pass::CameraPass::new(
+                device,
+                reservation,
+                pages.map(Clone::clone),
+                ready,
+                ids,
+                feedback,
+            );
+            if let Some(old) = self.passes.get_mut(i) {
+                *old = pass;
+            } else {
+                self.passes.push(pass);
+            }
+        } else {
+            let pass = &mut self.passes[i];
+            if pass.reservation != reservation {
+                pass.buffers.insert(
+                    pipelines::Slot::Ids,
+                    pass::CameraPass::allocate_ids(device, layout.ids),
+                );
+                pass.feedback = role.map(|fade| capacity::Feedback::new(device, fade));
+                pass.reservation = reservation;
+            }
+            pass.ready = ready;
+        }
     }
 }
 
@@ -492,14 +622,67 @@ mod tests {
             | WgpuFeatures::SHADER_INT64_ATOMIC_MIN_MAX
             | WgpuFeatures::SUBGROUP;
         let limits = WgpuLimits::default();
-        assert_eq!(check_device(required, &limits), Ok(()));
+        assert_eq!(check_device(required, &limits, 8), Ok(()));
         for feature in required.iter() {
             assert_eq!(
-                check_device(required - feature, &limits),
+                check_device(required - feature, &limits, 8),
                 Err(Issue::Device),
                 "{feature:?}"
             );
         }
+    }
+
+    #[test]
+    fn ultra_selects_capacity_before_checking_shader_bindings() {
+        use capacity::Policy;
+        let routing = pipelines::REGIONAL_64;
+        for (buffers, expected) in [
+            (7, Err(Issue::Device)),
+            (8, Ok(Policy::Fixed)),
+            (9, Ok(Policy::Adaptive)),
+            (16, Ok(Policy::Adaptive)),
+        ] {
+            let limits = WgpuLimits {
+                max_storage_buffers_per_shader_stage: buffers,
+                ..default()
+            };
+            let policy = Policy::for_device(buffers, routing);
+            let required = pipelines::required_storage_buffers(policy != Policy::Fixed, routing);
+            assert_eq!(
+                check_device(WgpuFeatures::all(), &limits, required).map(|()| policy),
+                expected
+            );
+            let layout = layout::Layout::new(UVec2::new(1920, 1080), &[577_013], &limits).unwrap();
+            if let Ok(policy) = expected {
+                assert_eq!(
+                    policy.choose(&layout, None).unwrap(),
+                    if buffers == 8 { 36_928_832 } else { 2_308_052 }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn regional_recovery_alone_needs_a_ninth_storage_buffer() {
+        let mut limits = WgpuLimits {
+            max_storage_buffers_per_shader_stage: 8,
+            ..default()
+        };
+        let check = |limits: &WgpuLimits, adaptive, routing: &[&str]| {
+            check_device(
+                WgpuFeatures::all(),
+                limits,
+                pipelines::required_storage_buffers(adaptive, routing),
+            )
+        };
+        assert_eq!(check(&limits, false, pipelines::REGIONAL_64), Ok(()));
+        assert_eq!(check(&limits, true, &[]), Ok(()));
+        assert_eq!(
+            check(&limits, true, pipelines::REGIONAL_64),
+            Err(Issue::Device)
+        );
+        limits.max_storage_buffers_per_shader_stage = 9;
+        assert_eq!(check(&limits, true, pipelines::REGIONAL_64), Ok(()));
     }
 
     #[test]

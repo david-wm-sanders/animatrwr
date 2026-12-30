@@ -1,5 +1,4 @@
-//! Budget the visible opaque batch before allocation. The extra
-//! header is a shared list for footprints spanning more than 64 tiles.
+//! Budget fine, regional and global lists before allocating the camera pass.
 use super::{VoxelRasterIssue as Issue, pipelines::Slot};
 use bevy::{
     prelude::*,
@@ -8,22 +7,50 @@ use bevy::{
 use std::collections::HashSet;
 
 pub(super) const CHUNK: u32 = 2048;
-// Matches visit_actor in atlas.wesl. Larger footprints use a single
-// entry in the last bin. Even a full list must fit in a u32 prefix sum.
-const MAX_REFERENCES: u32 = 64;
+// Each point selects one tier in atlas.wesl. Both fine and regional
+// lists cap its references at 64, so the same u32 prefix bound applies.
+pub(super) const MAX_REFERENCES: u32 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Layout {
+    pub regional_bins: u32,
+    pub ids: u32,
     pub tiles: UVec2,
     pub points: u32,
     pub actors: u32,
     pub jobs: u32,
     pub ranges: u32,
     pub blocks: u32,
+    pub skin_groups: UVec3,
+    pub projection_groups: UVec3,
+    pub bin_groups: UVec3,
+}
+
+// Use the fewest rows, then balance their width to minimise padded groups.
+// Logical counts still determine buffer lengths and shader bounds.
+fn linear_dispatch(groups: u32, limit: u32) -> Result<UVec3, Issue> {
+    if groups == 0 || limit == 0 {
+        return Err(Issue::Dispatch);
+    }
+    let rows = groups.div_ceil(limit);
+    if rows > limit {
+        return Err(Issue::Dispatch);
+    }
+    Ok(UVec3::new(groups.div_ceil(rows), rows, 1))
 }
 
 impl Layout {
+    #[cfg(test)]
     pub fn new(size: UVec2, counts: &[u32], limits: &WgpuLimits) -> Result<Self, Issue> {
+        Self::for_route(size, counts, limits, super::pipelines::REGIONAL_64)
+    }
+
+    pub fn for_route(
+        size: UVec2,
+        counts: &[u32],
+        limits: &WgpuLimits,
+        flags: &[&str],
+    ) -> Result<Self, Issue> {
         // Each member starts fresh jobs even for a partly filled final chunk.
         let actors = u32::try_from(counts.len()).map_err(|_| Issue::Extent)?;
         let mut points = 0_u32;
@@ -47,25 +74,36 @@ impl Layout {
             return Err(Issue::Extent);
         }
         let tiles = size.map(|n| n.div_ceil(8));
-        let blocks = (tiles.element_product() + 1).div_ceil(256);
+        #[cfg(test)]
+        if flags.contains(&"FINE128") && points > u32::MAX / 128 {
+            return Err(Issue::Extent);
+        }
+        // One region spans 8 x 8 fine tiles, including partial edge regions.
+        let regional_bins = if flags.contains(&"REGIONAL") {
+            tiles.map(|n| n.div_ceil(8)).element_product()
+        } else {
+            0
+        };
+        let blocks = (tiles.element_product() + regional_bins + 1).div_ceil(256);
 
-        if tiles.max_element().max(blocks).max(ranges).max(4)
-            > limits.max_compute_workgroups_per_dimension
-        {
+        let limit = limits.max_compute_workgroups_per_dimension;
+        if tiles.max_element().max(blocks).max(4) > limit {
             return Err(Issue::Dispatch);
         }
         Ok(Self {
+            regional_bins,
+            ids: points * MAX_REFERENCES,
             tiles,
             points,
             actors,
             jobs,
             ranges,
             blocks,
+            skin_groups: linear_dispatch(jobs, limit)?,
+            projection_groups: linear_dispatch(ranges, limit)?,
+            // Count and scatter traverse the dense ranks across all actors.
+            bin_groups: linear_dispatch(points.div_ceil(128), limit)?,
         })
-    }
-
-    pub fn project(&self) -> UVec3 {
-        UVec3::new(self.points.div_ceil(128), 1, 1)
     }
 
     pub fn buffers(self, size: UVec2) -> [(Slot, u64); 20] {
@@ -75,6 +113,7 @@ impl Layout {
         };
         let n = u64::from(self.points);
         let tiles = u64::from(self.tiles.element_product());
+        let bins = tiles + u64::from(self.regional_bins) + 1;
         let plane = u64::from(size.element_product()) * 16;
         [
             (Rect, 16),
@@ -89,11 +128,11 @@ impl Layout {
             (Jobs, u64::from(self.jobs) * 16),
             (Centres, n * 16),
             (Records, n * 24),
-            (Cursors, (tiles + 1) * 4),
-            (Headers, (tiles + 1) * 8),
+            (Cursors, bins * 4),
+            (Headers, bins * 8),
             (Sums, u64::from(self.blocks) * 4),
             (Status, 4),
-            (Ids, n * u64::from(MAX_REFERENCES) * 4),
+            (Ids, u64::from(self.ids) * 4),
             (Scene, plane),
             (Raw, tiles * 2048),
             (Output, tiles * 2048),
@@ -107,14 +146,31 @@ pub(super) struct Reservation {
     pub size: UVec2,
     pub target: UVec2,
     pub inputs: [(BufferId, u64); 2],
-    private: u64,
+    pub(super) private: u64,
 }
 
 impl Reservation {
+    #[cfg(test)]
     pub fn estimate(
         rect: UVec4,
         target: UVec2,
         counts: &[u32],
+        inputs: [(BufferId, u64); 2],
+        limits: &WgpuLimits,
+    ) -> Result<Self, Issue> {
+        Self::with_layout(
+            rect,
+            target,
+            Layout::new(rect.zw(), counts, limits)?,
+            inputs,
+            limits,
+        )
+    }
+
+    pub fn with_layout(
+        rect: UVec4,
+        target: UVec2,
+        layout: Layout,
         inputs: [(BufferId, u64); 2],
         limits: &WgpuLimits,
     ) -> Result<Self, Issue> {
@@ -125,7 +181,6 @@ impl Reservation {
         {
             return Err(Issue::Extent);
         }
-        let layout = Layout::new(size, counts, limits)?;
         let limit = limits
             .max_buffer_size
             .min(limits.max_storage_buffer_binding_size);
@@ -153,6 +208,50 @@ impl Reservation {
             private,
         })
     }
+
+    pub fn same_scratch(self, mut previous: Self) -> bool {
+        previous.layout.ids = self.layout.ids;
+        previous.layout == self.layout
+            && previous.size == self.size
+            && previous.target == self.target
+            && previous.inputs == self.inputs
+    }
+
+    // Old reservations are already charged. Only count newly allocated
+    // storage when replacing IDs or carrying the pool into a new layout.
+    fn additional(mut self, old: Option<Self>, adaptive: bool) -> Self {
+        if let Some(previous) = old {
+            let bytes = u64::from(self.layout.ids) * 4;
+            let same_ids = previous.layout.ids == self.layout.ids;
+            if self.same_scratch(previous) {
+                self.private = if same_ids {
+                    0
+                } else {
+                    bytes + super::capacity::FEEDBACK_BYTES
+                };
+            } else if adaptive && same_ids {
+                self.private -= bytes + super::capacity::FEEDBACK_BYTES;
+            }
+        }
+        self
+    }
+
+    pub fn with_feedback(mut self) -> Self {
+        self.private += super::capacity::FEEDBACK_BYTES;
+        self
+    }
+
+    pub fn admit(
+        self,
+        old: Option<Self>,
+        adaptive: bool,
+        held: &[Self],
+        budget: u64,
+    ) -> Result<Self, Issue> {
+        let extra = self.additional(old, adaptive);
+        charge(held.iter().copied().chain([extra]), budget)?;
+        Ok(extra)
+    }
 }
 
 pub(super) fn charge(views: impl Iterator<Item = Reservation>, limit: u64) -> Result<u64, Issue> {
@@ -175,6 +274,52 @@ pub(super) fn charge(views: impl Iterator<Item = Reservation>, limit: u64) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regional_directory_covers_edge_tiles_without_growing_the_id_pool() {
+        let limits = WgpuLimits::default();
+        for (size, regions) in [
+            (UVec2::splat(64), 1),
+            (UVec2::splat(65), 4),
+            (UVec2::new(1920, 1080), 510),
+            (UVec2::new(2560, 1440), 920),
+        ] {
+            let layout = Layout::new(size, &[1923], &limits).unwrap();
+            let bins = layout.tiles.element_product() + regions + 1;
+            assert_eq!(layout.regional_bins, regions);
+            assert_eq!(layout.blocks, bins.div_ceil(256));
+            assert_eq!(layout.ids, 1923 * 64);
+            for (slot, bytes) in layout.buffers(size) {
+                match slot {
+                    Slot::Headers => assert_eq!(bytes, u64::from(bins) * 8),
+                    Slot::Cursors => assert_eq!(bytes, u64::from(bins) * 4),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn linear_dispatch_keeps_one_row_until_the_limit() {
+        for groups in [65_534, 65_535] {
+            assert_eq!(
+                linear_dispatch(groups, 65_535),
+                Ok(UVec3::new(groups, 1, 1))
+            );
+        }
+        assert_eq!(
+            linear_dispatch(65_536, 65_535),
+            Ok(UVec3::new(32_768, 2, 1))
+        );
+        assert_eq!(
+            linear_dispatch(65_537, 65_535),
+            Ok(UVec3::new(32_769, 2, 1))
+        );
+        assert_eq!(linear_dispatch(25, 5), Ok(UVec3::new(5, 5, 1)));
+        assert_eq!(linear_dispatch(26, 5), Err(Issue::Dispatch));
+        assert_eq!(linear_dispatch(1, 0), Err(Issue::Dispatch));
+    }
+
     #[test]
     fn mixed_ranges_include_every_partial_job() {
         let mut limits = WgpuLimits::default();
@@ -191,7 +336,44 @@ mod tests {
             Err(Issue::Extent)
         );
         limits.max_compute_workgroups_per_dimension = 20;
+        let split = Layout::new(size, &counts, &limits).unwrap();
+        assert_eq!(split.skin_groups, UVec3::new(5, 1, 1));
+        assert_eq!(split.projection_groups, UVec3::new(11, 2, 1));
+        assert_eq!(split.bin_groups, UVec3::new(19, 1, 1));
+        assert!(layout.buffers(size) == split.buffers(size));
+        limits.max_compute_workgroups_per_dimension = 4;
         assert_eq!(Layout::new(size, &counts, &limits), Err(Issue::Dispatch));
+    }
+    #[test]
+    fn stage_eight_scale_is_checked_before_allocating_tile_lists() {
+        let size = UVec2::new(1920, 1080);
+        let limits = WgpuLimits {
+            max_compute_workgroups_per_dimension: 65_535,
+            max_buffer_size: 4 << 30,
+            max_storage_buffer_binding_size: 2 << 30,
+            ..default()
+        };
+        let pages = [(BufferId::new(), 80_000_000), (BufferId::new(), 5_440_000)];
+        let rect = UVec4::new(0, 0, size.x, size.y);
+        for (actors, points, ranges) in [(50, 200_000, 78_150), (5000, 2000, 80_000)] {
+            let counts = vec![points; actors];
+            let smaller = Layout::new(size, &counts[..actors / 10], &limits).unwrap();
+            assert_eq!(smaller.points, 1_000_000);
+            assert_eq!(smaller.ranges * 10, ranges);
+            let layout = Layout::new(size, &counts, &limits).unwrap();
+            assert_eq!(layout.projection_groups, UVec3::new(ranges / 2, 2, 1));
+            assert_eq!(layout.bin_groups, UVec3::new(39_063, 2, 1));
+            assert_eq!(layout.skin_groups.y, 1);
+            // Dispatch fits, but the worst-case ID list still needs 2.56 GB.
+            let estimate = |limits| Reservation::estimate(rect, size, &counts, pages, limits);
+            assert_eq!(estimate(&limits), Err(Issue::Binding));
+            let wide = WgpuLimits {
+                max_storage_buffer_binding_size: 4 << 30,
+                ..limits.clone()
+            };
+            let view = estimate(&wide).unwrap();
+            assert_eq!(charge([view].into_iter(), 2 << 30), Err(Issue::Budget));
+        }
     }
     #[test]
     fn bounded_lists_and_shared_pages() {

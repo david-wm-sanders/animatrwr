@@ -379,10 +379,12 @@ mod tests {
         );
     }
 
-    fn setup_capture(app: &mut App, directory: &Path) {
+    const REFERENCE_SIZE: UVec2 = UVec2::new(320, 240);
+
+    fn setup_capture(app: &mut App, directory: &Path, size: UVec2) {
         ViewerPlugin::install_offscreen(
             app,
-            UVec2::new(320, 240),
+            size,
             ScheduleRunnerPlugin::run_loop(Duration::from_millis(16)),
         );
         app.insert_resource(AnimationViewer {
@@ -419,7 +421,19 @@ mod tests {
     #[test]
     #[ignore = "supervised F12 and Photographrwr comparison with vanilla assets"]
     fn f12_standard_reference() {
-        use bevy_voxel_anim::{VoxelRasterBudget, VoxelRenderPreferences, VoxelRenderStatus};
+        check_standard_reference(REFERENCE_SIZE);
+    }
+
+    #[test]
+    #[ignore = "supervised simultaneous 4K Ultra viewer and frozen F12 cameras"]
+    fn f12_ultra_4k_reference() {
+        assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
+        assert_eq!(std::env::var("RWR_VIEW_PROFILE").unwrap(), "ultra");
+        check_standard_reference(UVec2::new(3840, 2160));
+    }
+
+    fn check_standard_reference(size: UVec2) {
+        use bevy_voxel_anim::{VoxelRenderPreferences, VoxelRenderStatus};
         let mut app = App::new();
         let root = PathBuf::from(std::env::var_os("RWR_DIR").unwrap());
         let output = PathBuf::from(std::env::var_os("RWR_CAMERA_OUTPUT").unwrap());
@@ -436,7 +450,7 @@ mod tests {
             paused: true,
         });
         if ultra {
-            app.insert_resource(VoxelRasterBudget(2 << 30))
+            app.insert_resource(crate::plugins::ULTRA_RASTER_BUDGET)
                 .insert_resource(VoxelRenderPreferences::new(
                     bevy_voxel_anim::VoxelPath::ComputeDirect,
                     default(),
@@ -444,7 +458,7 @@ mod tests {
         } else {
             app.insert_resource(VoxelRenderPreferences::compacted());
         }
-        setup_capture(&mut app, &output);
+        setup_capture(&mut app, &output, size);
         app.add_systems(
             PostUpdate,
             (|mut camera: Single<&mut Transform, With<ViewerCamera>>| {
@@ -482,6 +496,10 @@ mod tests {
                     world.write_message(AppExit::Success);
                 }
             } else if ready(live) {
+                assert_eq!(
+                    world.get::<Camera>(live).unwrap().physical_viewport_size(),
+                    Some(size)
+                );
                 tap(world, KeyCode::F12);
                 sent = true;
             }
@@ -548,7 +566,7 @@ mod tests {
         let root = std::env::var_os("RWR_DIR").map(PathBuf::from);
         rwr_catalog::integration::configure_rwr_source(&mut app, root.as_deref());
         app.insert_resource(request);
-        setup_capture(&mut app, dir.path());
+        setup_capture(&mut app, dir.path(), REFERENCE_SIZE);
 
         let (send, counts) = std::sync::mpsc::channel();
         app.sub_app_mut(RenderApp).add_systems(
@@ -717,9 +735,9 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(request);
         if request.path() == bevy_voxel_anim::VoxelPath::ComputeDirect {
-            app.insert_resource(bevy_voxel_anim::VoxelRasterBudget(2 << 30));
+            app.insert_resource(crate::plugins::ULTRA_RASTER_BUDGET);
         }
-        setup_capture(&mut app, dir.path());
+        setup_capture(&mut app, dir.path(), REFERENCE_SIZE);
         let start = Instant::now();
         let mut shots = 0;
         let mut initial_time = 0.;

@@ -186,9 +186,8 @@ fn run_viewer(mut request: ViewerRequest) -> AppExit {
     let mut app = App::new();
     configure_settings(&mut app, &mut request);
     app.insert_resource(request.preferences);
-    debug_assert!(!request.ultra || !benchmark);
     if benchmark {
-        report_request(request.requested, request.preferences.path());
+        report_request(&request);
     }
     if let Err(error) = prepare_viewer(&mut app, &request) {
         eprintln!("error: {error}");
@@ -219,7 +218,13 @@ fn run_viewer(mut request: ViewerRequest) -> AppExit {
     clippy::print_stdout,
     reason = "Preserve original CLI choices in benchmark metadata"
 )]
-fn report_request((graphics, submission): (&str, &str), resolved: bevy_voxel_anim::VoxelPath) {
+fn report_request(request: &ViewerRequest) {
+    let (graphics, submission) = request.requested;
+    let resolved = if request.ultra {
+        "compute-raster".to_owned()
+    } else {
+        request.preferences.path().to_string()
+    };
     println!("LAB BENCH graphics={graphics} submission={submission} resolved={resolved}");
 }
 
@@ -231,8 +236,12 @@ fn install_viewer(app: &mut App, mode: ViewerMode) {
             .world()
             .get_resource::<ViewerPreferences>()
             .is_some_and(|p| p.vsync);
+        let plugins = match mode {
+            ViewerMode::Benchmark { .. } => animatrwr::plugins::synchronous_render_plugins(),
+            ViewerMode::Interactive { .. } => DefaultPlugins.build(),
+        };
         app.add_plugins((
-            DefaultPlugins.set(WindowPlugin {
+            plugins.set(WindowPlugin {
                 primary_window: Some(viewer_window(mode, vsync)),
                 ..default()
             }),
@@ -264,7 +273,7 @@ fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), Selectio
     app.insert_resource(request.rotation);
     // The resolved Ultra profile opts the viewer camera into rasterisation.
     if request.ultra {
-        app.insert_resource(bevy_voxel_anim::VoxelRasterBudget(2 << 30));
+        app.insert_resource(animatrwr::plugins::ULTRA_RASTER_BUDGET);
     }
     if let Some(startup) = &request.startup {
         app.insert_resource(startup.clone());

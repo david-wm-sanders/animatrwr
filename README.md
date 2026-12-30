@@ -208,7 +208,7 @@ Auto selects Low in `view` and `benchmark`. [Photographrwr](#headless-png-export
 
 In **F10 → Display**, **Requested** shows the launch choice from `--graphics` or, when omitted, the saved preference. **Active** shows the renderer used for the last frame. If Ultra falls back, the viewer explains why and **Saved** stays unchanged. Submission defaults to `auto` and stays a command-line option. F12 follows the live skinning method. Timed benchmarks and CLI exports ignore saved settings and honour explicit profiles.
 
-**Camera colour.** Medium, High and Ultra use linear RGBA16F with 4× MSAA in the viewer and LAB BENCH to preserve colour at translucent edges. This adds about 50 MiB of GPU allocations at 1080p. Low and Auto retain 8-bit sRGB. If the adapter lacks the required blending or resolve support, the viewer warns and keeps sRGB. Timed Medium and High runs stop. An SDR display is sufficient. F12 and Photographrwr still save 8-bit RGBA PNGs.
+**Camera colour.** Medium, High and Ultra use linear RGBA16F with 4× MSAA in the viewer and LAB BENCH to preserve colour at translucent edges. This adds about 50 MiB of GPU allocations at 1080p. Low and Auto retain 8-bit sRGB. If the adapter lacks the required blending or resolve support, the viewer warns and keeps sRGB. Timed Medium, High and Ultra runs stop. An SDR display is sufficient. F12 and Photographrwr still save 8-bit RGBA PNGs.
 
 **Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. On DX12, use `--submission indirect` instead because GPU-counted draws can lose visible characters. F12 uses direct draws on its capture camera.
 
@@ -216,7 +216,9 @@ In **F10 → Display**, **Requested** shows the launch choice from `--graphics` 
 
 **High** adds [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) to Medium indirect in `view` and `benchmark`. Try `cargo dev -- view --graphics high` or `animatrwr benchmark --headless --graphics high`. High selects indirect submission automatically. Compaction requires Vulkan or DX12 with 4× MSAA. High draws one layer of squares and uses Standard screen-space outlines. A temporary compaction bypass can still draw Standard from all main points. If Standard is unavailable the viewer reports a fallback to Classic. Timed High runs require both Standard and compaction.
 
-**Ultra** uses compute to select the front surface with the same Standard outlines. Try `cargo dev -- view soldier_cowboy_pink -a running --graphics ultra`. It requires subgroup operations and 64-bit shader atomics. Leave submission on auto. Ultra supports F12, headless rendering and interactive LAB BENCH with one independent proximity fade at a time. Timed benchmarks still reject Ultra.
+**Ultra** uses compute to select the front surface with the same Standard outlines. Try `cargo dev -- view soldier_cowboy_pink -a running --graphics ultra`. It requires subgroup operations and 64-bit shader atomics. Leave submission on auto. Ultra supports F12, headless rendering and interactive LAB BENCH with one independent proximity fade at a time. Run `animatrwr benchmark --headless --graphics ultra` for opaque timings. Each measured frame and grid transition must finish the entire compute composite. A fallback or missing report aborts the run.
+
+Ultra allocates GPU buffers on demand within a shared 3 GiB allowance. That covers a 4K viewer and a simultaneous 4K F12 capture on supported hardware. With nine or more storage buffers per shader stage, Ultra adapts tile list capacity to the scene. With eight it uses fixed capacity. Individual device limits still apply.
 
 On Windows, Vulkan is preferred when both backends rank equally. To try DX12 in PowerShell, set `$env:WGPU_BACKEND = 'dx12'` before launching. Run `Remove-Item Env:WGPU_BACKEND` to restore automatic selection.
 
@@ -463,6 +465,8 @@ See the [workspace architecture](docs/architecture.md) for crate responsibilitie
 Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 
 For asset loading alone, add `RwrAssetPlugin` after Bevy's asset support. Both animation setups install it automatically if absent. See [character scheduling](docs/workspace-migration.md#schedule-character-systems) for the update order and extension points.
+
+The application enables Bevy’s `multi_threaded` feature by default. Interactive viewing uses Bevy’s pipelined renderer. Timed benchmarks and Photographrwr keep each update paired with its render frame. Pose evaluation stays serial. Use `cargo dev --no-default-features -- view` to compare with the previous build without Bevy workers. Building `bevy_voxel_anim` on its own still leaves threading to the host.
 
 From the repository root, `cargo dev` runs the viewer with dynamic linking and `cargo rel` runs the release build. Pass application arguments after `--`. Run `cargo doc --workspace --no-deps --open` to browse the crate documentation and `cargo test --workspace` for tests and Rustdoc examples across all packages.
 

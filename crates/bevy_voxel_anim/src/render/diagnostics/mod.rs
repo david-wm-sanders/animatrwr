@@ -4,6 +4,8 @@ use bevy::prelude::Resource;
 
 pub(in crate::render) mod compaction;
 pub(in crate::render) mod live;
+#[cfg(feature = "visibility-probe")]
+pub use super::raster::{adaptive_tiles_fit, enable_adaptive_tile_trial};
 pub use live::{VisibilityDiagnostics, VisibilityMode, VisibilityReading};
 pub(in crate::render) mod visibility;
 

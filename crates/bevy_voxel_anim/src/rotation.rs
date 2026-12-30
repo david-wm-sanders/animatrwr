@@ -5,7 +5,7 @@ use bevy_rwr_assets::{AnimationClip, Keyframe};
 use std::{collections::VecDeque, fmt};
 
 #[cfg(test)]
-mod pose_controls;
+pub(crate) mod pose_controls;
 mod transport;
 use transport::Guide;
 #[cfg(test)]

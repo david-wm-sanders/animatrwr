@@ -2,6 +2,7 @@
 //! and may change independently of the point and pose pages.
 use super::{
     Character, ExtractedView, RenderDevice, RenderQueue, Views,
+    capacity::Feedback,
     layout::{CHUNK, Reservation},
     pipelines::{Entry, Ready, Slot},
 };
@@ -43,34 +44,74 @@ struct Draw {
 const _: () = assert!(size_of::<Draw>() == 208);
 
 pub(super) struct CameraPass {
+    #[cfg(test)]
+    pub stamps: Option<(wgpu::QuerySet, u32)>,
+    #[cfg(test)]
+    pub frozen_records: bool,
     pub reservation: Reservation,
     pub composed: AtomicU32,
     rect: UVec4,
     pub(super) buffers: HashMap<Slot, Buffer>,
     pub(super) ready: Ready,
+    pub(super) feedback: Option<Feedback>,
 }
 
 impl CameraPass {
+    pub fn allocate_ids(device: &RenderDevice, ids: u32) -> Buffer {
+        device.create_buffer(&BufferDescriptor {
+            label: Some("Standard camera scratch"),
+            size: u64::from(ids) * 4,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
     pub fn new(
         device: &RenderDevice,
         reservation: Reservation,
         inputs: [Buffer; 2],
         ready: Ready,
+        ids: Option<Buffer>,
+        feedback: Option<Feedback>,
     ) -> Self {
         use Slot::{Draw, DrawSize, Points, Poses, Rect};
         let [points, poses] = inputs;
         let mut buffers = HashMap::new();
         buffers.insert(Points, points);
         buffers.insert(Poses, poses);
+        let ids = ids.unwrap_or_else(|| Self::allocate_ids(device, reservation.layout.ids));
+        buffers.insert(Slot::Ids, ids);
         for (slot, size) in reservation.layout.buffers(reservation.size) {
+            if slot == Slot::Ids {
+                continue;
+            }
             let usage = if matches!(slot, Draw | Rect | DrawSize | Slot::Opacity) {
                 BufferUsages::UNIFORM
             } else {
                 BufferUsages::STORAGE
             };
-            // Only the test harness reads back jobs, opaque depth and sample winners.
+            let usage = if feedback.is_some()
+                && matches!(slot, Slot::Headers | Slot::Sums | Slot::Status)
+            {
+                usage | BufferUsages::COPY_SRC
+            } else {
+                usage
+            };
+            // Fixed-capacity controls also read back intermediate results.
             #[cfg(test)]
-            let usage = if matches!(slot, Slot::Jobs | Slot::Scene | Slot::Raw | Slot::Output) {
+            let usage = if matches!(
+                slot,
+                Slot::Jobs
+                    | Slot::Records
+                    | Slot::Cursors
+                    | Slot::Sources
+                    | Slot::Scene
+                    | Slot::Raw
+                    | Slot::Output
+                    | Slot::Headers
+                    | Slot::Sums
+                    | Slot::Status
+            ) {
                 usage | BufferUsages::COPY_SRC
             } else {
                 usage
@@ -84,11 +125,23 @@ impl CameraPass {
             buffers.insert(slot, buffer);
         }
         Self {
+            #[cfg(test)]
+            stamps: None,
+            #[cfg(test)]
+            frozen_records: false,
             reservation,
+            feedback,
             buffers,
             ready,
             rect: UVec4::ZERO,
             composed: default(),
+        }
+    }
+
+    pub fn prepare_opacity(&self, queue: &RenderQueue, alpha: Option<f32>) {
+        self.composed.store(0, Relaxed);
+        if let Some(alpha) = alpha {
+            queue.write_buffer(&self.buffers[&Slot::Opacity], 0, bytemuck::bytes_of(&alpha));
         }
     }
 
@@ -199,7 +252,25 @@ impl CameraPass {
             label: Some("Rasterise Standard voxels"),
             ..default()
         });
-        for (pipeline, bindings, groups) in &self.ready.stages {
+        for (stage, (pipeline, bindings, groups)) in self.ready.stages.iter().enumerate() {
+            #[cfg(not(test))]
+            let _ = stage;
+            #[cfg(test)]
+            {
+                if self.frozen_records && stage == 2 {
+                    continue;
+                }
+                // Snapshot, skin, project, binning (including recovery),
+                // shade and contours. The middle dispatch count varies.
+                let end = self.ready.stages.len();
+                if let Some((queries, first)) = &self.stamps
+                    && let Some(i) = [0, 1, 2, 3, end - 2, end - 1]
+                        .iter()
+                        .position(|&s| s == stage)
+                {
+                    pass.write_timestamp(queries, first + u32::try_from(i).unwrap());
+                }
+            }
             let group = self.bind(
                 device,
                 &pipeline.get_bind_group_layout(0).into(),
@@ -209,6 +280,14 @@ impl CameraPass {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &*group, &[]);
             pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        }
+        #[cfg(test)]
+        if let Some((queries, first)) = &self.stamps {
+            pass.write_timestamp(queries, first + 6);
+        }
+        drop(pass);
+        if let Some(feedback) = &self.feedback {
+            feedback.sample(encoder, &self.buffers);
         }
     }
 }

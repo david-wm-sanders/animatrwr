@@ -1,7 +1,7 @@
 // Stage 8B.1. Bin one or both footprints of every actor in the page.
 // Reuse the flat scan over concatenated *actor* tiles. Two characters
 // covering the same screen pixel never share a header or a winner.
-import bevy_voxel_anim::shaders::raster::compact::{TILE, records, tile_header, ids, cursors, failed, rejected, keys};
+import bevy_voxel_anim::shaders::raster::compact::{TILE, records, tile_header, ids, cursors, failed, rejected, keys, headers};
 import bevy_voxel_anim::shaders::raster::footprint::{draw, locations, sample_xy};
 import bevy_voxel_anim::shaders::raster::candidate::Candidate;
 
@@ -41,13 +41,66 @@ fn tag_wave(thread: vec3<u32>, lane: u32, width: u32, pass_index: u32) {
     wave_tags[2u * (region.first + thread.x) + pass_index] = leader | (lane << 8u) | (width << 16u);
 }
 
-fn bin_actor(thread: vec3<u32>, scatter: bool) {
-    let region = regions[thread.y];
+fn bin_actor(thread: vec3<u32>, grid: vec3<u32>, scatter: bool) {
+    // Single-view ranks span one region. Continue the dense point list
+    // across dispatch rows, without the per-actor padding of projection.
+    @if(SINGLE_VIEW) let region = regions[0];
+    @if(SINGLE_VIEW) let point = thread.y * grid.x * 128u + thread.x;
+    @if(!SINGLE_VIEW) let region = regions[thread.y];
+    @if(!SINGLE_VIEW) let point = thread.x;
     // Guard the final partial group against reads from the next actor.
-    @if(MAIN_ONLY) if thread.x >= region.count { return; }
-    @if(!MAIN_ONLY) if thread.x >= 2u * region.count { return; }
-    let rank = region.first + thread.x;
+    @if(MAIN_ONLY) if point >= region.count { return; }
+    @if(!MAIN_ONLY) if point >= 2u * region.count { return; }
+    let rank = region.first + point;
     visit_actor(region, records[rank], rank, scatter);
+}
+
+// The alternate cutoffs are confined to the supervised single-view trial.
+@if(FINE16) const FINE_LIMIT = 16u;
+@if(FINE32) const FINE_LIMIT = 32u;
+@if(FINE128) const FINE_LIMIT = 128u;
+@if(!FINE16 && !FINE32 && !FINE128) const FINE_LIMIT = 64u;
+@if(COARSE4) const REGION_LIMIT = 4u;
+@if(COARSE16) const REGION_LIMIT = 16u;
+@if(!COARSE4 && !COARSE16) const REGION_LIMIT = 64u;
+
+fn region_bin(extent: vec2<u32>, tile: vec2<u32>) -> u32 {
+    return extent.x * extent.y + (tile.y / 8u) * ((extent.x + 7u) / 8u) + tile.x / 8u;
+}
+
+// Headers are ordered fine, regional, global. On overflow discard the fine
+// prefix and rebase the surviving lists. If even those exceed capacity,
+// collapse all oversized footprints to one global entry per source point.
+fn collapse_regions(first: u32, global: u32) -> bool {
+    let tail = tile_header(global);
+    return tail.offset + tail.count - first > arrayLength(&ids);
+}
+
+@if(REGIONAL)
+fn bin_large(extent: vec2<u32>, start: vec2<u32>, last: vec2<u32>,
+             rank: u32, scatter: bool, recovering: bool) {
+    let global = arrayLength(&headers) - 1u;
+    var base = 0u;
+    if recovering {
+        base = tile_header(extent.x * extent.y).offset;
+        if collapse_regions(base, global) {
+            ids[atomicAdd(&cursors[global], 1u)] = rank;
+            return;
+        }
+    }
+    let span = last / 8u - start / 8u + 1u;
+    if span.x * span.y > REGION_LIMIT {
+        let slot = atomicAdd(&cursors[global], 1u);
+        if scatter { ids[tile_header(global).offset - base + slot] = rank; }
+        return;
+    }
+    for (var y = start.y / 8u; y <= last.y / 8u; y++) {
+        for (var x = start.x / 8u; x <= last.x / 8u; x++) {
+            let bin = region_bin(extent, vec2<u32>(x, y) * 8u);
+            let slot = atomicAdd(&cursors[bin], 1u);
+            if scatter { ids[tile_header(bin).offset - base + slot] = rank; }
+        }
+    }
 }
 
 // Count and scatter must agree on clipping, tile edges and actor ownership.
@@ -65,14 +118,17 @@ fn visit_actor(row_info: Region, b: Candidate, rank: u32, scatter: bool) {
         return;
     }
     // The single-view host cannot read a failed page back before presenting.
-    // Keep large footprints once in an extra bin shared by every tile. Thus
-    // no point can consume more than 64 references, even inside the actor.
+    // A large footprint uses at most 64 regions or a single global entry.
+    // The flat comparison sends every large footprint to the global list.
     @if(SINGLE_VIEW) {
         let span = last - start + 1u;
-        if span.x * span.y > 64u {
-            let wide = region.extent.x * region.extent.y;
-            let slot = atomicAdd(&cursors[wide], 1u);
-            if scatter { ids[tile_header(wide).offset + slot] = rank; }
+        if span.x * span.y > FINE_LIMIT {
+            @if(REGIONAL) bin_large(region.extent, start, last, rank, scatter, false);
+            @if(!REGIONAL) {
+                let wide = region.extent.x * region.extent.y;
+                let slot = atomicAdd(&cursors[wide], 1u);
+                if scatter { ids[tile_header(wide).offset + slot] = rank; }
+            }
             return;
         }
     }
@@ -219,21 +275,75 @@ fn visit_grouped(row_info: Region, b: Candidate, rank: u32, lane: u32) {
 @compute @workgroup_size(128)
 fn count_actor_tiles(
     @builtin(global_invocation_id) thread: vec3<u32>,
+    @builtin(num_workgroups) grid: vec3<u32>,
     @if(WAVE_AUDIT) @builtin(subgroup_invocation_id) lane: u32,
     @if(WAVE_AUDIT) @builtin(subgroup_size) width: u32,
 ) {
     @if(WAVE_AUDIT) tag_wave(thread, lane, width, 0u);
-    bin_actor(thread, false);
+    bin_actor(thread, grid, false);
+}
+
+// A capacity miss (status 2) leaves valid counts but no usable local
+// lists. Clear packed winners only in that case, before any atomic writes.
+@if(RECOVER) @compute @workgroup_size(8, 8)
+fn clear_recovery(@builtin(workgroup_id) group: vec3<u32>,
+                  @builtin(num_workgroups) grid: vec3<u32>,
+                  @builtin(local_invocation_index) lane: u32) {
+    if rejected != 2u { return; }
+    let first = ((group.y * grid.x + group.x) * 64u + lane) * 4u;
+    for (var s = 0u; s < 4u; s++) { keys[first + s] = vec2<u32>(0u); }
+}
+
+// A separate pipeline binds the same raw surface as atomic depth/rank
+// pairs. Rank is one-based and occupies the low word, just as in packed
+// workgroup arbitration. No temporary full-screen allocation is needed.
+@if(RECOVER) @group(0) @binding(21) var<storage, read_write> direct: array<atomic<u64>>;
+@if(RECOVER)
+fn recover_point(rank: u32) {
+    let region = regions[0];
+    if rank >= region.count { return; }
+    let b = records[rank];
+    if any(b.hi <= b.lo) { return; }
+    let last = b.hi - vec2<u32>(1u);
+    let span = last / (256u * TILE) - b.lo / (256u * TILE) + 1u;
+    if span.x * span.y > FINE_LIMIT {
+        // Even on a miss there is space for one entry per source point.
+        // Keep large squares tile-parallel and start the shared list at 0.
+        @if(REGIONAL) bin_large(region.extent, b.lo / (256u * TILE), last / (256u * TILE), rank, true, true);
+        @if(!REGIONAL) {
+            let wide = region.extent.x * region.extent.y;
+            ids[atomicAdd(&cursors[wide], 1u)] = rank;
+        }
+        return;
+    }
+    let key = (u64(b.depth) << 32u) | u64(rank + 1u);
+    for (var y = b.lo.y / 256u; y <= last.y / 256u; y++) {
+        for (var x = b.lo.x / 256u; x <= last.x / 256u; x++) {
+            let tile = (y / TILE) * region.extent.x + x / TILE;
+            let first = ((tile * TILE + y % TILE) * TILE + x % TILE) * 4u;
+            for (var s = 0u; s < 4u; s++) {
+                let p = vec2<u32>(x, y) * 256u + locations[s];
+                if all(p >= b.lo) && all(p < b.hi) {
+                    atomicMax(&direct[first + s], key);
+                }
+            }
+        }
+    }
 }
 
 @compute @workgroup_size(128)
 fn fill_actor_tiles(
     @builtin(global_invocation_id) thread: vec3<u32>,
+    @builtin(num_workgroups) grid: vec3<u32>,
     @if(WAVE_AUDIT) @builtin(subgroup_invocation_id) lane: u32,
     @if(WAVE_AUDIT) @builtin(subgroup_size) width: u32,
 ) {
     @if(WAVE_AUDIT) tag_wave(thread, lane, width, 1u);
-    if atomicLoad(&failed) == 0u { bin_actor(thread, true); }
+    let status = atomicLoad(&failed);
+    if status == 0u { bin_actor(thread, grid, true); }
+    @if(RECOVER) if status == 2u {
+        recover_point(thread.y * grid.x * 128u + thread.x);
+    }
 }
 
 // Both traversals preserve original main/outline ranks for exact depth ties.

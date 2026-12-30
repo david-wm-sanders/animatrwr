@@ -9,7 +9,7 @@ use bevy::{
     prelude::*,
     render::{
         Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderSystems,
-        render_asset::RenderAssets,
+        render_asset::{RenderAssets, prepare_assets},
         renderer::RenderQueue,
         storage::{GpuShaderBuffer, ShaderBuffer},
     },
@@ -303,5 +303,13 @@ fn upload(
 pub(super) fn register(app: &mut SubApp) {
     app.init_gpu_resource::<Uploads>()
         .add_systems(ExtractSchedule, extract)
-        .add_systems(Render, upload.in_set(RenderSystems::PrepareResources));
+        // Raster admission checks every range immediately after QueueMeshes.
+        // Write new slots after page growth but before that check, including
+        // the first frame that switches from a single model to a full grid.
+        .add_systems(
+            Render,
+            upload
+                .in_set(RenderSystems::QueueMeshes)
+                .after(prepare_assets::<GpuShaderBuffer>),
+        );
 }

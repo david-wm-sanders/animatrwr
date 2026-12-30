@@ -32,8 +32,12 @@ fn is_visible(slot: CharacterSlot) -> bool {
 
 @compute @workgroup_size(128)
 fn skin_centres(@builtin(workgroup_id) group: vec3<u32>,
+                @if(VIEW_BATCH) @builtin(num_workgroups) grid: vec3<u32>,
                 @builtin(local_invocation_index) lane: u32) {
-    let job = jobs[group.x];
+    @if(VIEW_BATCH) let index = group.y * grid.x + group.x;
+    @if(!VIEW_BATCH) let index = group.x;
+    @if(VIEW_BATCH) if index >= arrayLength(&jobs) { return; }
+    let job = jobs[index];
     @if(MASKED_SKINNING)
     if !is_visible(job.slot) {
         return;

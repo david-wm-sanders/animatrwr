@@ -362,6 +362,16 @@ pub(in crate::plugins) fn supervise(app: &mut App) {
     use gpu_benchmark::supervision::{self, Phase};
     if app.get_sub_app(bevy::render::RenderApp).is_some() && supervision::install_if_supervised(app)
     {
+        // Plan 25 G.4 compares F12 and export in the same supervised build.
+        #[cfg(feature = "visibility-probe")]
+        if std::env::var_os("RWR_ADAPTIVE_TILES").is_some()
+            && app.world().contains_resource::<VoxelRasterBudget>()
+        {
+            bevy_voxel_anim::diagnostics::enable_adaptive_tile_trial(
+                app.sub_app_mut(bevy::render::RenderApp),
+            );
+            eprintln!("Supervised Ultra capture with adaptive Regional 64");
+        }
         app.insert_resource(Phase::Measuring).add_systems(
             Last,
             |mut exit: MessageReader<AppExit>, mut phase: ResMut<Phase>| {
@@ -628,8 +638,7 @@ mod tests {
     #[test]
     fn capture_uses_frozen_contours_without_viewer_proximity() {
         use bevy_voxel_anim::{
-            VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterBudget, VoxelRasterCamera,
-            VoxelStandardCamera,
+            VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterCamera, VoxelStandardCamera,
         };
 
         for frozen_path in [
@@ -647,7 +656,7 @@ mod tests {
                 ));
                 if frozen_path == Some(VoxelPath::ComputeDirect) {
                     viewer.insert(VoxelRasterCamera);
-                    app.insert_resource(VoxelRasterBudget(2 << 30));
+                    app.insert_resource(crate::plugins::ULTRA_RASTER_BUDGET);
                 } else if frozen_path == Some(VoxelPath::ComputeIndirect) {
                     viewer.insert(VoxelStandardCamera);
                 }

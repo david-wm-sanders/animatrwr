@@ -1,4 +1,7 @@
-//! Plan 18 prototype. Production still schedules the serial system.
+//! Plan 25 worker trials share playback rules and publish events in ECS order.
+pub(crate) mod contiguous;
+pub(crate) use super::workers::PLAYBACK_BATCH_SIZE;
+use super::workers::{Worker, finish};
 use super::*;
 use crate::rotation::GuidePool;
 use crate::{BoneBounds, VoxelRenderSettings, bounds::PosedCenters};
@@ -8,19 +11,29 @@ use bevy::{
 };
 use std::sync::Arc;
 
-#[derive(Default)]
-struct Worker {
-    sampler: PoseSampler,
-    completed: Vec<AnimationFinished>,
-    rows: usize,
-}
+#[derive(Resource)]
+pub(crate) struct WorkerBounds;
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
+pub(crate) struct StageRows;
+
+#[derive(Resource)]
 pub(crate) struct Workers {
     pub(crate) batch: usize,
     pub(crate) pool: Option<Arc<GuidePool>>,
     locals: Parallel<Worker>,
     pending: EntityHashMap<AnimationFinished>,
+}
+
+impl Default for Workers {
+    fn default() -> Self {
+        Self {
+            batch: PLAYBACK_BATCH_SIZE,
+            pool: None,
+            locals: default(),
+            pending: default(),
+        }
+    }
 }
 
 impl Workers {
@@ -78,6 +91,7 @@ fn begin(
     }
     for worker in locals.iter_mut() {
         worker.rows = 0;
+        worker.changed = 0;
         worker.sampler.configure(settings);
         worker.sampler.pool.clone_from(pool);
     }
@@ -118,13 +132,112 @@ impl Workers {
     }
 }
 
+type WorkerActor<'a> = (
+    PlaybackActor,
+    Option<(Ref<'a, BoneBounds>, &'a mut PosedCenters)>,
+);
+
+struct Frame<'a, 'w> {
+    playback: &'a Playback<'w>,
+    refresh: bool,
+    bypass: bool,
+    bypass_changed: bool,
+}
+
+impl Frame<'_, '_> {
+    fn evaluate(
+        &self,
+        worker: &mut Worker,
+        ((actor, policy, state), bounds): bevy::ecs::query::QueryItem<'_, '_, WorkerActor<'_>>,
+        destination: Option<(&mut crate::poses::Pose, bool)>,
+    ) -> bool {
+        let (entity, mut pose, player, set, model, transition) = actor;
+        worker.rows += 1;
+        let actor = (entity, pose.reborrow(), player, set, model, transition);
+        worker.step(self.playback, (actor, policy, state), self.refresh);
+        let edited = pose.is_changed();
+        worker.changed += usize::from(edited);
+        let changed = self.bypass_changed || (!self.bypass && edited);
+        let matrices = if self.bypass {
+            &[Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES]
+        } else {
+            &pose.skin_matrices
+        };
+        if let Some((boxes, mut centers)) = bounds
+            && (centers.is_added() || boxes.is_changed() || changed)
+        {
+            profile::REBUILDS.record();
+            centers.0 = boxes.posed(matrices);
+        }
+        if let Some((row, refresh)) = destination
+            && (changed || refresh)
+        {
+            profile::COMPARES.record();
+            if row != matrices {
+                *row = *matrices;
+                profile::WRITES.record();
+                return true;
+            }
+        }
+        false
+    }
+}
+
+// H.5 trial. Use the last completed update to avoid an extra ECS scan.
+// A pose edited before playback also counts as work. A wrong prediction
+// only changes the executor, never which characters advance or resample.
+#[derive(Resource)]
+pub(crate) struct Demand {
+    enter: usize,
+    leave: usize,
+    pub(crate) parallel: bool,
+    pub(crate) changed: usize,
+}
+
+impl Demand {
+    pub(crate) fn new(enter: usize, leave: usize) -> Self {
+        assert!(enter >= leave && leave > 0);
+        Self {
+            enter,
+            leave,
+            parallel: false,
+            changed: 0,
+        }
+    }
+
+    fn choose(&mut self) -> bool {
+        let threshold = if self.parallel {
+            self.leave
+        } else {
+            self.enter
+        };
+        self.parallel = self.changed >= threshold;
+        self.parallel
+    }
+}
+
+#[test]
+fn demand_hysteresis_uses_previous_updates() {
+    let mut selector = Demand::new(512, 384);
+    let modes = [0, 511, 512, 511, 384, 383, 384, 512].map(|n| {
+        selector.changed = n;
+        selector.choose()
+    });
+    assert_eq!(modes, [false, false, true, true, true, false, false, true]);
+}
+
 pub(crate) fn animate_parallel(
     playback: Playback,
+    mut previous: Local<(RotationSettings, bool)>,
     mut workers: ResMut<Workers>,
     mut finished: MessageWriter<AnimationFinished>,
     settings: Option<Res<VoxelRenderSettings>>,
-    mut query: Query<(Actor, Option<(&BoneBounds, &mut PosedCenters)>)>,
+    mut query: Query<WorkerActor>,
+    mut demand: Option<ResMut<Demand>>,
 ) {
+    let _timer = profile::PLAYBACK.start();
+    let refresh = playback.refresh_required(previous.0, &mut previous.1);
+    previous.0 = playback.settings();
     let Workers {
         batch,
         pool,
@@ -136,50 +249,41 @@ pub(crate) fn animate_parallel(
     } else {
         BatchingStrategy::fixed(*batch)
     };
-    let bypass = settings.is_some_and(|s| s.bypass_skinning);
+    let frame = Frame {
+        playback: &playback,
+        refresh,
+        bypass: settings.as_ref().is_some_and(|s| s.bypass_skinning),
+        bypass_changed: settings.as_ref().is_some_and(DetectChanges::is_changed),
+    };
     let settings = playback.settings();
     begin(locals, pool, settings);
-    query
-        .par_iter_mut()
-        .batching_strategy(strategy)
-        .for_each_init(
-            || locals.borrow_local_mut_or(|| Worker::new(settings, pool.as_ref())),
-            |worker, ((entity, mut pose, player, set, model, transition), bounds)| {
-                worker.rows += 1;
-                let actor = (entity, pose.reborrow(), player, set, model, transition);
-                if let Some(message) = playback.evaluate(&mut worker.sampler, actor) {
-                    worker.completed.push(message);
-                }
-                if let Some((boxes, mut centers)) = bounds {
-                    centers.0 = if bypass {
-                        boxes.posed(&[Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES])
-                    } else {
-                        boxes.posed(&pose.skin_matrices)
-                    };
-                }
-            },
-        );
+    // Keep one system and its change ticks, guide caches and completion
+    // ordering live across switches. Only change how we traverse this query.
+    let local = || locals.borrow_local_mut_or(|| Worker::new(settings, pool.as_ref()));
+    if demand.as_deref_mut().is_none_or(Demand::choose) {
+        query
+            .par_iter_mut()
+            .batching_strategy(strategy)
+            .for_each_init(local, |worker, actor| {
+                frame.evaluate(worker, actor, None);
+            });
+    } else {
+        let mut worker = local();
+        for actor in &mut query {
+            frame.evaluate(&mut worker, actor, None);
+        }
+    }
+    if let Some(mut demand) = demand {
+        demand.changed = locals.iter_mut().map(|w| w.changed).sum();
+    }
 
     publish(locals, pool);
-
-    // A thread's completion order has no relation to ECS iteration order.
-    // Only revisit the query on frames where at least one clip ended.
-    for worker in locals.iter_mut() {
-        for message in worker.completed.drain(..) {
-            assert!(pending.insert(message.entity, message).is_none());
-        }
-    }
-    if !pending.is_empty() {
-        for ((entity, ..), _) in &query {
-            if let Some(message) = pending.remove(&entity) {
-                finished.write(message);
-                if pending.is_empty() {
-                    break;
-                }
-            }
-        }
-        assert!(pending.is_empty());
-    }
+    finish(
+        locals,
+        pending,
+        &mut finished,
+        query.iter().map(|(((entity, ..), ..), _)| entity),
+    );
 }
 
 // Select the pool once per benchmark process. Bevy's pool is global.

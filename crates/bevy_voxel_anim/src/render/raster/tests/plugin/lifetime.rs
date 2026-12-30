@@ -28,10 +28,15 @@ use gpu_benchmark::supervision;
 // Resizes need separate admission. Finish all of them before requesting
 // the supervisor's final fixed-workload boundary pair.
 pub(super) fn host(path: VoxelPath) -> App {
+    host_with_playback(path, default())
+}
+
+pub(super) fn host_with_playback(path: VoxelPath, execution: crate::VoxelPlaybackExecution) -> App {
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
     let gpu = device();
     let mut app = supervised_with(&gpu, |app| {
-        app.insert_resource(VoxelRenderPreferences::new(path, default()))
+        app.insert_resource(execution)
+            .insert_resource(VoxelRenderPreferences::new(path, default()))
             .insert_resource(VoxelRasterBudget(LIMIT))
             .add_plugins(crate::VoxelAnimPlugin);
     });

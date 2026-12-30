@@ -32,14 +32,14 @@ const LOOPS: [&str; 8] = [
     "swimming forwards",
 ];
 
-struct Roster {
-    models: Vec<VoxelModelAsset>,
-    library: VoxelAnimationAsset,
+pub(crate) struct Roster {
+    pub(crate) models: Vec<VoxelModelAsset>,
+    pub(crate) library: VoxelAnimationAsset,
     cowboy: usize,
 }
 
 impl Roster {
-    fn load() -> Self {
+    pub(crate) fn load() -> Self {
         let root = PathBuf::from(std::env::var_os("RWR_DIR").unwrap())
             .join("media/packages/vanilla/models");
         let library = parse_animation_asset(
@@ -69,6 +69,30 @@ impl Roster {
         }
     }
 
+    fn player(&self, i: u16, count: u16, independent: bool) -> AnimationPlayer {
+        let name = if independent {
+            LOOPS[usize::from(i) % LOOPS.len()]
+        } else {
+            "running"
+        };
+        let clip = &self.library.clips[self.library.name_to_index[name]];
+        assert!(clip.looped && clip.end_time > 0.);
+        AnimationPlayer {
+            clip_name: name.into(),
+            time: if independent {
+                f32::from(i) / f32::from(count) * clip.end_time
+            } else {
+                0.
+            },
+            speed: if independent {
+                0.75 + f32::from(i % 11) * 0.05
+            } else {
+                1.
+            },
+            playing: true,
+        }
+    }
+
     fn scene(&self, count: u16, independent: bool) -> World {
         let mut world = World::new();
         let mut models = Assets::default();
@@ -88,27 +112,7 @@ impl Roster {
             } else {
                 n % rigs.len()
             }];
-            let name = if independent {
-                LOOPS[n % LOOPS.len()]
-            } else {
-                "running"
-            };
-            let clip = &self.library.clips[self.library.name_to_index[name]];
-            assert!(clip.looped && clip.end_time > 0.);
-            let player = AnimationPlayer {
-                clip_name: name.into(),
-                time: if independent {
-                    f32::from(i) / f32::from(count) * clip.end_time
-                } else {
-                    0.
-                },
-                speed: if independent {
-                    0.75 + f32::from(i % 11) * 0.05
-                } else {
-                    1.
-                },
-                playing: true,
-            };
+            let player = self.player(i, count, independent);
             let (slot, _) = table.allocate(&mut buffers).unwrap();
             let skeleton = world
                 .spawn((

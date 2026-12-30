@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.6C · Capture and export](#96c--verify-capture-and-export) approved at `b31247b`. Photographrwr now prefers Standard. [9.6D](#96d--measure-the-integrated-route) is next. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.7H.1 serial profiling](#97h1-results) complete on `feature/ultra-benchmark`. [H.1A](#97h1a--reuse-unchanged-paused-poses), [H.1B](#97h1b--reuse-bounds-and-pose-rows) and [H.1C](#97h1c--separate-playback-from-pose-evaluation) verified. [H.1D](#97h1d--cull-animation-with-conservative-bounds) CPU replay passed. [H.1E](#97h1e--verify-and-review-before-h2) approved. [H.2](#97h2--compare-bevy-batches-under-both-policies) measured both policies on `9404cf0` with test instrumentation. [H.3](#97h3--contiguous-batches-on-bevys-compute-pool) measured contiguous jobs on `05c026d`. Split staging accepted for further testing. [H.3E](#97h3e--skip-unchanged-staging-rows) approved dirty-row masks for further trials. Dense Vulkan rechecked. [H.5](#97h5--when-to-use-workers) measured in `f903535`. [H.6A](#97h6a--host-contract) investigated on `c3ee13c`. Review H approved. Bevy threading is now the app default. [H.6B](#97h6b--integrate-playback) verified on CPU. [H.6C](#97h6c--integrate-rendered-bounds-and-uploads) verified on CPU. [H.6D](#97h6d--verify-the-public-path) verified public playback and camera parity. [H.6E](#97h6e--qualify-and-review) measured on `2cab6af` plus test instrumentation. Opt-in workers retained. The user accepted the small-roster cost for now. [Threading experiments](#bevy-threading-overhead) deferred. Next review the remaining Stage 9 work at Checkpoint E. SIMD deferred. Keep LAB BENCH on serial `WhenVisible`. Rayon deferred. [Review G](#97g4--production-verification) retained adaptive Regional 64 at nine or more storage bindings and fixed capacity at eight with a 3 GiB budget. The unusually fast flat contour measurement remains unexplained. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -64,7 +64,11 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | [DX12 measured](#dx12-offset-results) · [Header decision approved](#empty-list-check) · [Measured](#8d-review-results) |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
-| 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D](#96d--measure-the-integrated-route) |
+| 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
+| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Qualification verified](#97d-results) · [E · Regional trial verified](#97e-results) · [F · Selector reviewed](#97f-results) · [Regional 64](#regional-64-promotion) |
+| 9.7G | [Combine Regional 64 with adaptive capacity](#97g--combine-regional-64-with-adaptive-capacity) | [G.1 · Pilots passed](#97g1-results) · [G.2 · Gameplay verified](#97g2-results) · [G.3 · Scale verified](#97g3-results) · [G.4 · Approved and verified](#97g4--production-verification) |
+| 9.7H | [Revisit parallel CPU pose evaluation](#97h--revisit-parallel-cpu-pose-evaluation) | [Baseline](#97h1-results) complete · [H.1A](#97h1a--reuse-unchanged-paused-poses) verified · [H.1B](#97h1b--reuse-bounds-and-pose-rows) verified · [H.1C](#97h1c--separate-playback-from-pose-evaluation) verified · [H.1D](#97h1d--cull-animation-with-conservative-bounds) CPU trial complete · [H.1E review](#97h1e--verify-and-review-before-h2) approved · [H.2](#97h2--compare-bevy-batches-under-both-policies) measured · [H.3](#97h3--contiguous-batches-on-bevys-compute-pool) accepted · [H.3E](#97h3e--skip-unchanged-staging-rows) approved · [H.5 measured](#97h5--when-to-use-workers) · SIMD deferred |
+| 9.7H.6 | [Production integration](#97h6--production-integration) | [A approved](#97h6a--host-contract) · [B verified](#97h6b--integrate-playback) · [C verified](#97h6c--integrate-rendered-bounds-and-uploads) · [D verified](#97h6d--verify-the-public-path) · [E measured](#97h6e--qualify-and-review) · Opt-in retained · Threading experiments deferred |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4248,15 +4252,1315 @@ After extracting camera reuse into a helper, one Vulkan rerun stopped before cap
 
 #### 9.6D — Measure the integrated route
 
-- [ ] Add a strict Ultra benchmark request for the [profile comparison](plan_00027_point_cloud_render_strategies.md#25d--review-promotion) after viewer admission works. Check the raster report for each measured frame. Compare Medium Classic, High Standard and Ultra Standard in one build. Include a hardware main-only control to separate the price of Standard from the cost of finding winners. Record fallback and exclude mixed frames.
+- [x] **D.1** Enable strict Ultra in timed LAB BENCH and validate its reports in the comparison harness.
+- [x] **D.2** Qualify the ordinary build on Vulkan and DX12. Compare full and partial grids, playing and paused.
+- [x] **D.3** Repeat the integrated profile controls with a hardware main-only reference, single-character fades and scale checks. Distinguish unsupported workloads from valid timings.
+- [x] **D.4** Verify the workspace and record the evidence and outstanding limits for Checkpoint E.
 
-- [ ] Repeat Stage 8 comparisons with composition included. Report opaque-only cost separately from fades. Run workspace formatting, locked checks, tests and strict Clippy. Verify the ordinary build separately from the opt-in prototype. Leave interactive `cargo dev` review to the user.
+- [x] Add a strict Ultra benchmark request for the [profile comparison](plan_00027_point_cloud_render_strategies.md#25d--review-promotion) after viewer admission works. Check the raster report for each measured frame. Compare Medium Classic, High Standard and Ultra Standard in one build. Include a hardware main-only control to separate the price of Standard from the cost of finding winners. Record fallback and exclude mixed frames.
 
-**Stage 9 outcome** — Record the selected scheduling route, image and depth comparisons, transparency limits, fallback behaviour and end-to-end costs for Checkpoint E. Keep any unresolved overlap or MSAA differences visible in the recommendation.
+- [x] Repeat Stage 8 comparisons with composition included. Report opaque-only cost separately from fades. Run workspace formatting, locked checks, tests and strict Clippy. Verify the ordinary build separately from the opt-in prototype. Leave interactive `cargo dev` review to the user.
+
+**D.1 · First entry.** The first supervised Vulkan Quick run aborted at frame 32. All 274 actors fell back to ComputeDirect on grid entry. The page upload ran in PrepareResources, after raster admission in Queue. Schedule it in QueueMeshes after GPU shader buffer preparation. The same pilot then composed 137,000 actor samples over 250 playing and 250 paused frames, with all 35 transition frames verified separately. The audit requires matching camera, generation and consecutive frame numbers, complete opaque composition and zero ordinary submissions. Initial pipeline warmup is outside the timing windows. Keep the audit enabled for first entry.
+
+**D.2 · Ordinary release.** Based on `89acd83`, Windows, RTX 5070 Ti, driver 617.42, vanilla `running`, 274 models and 577,013 source points. Build with `cargo build --locked --release --bin animatrwr`. SHA-256 starts with `DA605ACE51B4`. Run the following once per backend and grid with fresh output paths. The [supervisor](../../tools/gpu-benchmark/) drained the GPU after each update. All 32 processes recovered. Local results are under `target/gpu-benchmark/96d-{vk,dx}-{full,partial}`.
+
+```powershell
+.\scripts\Compare-LabBench.ps1 -Supervised -Baseline .\target\release\animatrwr.exe `
+    -BaselinePath compact-indirect -CandidatePath compute-raster -Pairs 2 -Preset quick `
+    -Grid full -Backend vulkan -PeakMiB 4864 -ResizeMiB 1024 -ReserveMiB 2048 `
+    -Output target/gpu-benchmark/96d-vk-full
+```
+
+800 × 600, 4× MSAA, opaque, headless. Average of the AB and BA run medians / p95s in ms. Noise is the larger absolute High A/A median difference across two pairs. The Quick series checks admission and direction. It is too small to establish a speedup.
+
+| Backend and grid | State | High Standard | Ultra Standard | A/A noise (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Vulkan full | Playing | 1.998 / 2.438 | 1.906 / 2.333 | 0.186 |
+| Vulkan full | Paused | 1.920 / 2.434 | 1.859 / 2.345 | 0.027 |
+| DX12 full | Playing | 2.525 / 3.158 | 2.352 / 2.938 | 0.296 |
+| DX12 full | Paused | 2.331 / 2.911 | 2.241 / 2.833 | 0.078 |
+| Vulkan partial | Playing | 2.136 / 2.634 | 1.966 / 2.485 | 0.161 |
+| Vulkan partial | Paused | 2.074 / 2.636 | 1.876 / 2.368 | 0.123 |
+| DX12 partial | Playing | 2.694 / 3.250 | 2.421 / 3.010 | 0.071 |
+| DX12 partial | Paused | 2.551 / 3.132 | 2.303 / 2.862 | 0.094 |
+
+Full coverage was 137,000 per run. Moving partial membership varied between 90,593 and 90,646 submissions across 500 samples. Partial medians favoured Ultra by 8–10% in these two pairs. Maximum whole-board growth above each process's idle reading (High / Ultra) was 478 / 477 MiB Vulkan full, 441 / 440 MiB DX12 full, 477 / 733 MiB Vulkan partial and 439 / 693 MiB DX12 partial. Changing membership can require simultaneous old and replacement scratch. These are board readings, not isolated resource sizes.
+
+**D.3 · Integrated controls.** [Raw run summaries](ref/plan_00025_integrated_profiles.csv) retain both medians, p95s, final visible counts and peak allocations. Build `cargo test --release --locked -p animatrwr --lib --no-run --features visibility-probe` (SHA-256 prefix `A13E9AB8A4D1`). Only the hardware main-only switch needs the feature. Use the [offscreen tests](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) with `RWR_DIR` set, `RUST_LOG=warn`, and DXC available for DX12. For each backend run the following with fresh labels and directories. The two timing series use forward and reverse profile order.
+
+```powershell
+$env:RWR_VIEW_PROFILE = 'ultra'
+python -B tools/gpu-benchmark/supervise.py --case $label --backend $backend `
+    --peak-mib 4864 --resize-mib 1024 --reserve-mib 2048 --deadline 240 `
+    --output "target/gpu-benchmark/96d-controls/$label/guard" `
+    -- $testExe --ignored --nocapture --test-threads=1 raster_intervals
+```
+
+Use `main`, `medium`, `high`, `rings`, `ultra` for `raster_intervals`. These 1,920 × 1,080 views include Bevy composition, the camera target conversion and the GPU completion wait. UI hidden, 4× MSAA, 16 settling updates followed by 120 checked host intervals per state. Values are the means of two playing medians in ms. Paused intervals are in the CSV. The live grid evaluates ECS animation. [8F](#8f-results) replayed grid poses and used empty scene depth, so subtracting those timings would misstate compositor cost.
+
+| Backend and scene | Hardware main | Medium Classic | High Standard | Ultra without foreground search | Ultra Standard |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan near cowboy | 1.341 | 1.240 | 2.465 | 2.612 | 2.615 |
+| Vulkan full · 274 | 1.737 | 1.989 | 3.124 | 3.112 | 3.156 |
+| Vulkan partial · 211 at last sample | 1.763 | 2.155 | 4.410 | 3.651 | 3.696 |
+| DX12 near cowboy | 1.448 | 1.497 | 3.022 | 2.924 | 3.013 |
+| DX12 full · 274 | 2.065 | 2.292 | 3.682 | 3.489 | 3.490 |
+| DX12 partial · 211 at last sample | 2.086 | 2.451 | 5.080 | 3.926 | 3.959 |
+
+- Hardware main skips the second Medium instance. Classic added 0.23–0.39 ms on the moving grids. High changes both submission and contours, so High minus main includes compaction too. Ultra's partial view was 0.71 ms faster than High on Vulkan and 1.12 ms faster on DX12. Full-grid Ultra peaked at 533 / 548 MiB allocated on the device against High's 400 / 420 MiB. Peak board growth across the HD and fade processes was 1,246 / 1,208 MiB. Board readings cover each whole process, including scene changes.
+- The test-only `rings` control removes just the call to `foreground_ink` in the embedded shader. The playing grids differed by at most 0.05 ms on average across the two runs per profile. Signs varied across individual runs. Both APIs changed 211 pixels in the partial capture when that search was removed. Keep the overlap fix.
+- For `raster_pair_intervals` use `medium`, `high`, `ultra`. At 800 × 600 keep the paused cowboy and panda fixed, camera 22.5 units away, then enable proximity on the same view. Check a single private draw on High or one partial composite on Ultra throughout the fade samples. The table reports mean median ms for opaque → one partial actor. Proximity remains disabled in the CLI benchmark.
+
+| Backend | Medium | High | Ultra |
+| --- | ---: | ---: | ---: |
+| Vulkan | 1.396 → 1.488 | 2.387 → 2.531 | 2.078 → 2.360 |
+| DX12 | 1.613 → 1.768 | 2.924 → 3.233 | 2.407 → 2.763 |
+
+**Scale limit.** The [layout test](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) checks both 8F actor distributions before allocating. The one-million-point layouts pass dispatch sizing. At 10 million points, 50 × 200,000 and 5,000 × 2,000 need 78,150 and 80,000 ranges against 65,535 per dimension. Even after splitting dispatches, the worst-case reference list alone is 2.56 GB, above the 2 GiB view allowance. No integrated 10-million timing or 60 FPS claim. Revisit dispatch splitting with adaptive tile capacity before another stress run.
+
+**D.4 · Verification and Checkpoint E proposal.** Retain explicit Ultra and the existing Auto policy. Use the compute pass after opaque geometry and before transmissive and transparent geometry. Keep the hardware routes for compatibility. Review memory and frame tails before changing defaults.
+
+- Both backends passed `raster_catalogue` and `raster_overlap` with fresh `RWR_CAMERA_OUTPUT` directories. All 18 corresponding RGBA pairs matched byte for byte. The opaque wall blocked the character, the transparent pane blended, and all 3,382 tested foreground ink pixels survived overlap on each API. The earlier 9.6B differences on other fixtures, subpixel coverage, depth ties and transparent intersections remain open. A second partial actor still requires whole-view fallback. All 38 supervised control and image processes recovered.
+- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` (652 passed, 161 ignored), the opt-in release library suite (215 passed, 32 ignored), and `scripts/benchmark/Test-Report.ps1` passed. Ignored GPU filters above ran separately. Strict `cargo clippy --locked -p bevy_voxel_anim --all-targets --no-deps -- -D warnings` passed with and without `visibility-probe`.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` failed on existing empty-assert diagnostics and unfulfilled lint expectations in `hollowrwr`, `rwr_data` and `bevy_rwr_assets`. The focused application check also reported existing warnings outside the changed lines. Leave interactive `cargo dev` review to the user.
+
+
+
+### 9.7 — Scale the integrated renderer
+
+Can Ultra reproduce the [8F stress test](#8f-results) with Bevy composition inside the existing 2 GiB aggregate budget? [9.6D](#96d--measure-the-integrated-route) found two independent limits. Projection exceeds 65,535 workgroups along X. Reserving 64 four-byte references per point requires 2.56 GB for IDs alone at ten million points, exceeding both the measured binding limit and our budget. Keep normal gameplay as the primary performance target.
+
+#### 9.7A — Dispatch across two dimensions
+
+- [x] Use the device limit in [layout sizing](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) and [pipeline dispatch](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs). Keep one row for small jobs. Split larger jobs across X and Y with one dispatch per kernel. Check skinning jobs, projection ranges and tile count and scatter separately.
+- [x] Flatten workgroup coordinates in WESL with `group.y * num_workgroups.x + group.x`. Preserve per-actor rounding in [projection](../../crates/bevy_voxel_anim/src/shaders/raster/compact.wesl) and global point order in [count and scatter](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl). Guard padded groups before indexing, respecting barriers and subgroup operations.
+- [x] Test one below, at and above the row limit. Force short rows on a small scene and compare ranks, winners and colours with one row. Check 78,150 and 80,000 projection ranges without allocating the historical worst-case buffers. Keep binding and budget checks active.
+
+##### 9.7A results
+
+Based on `a6e1139`. Choose the fewest rows allowed by the device and balance the width across them. Each stage still dispatches once. The skinning and projection kernels check padded workgroups against their respective buffer lengths. Count and fill use the same dense point index and reject lanes past the region's point count. Screen tiles, scan blocks and other renderer paths keep their existing limits.
+
+| Input | Skinning groups | Projection groups | Count and fill groups |
+| --- | ---: | ---: | ---: |
+| 35 × 1,923, forced limit 32 | 18 × 2 | 32 × 18 | 31 × 17 |
+| 50 × 200,000, limit 65,535 | 4,900 × 1 | 39,075 × 2 | 39,063 × 2 |
+| 5,000 × 2,000, limit 65,535 | 5,000 × 1 | 40,000 × 2 | 39,063 × 2 |
+
+The last two rows are host-only layout checks. Both pass dispatch sizing and still reject the 2.56 GB ID list at a 2 GiB binding limit. Simulating a wider binding still fails the aggregate 2 GiB budget. Actual ten-million-point rendering remains pending [9.7B–D](#97b--measure-demand-and-reuse-tile-lists).
+
+**GPU parity.** The [split dispatch regression](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/dispatch.rs) renders 35 paused pink cowboys at 256 × 256 with 4× MSAA. It first uses the device limit, then caps it at 32 to force padding in all three layouts. All 67,305 source ranks retained their owners. BLAKE3 prefixes for the source table (`45a6cacadd71`), raw winners (`b512f6814cb4`), outlined samples (`86c899374c4a`) and final image (`03971d32eb9b`) matched within and across Vulkan and DX12 in debug and release on the RTX 5070 Ti.
+
+**Reproduction.** Build with `cargo test --locked -p bevy_voxel_anim --release --lib --no-run`. Use the [9.6D supervisor](#96d--measure-the-integrated-route), installed vanilla `RWR_DIR`, `RWR_VIEW_HDR=1` and `RWR_VIEW_WIDTH=320`. Run each ignored test in a separate process with `--exact` and prefix `render::raster::tests::plugin::`. Both backends passed `dispatch::verify_split_dispatch`, `verify_bevy_plugin` (budget fallback and recovery) and `composition::verify_scene_composition` (depth and fade). All six release processes recovered. Local logs are under `target/gpu-benchmark/97a/`. The first debug fixture tried to position actors before spawning completed. Set the pending transform instead. The initial Vulkan fallback run lacked the required width and was repeated with the settings above.
+
+**Checks.** `cargo test --locked -p bevy_voxel_anim` passed 270 tests including doctests, with 116 ignored by default. Formatting, locked workspace all-target checking and strict renderer Clippy with and without `visibility-probe` passed. No frame-time claim from these correctness checks.
+
+#### 9.7B — Measure demand and reuse tile lists
+
+- [x] Instrument the prefix totals separately from timings. Include the shared bin for footprints spanning more than 64 tiles. Record typical, p95 and peak references per point for still and moving full and partial grids, zoom sweeps and a private fade. The vanilla grid reserves 140.9 MiB for IDs. Verify the earlier estimate of roughly 702,000 references for 577,013 points on the integrated path.
+- [x] Compare fixed capacity with a reusable per-pass allocation. Choose initial capacity, growth headroom and delayed shrink from observed demand. Account for shared inputs, concurrent views, private passes and overlapping old and replacement buffers. Check each binding independently.
+
+**Review after B** — Compare occupancy and projected savings. Keep smaller allocations experimental until C proves complete recovery.
+
+##### 9.7B results
+
+Based on `1f789ef`. The [test-only probe](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/demand.rs) reads the last scan block's base, the shared header's local offset and count, and the status word after composition. Their first three values sum to the total IDs, including one for each footprint over 64 tiles. Keep these synchronous reads outside timings. Production still reserves 64 IDs per point.
+
+The 274-model vanilla grid at 0.35 s submitted 577,013 points. The 1080p full and partial grids used 702,875 and 701,672 IDs, respectively, against the earlier standalone counts of 702,868 and 701,671. The historical estimate holds. The small differences remain unattributed. Four repeats of each fixed pose gave identical totals. The partial view submitted 436,478 points at rest and 433,533–438,495 across motion.
+
+| Case | 1080p median / p95 / max IDs per point | 1440p median / p95 / max | Peak IDs at 1080p / 1440p | Peak shared IDs at 1080p / 1440p |
+| --- | --- | --- | --- | --- |
+| Full still | 1.218 / 1.218 / 1.218 | 1.300 / 1.300 / 1.300 | 702,875 / 749,875 | 0 / 0 |
+| Full moving | 1.220 / 1.222 / 1.223 | 1.298 / 1.302 / 1.302 | 705,591 / 751,266 | 0 / 0 |
+| Partial still | 1.608 / 1.608 / 1.608 | 1.883 / 1.883 / 1.883 | 701,672 / 821,760 | 0 / 0 |
+| Partial moving | 1.607 / 1.615 / 1.617 | 1.883 / 1.895 / 1.899 | 704,579 / 824,551 | 0 / 0 |
+| Cowboy zoom | 7.801 / 35.725 / 39.393 | 7.698 / 40.767 / 42.617 | 75,753 / 81,952 | 1,033 / 1,520 |
+| Cowboy private fade | 2.931 / 8.531 / 9.218 | 1.055 / 3.309 / 4.561 | 17,727 / 8,771 | 1,021 / 1,169 |
+
+Each ratio divides that frame's ID total by its submitted point count, including clipped points. Use nearest-rank p95. Sample 44 evenly spaced `running` phases per moving grid, then 64 phases each for the 320→16 unit logarithmic zoom and 29→16 unit linear fade measured from the skeleton capsule. The 1,923-point cowboy uses the 15–30 fade range only in the private sweep. Shared entries can reduce storage at close range while increasing shading work. These counts give no timing result.
+
+**Reuse.** The [448 paired measurements](ref/plan_00025_tile_demand.csv) matched exactly between Vulkan and DX12. On each API and resolution the grid test held one 1,731,039-ID buffer across both views in succession. It replayed each frozen pose, including ten changes of submitted point count during partial motion. All 384 replays matched the fixed total and shared count with zero status. Outlined sample BLAKE3 hashes matched on frames 0, 25 and 47 in both grids, 24 comparisons in all. The CSV records each matched pair once. A blank hash means counts only.
+
+The full grid's fixed list uses 140.87 MiB. The trial uses 6.60 MiB, **95.3% less ID capacity**. The largest grid demand used 47.6% of that pool. The test keeps both buffers charged and restores the original after each replay. This verifies the smaller binding and its reuse, without claiming measured VRAM or frame-time savings.
+
+**Review decision.** The replay and estimates below used 3×. Carry [4× and a 1 MiB floor](#97c--recover-overflow-in-the-same-frame) into C to allow more room for mixed distances and camera changes. The 42.617 peak is a whole-pass average for one close character. Measure the mixed case explicitly in D.
+
+**Admission estimates in MiB.** Apply [layout sizing](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) with 5,227,200 shared input bytes charged once. Conservatively round jobs and ranges up by at most one per additional actor. Include each pass's scratch and camera charge even for the private cowboy. Check each buffer against both device limits. These are logical projections with no device allocation at 4K.
+
+| Size | Full fixed | Full trial | Two trial views or full pass replacement | Trial plus private fade | Trial while replacing only IDs at 1.5× capacity |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p | 465.4 | 331.2 | 657.3 | 624.8 | 341.1 |
+| 1440p | 693.4 | 559.1 | 1,113.2 | 1,080.6 | 569.0 |
+| 2160p | 1,344.6 | 1,210.3 | 2,415.6 | 2,383.0 | 1,220.2 |
+
+At 4K two whole passes exceed 2 GiB even with smaller lists. Keep the admission fallback. Prefer replacing the ID binding independently, accounting for both buffers until safe release. At ten million points the 3× trial would reserve 120 MB for IDs. Neither that workload nor sudden overflow has been qualified here.
+
+**Reproduction.** Use the 9.7A release test build and [supervisor](../../tools/gpu-benchmark/supervise.py) with `--peak-mib 4864 --resize-mib 1536 --reserve-mib 2048 --deadline 240`. Set `RWR_DIR`, `RWR_VIEW_HDR=1`, `RWR_VIEW_WIDTH` to 320 for pilots then 1920 and 2560, and `WGPU_DX12_COMPILER=dxc` with the x64 Windows SDK DXC on PATH. Run one process per API, size and test with `--ignored --nocapture --test-threads=1 --exact render::raster::tests::plugin::demand::grid` or the sibling `zoom` test. Under `target/gpu-benchmark/97b/`, the eight measurement and four grid replay processes passed both supervisor boundaries and recovered. Peak adapter growth was 1,511 MiB. Two earlier 320 px pilots correctly failed the private-pass assertion. Align the camera to the bind capsule and use ComputeDirect for fallback so the host installs fade extraction. Both pilots recovered.
+
+`cargo fmt --all --check`, locked workspace all-target checks and strict renderer Clippy with and without `visibility-probe` passed. `cargo test --locked -p bevy_voxel_anim` passed 270 tests including doctests, with 118 ignored by default. No interactive review or production change.
+
+#### 9.7C — Recover overflow in the same frame
+
+**C.1 · Size and reuse each pass independently**
+
+- [x] Start with `min(64 × points, max(262144, 4 × points))` four-byte IDs per nonempty pass. The 1 MiB minimum stops at the worst case, so passes up to 4,096 points have guaranteed space. Four is a pool average. Each projected voxel still enters up to 64 local lists or one shared list. Skip empty passes.
+- [x] Reuse capacity across visible roster changes. Keep opaque, private fade and simultaneous camera allocations independent. Check each binding and charge shared pages once, including both outgoing and incoming buffers against the 2 GiB budget. Prefer replacing only the ID buffer.
+- [x] Use asynchronous completed samples from the same pass and device generation. Above 80% utilisation, target `ceil(1.5 × demand)` for 50% headroom. Cap growth at the current worst case. After 120 consecutive samples below one third, shrink to the larger of the current initial allowance and 1.5× the window peak, bounded by that worst case. Reset the window on a higher sample or resize. Skip changes that would not grow or shrink in the intended direction.
+- [x] Test empty input, 4,095–4,097 points, the 1 MiB crossover at 65,536 points, checked arithmetic, stale feedback, threshold oscillation and denied replacements. Treat 80%, one third and 120 samples as tuning values to verify.
+
+**C.2 · Guarantee complete output on a capacity miss**
+
+- [x] Use the current frame's GPU prefix total to guard scatter and shading. Distinguish arithmetic overflow from insufficient capacity. Previous totals may guide future allocations. Avoid synchronous CPU readback.
+- [x] Compare bounded rebins that preserve winners across batches with a complete same-frame fallback. Verify how the fallback can run after ordinary draws have been suppressed. Reject unsupported views before admission if recovery cannot be guaranteed. Never truncate IDs or present partial lists.
+- [x] Force exact fit, one reference over, repeated overflow, sudden zoom, grid switches and a fading foreground actor. Compare per-sample winners, depth and colour with fixed capacity on Vulkan and DX12. Report recovery frequency, cost and subsequent capacity. Exclude fallback and mixed frames from strict Ultra timings.
+
+**Review after C** — Require correct output and bounded memory before enabling adaptive allocation for qualification.
+
+##### 9.7C results
+
+**Allocation.** Only the supervised tests in [`raster/tests/plugin`](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/) select adaptive lists. Each pass has its own pool and 16-byte asynchronous sample in [`raster`](../../crates/bevy_voxel_anim/src/render/raster/)`/capacity.rs`. The last scan block and shared header give the complete demand even on overflow. A late callback can only update its original pool. A denied resize can keep the previous allocation if it still fits one shared ID per point. Otherwise admission fails before Ultra takes ownership. The 2 GiB check includes overlapping allocations and counts shared input pages once.
+
+**Same-frame recovery.** The GPU already knows the prefix total when scatter starts. If it exceeds capacity, [scatter](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) clears the existing winner buffer and competes directly for the four samples of each covered pixel using packed reverse depth and original rank. Squares covering more than 64 tiles still use one shared ID each. [Shading](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl) merges those winners before scene depth and contours. This works after the billboard queue has been suppressed and requires no extra full-screen buffer. The clear dispatch checks status even on normal frames. Measure its overhead in D. Arithmetic overflow is a separate error prevented by the 64 × point limit.
+
+**Alternative considered.** With 262,144 IDs, a guaranteed batch fits 4,096 points at 64 references each. The 17,307-point zoom would take five rounds of counting, scanning, scattering and shading. Each round would need to keep the global winner ranks and the union of occupied tiles for contours. At ten million points with a 4× pool that becomes 16 rounds. This is a work bound. We implemented and timed only direct recovery, which reuses the original counts and projection.
+
+**Results on Vulkan and DX12.** At 320 × 180 and 1,920 × 1,080 the per-pass BLAKE3 comparisons matched each backend’s fixed-capacity control byte for byte, including all four samples of winner identity, depth and outlined colour. Checked the first frame after each cut, three consecutive forced misses, another after nine more short frames, a private fade and a second camera removed and restored with outstanding feedback.
+
+| 1080p case | Demand in IDs | Adaptive capacity | Result per API |
+| --- | ---: | ---: | --- |
+| Full → partial → full grid, 274 → 211 → 274 actors | 702,875 → 701,672 → 702,875 | 2,308,052 throughout | Same pool, zero misses in three checked frames |
+| Nine overlapping cowboys, distance 250 → 48 | 68,921 → 546,988 | 262,144 → 820,482 after feedback | One miss in three checked frames including the repeat. Retained the output buffer on growth. |
+| Exact fit versus one ID short, same zoom | 546,988 including 1,144 shared | 546,988 or 546,987 | Exact fit stayed on lists. Every checked short frame recovered. |
+| Eight opaque actors and one private fade | 190,202 and 37,196 | Forced 37,195 each | Both recovered together. Next frame used 285,303 and 123,072 independently. |
+
+The full grid reserved **8.8 MiB** for IDs against **140.9 MiB** fixed. This saving applies to the ID buffer alone. The smaller pilot needed no automatic recovery. The zoom repeat grew immediately because verification drained the previous frame. Live callbacks can take longer.
+
+| 1080p zoom, nine-frame median | Exact fit | One short | Extra time |
+| --- | ---: | ---: | ---: |
+| Vulkan | 4.10 ms | 6.73 ms | 2.63 ms |
+| DX12 | 5.79 ms | 6.65 ms | 0.86 ms |
+
+These are short, serial CPU + GPU wall measurements with a device wait and hashing outside the sample. Keep them separate from strict Ultra timing. Carry direct recovery into D for review of ordinary overhead and exposure to long runs of misses.
+
+**Reproduce from the 9.7C working tree on `ed90b45`.** Build with `cargo test --locked -p bevy_voxel_anim --release --lib --no-run`. Use the [9.7B supervisor settings](#97b-results) at widths 320 then 1920 with exact filters `render::raster::tests::plugin::recovery::grid` and `render::raster::tests::plugin::recovery::recovery`. All eight final processes under `target/gpu-benchmark/97c/*-final` passed both boundaries and recovered. Maximum sampled board growth was 1,247 MiB. An earlier debug pilot rejected a forced limit below one ID per opaque point and recovered. The fixture now enforces that minimum separately for each pass.
+
+`cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict all-target Clippy for `bevy_voxel_anim` with and without `visibility-probe` passed. `cargo test --locked -p bevy_voxel_anim` passed 273 tests including doctests, with 120 ignored by default. No interactive run or ten-million-point qualification in C.
+
+#### 9.7D — Retest ten million points
+
+- [x] Qualify normal gameplay first. Keep the 64-tile cutoff fixed. Compare worst-case capacity with C at 1080p and 1440p against the [9.7B traces and sample hashes](#97b-results). Include full and partial motion, solo zoom, private fade, abrupt camera cuts and one close actor among 20 and 100 characters. Measure actual submitted points, peak demand, resizes and same-frame recoveries.
+- [x] Recalculate admission with the approved 4× pool. The 577,013-point grid starts at 8.80 MiB for IDs and ten million points at 160 MB. Include an overlapping replacement, concurrent capture and a private pass. Check 4K admission before allocation and record any whole-view fallback separately.
+- [x] Preflight both 8F distributions, 50 × 200,000 and 5,000 × 2,000. Check model and page limits, dispatch dimensions, binding sizes and peak reservations before allocation. Ramp from one million to ten million visible input points. Record any blocked tier and the last verified size.
+- [x] Follow the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12 at 1,920 × 1,080, 4× MSAA, Standard outlines. Verify hashes and complete composition before timing. Report median, p95, frames over 16.67 ms, peak allocations, board growth and recovery. Keep standalone 8F timings separate.
+- [x] Repeat the matched 9.6D cowboy, grid and fade controls against `7952a67`. Separate reserved ID bytes from measured memory growth. Record the stable 64-tile control for E.
+
+**Review after D** — Check ordinary frame times, peak memory and recovery behaviour before changing how oversized footprints are binned. Treat ten million points as a stress target.
+
+##### 9.7D results
+
+Working tree on `8123583`, RTX 5070 Ti, 4× MSAA, Standard outlines. **Both layouts composed ten million submitted points on both APIs.** Keep the 4× trial and 64-tile cutoff as E’s control. The 5,000-actor case missed 60 Hz even with no oversized entries. Investigate per-actor work separately before attributing that gap to binning. Ordinary Ultra and strict LAB BENCH still use fixed capacity.
+
+**Gameplay first.** In the [adaptive replays](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/demand.rs), all 896 actor, point and ID counts matched the [B traces](ref/plan_00025_tile_demand.csv) across 1080p and 1440p on both APIs. All 24 recorded outlined hashes matched. Full and partial grid motion, solo zoom and private fade stayed within capacity. [Abrupt cuts](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/recovery.rs) reused the full-grid pool through partial and back. One close cowboy moved through distances 100, 48, 35, 26, 16 and 100 among distant actors. All 48 crowd comparisons matched fixed raw and outlined samples. No pool resize during either crowd sweep or recovery in these checks.
+
+| Submitted workload | Peak IDs at 1080p / 1440p | Initial adaptive IDs |
+| --- | ---: | ---: |
+| 274 models, 577,013 points | 705,591 / 751,266 | 2,308,052 |
+| 20 cowboys, 38,460 points | 127,172 / 121,291 | 262,144 |
+| 100 cowboys, 192,300 points | 373,330 / 400,145 | 769,200 |
+
+**Admission.** Conservative grid reservations in MiB below include shared pages once. Replacement grows the ID pool by 50% while the old pool is live. Capture assumes another grid at the same resolution. The private pass has one cowboy. At 4K the three combinations above 2 GiB fail admission in the CPU test. No 4K GPU allocation or observed fallback is claimed here.
+
+| Size | Grid | During replacement | With private pass | With capture | With both |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p | 333 | 347 | 627 | 662 | 955 |
+| 1440p | 561 | 574 | 1,083 | 1,118 | 1,639 |
+| 2160p | 1,212 | 1,226 | 2,385 | 2,420 | 3,593 |
+
+**Integrated scale.** The [qualification fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) checks poses, dispatch, buffers, bindings and the view budget against device limits before spawning. It shares one synthetic model per workload, advances independent running phases through serial ECS playback and applies the 8F motion adjustment. The timed interval includes that setup per frame, Bevy composition and a GPU wait. The standalone 8F numbers use a different host. At 1080p, one, five and ten million points all passed. The [per-run CSV](ref/plan_00025_97d_scale.csv) includes four BLAKE3 hashes over raw and outlined samples, identical at the device dispatch limit and a forced 2,048-group limit and across APIs.
+
+| Ten million points | Median range (ms) | Worst p95 (ms) | Over 16.67 ms / 72 | Peak allocated (MiB) | Peak board growth (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan, 50 × 200,000 | 5.65–5.66 | 6.38 | 0 | 1,115 | 1,766 |
+| DX12, 50 × 200,000 | 6.08–6.19 | 7.04 | 0 | 1,121 | 1,780 |
+| Vulkan, 5,000 × 2,000 | 19.03–19.17 | 23.35 | 72 | 1,117 | 1,757 |
+| DX12, 5,000 × 2,000 | 19.64–19.82 | 23.39 | 71 | 1,124 | 1,727 |
+
+The 40 million ID pool costs **160 MB** against the fixed 2.56 GB. Peak demand was 13,576,212 and 13,652,136 IDs respectively. Logical view estimates were 906 and 914 MiB, reaching 1,657 and 1,666 MiB with overlapping dispatch layouts and a reused ID pool. Peak allocations come from wgpu during timing. Board growth covers the whole supervised process including verification. Every scale phase used zero shared IDs. No measured frame required direct recovery or lost composition.
+
+**Viewer controls.** Matched the [9.6D setup](#96d--measure-the-integrated-route) against the original `7952a67` release test binary. All 15 catalogue and six fade frames per backend matched byte for byte. The [viewer CSV](ref/plan_00025_97d_viewer.csv) records two runs per side including paused controls. Values below are the mean of the two medians in ms. The pair uses 800 × 600, the playing cases 1080p.
+
+| Scene | Vulkan fixed → adaptive | DX12 fixed → adaptive |
+| --- | ---: | ---: |
+| Running cowboy | 2.673 → 2.753 | 3.146 → 3.275 |
+| Full grid | 3.398 → 3.494 | 3.717 → 3.824 |
+| Partial grid | 4.160 → 4.284 | 4.324 → 4.226 |
+| Paused opaque pair | 2.178 → 2.211 | 2.658 → 2.695 |
+| Paused private fade | 2.516 → 2.456 | 3.068 → 3.118 |
+
+Full-grid peak allocations fell by about **132 MiB** on both backends, consistent with 140.87 → 8.80 MiB reserved for IDs. The moving full grid cost roughly 0.1 ms more on each API. These short runs compare complete builds and cannot isolate feedback cost. None of the 3,840 adaptive intervals exceeded 16.67 ms or required recovery. The original executable did not emit over-budget counts. Board growth in the CSV is per process and repeats across its scenes.
+
+**Implication for E.** On a capacity miss, [recovery](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) bypasses the local lists for footprints touching up to 64 tiles. Larger footprints still take one shared ID each. [Shading](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl) merges the two sets of winners. Regional bins could reduce shared traversal during recovery if their storage is guaranteed to fit. Keep the one-ID shared route as a fallback when regional references would exceed capacity. Retest forced misses separately and measure their frequency as well as their cost.
+
+**Reproduce.** Use the [9.6D supervisor](#96d--measure-the-integrated-route) with 4,864 MiB peak, 1,536 MiB resize, 2,048 MiB reserve and a 300 s deadline. Set `RWR_VIEW_HDR=1`, `RWR_VIEW_PROFILE=ultra`, installed vanilla `RWR_DIR` and DXC for DX12. Use a fresh directory under `target/gpu-benchmark/97d/` per process. Run exact ignored names with one test thread.
+
+- Build `cargo test --locked -p bevy_voxel_anim --lib --no-run`. Use prefix `render::raster::tests::plugin::` and run `demand::adaptive_grid`, `demand::adaptive_zoom`, `recovery::grid` and `recovery::crowd` with `RWR_VIEW_WIDTH` 1920 and 2560. Run `qualification::preflight` separately without a GPU.
+- After 320 px pilots, build with `--release` (SHA-256 prefix `ACF8F9B83B9A`). Run `qualification::scale_dense` and `qualification::scale_many` at 1920 with `RWR_SCALE` 1, 5 and 10. Repeat 10 in reverse backend and workload order. Each run verifies four phases twice, warms 12 frames and times 36.
+- Build `cargo test --release --locked -p animatrwr --lib --no-run --features visibility-probe` (`03F015DF7064`). Set `RWR_ADAPTIVE_TILES=1` only for the candidate. Use prefix `plugins::viewer::tests::offscreen::colour::raster::`, compare `raster_catalogue` and `raster_fade` with `RWR_CAMERA_OUTPUT` set, then run `raster_intervals` and `raster_pair_intervals` in fixed, adaptive, adaptive, fixed order. Exclude setup failures from evidence. The corrected host installs the trial during render startup. Use exact filters because `raster_fade_visibility` requires High.
+
+**Checks.** `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict all-target renderer Clippy with and without `visibility-probe` passed. The default renderer suite passed 274 tests including doctests, with 125 ignored. The viewer library passed 215 with 30 ignored. Supervised GPU tests above ran separately. Additional strict viewer Clippy remains blocked by two existing catalogue findings and 18 application findings outside the changed files. No interactive `cargo dev` run.
+
+#### 9.7E — Bin oversized voxels by region
+
+At 1440p, frame 45 of the [9.7B zoom sweep](#97b-results) stored only 5,162 IDs, including 1,520 shared entries. The [current shader](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl) visits those entries from all 57,600 tiles. That implies 87,552,000 candidate visits before local clipping. Measure the time separately. [4D.2](#4d2-results) favoured flat lists for grids and two levels for large close-ups.
+
+- [x] **E.1 · Establish the cost.** Use D's 64-tile control. Compare experimental cutoffs 16, 32, 64 and 128 on identical poses. Isolate routing from allocation changes with sufficient capacity and checked prefix bounds for each variant. Keep 64 as the shipping cutoff.
+- [x] **E.2 · Route selectively.** Keep ordinary footprints in 8 × 8 px tile lists. For footprints over 64 tiles, test one ID per touched 64 × 64 px region. Reserve the global list for exceptionally broad footprints. Choose that crossover from measured region counts and traversal cost. Route each candidate through exactly one tier. Preserve the per-point reservation bound or revise admission and recovery before testing.
+- [x] Have each tile read its own list, its enclosing region's list and the global list directly. Avoid expanding regional IDs back into fine lists. Check clipped edge regions, exact boundaries, empty local lists with regional hits, identical count and scatter decisions, ties, MSAA coverage and overflow across all three tiers.
+- [x] **E.3 · Compare.** Repeat D's mixed-distance scenes, extreme zoom, fading and distant controls on Vulkan and DX12. Compare winners, depth and outlined hashes first. Separately collect per-tier IDs, candidate visits, rejected bounds, atomic operations, prefix and header storage, binning and shading times, median and p95 frame times. Include the overhead when no regional entries exist.
+
+**Review after E** — Retain selective regions only if close-ups improve without compromising common grid workloads, memory bounds or same-frame correctness. Keep the flat 64-tile route as the reference pending review.
+
+##### 9.7E results
+
+**Routing.** The [supervised experiment](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/routing.rs) on `e03dabc` leaves the ordinary renderer on flat 64. [Count and scatter](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) share a half-open footprint test. Up to 64 touched 8 × 8 px tiles use fine IDs. Larger footprints enter one list per touched 64 × 64 px region up to the experimental limit, then one global list instead. Each tile reads its own, its region’s and the global list. [Contours](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) include the neighbouring regions when rejecting empty blocks.
+
+The existing checked scan covers the extra headers. The per-point bound stays 64 for the regional designs. Only the flat 128 comparison tightens the point limit for u32 prefix safety. Headers, cursors and block prefixes together cost 6,128 extra bytes at 1080p and 11,052 at 1440p. The ID pool was held at 16 MiB across routes outside forced misses. ID demand still matters. At 1440p zoom the total grew from 5,162 to 10,692 even as visits fell by 99.5%. Both fit the cowboy’s initial adaptive reservation of 123,072 IDs.
+
+**Overflow.** The GPU still resolves fine footprints directly on a miss. It subtracts the fine prefix to fit the remaining lists at the front of the same pool. If those lists alone exceed capacity, every oversized point instead gets one global ID. [Shading](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl) reads the actual scatter count in that case. No additional winner surface or CPU decision. Measure miss frequency separately from the cost of deliberately short allocations.
+
+**Parity and memory.** All seven routes matched the control’s combined BLAKE3 of raw winners, depth and outlined samples in [36 frozen runs](ref/plan_00025_97e_checks.csv). The two APIs also matched each other. All 120 forced misses returned status 2 and matched the same frame. Two additional boundary runs exercised clipped final regions, an exact 64 px edge and its 1/256 px extension, sample positions, ties, and both overflow branches down to a pool of one ID per point. The largest board increase during the sweep was 1,010 MiB. Applying [D’s initial capacity](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) to the captured demand predicts the same misses for both designs, only the nine-character overlap at each resolution. Frozen frames cannot establish moving miss frequency.
+
+**Work.** The [per-tier counts](ref/plan_00025_97e_routes.csv) reconstruct visits, bounds rejections and atomic operations from the GPU’s projected rectangles and four sample locations. The test checks every header, block-local offset and scatter cursor against that reconstruction. These describe shader operations. Hardware counters may differ. At 1440p zoom the regional route replaced 1,520 global IDs with 7,050 regional IDs, alongside 3,642 fine IDs. Rejections fell from 87,393,148 to 290,300. Count and scatter increments rose from 10,324 to 21,384 while covered sample updates stayed at 33,850,733.
+
+| 1440p zoom, frame 45 | Tile visits to candidates | Vulkan shade (ms) | DX12 shade (ms) |
+| --- | ---: | ---: | ---: |
+| Flat 16 | 91,872,092 | 1.005 | 1.085 |
+| Flat 32 | 90,778,162 | 1.006 | 1.093 |
+| Flat 64 | 87,555,642 | 0.999 | 1.097 |
+| Flat 128 | 11,534,971 | 0.744 | 0.777 |
+| Regional 4 | 23,096,442 | 0.834 | 0.877 |
+| Regional 16 | 452,794 | 0.678 | 0.721 |
+| Regional 64 | 452,794 | 0.674 | 0.720 |
+
+[GPU timings](ref/plan_00025_97e_times.csv) average two medians in opposite order. At 1440p the count through scatter interval for zoom rose by 0.002 ms on each API. With the pool one ID short the same interval includes direct recovery and rose from 0.616 to 0.661 ms on Vulkan and 0.763 to 0.766 ms on DX12. The corresponding shade times fell from 0.988 to 0.670 and 1.150 to 0.690 ms. Recovery still pays for direct sample writes.
+
+The 64-region cap was strongest on the 1440p overlap, cutting visits from 378.71 million to 2.34 million and shading from 4.316 to 2.019 ms on Vulkan and 4.457 to 2.124 ms on DX12. Two exceptions matter. On the deliberately narrow 0.19 rad camera, regional 16 beat 64 on both APIs despite more visits. At 1080p zoom, regional 64 reduced visits from 11.60 million to 160,018 but shading rose from 0.459 to 0.505 ms and 0.517 to 0.533 ms. Removing the global list also lets contours skip empty blocks. We did not time that contribution separately.
+
+**Warmed frames.** The first sweep block sometimes ran slowly, including on distant grids. [Repeat measurements](ref/plan_00025_97e_pairs.csv) use three flat/flat pairs followed by flat/regional, regional/flat, regional/flat and flat/regional. Each cell gives the median change in drained frame time across the four pairs, followed by the largest absolute difference in the three control pairs. Negative means regional 64 was faster. The control differences give a rough indication of noise.
+
+| Frozen view | Vulkan change / control (ms) | DX12 change / control (ms) |
+| --- | ---: | ---: |
+| 1080p zoom | −0.241 / 0.083 | −0.277 / 0.075 |
+| 1080p zoom, forced miss | −0.375 / 0.056 | −0.279 / 0.063 |
+| 1080p full grid | +0.003 / 0.138 | −0.047 / 0.714 |
+| 1080p partial grid | −0.061 / 0.248 | −0.003 / 0.084 |
+| 1440p zoom | −0.810 / 0.075 | −0.896 / 0.020 |
+| 1440p zoom, forced miss | −0.999 / 0.254 | −0.880 / 0.096 |
+| 1440p one close among 100 | −0.463 / 0.102 | −0.641 / 0.070 |
+| 1440p full grid | +0.063 / 0.077 | +0.163 / 0.092 |
+| 1440p partial grid | −0.057 / 0.404 | +0.052 / 0.089 |
+
+The 1440p zoom p95 improved by 0.857 ms on Vulkan and 0.834 ms on DX12. Neither grid had oversized IDs. DX12 full grid at 1440p slowed in all four pairs, with a median increase of 0.163 ms and p95 increase of 0.269 ms. Shading alone changed by just −0.001 ms there. The frame regression is worth investigating. Its source is unresolved.
+
+**Recommendation for review.** Keep flat 64 as the default and retain regional 64 for close-ups and mixed distances. Before promotion, test a cheap per-view choice that keeps the flat shaders on distant grids. Try the previous completed oversized count with hysteresis and a flat first frame. Both routes must remain correct on camera cuts, stale feedback and overflow. Measure moving miss frequency and time contours separately before attributing the DX12 grid cost.
+
+**Reproduce.** On the RTX 5070 Ti, use the [D supervisor settings](#97d-results), HDR Ultra with Standard contours and 4× MSAA. Build `cargo test --locked --release -p bevy_voxel_anim --lib --no-run`. Run the resulting binary under the supervisor with `--ignored --test-threads=1 --nocapture --exact render::raster::tests::plugin::routing::<test>`. Give each process a fresh directory under `target/gpu-benchmark/97e/`. Repeat on Vulkan and DX12 with DXC.
+
+- Run `boundaries` at `RWR_VIEW_WIDTH=1920`. Run `compare_routes` with widths 1920 and 2560, one `RWR_SCENE` per process. Use `zoom`, `near`, `fade`, `giant`, `ties`, `crowd20`, `crowd100`, `full` and `partial`. The sweep (SHA-256 prefix `E7EDBD79DF7A`) warms eight updates, records 36 drained frame intervals, then samples 12 GPU intervals separately per route. Repeat in reverse order. Forced timing legs use one ID less than each route needs.
+- Run `confirm_routes` at both widths for zoom and both grids, plus 2560 for crowd100. This build (`F1A0A9532CC9`) restores the original flat contour header lookup and adds paired checks. It warms 96 updates, then 24 per leg before measuring 36. No GPU timestamps in these legs. The raw and outlined hashes matched the sweep.
+- Exclude the 320 px pilots. The first pilot read a stale status during shader changes. The corrected test waits an update before checking readiness. Formatting, locked all-target workspace check and strict renderer Clippy with and without `visibility-probe` passed. The default renderer suite passed 274 including doctests, 128 ignored. GPU checks ran separately. No interactive viewer check.
+
+#### 9.7F — Choose flat or regional bins per view
+
+Decide whether switching buys enough to justify a second set of pipelines. Compare always flat 64, always regional 64 and adaptive routing. Keep ordinary Ultra unchanged during the trial.
+
+- [x] **F.1 · Select without waiting.** Start flat. Reuse completed GPU feedback to detect oversized footprints, distinguishing the regional lists from the last global bin. Add hysteresis, keep the last choice while feedback is pending, and avoid reallocating on switches. Keep capacity decisions independent. Test transitions and limits.
+- [x] **F.2 · Check moving views.** Compare raw winners, depth and outlined samples against flat 64 on both APIs. Include zoom in and out, camera cuts, a fading surface, and overflow. Record transitions, feedback delay and the frequency of capacity misses.
+- [x] **F.3 · Measure and decide.** Use supervised Vulkan and DX12 runs at 1080p and 1440p. Compare E’s grids, close-up, mixed crowd and motion with matched warm-ups, control pairs and reversed order. Measure contours separately from shading. Report median, p95, noise, switching overhead, memory and remaining limits.
+
+**Review after F** — Prefer always regional if its common-case cost is negligible or switching adds more cost than it saves. Prefer adaptive only if it reliably preserves the close-up wins and protects distant grids. Keep flat if neither qualifies. Decide together before production changes.
+
+##### 9.7F results
+
+**Design.** The [supervised selector trial](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/routing/selector.rs) starts each camera pass on flat 64. A single oversized point makes the flat contour pass consider every block, so one completed non-zero sample enables regional 64. Two consecutive completed zero samples restore flat. Pending feedback holds the choice. The opaque batch and a private fade each have their own history. Both shaders are warmed before measuring a switch.
+
+The [feedback callback](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) already has total demand. Two additional 4-byte copies give the block base and local prefix of the first non-fine header. Subtraction gives the number of oversized **IDs**, which can exceed the number of oversized points. Only zero versus non-zero matters here. The selector reuses the same asynchronous map. It reads the original prefix even during overflow. The test reserves 24 bytes for staging, including the extra eight bytes. Both fixed controls omit the extra copies. All routes use D’s adaptive capacity policy independently of the routing decision.
+
+**Switching.** Adaptive reserves E’s regional header space throughout. The flat shader uses the first header after the fine bins for its global list, leaving the remaining headers empty. The full scan therefore still reports the correct total. Switching reuses the same ID, header and output buffers. There is no readback wait for routing and no unbounded retry. The serial harness drains GPU work for measurement. Feedback can arrive later in interactive use.
+
+**Correctness.** The [motion trace](ref/plan_00025_97f_trace.csv) holds the running cowboy at E’s frame 45 pose. Move the camera from 320 to 16 units and back over 32 frames, cut to distance 24 for eight frames, then back to 320 for eight. All three routes matched the raw winner, depth and outlined hash at 12 checkpoints per run, including the frames either side of the cuts. The two APIs matched each other. The 48-frame trace used regional bins on 22 frames at 1080p and 24 at 1440p. With zero-based numbering, the cut on frame 32 switched to regional on 33 and the return on 40 switched back on 42. Each timed replay made exactly four switches. The zoom test held slot capacities and buffer identities steady.
+
+There were no natural misses in 4,608 measured moving frames across the three modes, including flat controls. Peak demand on the adaptive trace reached 74,495 IDs at 1080p and 86,230 at 1440p against 123,072 reserved. The [fixed-scene checks](ref/plan_00025_97f_checks.csv) compare the same poses and cameras against E’s hashes. The fade case checks a separate private pass. The one-ID-per-point stress test forces recovery on zoom and fade, three frames each per API and resolution.
+
+**Timing.** Three flat/flat controls precede all six permutations of the three modes. Each [leg](ref/plan_00025_97f_legs.csv) warms 48 frames and measures 48. The table gives paired changes from flat in milliseconds. Negative favours the candidate. Columns show **always regional / adaptive**. Median columns also give the largest absolute flat/flat difference as a noise reference. The p95 uses the 46th sorted frame per leg. These are medians of paired differences across the six orders.
+
+| Resolution | Camera | Vulkan median / control | Vulkan p95 | DX12 median / control | DX12 p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p | Full | +0.766 / +0.789 / 0.058 | +0.786 / +0.800 | −0.043 / −0.009 / 0.092 | −0.126 / −0.051 |
+| 1080p | Partial | +0.796 / +0.758 / 0.179 | +0.836 / +0.911 | +0.617 / +0.688 / 0.396 | +0.725 / +0.726 |
+| 1080p | Zoom | +0.340 / +0.359 / 0.171 | +0.243 / −0.049 | +0.270 / +0.400 / 0.608 | +0.071 / +0.297 |
+| 1080p | Fade | −0.048 / −0.042 / 0.191 | +0.085 / +0.069 | −0.310 / −0.241 / 0.105 | −0.292 / −0.313 |
+| 1080p | Mixed 100 | +0.542 / +0.599 / 0.134 | +0.650 / +0.625 | +0.324 / +0.259 / 0.018 | +0.334 / +0.063 |
+| 1080p | Motion | +0.582 / +0.614 / 0.116 | +0.116 / +0.103 | +0.749 / +0.688 / 0.192 | +0.314 / +0.401 |
+| 1440p | Full | −0.007 / +0.078 / 0.085 | +0.107 / +0.144 | −0.027 / −0.033 / 0.104 | +0.030 / +0.109 |
+| 1440p | Partial | +0.043 / −0.061 / 0.172 | +0.113 / −0.139 | −0.038 / −0.026 / 0.080 | −0.166 / −0.091 |
+| 1440p | Zoom | −0.819 / −0.814 / 0.368 | −0.698 / −0.876 | −0.899 / −0.812 / 0.087 | −0.700 / −0.732 |
+| 1440p | Fade | −1.375 / −1.460 / 0.321 | −1.425 / −1.434 | −1.603 / −1.640 / 0.509 | −1.556 / −1.697 |
+| 1440p | Mixed 100 | −0.600 / −0.490 / 0.017 | −0.710 / −0.666 | −0.618 / −0.597 / 0.151 | −0.601 / −0.452 |
+| 1440p | Motion | −0.142 / −0.089 / 0.236 | −0.537 / −0.469 | −0.097 / −0.033 / 0.280 | −0.541 / −0.680 |
+
+**Where E’s results held.** The 1440p regional route saved 0.819 ms on Vulkan and 0.899 ms on DX12 at the original zoom, and 0.600 and 0.618 ms when one of 100 characters was close. All six orders favoured regional over flat in each case. [GPU intervals](ref/plan_00025_97f_passes.csv) average two medians of 12 separately profiled frames in opposite order. Zoom contour time fell from 2.145 to 1.674 ms and 2.139 to 1.674 ms respectively. The private fade’s Vulkan shading interval actually rose from 1.129 to 1.384 ms, but its contour interval fell from 2.153 to 0.973 ms.
+
+**DX12 full grid.** At 1440p E’s +0.163 ms slowdown did not repeat. The original two-route test rerun with this binary returned −0.043 ms against 0.337 ms control variation. A fresh three-way repeat returned +0.004 ms against 0.132 ms, with regional faster in three of six orders. That leaves the original observation unresolved. No reliable win for the selector here.
+
+**1080p discrepancy.** On the Vulkan full grid the first comparison measured 0.236 ms for flat contours and 0.855 ms with adaptive, even though the latter also ran flat shaders in all timed frames. The first run compared native sizes. Changing the header reservation also replaces the per-view scratch buffers between legs. These replacements are outside the timed intervals, but the resulting buffers persist throughout the measurement.
+
+**Hold allocation constant.** In a second build (`2C3614A845A6`), set `RWR_SHARED_SCRATCH=1` and keep one regional-sized directory throughout. The fixed flat shader now has the same empty tail as adaptive on distant frames. Check the IDs of the headers, pooled IDs, scene depth, raw samples and output after every comparison leg. All measured modes must use the same physical buffers. Repeat every 1080p case and the 1440p full grid and motion, using [the same wall-time protocol](ref/plan_00025_97f_shared_legs.csv) and [separate timestamps](ref/plan_00025_97f_shared_passes.csv).
+
+On Vulkan at 1080p the full-grid contour medians now agree to within 0.004 ms (flat 0.785, regional 0.789, adaptive 0.787). The previous flat result was faster than **all three** of these. Matching allocations isolates shader choice but does not establish why the native layouts differed. Buffer placement, order and driver state remain possible explanations. The selector itself always reserves the larger directory, so it cannot recover a benefit that depends on the smaller allocation.
+
+| Resolution | Camera | Vulkan median / control | Vulkan p95 | DX12 median / control | DX12 p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p | Full | −0.002 / +0.045 / 0.098 | −0.021 / +0.008 | +0.009 / +0.040 / 0.034 | −0.050 / −0.002 |
+| 1080p | Partial | −0.058 / −0.044 / 0.055 | −0.135 / −0.001 | +0.031 / −0.010 / 0.244 | −0.064 / −0.089 |
+| 1080p | Zoom | −0.046 / −0.059 / 0.067 | +0.031 / −0.026 | −0.280 / −0.271 / 0.064 | −0.284 / −0.380 |
+| 1080p | Fade | −0.113 / −0.183 / 0.102 | −0.128 / −0.060 | −0.340 / −0.330 / 0.105 | −0.353 / −0.345 |
+| 1080p | Mixed 100 | −0.048 / −0.032 / 0.053 | +0.010 / +0.018 | −0.092 / −0.096 / 0.115 | −0.089 / −0.111 |
+| 1080p | Motion | +0.006 / +0.026 / 0.089 | −0.046 / −0.179 | −0.022 / −0.035 / 0.226 | −0.205 / −0.270 |
+| 1440p | Full | −0.037 / +0.000 / 0.186 | −0.057 / +0.098 | +0.041 / +0.009 / 0.315 | +0.065 / −0.011 |
+| 1440p | Motion | −0.084 / −0.088 / 0.154 | −0.369 / −0.262 | −0.047 / −0.009 / 0.258 | −0.473 / −0.463 |
+
+The [shared-buffer checks](ref/plan_00025_97f_shared_checks.csv) reproduced all corresponding hashes and all 192 rows of the adaptive motion trace. Both series together had zero capacity misses in 9,216 measured moving frames and 36 successful deliberately forced recoveries. All supervisor guards passed. Peak board growth was 1,504 MiB for native layouts and 991 MiB for the shared series. The case sets differ, so these process-level peaks cannot establish per-route memory savings.
+
+[Switch-frame intervals](ref/plan_00025_97f_shared_switches.csv) compare the same camera positions on all three routes. Average the four transitions within each leg, then take the median over six orders. At 1440p the fixed regional and adaptive times were 3.765 and 3.968 ms on Vulkan, 4.088 and 4.099 ms on DX12. At 1080p they were 2.024 and 1.940 ms on Vulkan, 2.928 and 2.952 ms on DX12. These include rendering the scene. No consistent benefit from switching emerged.
+
+**Recommendation for review.** Carry regional 64 forward as the production candidate. It preserves the existing 64-reference ceiling. Both candidates remove most global traversal on close-ups and neither needs extra ID capacity for the sampled grids. Adaptive adds two copies, delayed decisions, a second pipeline set and state per camera pass without a consistent grid win. Keep the shipping route flat until review. Before promotion compare isolated flat and regional starts at 1080p, one layout per process, including the first allocation and after resizing. Record contour times and buffer reuse. Separate that question from any decision about D’s adaptive ID allocation.
+
+**Reproduce.** Based on `1a86de6` with the F working changes, use E’s release build command and D’s supervisor budgets on the RTX 5070 Ti with 4× MSAA, HDR Ultra, Standard contours and the installed vanilla catalogue. Use exact ignored test `render::raster::tests::plugin::routing::selector::compare` on both Vulkan and DX12 (DXC). The native layout build preceded the added shared-buffer assertions and eight settling updates. Its test executable SHA-256 starts with `25DBBC3AA746`. Set `RWR_VIEW_WIDTH` to 2560 then 1920 and `RWR_SCENE` to `motion`, `fade`, `zoom`, `full`, `partial` or `crowd100`. Give each process a fresh directory under `target/gpu-benchmark/97f/`. Exclude the 320 px pilots. Repeat DX12 full at 2560 separately with E’s `confirm_routes` and F’s `compare`. All wall intervals are supervised, serial and headless. They do not predict displayed FPS.
+
+Formatting, locked workspace all-target check, and strict all-target renderer Clippy with and without `visibility-probe` passed. The default renderer suite passed 275 including doctests, with 129 ignored. GPU tests ran separately. No interactive `cargo dev` check or public API change.
+
+##### Regional 64 promotion
+
+- [x] Make regional 64 the ordinary Ultra layout for both opaque and private fade passes. Keep the 64-ID bound and existing storage binding requirements. Keep adaptive routing and allocation as experiments.
+- [x] Verify isolated starts and restored viewports on Vulkan and DX12. Compare raw samples, contours and timings with flat 64. Check the GPU buffer identities during each measurement.
+- [x] Confirm the production path against close-ups, depth ties and fades. Record limits and remaining work.
+
+The user approved regional 64 after the F comparison. The [camera layout](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) budgets the extra headers, cursors and block prefixes. Count, scatter, shading and contours use the same directory. Ordinary Ultra keeps its existing fixed allocation and eight storage buffers at shading. Only the supervised recovery variant reads a ninth storage binding. The adaptive capacity trial keeps its historical flat control. No changes to Auto graphics selection, the camera budget or exports.
+
+**Isolated check.** Use the E release build command and D supervisor settings. Run `render::raster::tests::plugin::routing::production` in a fresh process per case, with the ordinary fixed-capacity path. Set `RWR_FLAT_CONTROL=1` for the previous flat shader and directory. With `RWR_RESIZE=1` change the viewport to 160 × 90 and back before timing, leaving the target intact. Check the raw and outlined hash before and after the excursion. Warm 60 frames after startup or restoration, measure 96 serial updates and take separate GPU timestamps over 12 further frames. Verify the same five buffer handles survive each timing interval. This measures steady use following allocation, excluding allocation time itself.
+
+[Production runs](ref/plan_00025_97_production.csv) used the same GPU, backends, catalogue and camera settings as F. The release test executable SHA-256 was `48AAAF3861B503F0938F166A3924C52EA3502FAC5CF50ACBAE302A6ED0BC0508`. All 30 comparisons matched the earlier raw and outlined hashes. Each backend ran the 1080p full grid eight times, plus partial, zoom, fade and crowd100 at 1080p and zoom, giant and ties at 1440p. Both 320 px resize pilots are excluded. All 32 supervised processes passed recovery checks. Peak board usage rose by at most 1,002 MiB above idle.
+
+Each cell below averages two run medians. The 1080p full grid ran flat, regional, regional, flat on initial allocation and in reverse order by strategy with viewport restoration.
+
+| API | 1080p full grid | Frame ms flat → regional | Contour ms flat → regional |
+| --- | --- | ---: | ---: |
+| Vulkan | Initial | 2.572 → 2.589 | 0.834 → 0.834 |
+| Vulkan | Restored | 2.619 → 2.639 | 0.839 → 0.838 |
+| DX12 | Initial | 2.972 → 2.877 | 0.843 → 0.845 |
+| DX12 | Restored | 2.881 → 3.027 | 0.841 → 0.842 |
+
+**Decision.** Keep regional 64. The original 0.236 ms flat contour time remains unexplained. The isolated runs show no repeatable contour penalty, even when each strategy gets its own allocation. Buffer IDs verify object reuse within a run and cannot establish physical placement in GPU memory. Whole-frame differences varied, particularly on DX12 where regional was 0.095 ms quicker initially and 0.146 ms slower after restoration. These are headless results on one card.
+
+Formatting, locked workspace all-target check and strict renderer Clippy with and without `visibility-probe` passed. The default renderer suite passed 276 tests including doctests, with 130 ignored. The supervised runs above were separate. Interactive `cargo dev` remains with the user.
+
+#### 9.7G — Combine Regional 64 with adaptive capacity
+
+[9.7D](#97d-results) rendered ten million points with adaptive **flat** lists. [Production Ultra](#regional-64-promotion) routes large footprints regionally but still reserves 64 IDs per point. At ten million points this costs 2.56 GB for IDs alone. Starting with four IDs per point costs 160 MB. Can we keep regional routing throughout, recover a miss in the same frame and stay within the 2 GiB aggregate budget?
+
+- [x] **G.1 · Integrate under supervision.** Reuse the [capacity policy](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) with Regional 64 for opaque and private fade passes. Keep fixed Regional 64 as the gameplay control and D’s adaptive flat route as the scale control. Leave the F routing selector off. Match layout, shader and binding checks, including the ninth storage binding for recovery. Keep the eight-binding fixed path available on devices that require it.
+- [x] **G.2 · Prove recovery and gameplay parity.** Replay [production hashes](ref/plan_00025_97_production.csv), full and partial grid motion, abrupt cuts, close zoom, fading crowds, overlaps and resizes on Vulkan and DX12. Force misses down to one ID per point. Check regional recovery and the global fallback against fixed winners, depth and outlined samples on the affected frame. Delay or drop feedback, test camera recreation and refused growth. Record recovery frequency, cost, peak allocation and any whole-view fallback separately.
+- [x] **G.3 · Repeat integrated scale.** Extend the [qualification fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) to preflight the actual route, device limits and overlapping reservations before allocation. Repeat D’s 1M, 5M and 10M tiers at 1080p on both APIs with serial ECS, independent clocks, Standard contours and 4× MSAA. At 10M compare 50 × 200,000 with 5,000 × 2,000. Verify submitted counts, composition and hashes against [D](ref/plan_00025_97d_scale.csv). Measure fresh paired controls, including forced dispatch splitting for parity. Report CPU preparation, GPU stages, frame median and p95, frames above 16.67 ms, ID demand, allocation and board growth. Do not count a fallback as an Ultra pass.
+- [x] **G.4 · Review production readiness.** Compare gameplay and stress results separately. Check simultaneous views, F12 and export admission, including old and replacement buffers. Report unsupported configurations and strict benchmark behaviour. Review whether to promote adaptive capacity, restrict it to qualifying devices or retain fixed allocation. After approval, verify the selected ordinary build and strict reporting without trial overrides.
+
+**Allocation contract.** Keep [C’s policy](#97c-results) per pass. Start at four IDs per point with a 1 MiB floor capped at 64 IDs per point. Above 80% utilisation target 1.5× demand. Shrink only after 120 consecutive completed samples below one third, retaining headroom over the window peak. Feedback sizes future buffers. Current-frame correctness must survive a late sample or a failed allocation.
+
+**Review G.** Stop before changing production defaults. Require image parity, bounded memory and reliable recovery. Keep Auto unchanged. A missed 60 Hz stress target warrants a breakdown of costs. It need not block a gameplay improvement.
+
+##### 9.7G.1 results
+
+Base `512494e` plus working changes. Both camera passes now use the [Regional 64 directory](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) with the existing adaptive policy when the supervised trial is enabled. Ordinary Ultra and strict LAB BENCH still reserve fixed capacity. The F selector remains off. The [scale fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) accepts `RWR_FLAT_CONTROL=1` for D’s adaptive flat comparison. Its preflight now sizes the selected directory and checks the actual layout on activation.
+
+The [shading pipeline](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) needs the global scatter cursor when recovery collapses regions. The host checks that ninth storage binding before queueing. An eight-buffer device still admits fixed Regional 64 and the flat control. Explicit adaptive Regional 64 reports a device limitation there. CPU tests checked both limits and reflected all four fixed/adaptive and flat/regional WESL variants. The scale preflight checked both directories for 1M, 5M and 10M points in both distributions without GPU allocations.
+
+**Pilot.** Run `cargo test --locked -p bevy_voxel_anim --lib --no-run` and supervise the resulting test binary with D’s budgets and `--ignored --nocapture --test-threads=1 --exact render::raster::tests::plugin::recovery::recovery`. Use installed vanilla `RWR_DIR`, `RWR_VIEW_PROFILE=ultra`, `RWR_VIEW_HDR=1`, `RWR_VIEW_WIDTH=320` and `WGPU_DX12_COMPILER=dxc`. On the RTX 5070 Ti the 320 × 180 Vulkan and DX12 pilots matched each backend’s fixed raw and outlined samples. With 51,561 slots for 51,562 IDs, recovery preserved the zoom frame. Both passes also recovered together with eight opaque actors and one fading actor. A second camera kept independent pools. Both accepted runs passed the guard boundaries and recovered, with peak board growth of 230 MiB and 182 MiB respectively. The first DX12 process failed before adapter selection and recovered. Adding the Windows SDK 10.0.26100.0 x64 bin directory to the child PATH enabled dynamic DXC on retry. Logs under `target/gpu-benchmark/97g1/` are local.
+
+**Checks.** `cargo test --locked -p bevy_voxel_anim -q` passed 278 including doctests, 130 ignored. The pilot above ran separately. Workspace formatting, locked all-target checks, the application check with `visibility-probe` and strict all-target renderer Clippy with and without that feature passed. No interactive or scale timing runs. Continue with G.2 at gameplay resolutions, including explicit regional and collapsed-global overflow cases.
+
+##### 9.7G.2 results
+
+Base `e3054a8` with G.2 verification changes. Use the [supervisor](../skills/benchmark-lab-bench/SKILL.md) and G.1 environment with the release library test binary. Run one exact ignored filter per process under `render::raster::tests::plugin::`. Keep allocations and readbacks outside timing. Synthetic feedback delays operate on completed samples after a GPU drain.
+
+- [x] Check 320 px pilots, first-frame recovery, dropped and delayed samples, denied growth and camera recreation.
+- [x] Replay the fixed Regional 64 hashes, change viewport size and check both oversized scatter paths down to one ID per point.
+- [x] Check moving grids, cuts, crowds, zoom and fading. Record the limits of the evidence before G.3.
+
+**Outcome.** [36 gameplay runs](ref/plan_00025_97g2.csv) and two 320 × 180 zoom pilots passed both supervisor boundaries and recovered. Keep adaptive Regional 64 under supervision for G.3. Ordinary Ultra stays fixed.
+
+- **Frozen views.** [Adaptive replay](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/routing.rs) matched all 16 distinct Regional 64 production cases by backend, resolution and scene. Each combined BLAKE3 covers the four samples of packed depth and winner rank plus outlined output. All ID demands matched. The 1080p full grid and fade each reproduced the same hash after a 160 × 90 viewport excursion on both APIs.
+- **Scatter.** Across ten close or overlapping cases, limiting capacity to demand minus one kept regional lists. At one ID per point, two 1080p zooms still fit their oversized references and eight cases collapsed to a global list. GPU cursors confirmed the path. All 20 affected frames and the returns to adaptive allocation matched. Global collapse still composes in Ultra.
+- **Motion.** All 384 full and partial grid samples matched [B’s actor, point and ID traces](ref/plan_00025_tile_demand.csv) and all 24 sampled outline hashes matched. The pool stayed at 2,308,052 IDs. The 512 solo zoom and private fade samples matched the actor and point counts. Regional routing changes ID demand for oversized footprints. None of these 896 samples overflowed. These traces check counts throughout and images at selected poses.
+- **Cuts and fades.** All 12 full → partial → full snapshots and 72 crowd pass snapshots matched fixed controls with no misses. Each 20- or 100-actor crowd includes one foreground actor entering and leaving the private fade pass. Cutting from far to nine overlapping actors caused one initial miss in each of four runs. The same pool recovered the identical frame through pending, dropped, delayed and budget-denied updates. Once growth was allowed the output buffer survived and the next update fit. Both passes also recovered simultaneous forced misses. Removing and restoring the second camera’s raster request produced a fresh pool.
+- **Fallback and memory.** No checked gameplay or recovery frame lost Ultra ownership. During activation the test logs recorded 32 pending vertex-direct and 16 pending compute-direct reports across the 36 runs. These report changes are not frame counts. The largest sampled wgpu allocation was 1,535 MiB. The largest logical estimate was 1,568 MiB with two cameras and a private pass at 1440p. Peak sampled board growth was 2,024 MiB above idle. Board usage includes memory outside the 2 GiB camera budget. Brief allocation peaks between readings can escape sampling.
+
+**Nine overlapping characters.** Serial drained update medians in ms over nine updates at each capacity, excluding readbacks. The exact-fit and one-short measurements use the same frozen pose. They illustrate the cost of remaining in recovery. They do not isolate the allocation cost or establish a frame-time distribution.
+
+| Size | Initial IDs → demand → grown IDs | Vulkan exact → short | DX12 exact → short |
+| --- | --- | ---: | ---: |
+| 1080p | 262,144 → 551,428 → 827,142 | 3.81 → 5.92 | 5.61 → 6.47 |
+| 1440p | 262,144 → 483,306 → 724,959 | 5.45 → 8.69 | 8.46 → 11.88 |
+
+For the separate 1440p ties replay, reducing the pool to 17,307 IDs forced global collapse. Median update times rose from 5.59 to 10.73 ms on Vulkan and 5.91 to 11.53 ms on DX12. Avoid sustained recovery when testing larger populations. Report the frequency alongside timing.
+
+**Reproduce.** Build `cargo test --release --locked -p bevy_voxel_anim --lib --no-run` (SHA-256 `36482E69EC20EC1FB821864CCFD5E1185FB82D25F667BC70042A19ABA24FB0ED`). Use the RTX 5070 Ti, Vulkan and DX12 with SDK DXC, HDR Ultra, Standard contours, 4× MSAA, vanilla and D’s supervisor budgets. Use `RWR_VIEW_WIDTH` 1920 and 2560. Local logs are under `target/gpu-benchmark/97g2/`.
+
+- Run `routing::adaptive` with `RWR_SCENE=zoom` at 320 first. Replay full, partial, zoom, fade and crowd100 at 1920, then zoom, giant and ties at 2560. Compare with [production](ref/plan_00025_97_production.csv) by backend, width and scene, ignoring repeated controls.
+- At both gameplay sizes run `recovery::recovery`, `recovery::grid`, `recovery::crowd`, `demand::adaptive_grid` and `demand::adaptive_zoom`. The CSV calls the last two motion and sweep. The fit column uses exact capacity for recovery and steady adaptive capacity for frozen cases. Minimum means one ID per point. Allocation snapshots come from held and settled checks.
+- Workspace formatting and locked all-target check passed. Strict renderer Clippy passed with and without `visibility-probe`. The default renderer suite passed 278 including doctests, with 131 ignored. The supervised cases above ran separately. No interactive review or G.3 scale timing in this step.
+
+##### 9.7G.3 results
+
+Base `49de1a0` with G.3 test instrumentation. Compare adaptive flat and adaptive Regional 64 in the same release binary.
+
+- [x] Verify preflight and actual normal and split layouts against device limits. The release preflight and both 1M-point API pilots passed. Require the exact predicted layout on every checked frame.
+- [x] Check 1M and 5M points against D on Vulkan and DX12. Both distributions and dispatch limits matched all four motion phases.
+- [x] Repeat at 10M with 50 and 5,000 actors.
+- [x] Compare fresh paired timings, split CPU and GPU costs, and report memory and 60 Hz misses.
+
+**Reproduction.** Build with `cargo test --release --locked -p bevy_voxel_anim --lib --no-run`. The measured executable’s SHA-256 was `3BED531DB28189479B31ABD1FB0398F5EE5AB198D0C6FC255F3BC7032C9B7037`. Run the exact `render::raster::tests::plugin::qualification::preflight` test first. For each GPU case use G.1’s environment with `RWR_VIEW_WIDTH=1920`, Windows SDK 10.0.26100.0 x64 DXC on PATH and `RWR_SCALE=1`, `5` or `10`. Set `RWR_FLAT_CONTROL=1` for the control and **unset** it for Regional 64. Run one process at a time. Use a fresh label for each run.
+
+```powershell
+# $exe is the release test executable. Choose vulkan or dx12 and dense or many.
+python -B tools/gpu-benchmark/supervise.py --case "97g3-$label" --backend $api `
+    --peak-mib 4864 --resize-mib 1536 --reserve-mib 2048 --deadline 300 `
+    --output "target/gpu-benchmark/97g3/$label" -- $exe --ignored --nocapture `
+    --test-threads=1 --exact "render::raster::tests::plugin::qualification::scale_$shape"
+```
+
+**Timing.** Use D’s synthetic geometry, serial ECS, independent clocks, Standard contours and 4× MSAA. Hash raw and outlined samples together at the normal and forced 2,048-group limits. Restore normal dispatch, warm up for 12 frames and time 36 serial updates including composition and the GPU wait. Then profile 12 separate updates. CPU preparation spans update start through Bevy render preparation, including the synthetic motion adjustment, extraction and uploads scheduled by then. GPU timestamps span scene snapshot, skinning, projection, binning, shading and contours. They exclude composition and the final drain. The CPU and GPU medians do not sum to the frame median.
+
+**Outcome.** On the RTX 5070 Ti (driver 617.42), [60 supervised processes](ref/plan_00025_97g3.csv) passed both boundaries and recovered. Each first reported pending vertex-direct during activation. All checks after activation confirmed Ultra, the predicted layout and composition of every submitted actor. All 480 phase hashes and every run’s peak ID demand matched [D](ref/plan_00025_97d_scale.csv). The eight verification frames per run used zero shared IDs and reported no overflow. This workload exercises the extra regional directory without needing its oversized-point path. Use [G.2](#97g2-results) for that case.
+
+**1080p results.** Flat → Regional 64, in ms except for miss counts. Report the median of run medians and worst run p95. Alternate order across two pairs at 1M and 5M (72 frames per route), three at 10M (108 frames per route), starting with flat for dense and regional for many actors. The last two columns show Regional 64 only.
+
+| Points · actors | API | Median | Worst p95 | Above 16.67 ms | CPU prep | GPU compute |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1M · 5 | Vulkan | 3.48 → 3.49 | 4.13 → 4.04 | 0 → 0 | 0.54 | 1.91 |
+| 1M · 5 | DX12 | 4.23 → 4.97 | 5.71 → 5.73 | 0 → 0 | 0.88 | 2.82 |
+| 1M · 500 | Vulkan | 3.93 → 3.93 | 4.59 → 4.55 | 0 → 0 | 1.36 | 1.91 |
+| 1M · 500 | DX12 | 5.44 → 5.21 | 6.65 → 6.40 | 0 → 0 | 1.91 | 1.78 |
+| 5M · 25 | Vulkan | 4.55 → 4.58 | 5.07 → 5.13 | 0 → 0 | 0.76 | 2.76 |
+| 5M · 25 | DX12 | 4.70 → 4.82 | 5.22 → 5.66 | 0 → 0 | 1.05 | 2.78 |
+| 5M · 2,500 | Vulkan | 9.05 → 9.18 | 11.31 → 11.39 | 0 → 0 | 5.76 | 2.75 |
+| 5M · 2,500 | DX12 | 9.89 → 9.98 | 12.62 → 12.58 | 0 → 0 | 6.00 | 2.79 |
+| 10M · 50 | Vulkan | 5.66 → 5.53 | 6.19 → 6.15 | 0 → 0 | 0.84 | 3.68 |
+| 10M · 50 | DX12 | 5.87 → 5.86 | 6.88 → 6.46 | 0 → 0 | 0.97 | 3.76 |
+| 10M · 5,000 | Vulkan | 15.39 → 15.25 | 16.84 → 19.19 | 4 → 6 | 10.74 | 3.74 |
+| 10M · 5,000 | DX12 | 16.18 → 16.59 | 21.37 → 20.51 | 29 → 42 | 11.18 | 3.83 |
+
+**Interpretation.** At 10M, increasing actor count from 50 to 5,000 added roughly 10 ms of CPU preparation on both APIs. Median GPU compute increased by only 0.06–0.07 ms. The six stage timings in the CSV put binning at 0.85–0.92 ms and contours at 1.17–1.30 ms across the four regional cases (medians across runs). [H.1](#97h--revisit-parallel-cpu-pose-evaluation) should separate pose work from other per-actor costs. Both routes improved over D at 5,000 actors, so the historical difference cannot be attributed to Regional 64.
+
+**Variation.** Exclude the four preliminary flat 1M dense A/A runs (`aa`, `ab`) from the table. Vulkan medians were 3.53 ms twice. DX12 medians were 4.99 and 3.68 ms with contour medians of 1.96 and 1.03 ms. At 5,000 actors on DX12 the regional median differed from its paired flat control by +0.36, −0.01 and +0.70 ms. Record the additional misses without claiming a consistent speed change. Neither route reliably meets 60 Hz there.
+
+**Capacity.** At 10M, 13,576,212 and 13,652,136 IDs fit in 40 million slots (160 MB) for 50 and 5,000 actors respectively. Regional 64 added 6,128 bytes to each live estimate. The two regional views tested individually cost 906 and 914 MiB, peaking at 1,657 and 1,666 MiB with overlapping split layouts and the shared ID pool. Peak sampled wgpu allocation during timing was 1,124 MiB. Peak board growth above idle over the whole process was 1,766 MiB. Board readings include other processes and can miss short peaks.
+
+**Checks.** Workspace formatting and locked all-target check passed. Strict renderer Clippy passed with and without `visibility-probe`. The default renderer suite passed 278 including doctests, with 131 ignored. The two supervised scale tests ran separately. No interactive review or production change. Continue to G.4 with adaptive Regional 64 as the candidate.
+
+##### 9.7G.4 readiness review
+
+Base `95c22a7`. Keep the candidate behind the supervised trial until Review G.
+
+- [x] Check fixed and adaptive binding limits and the 2 GiB aggregate budget with simultaneous views, frozen captures and outgoing scratch.
+- [x] Check supervised F12 and explicit Ultra exports against the fixed renderer on Vulkan and DX12.
+- [x] Compare gameplay with fixed Regional 64 separately from G.3’s synthetic scale controls. Verify strict report requirements and identify unsupported cases.
+- [x] Review the recommendation together before changing the default. The user approved adaptive Regional 64 at nine or more bindings and fixed capacity at eight.
+
+**Admission.** Run `cargo test --locked -p bevy_voxel_anim --lib render::raster::tests::plugin::qualification -- --test-threads=1 --nocapture`. Three CPU tests passed. The two ignored stress cases ran separately in G.3. The [fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) uses the renderer’s admission functions and checks exact-fit and one-byte-short budgets. These are logical reservations in MiB, not board readings.
+
+| Adaptive Regional 64 | Standalone cowboy | Live + frozen F12 | Resize from previous row | Resize + F12 | Grid + second grid | Grid + private fade |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1080p | 294 | 587 | — | — | 662 | 627 |
+| 1440p | 522 | 1,043 | 815 | 1,336 | 1,118 | 1,083 |
+| 2160p | 1,173 | **2,346** | 1,694 | **2,867** | **2,420** | **2,385** |
+
+The 1,923-point cowboy already reaches the 64× cap below the 1 MiB floor. Fixed and adaptive therefore give the same rounded single and F12 costs. F12 shares the point buffer and owns a frozen pose. The resize columns charge outgoing scratch and reuse the adaptive pool when its size is unchanged. The two grid columns are independent camera stress cases. F12 is available in single view. Bold totals exceeded the original 2 GiB allowance. All listed totals fit the [revised 3 GiB allowance](#97g4--3-gib-ultra-budget). A standalone export does not have that live camera.
+
+**Device limits.** A 128 MiB storage binding cannot fit the fixed grid’s 147,715,328-byte ID list. Adaptive starts at 9,232,208 bytes, admitting 1080p and 1440p at that binding limit. Each 4K raw or outlined buffer alone needs 265,420,800 bytes. A 256 MiB binding fits those buffers. A larger total budget cannot bypass a binding or dispatch limit. [Device checks](../../crates/bevy_voxel_anim/src/render/raster.rs) still require packed 64-bit atomics, subgroups and adequate workgroup limits. Adaptive regional recovery requires nine storage bindings per stage. Fixed Regional 64 needs eight. These limit checks simulate devices. Both live APIs use the same GPU.
+
+**Transparent captures.** Run the [9.6C controls](#96c--verify-capture-and-export) with explicit Ultra, in fixed then adaptive order for each API. The [supervised capture hook](../../src/plugins/photographrwr/capture.rs) uses the same `visibility-probe` trial as the offscreen viewer. Require its marker on adaptive captures only. Use `f12_standard_reference`, `f12_preserves_moving_pose_during_compute_rasterisation` and two `render shot` sizes. The fixed F12 test requires concurrent composition of the live and frozen cameras. The moving test changes the live pose and ink, then despawns the live character. Both passed on each route and API.
+
+- All eight 320 × 240 cowboy F12 and shot files reproduced [9.6C’s decoded RGBA hash](#96c--verify-capture-and-export). Run `ffmpeg -v error -i $png -pix_fmt rgba -f hash -hash sha256 -` outside timing.
+- Repeat the shot with `--size 3840x2160`. Each backend matched its own control. Vulkan SHA-256 `75912b2c11b9425d924aa35673980c26736d62ba104b2ebdca2ca05046f229eb`, DX12 `1c933d6e35b0ac9eafc93565fe242d8c89dd4afa6f831398866065fb0b14a79f`. Across APIs 409 of 8,294,400 pixels differed by at most one byte value per channel on **both** policies. Peak sampled board growth was 1,508 MiB. No 4K F12 GPU request was made.
+- `raster_recovery` resized the viewer, set its budget to zero and observed `Budget`, one billboard and zero raster actors. Restoring the budget restored Ultra on both policies and APIs. The adaptive selection requires a supervised instrumented build. Ordinary capture defaults are unchanged.
+
+**Gameplay.** [Per-run CSV](ref/plan_00025_97g4_viewer.csv). Compare fixed → adaptive Regional 64 in one binary. Mean of two run medians, worst run p95 and peak sampled wgpu allocation. Single, full and partial are playing at 1080p. Opaque and fade use the paused 800 × 600 pair. These serial offscreen controls include composition and the GPU drain. Two pairs indicate direction only.
+
+| Scene | API | Median (ms) | Worst p95 (ms) | Allocated (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| single | Vulkan | 2.64 → 2.66 | 3.30 → 3.22 | 352 → 352 |
+| single | DX12 | 2.92 → 3.04 | 3.70 → 3.95 | 367 → 367 |
+| full | Vulkan | 3.15 → 3.29 | 3.84 → 4.07 | 533 → 401 |
+| full | DX12 | 3.48 → 3.63 | 4.24 → 4.65 | 548 → 416 |
+| partial | Vulkan | 4.09 → 3.76 | 5.28 → 4.61 | 493 → 395 |
+| partial | DX12 | 4.06 → 4.35 | 5.25 → 6.15 | 508 → 410 |
+| opaque | Vulkan | 2.04 → 2.05 | 2.73 → 2.69 | 141 → 148 |
+| opaque | DX12 | 2.43 → 2.41 | 3.05 → 3.34 | 157 → 165 |
+| fade | Vulkan | 2.33 → 2.35 | 3.12 → 2.98 | 193 → 193 |
+| fade | DX12 | 3.00 → 2.73 | 4.35 → 3.56 | 212 → 212 |
+
+All 3,840 adaptive updates reported complete composition and in-capacity demand. No adaptive update exceeded 16.67 ms. One of 3,840 fixed updates did, on Vulkan’s paused full grid. The full grid saved about 132 MiB for 0.14–0.15 ms more per playing frame. Partial timings moved in opposite directions across APIs. There is no general speedup claim. Peak board growth in the full viewer series fell from 1,248 to 995 MiB on Vulkan and 1,208 to 963 MiB on DX12. These readings cover the entire process including view changes.
+
+**Strict LAB BENCH.** On each API run `benchmark --headless --graphics ultra --preset quick` under the same supervisor with the trial variable unset. These are fixed-capacity controls. Each reported native compute rasterisation, 137,000 compositions over 250 playing and 250 paused frames plus 35 transitions, zero missing reports, fallback, billboards, partial or hidden actors. The [audit](../../src/plugins/viewer/benchmark/renderer.rs) rejects stale or incomplete reports and mixed paths during measurement and transitions. A successful recovery still composes in Ultra. The ordinary report cannot distinguish that cost from a frame that fit the pool. Keep recovery diagnostics separate from the path audit.
+
+**Reproduction.** Use G.3’s supervisor settings and hardware. Build `cargo test --release --locked -p animatrwr --lib --no-run --features visibility-probe` and `cargo build --release --locked --bin animatrwr --features visibility-probe` (SHA-256 prefixes `881E8FBCBD51` and `05F89B33CE5B`). Set `RWR_DIR`, `RWR_VIEW_HDR=1`, `RWR_VIEW_PROFILE=ultra`, `RUST_LOG=warn` and a fresh `RWR_CAMERA_OUTPUT` per run. Set `RWR_ADAPTIVE_TILES=1` only for the candidate. Use exact ignored test names under `plugins::viewer::photo::tests::` for F12 and `plugins::viewer::tests::offscreen::colour::raster::` for recovery and intervals. Run `raster_intervals` and `raster_pair_intervals` in fixed, adaptive, adaptive, fixed order per API. All 38 processes passed both boundaries and recovered. Local logs under `target/gpu-benchmark/97g4/`.
+
+**Verification.** Formatting, workspace all-target check and strict renderer Clippy with and without `visibility-probe` passed. Renderer tests passed 280 including doctests, 131 ignored. Viewer library passed 215, 30 ignored. Supervised tests above ran separately. Strict app library Clippy with `visibility-probe` still reports existing `map_unwrap_or` findings in `rwr_catalog` (roots.rs:95 and lib.rs:106) and Photographrwr (mod.rs:99). A separate check allowing only that lint passed. No interactive review.
+
+**Review G approved.** Enable adaptive allocation for Ultra when the device meets all requirements including nine storage bindings. Select fixed Regional 64 on eight-binding devices before queuing shaders. Keep Auto, capture selection and strict path checks. Allow optional growth to wait when old and new allocations cannot coexist. Retain whole-view fallback or explicit failure for unsupported requests. The memory saving and G.3’s scale headroom justify the measured full-grid overhead. Fixed alone needs 2.56 GB for ten million points’ IDs. Adaptive reserves 160 MB initially. The additional 0.14–0.15 ms at 1080p is acceptable to the user. Neither policy solves the CPU preparation cost at 5,000 actors.
+
+- [x] After approval, verify the selected device policy without `visibility-probe` or trial overrides. Repeat strict full and partial Ultra checks, capture parity and device-limit tests. Leave interactive viewer review to the user.
+
+##### 9.7G.4 — 3 GiB Ultra budget
+
+The user approved raising [animatrwr’s aggregate allowance](../../src/plugins/mod.rs) from 2 to 3 GiB. The viewer, LAB BENCH and Photographrwr share one value. Allocation remains on demand. Independent plugin hosts still choose their own budget. Device limits and the supervisor’s memory guards are unchanged.
+
+- [x] Keep both limits in the CPU checks. Live plus frozen 4K costs about 2,346 MiB. A 1440p → 4K replacement overlapping F12 also fits at 2,867 MiB. Two 4K grids plus a private pass still exceed 3 GiB at 3,593 MiB. A 128 MiB storage binding still excludes this 4K layout.
+- [x] Verify ordinary fixed Regional 64 on Vulkan and DX12 with no trial overrides. Build `cargo test --locked -p animatrwr --lib --no-run` and `cargo build --locked --bin animatrwr` (SHA-256 prefixes `75B8AAF5E483`, `D55A78CDE4A4`). Repeat the G.4 supervised 320 × 240 pilot, then `plugins::viewer::photo::tests::f12_ultra_4k_reference` and the standalone 4K shot. Keep the G.3 supervisor limits. All six processes passed both boundaries and recovered.
+
+**Result.** The live camera kept composing while the frozen camera produced a 3840 × 2160 transparent screenshot. Each decoded F12 image matched the standalone shot and the backend’s G.4 reference hash. Sampled board growth during F12 reached 2,788 MiB on Vulkan and 1,722 MiB on DX12. Those process-interval readings can miss transient peaks and differ from the logical admission estimate. Logs under `target/gpu-benchmark/97g4-3gib/`.
+
+##### 9.7G.4 — Production verification
+
+The [capacity policy](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) follows the device’s storage buffers per shader stage before queueing pipelines. The ordinary viewer, LAB BENCH and captures all use this decision. Keep the fixed route for eight bindings. Older research comparisons explicitly start with a fixed control. G.4’s fixed and adaptive A/B numbers above describe the pre-promotion build.
+
+Repeat the 3 GiB build commands after promotion (test SHA-256 prefix `7F9FAC8D48D2`, binary `84B6C64AE309`). Use the same supervisor limits, no features, no `RWR_ADAPTIVE_TILES` or other trial overrides, and `RUST_LOG=warn,bevy_voxel_anim::render::raster=debug`. All 16 processes under `target/gpu-benchmark/97g4-promoted/` recorded adaptive capacity, passed both boundaries and recovered. These debug builds verify the path. Use the release A/B above for timings.
+
+- **Strict Ultra.** Run `benchmark --headless --graphics ultra --preset quick` on both APIs and repeat with `--grid partial`. Each checked 250 playing, 250 paused and 35 transition frames with zero fallback, missing reports, billboards, hidden or partially faded actors. Full grids recorded 137,000 compositions each. Partial grids recorded 90,633 on Vulkan and 90,602 on DX12. Moving partial membership varies.
+- **Capture.** Both APIs repeated the 320 × 240 F12 pilot, live 4K F12 and standalone 4K export. All decoded hashes matched their respective controls. Moving F12, budget rejection and restoration, and the opaque and near-fade pair passed on both APIs.
+- **Limits.** The RTX 5070 Ti tested adaptive selection on both backends. CPU tests cover rejection at seven bindings, fixed at eight, adaptive at nine and sixteen, and the grid’s initial ID counts. No physical eight-binding device or interactive viewer was tested.
+
+**Checks after promotion.** Workspace formatting and locked all-target check passed. Strict renderer Clippy passed with and without `visibility-probe`. Renderer tests passed 281 including doctests (131 ignored), application library 215 (31 ignored), binary 42 (5 ignored). The supervised GPU runs above are separate. Application Clippy passed with only `clippy::map_unwrap_or` relaxed for the existing findings recorded above.
+
+#### 9.7H — Revisit parallel CPU pose evaluation
+
+[D’s serial ECS runs](#97d-results) reached 6.38–7.04 ms worst p95 for 50 actors and 23.35–23.39 ms for 5,000 at the same ten million points. Actor count also changes rendering and upload costs. Measure how much of this gap comes from pose evaluation before choosing a parallel implementation.
+
+Use the renderer selected at G review throughout. This stage owns the integrated results for [Plan 43 Stage 2](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) and its batching and SIMD comparisons. [Earlier results](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) favour serial playback on the synchronised grid and parallel ranges in large standalone fixtures. They establish no production threshold.
+
+- [x] **H.1 · Profile serial playback.** Separate clock and clip sampling, transport guides, bone matrices, bounds, pose uploads, extraction and GPU waits. Account for synthetic fixture work separately. Measure actors actually evaluated, including off-camera actors. Compare synchronised and independent clocks at matched populations of 274, 512 and 1,024, with 50 and 5,000 as controls. Include mixed rigs, pause, clip changes, blends and cold guides. Stop if the potential frame saving is negligible.
+- [x] **H.1A–E · Reduce redundant serial work.** [Reuse paused poses](#97h1a--reuse-unchanged-paused-poses), reuse bounds and staging, separate clocks from sampling and trial visibility policies. [Review the remaining workload](#97h1e--verify-and-review-before-h2) before testing workers.
+- [x] **[H.2 · Tune Bevy batches](#97h2--compare-bevy-batches-under-both-policies).** Compare serial and parallel playback under both policies before deciding whether to restore `Always` for LAB BENCH.
+- [x] **[H.3 · Contiguous Bevy batches](#97h3--contiguous-batches-on-bevys-compute-pool).** Combine evaluation, model-space bounds and GPU-ready matrix staging on the existing compute pool. Defer Rayon.
+- [x] **[H.3E · Skip unchanged staging rows](#97h3e--skip-unchanged-staging-rows).** Review the clean-table guard and dirty-row masks.
+- **H.4 (deferred) · Test SIMD where arithmetic dominates.** Inspect compiler and glam vectorisation first. Batch the same joint across compatible actors, starting with interpolation and normalisation. Compare scalar, SIMD, workers and both together. Include packing, incomplete batches, mixed clips and divergent transport. Retain a portable scalar path. Check numerical differences around rotation thresholds before extending to matrix construction.
+- [x] **[H.5 · Decide when to switch](#97h5--when-to-use-workers).** Use repeated A/A controls and alternating A/B runs to distinguish gains from noise. Check median and p95 at gameplay and stress sizes on both APIs. If a crossover repeats, narrow it around the measured population and test separate entry and exit thresholds as counts rise and fall. Check poses, bounds, event order, reverse playback, seeking, fades and final images against serial. Report the largest tier meeting 16.67 ms p95.
+
+- [x] **[H.6 · Production integration](#97h6--production-integration).** Agree the opt-in contract, integrate the fixed worker path and qualify it against serial playback.
+
+**Review H.** Keep production serial until a repeatable whole-frame gain justifies a change and small scenes remain responsive. Review scheduling, dependencies and any new CPU requirements separately. Leave GPU pose evaluation to [Plan 43 Stage 4](plan_00043_voxel_renderer_follow_ups.md#stage-4--evaluate-poses-on-the-gpu).
+
+For both stages follow the [supervised benchmark workflow](../skills/benchmark-lab-bench/SKILL.md). Record revision, commands, hardware, worker counts and raw summaries. Compare approved hashes first. Keep correctness captures separate from timing and report headless results separately from interactive observations.
+
+##### 9.7H.1 results
+
+Base `e8a2148` with [test-only counters](../../crates/bevy_voxel_anim/src/animation/profile.rs) and a [supervised serial fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/playback.rs). Production playback is unchanged.
+
+- [x] Qualify a 50-actor Vulkan pilot and a 274-actor DX12 pilot. Confirm the selected route and count evaluated actors independently of the camera.
+- [x] Compare the two clocks on both APIs. Measure paused, blended, cold and off-camera work.
+- [x] Isolate the synthetic 10M-point workload and decide if playback justifies a worker trial.
+
+**Reproduction.** Build the G.3 release test executable with `cargo test --release --locked -p bevy_voxel_anim --lib --no-run`. SHA-256 `6E329AEC344B411279324CF29B551F325DFDAD57FC920576F1F9DD3F6211B4EF`. Use the installed vanilla `RWR_DIR`, `RWR_VIEW_HDR=1`, `RWR_VIEW_PROFILE=ultra`, `RWR_VIEW_WIDTH=1920`, `WGPU_DX12_COMPILER=dxc` and Windows SDK 10.0.26100.0 x64 DXC on PATH. Set `RWR_POSE_CASE` to `50`, `274`, `512`, `1024`, `5000`, `dense` or `many`. Use a fresh label for each backend, case and repetition.
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case "97h1-$label" --backend $api `
+    --peak-mib 4864 --resize-mib 1536 --reserve-mib 2048 --deadline 300 `
+    --output "target/gpu-benchmark/97h1/$label" -- $exe --ignored --nocapture `
+    --test-threads=1 --exact render::raster::tests::plugin::playback::serial
+```
+
+**Method.** Core Ultra 7 265KF, one Bevy compute worker in the default test build, RTX 5070 Ti (617.42), 1080p HDR, 4× MSAA, Standard contours, 3 GiB Ultra budget and adaptive Regional 64. Use 60 Hz manual time. Cycle through the sorted vanilla models with a shared animation asset. Keep the same rigs, camera and `running` clip within each population. Start every clock at zero at speed 1, then spread start times evenly across the clip with speeds 0.75–1.25. At 274, 512 and 1,024 actors also pause the spread poses, blend into `walking` over one second and repeat independent playback at 30% camera distance. Change settings and assign clips outside the clock.
+
+Warm up 12 updates, measure 48 serial updates, then repeat with nested timers and counters. The second pass counts actual bone loops, guide requests, builds and changed pose rows. Time from update start through render preparation includes main-world systems and extraction. The final GPU wait includes poll callbacks. Pose staging measures the CPU compare and copy in `poses::upload`. Bevy queues the initialised buffer prefix when modified. Device transfer time is not isolated. Extraction wraps the whole render sub-app extraction function. Separate medians need not add up.
+
+**Evidence.** [Per-process summaries](ref/plan_00025_97h1.csv) cover two pilots and 28 measured processes. Run A alternated backend order by population. B reversed the process order. All 30 passed both boundaries and process recovery. Peak board growth was 1,512 MiB. All 9,048 sampled updates including pilots and detailed replays completed on Ultra. No image changes were proposed or compared. Keep the [G.3 hashes](ref/plan_00025_97g3.csv) for H.2 parity checks on the synthetic cases.
+
+**Vanilla playback in ms.** Each cell gives Vulkan / DX12. Use the midpoint of two run medians and the worse nearest-rank p95, excluding pilots and detailed replays. The five bind configurations share the same 15-particle, 17-stick topology. At 5,000 actors the repeated roster contains 10,515,204 points.
+
+| Evaluated | Sync playback | Independent playback | Independent frame | Independent frame p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 50 | 0.027 / 0.028 | 0.030 / 0.030 | 2.30 / 2.46 | 2.79 / 2.96 |
+| 274 | 0.147 / 0.152 | 0.154 / 0.194 | 2.63 / 3.20 | 3.19 / 3.76 |
+| 512 | 0.273 / 0.280 | 0.276 / 0.286 | 3.01 / 3.28 | 3.54 / 3.77 |
+| 1,024 | 0.527 / 0.549 | 0.558 / 0.560 | 4.25 / 4.61 | 4.70 / 5.43 |
+| 5,000 | 2.643 / 2.642 | 2.739 / 2.766 | 12.24 / 12.79 | 14.07 / 15.07 |
+
+- **Where CPU time goes.** At 5,000 independent actors, preparation took 8.12 / 8.48 ms including playback, bounds 0.72 / 0.78 ms, pose staging 0.35 / 0.37 ms and extraction 1.78 / 1.79 ms. Median changed rows reached 5,000, a 5.44 MB initialised prefix. The final wait took 3.49 ms on both. The remainder includes other ECS and render preparation work.
+- **Inside playback.** Per-actor clocks raise the measured playback time to 3.07 / 3.04 ms in the detailed replay. Subtract nested durations per frame before taking medians. The residual for iteration, clock advancement, clip lookup and particle interpolation was 0.57 / 0.56 ms. Bone direction, rotation and matrices took 2.38 / 2.36 ms excluding the guide path. Guide lookup and evaluation took 0.11 / 0.11 ms with 731 median requests and zero builds. The timers include their own overhead. Use the coarse pass for the potential saving.
+- **Culling and pause.** Partial views composed 210–212, 377–379 and 724–729 actors while evaluating 274, 512 and 1,024 respectively. At 1,024 actors the paused replay wrote no rows but still spent 0.54 ms evaluating poses on both APIs. Extraction dropped from about 0.37 to 0.11 ms. Skipping repeated paused poses would require invalidation on seeks, clip or rig edits, rotation changes and ongoing blends.
+- **Transitions.** Blending 1,024 actors took 0.96 / 0.98 ms, including work for both clips. Separately alternate a shortest-arc reset frame with local transport, switch to the first reversal (`walking`, clip 0 at 0 s), and repeat the same paused pose. Each of 12 cold frames per run built two guides. Warm repeats built none. The cold guide span at 1,024 actors was 0.33 / 0.28 ms against 0.11 / 0.10 ms warm. This is a shared cold miss, not a cache eviction stress test.
+
+**10M-point synthetic control.** Use the unchanged four-phase G.3 sequence. Its clock setter and [synthetic conversion](../../crates/bevy_voxel_anim/src/render/test_support/scale/fixture.rs) run separately from playback. The latter decomposes all 17 skin matrices per actor, interpolates each rotation towards identity and rebuilds the matrix with reduced translation.
+
+| Actors | CPU prep | Playback | Clock override | Synthetic conversion | Extraction | Frame p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 0.72 / 0.93 | 0.029 / 0.030 | <0.001 / <0.001 | 0.027 / 0.027 | 0.063 / 0.069 | 6.07 / 9.26 |
+| 5,000 | 10.84 / 10.88 | 2.73 / 2.66 | 0.013 / 0.012 | 2.90 / 2.85 | 1.83 / 1.84 | 20.04 / 19.26 |
+
+**Decision.** Reduce redundant serial work in H.1A–E before testing workers on large populations. Playback accounts for about 27% of the synthetic CPU preparation gap. The fixture conversion alone costs more. Prioritise the mixed roster for gameplay and preserve both synthetic controls. The real 5,000-actor runs met 16.67 ms p95 on this machine, the synthetic many-actor runs did not. These are short, headless serial observations. Sync always ran first, and frame timings include GPU work that changes with the poses. No crossover or parallel speedup has been established. Use a fresh serial reference with the same Bevy worker count as each candidate before comparing whole frames.
+
+**Checks.** `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict all-target renderer Clippy with and without `visibility-probe` passed. `cargo test --locked -p bevy_voxel_anim` passed 281 including doctests, with 132 ignored. The supervised release runs above exercised the new ignored test separately.
+
+##### 9.7H.1A — Reuse unchanged paused poses
+
+At 1,024 paused actors H.1 measured 0.54 ms of playback on both APIs and zero changed pose rows. Start with [serial playback](../../crates/bevy_voxel_anim/src/animation.rs). Keep the playing path and the original H.1 fixture available as controls.
+
+- [x] Evaluate the first valid pose, including a character spawned paused. Reuse it only while paused with no active transition and unchanged pose inputs. A paused player may still be blending or stepping through a clip.
+- [x] Invalidate on time or clip changes, model or animation replacement and reload under the same handle, looping or rotation changes, and transition changes. Retry unavailable assets. Preserve the last sample on completion and the existing loop restart behaviour.
+- [x] Check inputs before taking mutable component references that mark them changed. Verify idle updates leave `SkeletonData` untouched. Test pause, single-frame steps both ways, seek, reverse, resume, forced loops and blends against the serial reference. Count actual bone evaluations.
+
+**H.1A implementation · based on `25b131a`.** [Serial playback](../../crates/bevy_voxel_anim/src/animation.rs) reuses the existing skeleton before mutable access. Playing actors, active blends, changed components and uninitialised skeletons still enter the evaluator. Compare the effective rotation and loop settings, including removal of optional overrides. Keep the original completion and restart logic.
+
+**Invalidation limit.** Bevy publishes asset events after playback. Observe tracked writes to either asset collection so a same-handle edit takes effect in the current update. This can refresh other paused characters too. The first idle test caught an extra sample after spawning because draining queued events in `PostUpdate` also marks the collection changed. [Idle checks](../../crates/bevy_voxel_anim/src/animation/paused.rs) start after that drain. Swapping already resident handles without asset writes refreshes only the changed actor. Check asset churn separately if it becomes common.
+
+**Verification method.** [Playback parity](../../crates/bevy_voxel_anim/src/plugin_tests.rs) forces the reference host through the serial evaluator on every update. Compare particles, bone and skin matrices and expected completion messages. The supervised [H.1 fixture](#97h1-results) requires zero bone loops, guide lookups and changed pose rows during settled pause and the repeated paused reversal. The first cold sample must still build guides. A Vulkan 274-actor pilot passed with a 0.0026 ms median paused playback time.
+
+**[Focused results](ref/plan_00025_97h1a.csv).** Reuse the H.1 commands, 1080p settings, 12 warm-up and 48 measured frames per steady phase with output under `target/gpu-benchmark/97h1a/`. A is the hash-verified H.1 binary from `1c44a1a`. B is the release test build with H.1A applied, SHA-256 `3C6483C88D8ABDF77D0950A56132655CE1F9A15D228A60B2CDAF6FB220D667E6`. All 13 supervised processes passed both boundaries and recovered. Peak board growth was 999 MiB.
+
+Use cases A0 and A1 as the A/A control. Run A2/B2 then B3/A3 on Vulkan, reversing the order on DX12. Below are midpoints of the two paired run medians in ms, with the worse run p95. The final column is the absolute A/A difference between paused frame medians.
+
+| 1,024 actors | Paused playback A → B | Paused frame A → B | Paused p95 A → B | A/A |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan | 0.536 → 0.010 | 3.816 → 3.269 | 4.573 → 3.806 | 0.075 |
+| DX12 | 0.554 → 0.011 | 4.226 → 3.480 | 5.209 → 4.248 | 0.021 |
+
+Settled pause dropped from 1,024 evaluations to zero on every detailed frame. Both variants wrote zero pose rows. All playing, blending, cold and partial-view samples still evaluated every actor. Independent playing playback took 0.549 → 0.557 ms on Vulkan and 0.570 → 0.570 ms on DX12. The short series supports carrying paused pose reuse into H.1B, with the wider review reserved for H.1E. Do not attribute the entire DX12 frame difference to playback.
+
+**Checks.** Workspace formatting and locked all-target check passed. Strict renderer Clippy passed with and without `visibility-probe`. `cargo test --locked -p bevy_voxel_anim` passed 286 including integration tests and doctests (132 ignored). `cargo test --locked -p animatrwr --lib` passed 215 (31 ignored). The supervised release runs are separate. Interactive playback remains a user check.
+
+##### 9.7H.1B — Reuse bounds and pose rows
+
+- [x] Cache [posed bounds](../../crates/bevy_voxel_anim/src/bounds.rs) in model space while the skeleton and bone boxes stay valid. Refresh padding independently on transform, point size, outline or child changes. Preserve the uncullable fallback for unsafe transforms.
+- [x] Skip clean rows in [pose staging](../../crates/bevy_voxel_anim/src/poses.rs). Initialise new and recycled slots and handle table recreation, direct skeleton edits and skinning bypass toggles. Keep the existing uploader. One changed row can still cause Bevy to upload the initialised prefix.
+- [x] Compare A alone and A+B for fully paused, mixed and fully playing populations. Count bounds rebuilds, rows compared, rows written and bytes submitted. Check that moving a paused character still moves its bounds and rendered image.
+
+**H.1B results · based on `75f86c6`.** Each rendered root caches its unpadded model-space box. Bone box changes, effective skin matrices and bypass switches invalidate it. Each child independently refreshes its padding after propagation. A singular or sheared transform still removes the culling box. Pose staging checks the slot lease and skeleton change ticks, initialises missing rows and rechecks all rows when bypass changes. Both systems still scan the population.
+
+**[Matched runs](ref/plan_00025_97h1b.csv).** Reuse the H.1 supervised release commands under `target/gpu-benchmark/97h1b/`. Both builds include the new counters, alternating mixed workload and untimed movement check. A is H.1A alone (`reference.exe`, SHA-256 `728712E449C95B921E49821891CA04564E81C6C121979506298D673913A76548`). B includes H.1B (`66C5BCCF2C5CE5F8B9FBFDA86ED26D0792CB4EAE61A37259855A8E24E33D18A2`). The 274-actor Vulkan pilot and all 12 comparisons passed both boundaries and recovered. Peak board growth was 1,207 MiB.
+
+1,024 actors, 2,142,516 points, 1080p Ultra, one worker. Times below sum the bounds and staging medians, averaged over runs 2 and 3 (ABBA on Vulkan, BAAB on DX12). Runs 0 and 1 are A/A controls. Each steady phase has 12 warm-up frames, 48 timed frames and a separate instrumented replay.
+
+| Population | Bounds rebuilds and row comparisons, each A → B | Rows written, both | Vulkan A → B | DX12 A → B |
+| --- | ---: | ---: | ---: | ---: |
+| Paused | 1,024 → 0 | 0 | 0.135 → 0.011 ms | 0.147 → 0.011 ms |
+| Half paused | 1,024 → 512 | 512 | 0.140 → 0.069 ms | 0.145 → 0.070 ms |
+| Independent playback | 1,024 → 1,024 | 1,024 | 0.112 → 0.118 ms | 0.116 → 0.120 ms |
+
+The existing uploader submits zero bytes on settled pause. Both moving workloads dirty the same initialised prefix of 1,114,112 bytes per frame (1,024 × 17 matrices × 64 bytes). This is derived from row writes and the fixed roster, not measured bus traffic. Moving one paused root by 24 units changed the hash of the raw and outlined Ultra samples. Restoring it recovered the original hash. Both positions matched across A and B within each backend.
+
+**Recommendation.** Retain reuse for H.1C. The measured cost for fully active actors was small. Whole-frame medians for independent playback moved from 4.125 to 4.209 ms on Vulkan and 4.569 to 4.554 ms on DX12. Vulkan A/A was 4.208 ms both times. Repeat the broader comparison at H.1E before deciding on parallel work.
+
+**Checks.** Workspace formatting, locked all-target check and strict all-target renderer Clippy with and without `visibility-probe` passed. `cargo test --locked -p bevy_voxel_anim` passed 288 including integration tests and doctests, with 132 ignored. `cargo test --locked -p animatrwr --lib` passed 215, with 31 ignored. Supervised runs are separate from these counts.
+
+##### 9.7H.1C — Separate playback from pose evaluation
+
+- [x] Advance logical clocks, loops, outgoing clips, blend progress and ordered `AnimationFinished` messages once per update, even off camera. Decide separately whether to sample joints and build matrices. Preserve the [public ordering](../../crates/bevy_voxel_anim/src/schedule.rs) for consumers reading the current pose after `VoxelAnimSet::Animate`.
+- [x] Introduce per-character `PoseEvaluationPolicy` with the semantics below. Document when `SkeletonData` can be stale and how a consumer can request a fresh pose. Missing policy and standalone playback preserve current pose availability.
+- [x] Track deferred work until a successful sample. On re-entry or policy change, sample the current time and blend directly, including actors that paused or finished off camera. Never replay missed frames or duplicate completion events.
+
+| Policy | When a fresh pose is required |
+| --- | --- |
+| `Always` (default) | Every pose change, including off camera. Use for gameplay attachments, collisions, debug skeletons, camera fitting and deterministic captures. A valid unchanged paused pose already satisfies this contract. |
+| `WhenVisible` | Any relevant camera could see the character inside its padded frustum. Trial this explicitly in the viewer and LAB BENCH. |
+| `WhenVisibleOrNearby` | The same camera test or a host-configured proximity radius, including behind the camera. Test separately from the frustum margin. |
+
+**H.1C implementation · based on `81cabb3`.** [Serial playback](../../crates/bevy_voxel_anim/src/animation.rs) advances the incoming player and outgoing blend before optional sampling. It publishes completions in query order in the same `Animate` set. A deferred or unsuccessful sample remains pending even if the player stops. The first required update samples the current time and blend once. The existing paused fast path still reuses a valid pose.
+
+Use [`PoseEvaluationPolicy`](../../crates/bevy_voxel_anim/src/components.rs) on the character root. `WhenVisibleOrNearby { radius }` takes world units and includes the boundary. An absent policy, first pose, policy change, invalid radius or uncertain distance keeps evaluation enabled. Set `Always` before `Animate` when a reader needs a fresh pose, including on the completion frame.
+
+**Boundary for H.1D.** The [regressions](../../crates/bevy_voxel_anim/src/animation/deferred.rs) supply a one-update exclusion and nearest-camera distance directly. The production viewer and standalone playback have no such source yet and retain current poses. H.1D must establish current camera and actor transforms, conservative bounds and layer membership before supplying any exclusion. No camera culling or performance gain is claimed here.
+
+**Checks.** Five new tests cover reverse looping, re-entry during a cross-fade, off-camera completion order in both directions, paused seeks, policy changes, the proximity boundary, uncertain inputs and recovery from missing or invalid assets. `cargo test --locked -p bevy_voxel_anim` passed 293 including integration tests and doctests, with 132 ignored. `cargo test --locked -p animatrwr --lib` passed 215, with 31 ignored. Workspace formatting and locked all-target checks, strict renderer Clippy with and without `visibility-probe`, and `cargo doc --locked --no-deps -p bevy_voxel_anim` passed. Camera and GPU comparisons remain for H.1D–E.
+
+##### 9.7H.1D — Cull animation with conservative bounds
+
+- [x] Reuse the [7A.5 sphere construction](#7a5-results) for early rejection only. For each occupied bone, bound pivot travel across the active clip’s keys and add its largest attached voxel offset. Cover both clips during blends, the bind pose, scale, billboard extent and outline reach. Cache by rig and clip revision. Measure build cost, reuse and memory.
+- [x] Test against the union of relevant active cameras, respecting render layers. Keep the precise posed boxes for final render culling. Never reject solely from the actor centre, the previous pose or last frame’s visibility. If bounds, transforms or camera data are uncertain, evaluate.
+- [x] Compare 5%, 10% and 15% extra viewport extent per side. Try a wider exit margin to prevent repeated switching at the edge. Consider velocity padding only if needed. A safety margin cannot guarantee correctness after a teleport.
+- [x] Resolve scheduling before enabling culling. Animation runs in `Update`, ahead of transform propagation and visibility in `PostUpdate`. Use current actor and camera transforms or force evaluation when freshness cannot be guaranteed. Cover new cameras, abrupt movement, projection changes and view switches on the first affected frame.
+
+**H.1D CPU trial · based on `4bb0f69`.** [Selection](../../crates/bevy_voxel_anim/src/animation/culling.rs) runs inside `Animate` before playback. The [viewer grid](../../src/plugins/viewer/stress_test.rs) opts into `WhenVisible` for interactive and timed LAB BENCH. Stick overlays use `Always`. Single view keeps the default for camera fitting and F12. Standalone playback has no camera selector.
+
+The cache uses model and animation IDs plus clip index, so aliases share a radius. Tracked writes to either asset collection clear it. Draws retaining older geometry after hot reload keep evaluating. Include bind points, both clips during a blend and the previous uploaded pose so stale geometry cannot reappear at the edge. Add the actual billboard half diagonal after scaling and five physical pixels for contour reach and sampling.
+
+The [camera test](../../crates/bevy_voxel_anim/src/animation/culling/views.rs) uses the current root and child transforms and the current camera transform. All matching active 3D cameras must exclude the sphere. Parent hierarchies above the root or camera, multiple children, unknown targets, unsupported projections and uncertain resize frames keep evaluating. Opt-in hosts must finish moving cameras and characters before `Animate`. The viewer orders its orbit retargeting accordingly. Keep final posed-box culling in `PostUpdate`.
+
+**[Margin replay](../../crates/bevy_voxel_anim/src/animation/culling/tests/sweep.rs).** With `RWR_DIR` pointing to the game and `RWR_POSE_ROSTER` to the checked list of 274 vanilla model filenames (locally `target/cpu-poses/e694bb8/roster.txt`), run `cargo test --release --locked -p bevy_voxel_anim --lib animation::culling::tests::sweep::margins -- --ignored --exact --nocapture --test-threads=1`. The CPU fixture pans a 1080p partial grid over 97 updates at 60 Hz with a 12-unit alternating wobble. The independent reference projects each always-evaluated point with billboard and contour padding. All four policies matched the reference skin matrices for all 18,490 potentially visible character-frames in three release repeats.
+
+| Re-entry / exit margin per side | Deferred out of 26,578 | State changes after initial selection |
+| --- | ---: | ---: |
+| 5% / 5% | 5,804 | 436 |
+| 15% / 15% | 4,411 | 340 |
+| 10% / 10% | 5,014 | 379 |
+| **5% / 10%** | **5,369** | **157** |
+
+**H.1D margin selection approved for H.1E.** Resume sampling within 5% of the viewport and stop beyond 10%. This deferred 20.2% of samples while reducing switching by 64% against fixed 5%. Leave velocity padding for evidence of missed entries. Each run built 274 radii and reused them 26,304 times. The sum of cold builds ranged from 2.49 to 3.34 ms across the 12 trials. The map had capacity for 448 entries, about 24.5 KiB of key and value payload at capacity excluding hashing and allocator overhead. Watch first-use cost when changing clips. These are CPU checks. H.1E must establish actual frame savings and image parity.
+
+**Verification.** Formatting, workspace all-target check, renderer Rustdoc and strict renderer Clippy with and without `visibility-probe` passed. Locked renderer tests passed 297 including integration tests and doctests, with 133 ignored. The margin test ran separately. App library tests passed 216 with 31 ignored. Strict app Clippy still flags existing code in catalogue discovery, Photographrwr, viewer tests, examples and submission checks, including `map_unwrap_or`, empty assertions, midpoint arithmetic, constant chunks and unfulfilled expectations. No lint settings changed. Interactive review remains open.
+
+##### 9.7H.1E — Verify and review before H.2
+
+- [x] Compare with always-evaluated serial playback at matched times. Exercise limb-only and outline-only entry, fast pans, teleports, disjoint cameras, F12, paused scrubbing, clip switches, off-camera finishes and re-entry during a blend. Require correct first-visible-frame poses, bounds and images, plus identical clock state and event order throughout.
+- [x] Repeat the [H.1 matrix](#97h1-results) under supervision on Vulkan and DX12. Add a mostly off-camera case and alternate baseline and candidate order. Record total, logically advanced, evaluated, reused, culled and drawn actors separately. Include selection cost, cache misses, extraction, GPU waits, whole-frame median and p95. Keep fixture conversion separate.
+- [x] Review correctness, repeated baseline variation and all-visible regressions. Defer the LAB BENCH policy decision to H.2. Document the selected policies, margins and any fallback costs.
+
+**Review H.1E — Approved.** Keep paused pose, bounds and upload reuse. Retain conservative visibility selection as an opt-in plugin policy. Proceed to H.2.
+
+**H.1E verification on `923e8bd` with test instrumentation.**
+
+- [x] Check F12 independently. Build `cargo test --release --locked -p animatrwr --lib --no-run`. Run [the two photo tests](../../src/plugins/viewer/photo.rs) under the [G.4 capture protocol](#97g4--production-verification) using ordinary Ultra defaults. On Vulkan and DX12, `f12_standard_reference` matched the [approved 320 × 240 decoded RGBA hash](#96c--verify-capture-and-export) and `f12_preserves_moving_pose_during_compute_rasterisation` passed. All four processes passed both memory boundaries and recovery. F12 freezes a single-view pose and does not opt into grid deferral.
+
+- [x] Run [the re-entry test](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/playback/parity.rs) as in H.1 with `RWR_VIEW_WIDTH=320` and test suffix `playback::parity::reentry`. All 44 comparisons matched within backend across 11 updates, two cameras and two APIs. Hash raw and outlined samples before advancing another frame. Compare particles, matrices and the child box whenever a fresh pose is required. Check both clocks and finish messages even outside the view. The [serial event tests](../../crates/bevy_voxel_anim/src/animation/deferred.rs) also check simultaneous finish order.
+- The tip approaches from the left after an off-camera paused seek. At x = −10.2 the main square is just outside. At −9.98 the extended tip enters ahead of the base. Standard contours need an on-screen seed. The [plane test](../../crates/bevy_voxel_anim/src/animation/culling/tests.rs) checks the outline-only guard separately with hysteresis disabled. Earlier Vulkan pilots caught a pending spawn overwriting the second anchor position and an incorrect expectation that translating an unchanged paused actor would dirty its pose. Both recovered. The corrected replay resumes the clock during the pan.
+
+**Paired protocol.** Repeat the [H.1 command](#97h1-results) under `target/gpu-benchmark/97h1e/` with `RWR_POSE_PAIRS=1`. Renderer test binary SHA-256 `865D3F339DD5AEA680C7E2CD3F1D6A9FC91FE0F8F6956728A59340158EE3E60F`. Each vanilla process rewinds the same roster in place. Run Always twice for A/A variation, then four A/B pairs in AB, BA, AB, BA order. Both arms include paused pose and bounds reuse. A sets `Always` explicitly to preserve query order. B changes only the value to `WhenVisible`. Neither arm changes scheduler or worker count. Repeat full, partial and off-centre views at 274, 512 and 1,024. The off-centre camera uses 18% distance and shifts by `(430, 0, -430) × grid scale`. Synthetic adapters overwrite poses after playback, so keep those as separate controls.
+
+Use uninstrumented per-actor loops for timings and replay each sequence with counters. Frame time measures `app.update()` as in H.1, with the final GPU drain reported separately. Count a running player or live transition as a logical advance. Each actor either evaluates, reuses an unchanged pause or defers evaluation. Submitted actors come independently from the Ultra pass. A padded guard can admit a pose without drawing it.
+
+**Results.** All 14 timing processes passed both boundaries and recovery. Peak board growth reached 1,553 MiB. The 49,824 sampled updates include detailed replays and cold/warm pairs. The first Vulkan 274 log had 6,960 rows, as expected for seven 96-row phases plus 24 switch rows per repetition. The initial external count check omitted one phase. Correcting the check required no rerun. Paused, moved and restored hashes matched across APIs at all three middle sizes and matched [H.1B](ref/plan_00025_97h1b.csv) wherever a corresponding control existed. Logs stay local. The only fixture change after timing named the cold miss counters instead of indexing them by number.
+
+**Frame time in ms, Always → WhenVisible.** Median of four run medians. Parentheses give the absolute A/A difference and the number of pairs favouring B. Report the worst of four nearest-rank p95s per arm. Counts are B’s median advanced / evaluated / reused / deferred. A evaluated every advancing actor. Both policies had the same draw ranges. Fringe denotes the off-centre view.
+
+| Actors and phase | Counts | Drawn | Vulkan | DX12 | p95 Vulkan / DX12 |
+| --- | --- | ---: | --- | --- | --- |
+| 50 independent | 50/50/0/0 | 50 | 2.41 → 2.41 (0.05, 2/4) | 2.45 → 2.51 (0.07, 1/4) | 2.88 → 2.88 / 2.95 → 3.03 |
+| 274 independent | 274/274/0/0 | 274 | 2.73 → 2.53 (0.51, 2/4) | 2.65 → 3.06 (0.13, 0/4) | 3.28 → 3.45 / 3.61 → 3.81 |
+| 274 partial | 274/240/0/34 | 210-212 | 3.07 → 3.15 (0.43, 2/4) | 3.12 → 3.30 (0.55, 0/4) | 4.28 → 3.85 / 4.77 → 4.98 |
+| 274 fringe | 274/103/0/171 | 72-76 | 2.89 → 2.87 (0.10, 2/4) | 3.23 → 3.19 (0.07, 2/4) | 3.61 → 3.53 / 4.18 → 4.35 |
+| 512 independent | 512/512/0/0 | 512 | 3.17 → 3.38 (0.20, 0/4) | 3.53 → 3.45 (0.31, 2/4) | 4.10 → 3.89 / 4.82 → 4.22 |
+| 512 partial | 512/439/0/73 | 377-379 | 3.60 → 3.45 (0.10, 3/4) | 3.67 → 3.59 (0.05, 4/4) | 4.29 → 5.73 / 4.63 → 5.89 |
+| 512 fringe | 512/186/0/326 | 123-131 | 3.45 → 2.98 (0.31, 4/4) | 3.61 → 3.45 (0.11, 4/4) | 4.35 → 3.75 / 4.80 → 4.78 |
+| 1024 sync | 1024/1024/0/0 | 1024 | 3.93 → 4.22 (0.62, 0/4) | 4.50 → 4.69 (0.29, 1/4) | 5.20 → 5.35 / 5.43 → 5.43 |
+| 1024 independent | 1024/1024/0/0 | 1024 | 4.13 → 4.13 (0.55, 1/4) | 4.59 → 4.73 (0.10, 1/4) | 5.34 → 5.48 / 5.36 → 5.44 |
+| 1024 pause | 0/0/1024/0 | 1024 | 2.74 → 2.97 (0.62, 0/4) | 3.23 → 3.44 (0.03, 1/4) | 3.93 → 4.02 / 3.84 → 4.36 |
+| 1024 mixed | 512/512/512/0 | 1024 | 3.59 → 3.85 (0.61, 0/4) | 4.16 → 4.30 (0.09, 1/4) | 4.71 → 4.83 / 4.75 → 5.14 |
+| 1024 blend | 1024/1024/0/0 | 1024 | 4.45 → 4.64 (0.72, 0/4) | 4.94 → 5.20 (0.08, 1/4) | 5.42 → 5.87 / 5.58 → 5.99 |
+| 1024 partial | 1024/840/0/184 | 724-729 | 4.66 → 4.60 (0.29, 3/4) | 5.28 → 5.31 (0.05, 3/4) | 5.64 → 5.46 / 6.62 → 6.25 |
+| 1024 fringe | 1024/345/0/679 | 238-243 | 4.35 → 4.05 (0.17, 4/4) | 4.82 → 4.48 (0.06, 4/4) | 5.53 → 4.85 / 6.27 → 5.34 |
+| 5000 independent | 5000/5000/0/0 | 5000 | 12.44 → 13.04 (0.15, 1/4) | 12.68 → 13.55 (0.03, 0/4) | 14.98 → 15.45 / 14.81 → 15.82 |
+
+**Cost breakdown in ms.** CPU here sums selection, playback, bounds and pose staging per frame. Selection, extraction and final wait show B on Vulkan / DX12. The 5% entry and 10% exit margins explain some of the gap between evaluated and drawn actors. Clip-wide spheres also cover poses other than the current one.
+
+| Actors and phase | Selection | CPU Vulkan | CPU DX12 | Extraction | Final wait |
+| --- | --- | --- | --- | --- | --- |
+| 50 independent | 0.010 / 0.010 | 0.039 → 0.046 | 0.039 → 0.046 | 0.053 / 0.055 | 1.421 / 1.295 |
+| 274 independent | 0.041 / 0.041 | 0.193 → 0.229 | 0.193 → 0.234 | 0.083 / 0.087 | 1.189 / 1.515 |
+| 274 partial | 0.043 / 0.043 | 0.197 → 0.215 | 0.197 → 0.217 | 0.084 / 0.089 | 1.806 / 1.730 |
+| 274 fringe | 0.041 / 0.042 | 0.195 → 0.125 | 0.197 → 0.126 | 0.080 / 0.081 | 1.594 / 1.657 |
+| 512 independent | 0.074 / 0.071 | 0.351 → 0.421 | 0.373 → 0.418 | 0.117 / 0.117 | 1.656 / 1.611 |
+| 512 partial | 0.074 / 0.072 | 0.361 → 0.377 | 0.359 → 0.376 | 0.111 / 0.111 | 1.842 / 1.818 |
+| 512 fringe | 0.074 / 0.072 | 0.362 → 0.224 | 0.357 → 0.223 | 0.109 / 0.108 | 1.634 / 1.586 |
+| 1024 sync | 0.140 / 0.138 | 0.678 → 0.812 | 0.683 → 0.811 | 0.372 / 0.386 | 1.564 / 1.852 |
+| 1024 independent | 0.134 / 0.135 | 0.709 → 0.827 | 0.709 → 0.832 | 0.364 / 0.381 | 1.557 / 1.844 |
+| 1024 pause | 0.127 / 0.128 | 0.026 → 0.149 | 0.027 → 0.150 | 0.116 / 0.121 | 1.649 / 1.906 |
+| 1024 mixed | 0.134 / 0.134 | 0.382 → 0.510 | 0.385 → 0.507 | 0.369 / 0.387 | 1.559 / 1.844 |
+| 1024 blend | 0.183 / 0.185 | 1.116 → 1.280 | 1.123 → 1.288 | 0.371 / 0.390 | 1.564 / 1.845 |
+| 1024 partial | 0.139 / 0.140 | 0.704 → 0.720 | 0.712 → 0.723 | 0.362 / 0.382 | 2.156 / 2.392 |
+| 1024 fringe | 0.140 / 0.137 | 0.709 → 0.431 | 0.712 → 0.423 | 0.367 / 0.371 | 1.912 / 1.966 |
+| 5000 independent | 0.583 / 0.597 | 3.958 → 4.535 | 3.994 → 4.652 | 1.869 / 1.867 | 3.496 / 3.487 |
+
+- **Reuse.** At 1,024 actors both policies reused 1,024 settled pauses and 512 mixed pauses. A cold rotation change sampled all actors, built two transport guides and advanced zero clocks. The warm repeat sampled none. B still spent about 0.13 ms selecting paused actors. First use of each distinct clip cost 2.32–2.99 ms summed across 274 rig bounds during warm-up. Repeating the roster reused the same cache. No measured steady-state radius misses occurred.
+- **Sparse views.** B won every off-centre pair at 512 and 1,024 on both APIs. At 274 the CPU saving was real but frame differences were within variation. The partial views saved too few samples to pay for selection reliably. At 512 both partial-view median times improved while the worst p95 rose by more than 1 ms.
+- **Full views.** Every full grid paid for selection. At 5,000 independent actors the median penalty exceeded A/A variation on both APIs. Both arms stayed under 16.67 ms p95 for the full 10,515,204-point vanilla roster. Always playback itself took 2.82 / 2.81 ms, enough to justify testing workers.
+- **Synthetic controls.** At 10M points spread over 50 actors the frame medians were 5.64 / 5.86 ms and p95s 6.09 / 9.46 ms. At 5,000 they were 14.99 / 15.87 ms and 17.86 / 22.92 ms. Conversion alone took 2.60 / 2.67 ms alongside playback at 2.74 / 2.78 ms. Treat these single runs as diagnostics.
+
+**LAB BENCH decision.** Keep `WhenVisible` with 5% entry and 10% exit margins while testing parallel evaluation. Stick overlays, single view and F12 retain `Always`. Reconsider restoring `Always` for the grid after measuring whether parallel playback changes the benefit of skipping off-camera poses.
+
+**Verification.** All 49,440 vanilla sample rows agreed on submitted counts at matched steps. Detailed rows also matched expected clock advances and rebuilt bounds exactly once per evaluated pose. The remaining 384 rows cover synthetic controls. `cargo fmt --all --check`, locked workspace all-target checks, strict all-target renderer Clippy with and without `visibility-probe`, and renderer Rustdoc passed. Locked tests passed 298 in the renderer including integration tests and doctests, with 134 ignored, and 216 in the app library, with 31 ignored. Supervised cases above ran separately. No interactive viewer run. No production defaults changed.
+
+##### 9.7H.2 — Compare Bevy batches under both policies
+
+**Trial on `9404cf0`.** Use the [threaded fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/playback/batches.rs) only in tests. The serial and worker loops share pause invalidation, visibility deferral, pending-pose recovery and event generation. Start with serial selection and preserve the existing LAB BENCH policy. Compare per-actor work in a separate replay to avoid timing contended counters.
+
+- [x] Verify query-order completions, the installed-roster replay and both cameras before accepting any timings.
+- [x] Screen automatic and fixed batches at 1,024 and 5,000 actors. Check neighbouring sizes before choosing the paired candidate.
+- [x] Run serial and [Bevy worker playback](../../crates/bevy_voxel_anim/src/animation/parallel.rs) with both `Always` and `WhenVisible` in the same threaded build. Keep worker count, camera traces, renderer and uploader fixed. Start with serial visibility selection so the first comparison isolates parallel evaluation of the selected poses.
+- [x] Compare `par_iter_mut()` automatic batching and fixed chunks starting at 16 actors, with worker-local scratch and ordered completion. Bracket smaller and larger sizes, then narrow around the best range. Isolate shared guides, worker-computed bounds and 64-row upload staging in separate comparisons.
+- [x] Repeat full, partial and off-centre grids, including paused and mixed playback. Count evaluated poses separately from clocks advanced and actors drawn. Time selection, evaluation and whole-frame median and p95. Repeat the [H.1E parity checks](#97h1e--verify-and-review-before-h2) and alternate paired runs against A/A variation.
+- [x] Compare the worker gain within each policy, then compare the policies at matched worker settings. Review the LAB BENCH default before changing it. If selection dominates, measure parallel selection separately.
+
+**Reproduce H.2.** Build `cargo test --release --locked -p bevy_voxel_anim --features bevy/multi_threaded --lib --no-run`. Use [H.1’s device, environment and supervisor](#97h1-results) with fresh output under `target/gpu-benchmark/97h2/`. Set `RWR_POSE_WORKERS=12`, `RWR_POSE_BATCH=16` for pool initialisation and `RWR_POSE_ROSTER=.agent/plans/ref/plan_00018_pose_roster.txt`. The case-specific variant list controls actual batch size. First executable SHA-256 `BAA03C135122A3144B3F3952C55A03DE2C6C92F3B7171AB51D2AF1B74C46D31A`.
+
+**Correctness.** The threaded `completions_follow_query_order` test and ignored `verify_parallel_playback` passed. The latter matched serial pose, bounds, staging and event traces over 40 updates at 274, 1,000 and 5,000 actors with 69, 250 and 1,250 completions. Repeat H.1E’s `playback::parity::reentry` with `RWR_POSE_VARIANTS=serial,16,auto,8,32,64,128,256,16+guides,16+bounds,16+rows`. All 22 combinations per API matched both cameras at all 11 updates.
+
+**Batch screen.** Use `playback::batches::compare` with `RWR_POSE_CASE=1024` or `5000`, `RWR_POSE_PHASES=independent`, `RWR_POSE_STEPS=24` and the H.1 supervisor. Set `RWR_POSE_VARIANTS` to `serial,16,8,32,64,128,256,auto` followed by its reverse. Narrow with `8,12,16,24,32,48,64` and its reverse after replaying 12, 24 and 48 in both cameras. Both policies run for every variant in alternating order. Warm 12 frames and sample the requested steps. Replay the first four measured updates with counters after another 12 warm-ups. Timings exclude that replay. Compare playback spans across variants. A short screen cannot establish an end-to-end win.
+
+| Independent `WhenVisible`, playback ms | Serial | Auto | 8 | 16 | 32 | 64 | 128 | 256 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,024 Vulkan | 0.610 | 0.156 | 0.144 | 0.156 | 0.168 | 0.161 | 0.198 | 0.188 |
+| 1,024 DX12 | 0.633 | 0.178 | 0.154 | 0.152 | 0.174 | 0.185 | 0.171 | 0.207 |
+| 5,000 Vulkan | 2.830 | 0.607 | 0.521 | 0.463 | 0.460 | 0.463 | 0.476 | 0.531 |
+| 5,000 DX12 | 2.865 | 0.611 | 0.504 | 0.463 | 0.462 | 0.468 | 0.482 | 0.525 |
+
+Carry **16** forward. In the narrower screen it took 0.139 / 0.156 ms at 1,024 and 0.451 / 0.457 ms at 5,000 on Vulkan / DX12. At 5,000, 8 cost 0.504 / 0.499 ms and 32 took 0.452 / 0.445 ms. No single size won everywhere. Selection alone took 0.597 / 0.606 ms with 5,000 actors in the first screen, so measure parallel selection independently.
+
+**Paired protocol.** The second build adds a test-only parallel selector. SHA-256 `49D6C19B1527DBC1A804188D052B67836F0A9397F68C411F2271AC22E2A07157`. The CPU replay repeated all three digests. Both APIs repeated the two-camera replay with `serial,16,16+guides,16+bounds,16+rows,16+select`. Use the same executable within each paired series. The guide counter correction below applies to the auxiliary and sparse stress runs.
+
+| Trial | Variants and order | Phases and steps |
+| --- | --- | --- |
+| Main | `serial,serial,serial,16,16,serial,serial,16,16,serial` | `independent` at all counts, plus `partial,fringe,pause,mixed` at 274, 512 and 1,024. Add `blend,sync` at 1,024. Use 36 steps at 1,024 and 5,000, otherwise 32. |
+| Other work | `16,16+guides,16+bounds,16+rows` and its reverse | `independent,pause,switch` at 1,024 and `independent` at 5,000. Use 24 steps. Switch uses H.1’s 12 cold/warm pairs. |
+| Selection | Main order with `16` as the control and `16+select` as the candidate | `independent,fringe` at 274 and 1,024, `independent` at 5,000. Use 32 steps. |
+
+Set the phase list in `RWR_POSE_PHASES`. Run each row on both APIs. `+guides` shares a live guide directory. `+bounds` computes posed centres in workers and pads each child after propagation. `+rows` uses 64-row parallel staging with the same GPU buffer. `+select` also runs conservative selection in 16-actor batches. Workers only read the clip cache. On any missing key, rerun selection serially that frame to populate the cache before advancing playback. Compare steady-state timings separately from that extra cold pass.
+
+**Matched frames.** All 10 main processes completed 28,640 steps including counter replays. Within each policy, serial and worker runs matched every submitted count and the four replayed counts for clock advances, evaluations, deferrals and reuse. For the independent, partial and fringe phases all clocks advanced and the draw ranges matched [H.1E](#97h1e--verify-and-review-before-h2). Mixed playback advanced half, while paused playback reused every pose. Both still submitted the full grid.
+
+**Frame time in ms with serial selection.** Each row shows `WhenVisible` serial → batch 16. Parentheses give the A/A median difference and pairs favouring workers. The p95 column gives worst serial/worker p95 per API. The final column compares worker medians under `Always`. Read API pairs Vulkan then DX12. A small median change within A/A variation is inconclusive.
+
+| Actors and phase | Evaluated | Vulkan | DX12 | p95 Vulkan · DX12 | Always workers |
+| --- | ---: | ---: | ---: | --- | --- |
+| 50 independent | 50 | 2.89 → 3.04 (0.34, 0/4) | 3.02 → 3.19 (0.01, 2/4) | 3.54/3.51 · 3.75/4.34 | 3.10 / 3.35 |
+| 274 independent | 274 | 3.21 → 2.88 (0.34, 3/4) | 3.50 → 3.50 (0.11, 2/4) | 4.49/3.99 · 4.44/4.38 | 3.13 / 3.28 |
+| 274 fringe | 103 | 2.98 → 3.17 (0.98, 2/4) | 3.60 → 3.73 (0.34, 1/4) | 4.17/3.82 · 4.62/4.72 | 3.25 / 3.76 |
+| 274 partial | 240 | 3.68 → 3.41 (0.63, 4/4) | 3.88 → 3.79 (0.20, 3/4) | 5.58/4.24 · 5.75/5.00 | 3.48 / 3.77 |
+| 274 pause | 0 | 2.60 → 3.24 (0.64, 1/4) | 3.25 → 3.18 (0.02, 2/4) | 3.33/3.82 · 4.01/3.90 | 3.09 / 3.22 |
+| 274 mixed | 137 | 2.86 → 3.07 (0.39, 1/4) | 3.39 → 3.27 (0.21, 3/4) | 3.57/3.72 · 4.27/4.53 | 3.30 / 3.30 |
+| 512 independent | 512 | 3.82 → 3.57 (0.27, 4/4) | 4.15 → 3.79 (0.09, 4/4) | 4.60/4.33 · 4.96/4.53 | 3.63 / 3.87 |
+| 512 fringe | 186 | 3.37 → 3.23 (0.07, 3/4) | 4.19 → 4.07 (0.08, 4/4) | 4.62/4.01 · 5.27/5.21 | 3.63 / 4.12 |
+| 512 partial | 439 | 4.00 → 3.80 (0.17, 3/4) | 4.16 → 4.08 (0.52, 3/4) | 4.83/4.56 · 5.33/5.84 | 3.79 / 4.14 |
+| 512 pause | 0 | 3.37 → 3.26 (0.23, 3/4) | 3.41 → 3.52 (0.25, 1/4) | 4.24/4.15 · 4.17/4.21 | 3.50 / 3.40 |
+| 512 mixed | 256 | 3.64 → 3.50 (0.11, 4/4) | 3.80 → 3.69 (0.23, 3/4) | 4.57/4.10 · 4.56/4.48 | 3.50 / 3.64 |
+| 1024 independent | 1024 | 4.48 → 3.91 (0.05, 4/4) | 5.25 → 5.04 (0.51, 4/4) | 5.45/5.01 · 6.81/6.58 | 4.30 / 4.65 |
+| 1024 fringe | 345 | 4.57 → 4.36 (0.43, 3/4) | 4.98 → 4.87 (0.28, 3/4) | 5.50/5.56 · 6.21/5.85 | 4.47 / 5.02 |
+| 1024 partial | 840 | 5.24 → 4.90 (0.17, 4/4) | 6.07 → 5.98 (0.20, 4/4) | 6.31/6.06 · 7.94/7.23 | 4.84 / 5.65 |
+| 1024 sync | 1024 | 4.33 → 4.26 (0.21, 2/4) | 5.36 → 4.80 (0.20, 4/4) | 5.33/5.22 · 6.50/6.09 | 4.04 / 4.76 |
+| 1024 pause | 0 | 3.29 → 3.19 (0.26, 3/4) | 3.93 → 3.88 (0.20, 4/4) | 4.07/4.42 · 4.71/4.67 | 3.12 / 3.74 |
+| 1024 mixed | 512 | 4.08 → 3.85 (0.10, 3/4) | 4.84 → 4.77 (0.03, 2/4) | 5.67/4.86 · 5.54/5.66 | 3.75 / 4.45 |
+| 1024 blend | 1024 | 4.79 → 4.39 (0.07, 3/4) | 5.52 → 4.97 (0.08, 4/4) | 6.02/5.81 · 6.89/6.01 | 4.13 / 4.80 |
+| 5000 independent | 5000 | 13.80 → 11.63 (0.34, 4/4) | 14.17 → 12.27 (0.20, 4/4) | 15.45/12.90 · 15.98/13.20 | 10.98 / 11.30 |
+
+**What moved.** With 5,000 independent actors and `WhenVisible`, playback fell from 2.854 / 2.845 ms to 0.458 / 0.462 ms, but serial staging rose from 0.413 / 0.443 ms to 1.132 / 1.130 ms. At 512, playback fell from 0.300 / 0.304 ms to 0.082 / 0.085 ms. At 50, both implementations spent about 0.03 ms in playback. Under `Always`, 5,000 independent actors improved from 13.24 / 13.59 ms to 10.98 / 11.30 ms per frame, winning all eight pairs. No single crossover follows from these points.
+
+**Parallel selection.** Keep pose batches at 16 and change only the selector. Compare under `WhenVisible`. With 5,000 independent actors, selection fell from 0.601 / 0.602 ms to 0.189 / 0.196 ms. Frames improved in all eight pairs from 11.90 / 12.33 ms to 11.11 / 11.46 ms, beyond A/A differences of 0.20 / 0.05 ms. Worst p95 fell from 13.52 / 14.06 ms to 12.25 / 12.76 ms. At 1,024 selection roughly halved, but the frame results varied. At 274 the saving was about 0.01 ms. Even a trivial `Always` check costs worker dispatch, so avoid parallelising it.
+
+**Other work, one variable at a time.** The initial DX12 1,024 trial stopped at the cold-guide assertion. The shared guide prototype built guides without incrementing the profiler’s build counter. Memory recovered and the failed series was discarded. We added the same lookup and build instrumentation as the local path, kept the assertion, repeated both camera checks and reran both APIs. Executable SHA-256 `F26BECB48D45F25239E53D5E2776B09EDCD47710EB3C951B7693B22F7ECB1880`. These are exploratory, two repetitions per arm. Do not add the savings together.
+
+| Batch 16, WhenVisible | Vulkan | DX12 |
+| --- | ---: | ---: |
+| 1,024 cold guide builds per switch, local → shared | 15 → 2 | 14.25 → 2 |
+| 1,024 cold playback, detailed ms | 0.428 → 0.267 | 0.386 → 0.274 |
+| 5,000 frame, local → shared guides, ms | 11.68 → 11.59 | 12.08 → 12.16 |
+| 5,000 frame, serial → worker centres, ms | 11.68 → 11.08 | 12.08 → 11.58 |
+| 5,000 staging, serial → 64-row chunks, ms | 1.097 → 0.156 | 1.103 → 0.167 |
+| 5,000 frame, serial → 64-row staging, ms | 11.68 → 11.26 | 12.08 → 11.53 |
+
+The fractional build count summarises the two run medians. Sharing reduced duplicate cold work but showed no consistent steady-state gain. With 1,024 paused actors, staging rose from 0.002 ms to 0.038 / 0.040 ms because the trial still visits the rows. The worker bounds trial also repads stationary children. Preserve the clean-pose fast paths before adopting either. Keep changes to guide lifetime separate.
+
+**Sparse stress case.** Recheck 5,000 actors with `RWR_POSE_PHASES=fringe`, 24 steps and `RWR_POSE_VARIANTS=serial,serial,serial,16,16+select,16+select,16,serial,16,serial,16+select,16+select,serial,16`. All 5,000 clocks advanced. About 1,100 actors reached the draw and 1,624 needed fresh poses with `WhenVisible`. Each comparison used the same four repetitions per arm after the serial A/A pair.
+
+| 5,000 off-centre, median ms (worst p95) | Vulkan | DX12 |
+| --- | ---: | ---: |
+| Always, serial | 11.52 (13.73) | 12.49 (14.45) |
+| Always, worker playback | 8.76 (9.96) | 9.85 (11.51) |
+| WhenVisible, serial | 8.91 (11.45) | 9.96 (11.73) |
+| WhenVisible, worker playback | 8.21 (11.41) | 9.55 (10.93) |
+| WhenVisible, worker selection and playback | 7.53 (10.01) | 9.11 (10.26) |
+
+**Verification.** All 30 accepted timing processes completed 47,584 logged steps including counter replays. Maximum measured growth was 1,527 MiB. Eight supervised camera replays and four F12 checks passed. On Vulkan and DX12, Standard F12 matched the [H.1E reference](#97h1e--verify-and-review-before-h2) and the moving capture preserved its pose. These F12 checks use the ordinary app build. The threaded fixture checks both cameras separately.
+
+`cargo fmt --all --check`, locked all-target workspace check, strict all-target renderer Clippy (default, `visibility-probe` and `bevy/multi_threaded`) and renderer documentation passed. Default renderer tests passed 299 with 135 ignored. App library tests passed 216 with 31 ignored. The threaded release renderer repeated 280 unit tests with 135 ignored. The supervised cases above ran separately. No interactive viewer runs.
+
+**Review H.2 proposal.** Keep serial playback for the current 274-actor LAB BENCH. Retain its `WhenVisible` policy through review. The large sparse case supports keeping the plugin option, but offers no proof of a gain on the ordinary grid. Carry 16-actor playback batches forward as the Bevy reference for H.3. Compare parallel selection separately on large opt-in populations. Recheck combined worker bounds and staging before promotion. Keep the crossover open for H.5, bracketing 512 evaluated poses and testing both directions. No worker path is active in production.
+
+##### 9.7H.3 — Contiguous batches on Bevy’s compute pool
+
+Use `05c026d` as the H.2 reference. Defer Rayon and keep one Bevy pool with 12 compute workers. Determine whether keeping the freshly sampled matrix data local saves enough to cover gathering and scheduling. Keep the experiments test-only.
+
+- [x] **A · Gather.** Compare 16-actor ECS batches with contiguous batches of borrowed actor records. Include gathering, dispatch, writes through the component borrows and ordered completion. Measure the gather separately.
+- [x] **B · Combine.** Build model-space bounds and write the assigned GPU pose row in the playback task. Keep child padding after transform propagation. Compare against worker bounds followed by separate parallel staging in 64-row chunks.
+- [x] **C · Verify.** Compare serial poses, completions, bounds and matrix bytes across mixed rigs, control changes and both cameras. Check paused rows, changed leases and bypass. Keep the normal upload path available for edits after playback.
+- [x] **D · Review.** Alternate matched runs under both policies on Vulkan and DX12. Check whole-frame median and p95 against A/A variation, including sparse and paused work. Review before any production scheduling change.
+
+**Protocol.** Rebuild [H.2’s supervised fixture](#97h2--compare-bevy-batches-under-both-policies) with the same feature, worker, camera and budget settings. Use fresh output under `target/gpu-benchmark/97h3/`. Keep visibility selection serial in both policies. A frame ends after the GPU wait. Compare the same executable within each series. Keep per-actor counters in the separate four-step replay.
+
+| `RWR_POSE_VARIANTS` entry | Playback | Model-space bounds | Pose table |
+| --- | --- | --- | --- |
+| `16` | H.2 ECS query workers | Serial | Serial |
+| `16+gather` | [Contiguous descriptors](../../crates/bevy_voxel_anim/src/animation/parallel/contiguous.rs) | Serial | Serial |
+| `16+split` | ECS query workers | Same worker as playback | Separate 64-row parallel pass |
+| `16+fused` | Contiguous descriptors | Same worker as playback | Directly in the same worker |
+
+Gathering collects borrowed ECS records each update. Only the descriptors are contiguous. Each job updates its original character through exclusive component borrows. The fused trial also takes the character’s leased destination from a list of disjoint mutable matrix rows. Empty slots stay untouched. Worker tasks join before the main thread marks the asset modified and emits completion events in query order. Padding still uses propagated child transforms and the active outline settings. Both worker bounds variants skip clean children.
+
+The gather timer includes table preparation and lease mapping where applicable. The commit timer includes freeing the descriptors, marking the asset and publishing events. Pose writes happen inside the worker span. A zero separate upload span means staging is included in playback. Device transfers still occur on modified frames. This trial requires rendered actors with slots and no later pose edits. Any adoption would need to handle slotless actors and consumers changing poses between Animate and UploadMaterials.
+
+**Parity.** SHA-256 `663CD7255F329F6B81D8F0D9AB882135E0B894FEC271EB103A51D9CC4095D993`. The threaded release suite passed 281 tests with 135 ignored, including a new slot-recycling, bypass and asset-change test. Run the ignored `rotation::pose_controls::bounds_trial::parity::verify_parallel_playback` separately. At 274, 1,000 and 5,000 actors all 40 frames matched serial poses, clocks, transitions, bounds, staged matrix bytes and ordered events, with 69, 250 and 1,250 completions.
+
+Run `playback::parity::reentry` with `RWR_POSE_VARIANTS=serial,16,16+gather,16+split,16+fused,64+fused,128+fused`. The first Vulkan run matched its serial control but I set the timing width of 1,920 px, so its image hashes differed from H.2. After clean recovery, repeating at H.1E’s reference width of **320 px** matched all 11 saved hash pairs on Vulkan and DX12. All 14 variant and policy combinations per API matched the two-camera replay.
+
+**5,000-actor screen.** Use `playback::batches::compare` at 1,920 × 1,080 with `RWR_POSE_CASE=5000`, `RWR_POSE_PHASES=independent`, `RWR_POSE_STEPS=24` and variants `16,16+gather,16+split,16+fused,64+fused,128+fused` followed by their reverse. Two runs per arm, both policies, 12 workers. Times below are medians in ms for `WhenVisible`, Vulkan / DX12.
+
+| Variant | Gather | Finalise | Separate staging | Frame |
+| --- | ---: | ---: | ---: | ---: |
+| 16 | — | Included | 0.906 / 0.764 | 11.10 / 11.46 |
+| 16+gather | 0.266 / 0.267 | 0.068 / 0.071 | 0.829 / 0.754 | 11.42 / 11.92 |
+| 16+split | — | Included | 0.215 / 0.203 | 9.95 / 10.21 |
+| 16+fused | 0.276 / 0.280 | 0.072 / 0.075 | In worker | 10.18 / 10.48 |
+| 64+fused | 0.277 / 0.285 | 0.068 / 0.075 | In worker | 10.12 / 10.48 |
+| 128+fused | 0.274 / 0.278 | 0.068 / 0.074 | In worker | 10.10 / 10.76 |
+
+At 16, gathering by itself added work. The fused pass avoided separate staging, but gathering alone already cost more than the parallel staging span. Larger chunks did little to change that cost. Keep 16 for the matched comparison to isolate the layout change.
+
+**Paired protocol.** Use `RWR_POSE_VARIANTS=16+split,16+split,16,16+split,16+fused,16+fused,16+split,16,16+split,16,16+fused,16+fused,16,16+split` under both policies. The first two split runs measure A/A variation. Reverse the order within each successive pair of three-arm runs. Use `independent,fringe,pause,mixed` with 32 steps each at 274 and 1,024 actors. Use `independent,fringe,pause` with 28 steps each at 5,000. Compare frames within this build and session, since even the same baseline varies between sessions.
+
+**Paired results.** Selected headless frame medians in ms with the worst of four p95s in parentheses. A/A is the absolute difference between the two initial split runs. The last columns show median paired savings from using split instead of the named arm, with wins out of four. A positive value favours split. Differences inside A/A variation are inconclusive.
+
+| Actors, workload, policy, API | H.2 workers | Split | Fused | A/A | vs H.2 | vs fused |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 274 Full · WhenVisible · Vulkan | 2.46 (3.08) | 2.53 (3.07) | 2.45 (3.08) | 0.13 | -0.086 (1) | -0.092 (1) |
+| 274 Full · WhenVisible · DX12 | 3.46 (4.06) | 3.41 (4.36) | 3.48 (4.67) | 0.11 | +0.062 (2) | +0.027 (3) |
+| 1,024 Full · WhenVisible · Vulkan | 4.65 (5.35) | 3.93 (4.44) | 3.94 (5.00) | 1.42 | +0.746 (4) | +0.066 (2) |
+| 1,024 Full · WhenVisible · DX12 | 4.97 (6.02) | 4.79 (5.30) | 4.92 (5.73) | 0.03 | +0.137 (4) | +0.083 (3) |
+| 5,000 Full · WhenVisible · Vulkan | 11.25 (12.07) | 10.20 (11.19) | 10.31 (11.40) | 0.09 | +1.047 (4) | +0.018 (2) |
+| 5,000 Full · WhenVisible · DX12 | 11.64 (12.49) | 10.36 (11.50) | 10.51 (11.58) | 0.06 | +1.264 (4) | +0.134 (4) |
+| 5,000 Off-centre · WhenVisible · Vulkan | 7.54 (8.34) | 7.60 (10.13) | 7.62 (10.15) | 0.39 | -0.061 (1) | +0.010 (2) |
+| 5,000 Off-centre · WhenVisible · DX12 | 8.96 (9.76) | 8.90 (10.05) | 8.90 (9.90) | 0.11 | +0.089 (3) | -0.029 (2) |
+| 5,000 Paused · WhenVisible · Vulkan | 7.68 (8.46) | 8.22 (8.91) | 8.10 (8.78) | 0.13 | -0.441 (0) | -0.118 (2) |
+| 5,000 Paused · WhenVisible · DX12 | 8.09 (8.77) | 8.23 (8.83) | 8.31 (9.02) | 0.02 | -0.128 (0) | +0.084 (4) |
+| 5,000 Full · Always · Vulkan | 10.33 (11.53) | 9.35 (10.51) | 9.35 (10.15) | 0.27 | +0.877 (4) | +0.002 (2) |
+| 5,000 Full · Always · DX12 | 10.83 (11.47) | 9.47 (10.35) | 9.61 (10.35) | 0.40 | +1.356 (4) | +0.113 (4) |
+| 5,000 Off-centre · Always · Vulkan | 8.17 (9.42) | 7.25 (8.56) | 7.51 (9.05) | 0.28 | +1.011 (4) | +0.100 (3) |
+| 5,000 Off-centre · Always · DX12 | 9.76 (11.61) | 8.52 (9.32) | 8.64 (9.56) | 0.26 | +1.206 (4) | +0.120 (4) |
+
+**Interpretation.** The clearest win is computing model-space bounds during playback, then staging in a separate task pass for a large, actively changing population. With 5,000 independent `WhenVisible` actors, split reduced the sum of playback, selection, padding and staging spans from 3.03 / 3.09 ms to 1.76 / 1.75 ms. Fused took 1.97 / 1.98 ms. It spent 0.291 / 0.280 ms gathering and 0.070 / 0.080 ms finalising, versus 0.218 / 0.199 ms for the separate staging pass. Vulkan's paired whole-frame difference between split and fused was within A/A variation. DX12 favoured split in every full-grid pair at 5,000.
+
+At 274 actors no approach consistently won. At 1,024 the full Vulkan A/A spread exceeded either gain. Mixed playback also varied by API. At 5,000 off-centre, `WhenVisible` evaluated 1,624 poses and left 3,376 deferred. Frame medians barely changed and the worst p95 rose. When paused, all variants wrote zero matrices. Split still compared all 5,000 rows, taking 0.205 ms on each API, and lost all eight pairs against H.2. Fused still gathered the roster.
+
+**Verification.** Eight supervised timing processes completed 22,848 logged steps including counter replays. Both boundaries and recovery passed. Peak board growth was 2,247 MiB. Within each workload and policy, drawn counts matched at every step. The instrumented replays agreed on clock advances, evaluations, deferrals, reuse and row writes. No interactive or presentation timing.
+
+Formatting, the locked all-target workspace check and strict renderer Clippy passed (default, `visibility-probe` and `bevy/multi_threaded` separately). The default renderer suite passed 281 unit, 15 integration and four doc tests with 135 ignored. The release suite and selected ignored runs are reported separately above.
+
+**H.3 decision.** Take split forward as the large moving workload reference. Keep the ordinary serial LAB BENCH schedule. Defer Rayon and full fusion. Before any adoption, test a cheap clean-row bypass and preserve same-frame edits by systems running after playback. Revisit fusion only with a cheaper way to supply jobs, such as persistent slot-ordered inputs. Keep the crossover decision open for H.5.
+
+##### 9.7H.3E — Skip unchanged staging rows
+
+Use the accepted [split worker approach](#97h3--contiguous-batches-on-bevys-compute-pool) from `3665bb3`. Keep the trial in tests, with no changes to the GPU buffer format or production scheduling.
+
+- [x] **Guard.** Check for changed leases, pose data, buffer growth or recreation and skinning bypass changes at upload time. Skip worker dispatch when the entire table is clean.
+- [x] **Mask.** Compare a 64-bit dirty mask per 64-row chunk. Dispatch only affected chunks and compare only marked rows. Check sparse changes as well as fully moving and paused scenes.
+- [x] **Correctness.** Verify holes, recycled leases, late edits between playback and upload, unchanged matrix bytes, bypass toggles, buffer recreation, mixed-rig replay and both cameras.
+- [x] **Timing.** Use the split pass as the control with A/A and alternating trials. Check actual comparisons and writes outside the timed samples. Review frame medians and p95 on both APIs before recommending a policy.
+
+**Implementation.** Compare `16+split` against `16+guard` and `16+mask` in [the test-only uploader](../../crates/bevy_voxel_anim/src/poses/staging.rs). All three retain worker-computed bounds and a separate upload system. A changed lease always updates the owner map. A new or grown table, bypass toggle or change of trial mode requires a complete pass. A missing buffer invalidates the previous state.
+
+- Guard stops if no leases changed and either skinning is bypassed or Bevy finds no changed skeletons. One edit is sufficient to trigger the original staging pass.
+- Mask walks the changed leases and skeletons, setting a bit for each affected slot. Tasks receive disjoint slices for nonempty groups of 64 and only visit the set bits. The mask payload is 632 bytes at 5,000 allocated rows and at most 8 KiB for 65,536 slots.
+- Both approaches still inspect Bevy change ticks. A flagged row can compare equal and cause no write. Modifying one row still marks the whole initialised shader buffer prefix for upload. This experiment measures CPU staging, with GPU transfer policy held fixed.
+
+**Correctness.** Repeat [H.3’s test build, supervised runs and hardware](#97h3--contiguous-batches-on-bevys-compute-pool) in `target/gpu-benchmark/97h3e/`. SHA-256 `7410499600DA302F0961B0D3448398A06A9F0D385C3850B044DE0E406CCAEA0A`. Formatting, all-target workspace check and strict renderer Clippy passed with default features, `visibility-probe` and `bevy/multi_threaded` checked separately for Clippy. The default renderer passed 283 unit, 15 integration and four doc tests with 135 ignored. Threaded release repeated the 283 unit tests with 135 ignored.
+
+Both filters restored a recreated pose buffer, handled a slot reassigned to an unchanged skeleton, and caught same-frame edits to rows 63, 64 and 129 after Animate. The separate ignored 40-update mixed-rig replay matched the H.3 digests at 274, 1,000 and 5,000 actors. With `RWR_POSE_VARIANTS=16+split,16+guard,16+mask`, all six policy and variant combinations matched the two-camera check on Vulkan and DX12 at width 320. All 11 pairs of sample hashes matched the H.2 references.
+
+**Reproduce timings.** Set `RWR_VIEW_WIDTH=1920`, `RWR_POSE_VARIANTS=16+split,16+split,16+split,16+guard,16+mask,16+mask,16+guard,16+split,16+guard,16+split,16+mask,16+mask,16+split,16+guard`, `RWR_POSE_PHASES=independent,pause,sparse,mixed,fringe`. Run H.3’s `playback::batches::compare` at 274 actors with 32 steps and 5,000 actors with 24. Keep the same 12 workers, 16-actor batches, 64-row staging pass, 12 warmups, two initial split runs for A/A and four alternating three-way trials per policy. Sparse plays every 256th actor. Keep the four-step instrumented replay out of the timings.
+
+**Measured results.** The four timing processes completed 17,920 logged steps including counter replays. Both timing boundaries and recovery passed in every process, with at most 2,184 MiB of adapter growth. All arms matched the drawn count per frame and the instrumented counts for clock advances, evaluations, deferrals, reuse and writes under each policy. The two camera runs were separate. No interactive measurements.
+
+Selected `WhenVisible` results below. The two grouped columns are in split / guard / mask order. CPU staging is in µs. Headless frame medians are in ms with the worst of four p95s in parentheses. A/A is the absolute difference between the first two split medians in ms.
+
+| Actors, phase and API | Rows compared | Staging µs | Split ms | Guard ms | Mask ms | A/A ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 274 Full · Vulkan | 274 / 274 / 274 | 13.5 / 13.2 / 13.7 | 2.39 (2.83) | 2.40 (3.18) | 2.35 (2.81) | 0.14 |
+| 274 Full · DX12 | 274 / 274 / 274 | 15.2 / 15.2 / 14.4 | 3.63 (4.23) | 3.54 (4.63) | 3.43 (4.13) | 0.25 |
+| 274 Paused · Vulkan | 274 / 0/0 | 16.2 / 0.7 / 0.8 | 2.32 (2.74) | 2.38 (2.85) | 2.34 (2.89) | 0.11 |
+| 274 Paused · DX12 | 274 / 0/0 | 22.7 / 1.0 / 0.8 | 3.36 (4.20) | 3.50 (4.42) | 3.23 (3.94) | 0.12 |
+| 274 Sparse · Vulkan | 274 / 274 / 2 | 17.4 / 16.2 / 5.7 | 2.37 (2.97) | 2.36 (3.22) | 2.30 (2.69) | 0.09 |
+| 274 Sparse · DX12 | 274 / 274 / 2 | 22.6 / 23.2 / 5.8 | 3.47 (4.24) | 3.47 (4.39) | 3.21 (4.53) | 0.14 |
+| 5,000 Full · Vulkan | 5,000 / 5,000 / 5,000 | 214.9 / 199.6 / 221.0 | 10.07 (11.17) | 10.01 (10.60) | 9.93 (10.80) | 0.24 |
+| 5,000 Full · DX12 | 5,000 / 5,000 / 5,000 | 193.9 / 194.1 / 194.1 | 10.08 (10.91) | 10.18 (10.84) | 10.05 (10.73) | 0.09 |
+| 5,000 Paused · Vulkan | 5,000 / 0/0 | 194.8 / 4.8 / 5.4 | 7.90 (8.31) | 7.49 (8.12) | 7.56 (8.13) | 0.08 |
+| 5,000 Paused · DX12 | 5,000 / 0/0 | 182.6 / 4.9 / 5.1 | 7.98 (8.61) | 7.85 (8.53) | 7.65 (8.22) | 0.13 |
+| 5,000 Sparse · Vulkan | 5,000 / 5,000 / 20 | 181.8 / 161.7 / 18.6 | 9.05 (9.95) | 8.94 (9.63) | 8.78 (9.25) | 0.09 |
+| 5,000 Sparse · DX12 | 5,000 / 5,000 / 20 | 182.8 / 192.6 / 17.6 | 9.26 (10.00) | 9.52 (10.28) | 8.87 (9.65) | 0.29 |
+| 5,000 Mixed · Vulkan | 5,000 / 5,000 / 2,500 | 191.1 / 188.3 / 128.1 | 9.61 (10.24) | 9.48 (10.32) | 9.40 (10.20) | 0.61 |
+| 5,000 Mixed · DX12 | 5,000 / 5,000 / 2,500 | 187.5 / 188.5 / 106.5 | 9.69 (10.60) | 9.82 (10.71) | 9.61 (10.35) | 0.86 |
+| 5,000 Off-centre · Vulkan | 5,000 / 5,000 / 1,624 | 196.4 / 174.2 / 92.1 | 7.95 (10.13) | 7.44 (8.31) | 7.51 (9.21) | 0.45 |
+| 5,000 Off-centre · DX12 | 5,000 / 5,000 / 1,624 | 182.9 / 184.2 / 66.1 | 8.53 (9.77) | 8.54 (9.52) | 8.16 (9.62) | 0.24 |
+
+**Interpretation.** At 5,000 actors the mask beat split in all eight `WhenVisible` pairs when paused and all eight with 20 playing. Median paired savings were 0.363 / 0.335 ms paused and 0.252 / 0.344 ms sparse on Vulkan / DX12. The guard also won all eight paused pairs but one edit triggered 5,000 comparisons. In the off-centre view the mask compared just 1,624 rows. The frame change there exceeded A/A only on DX12. The mixed grid saved staging work but whole-frame differences were within A/A. At 274 actors the absolute staging savings were small and frame results varied.
+
+**Dense trade-off.** The fully moving `WhenVisible` frame changes were inside A/A. Under `Always`, however, the fully moving 5,000-actor Vulkan mask lost three of four pairs. Median paired cost rose 0.169 ms against 0.10 ms A/A and the worst p95 rose from 9.82 to 10.24 ms. Staging alone increased from 209 to 225 µs, too little to explain the entire difference. On DX12 the paired difference of 0.107 ms was within 0.24 ms A/A. The mask still won all eight sparse `Always` pairs. Do not extrapolate one timing series to every workload.
+
+**H.3E decision.** Carry the mask forward for large, partially changing populations. Keep the guard as a simpler dense control and repeat the Vulkan `Always` case before choosing a dense shortcut. Avoid a hard-coded switching threshold from these samples. Production remains serial and no renderer dependency or GPU format changed.
+
+##### 9.7H.5 — When to use workers
+
+**H.4 deferred by agreement.** H.3E playback including model-space bounds took 63–69 µs at 274 independent actors and 0.546–0.569 ms at 5,000 under `WhenVisible`. Reconsider explicit cross-character SIMD if arithmetic dominates again. Keep Rayon deferred.
+
+- [x] **A** Compare production serial and `16+mask` in the same threaded release build. Repeat dense Vulkan `Always` with the guard control.
+- [x] **B** Bracket a repeatable crossover at 50, 274, 512, 1,024 and 5,000 actors on both APIs. Check actual evaluations against roster size across full, mixed, sparse, paused and off-centre work.
+- [x] **C** Where justified, vary demand up and down. Compare switching on evaluated poses with population-based switching and check hysteresis. Include switching costs.
+- [x] **D** Check pose, bounds, staging, event and image parity. Report worst p95 and stop at Review H before promotion.
+
+**Protocol.** Base `1d1757b`. Reuse the H.3E executable and supervisor settings under `target/gpu-benchmark/97h5/`. Two-camera parity at 320 px matched all 11 H.3E hash pairs on Vulkan and DX12 for serial, guard and mask under both policies. At 1,920 × 1,080 use 12 warmups, 24 timed updates, then four counter updates after a fresh warmup. Run `independent,sync,mixed,pause,sparse,fringe` for each arm. Two serial A/A pairs precede four pairs alternating serial and mask (AB BA AB BA). Keep policy order alternating within the process.
+
+**A · Serial against fixed workers.** Median of four run medians in ms with the worst paired-run p95 in parentheses. A/A is the larger absolute difference between the two serial control pairs. Δ is the median of paired differences, so it can differ from subtracting the displayed medians. Wins count faster worker medians out of four. Independent clocks, `WhenVisible`.
+
+| Actors | API | Serial | Workers | A/A | Δ (wins) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 50 | Vulkan | 2.37 (3.54) | 2.49 (3.45) | 0.89 | +0.12 (2) |
+| 50 | DX12 | 3.13 (3.86) | 3.03 (3.71) | 0.18 | −0.14 (3) |
+| 274 | Vulkan | 3.02 (3.90) | 3.20 (3.81) | 0.95 | +0.11 (2) |
+| 274 | DX12 | 3.53 (4.10) | 3.33 (3.97) | 0.30 | −0.19 (4) |
+| 512 | Vulkan | 3.68 (4.49) | 3.47 (4.20) | 0.12 | −0.18 (3) |
+| 512 | DX12 | 3.98 (4.68) | 3.68 (4.37) | 0.21 | −0.34 (4) |
+| 1,024 | Vulkan | 4.28 (4.82) | 4.40 (5.18) | 0.46 | +0.18 (1) |
+| 1,024 | DX12 | 5.29 (6.25) | 4.57 (5.42) | 0.55 | −0.72 (4) |
+| 5,000 | Vulkan | 13.54 (14.86) | 10.15 (11.20) | 0.84 | −3.43 (4) |
+| 5,000 | DX12 | 14.04 (15.41) | 10.53 (11.85) | 0.37 | −3.53 (4) |
+
+All 34,560 timed rows matched submitted counts across arms and all 5,760 detail rows agreed on evaluations, writes, advancing clocks, deferrals and reuse. Both serial and fixed workers met 16.67 ms worst p95 across all six phases at the largest tested tier of 5,000 actors (10,515,204 points). These are supervised headless samples.
+
+At 5,000 under `WhenVisible`, 2,500 moving actors saved 1.81 ms per frame on both APIs. Off-centre, 1,624 evaluated poses saved 1.06 / 1.10 ms even though every clock ran. With just 20 moving, paired costs rose 0.01 / 0.04 ms within noise. The worker CPU spans (playback, selection, bounds and staging) cost 59 / 47 µs extra there. Paused frames cost 84 / 69 µs extra in those spans.
+
+At 5,000 under `Always`, independent clocks improved from 13.20 / 13.24 to 9.45 / 9.85 ms. Even off-centre, fixed workers took 7.66 / 8.59 ms with `Always` against 7.99 / 8.80 ms with `WhenVisible`. Selection can cost more than the evaluations it saves once playback is parallel. At 274 synchronised actors, `WhenVisible` paired changes of +0.36 / −0.20 ms were within 0.80 / 0.31 ms A/A. No case for changing the viewer policy here.
+
+**Dense check.** In the H.5 build use `independent`, 5,000 actors and 32 steps. Repeat the A/A and paired order above with `16+guard` as A and `16+mask` as B. On Vulkan `Always` the mask again lost three pairs. The paired penalty was 0.040 ms within 0.067 ms A/A, with worst p95 up from 10.51 to 10.65 ms. DX12 lost all four with +0.119 ms within 0.362 ms A/A. Under `WhenVisible` the mask lost three pairs on each API, +0.064 / +0.182 ms against 0.012 / 0.043 ms A/A. Staging alone is only part of this. Keep a dense control. H.3E used unfiltered split as its baseline.
+
+Repeating the same dense Vulkan order with `16+split` as A gave +0.086 ms under `Always` (two mask wins, 0.562 ms A/A) and −0.129 ms under `WhenVisible` (three wins, 0.522 ms A/A). The original +0.169 ms penalty did not reproduce beyond variation. This leaves a small dense cost plausible.
+
+**B · Narrow the range.** Repeat A’s order with the H.5 build and 40 timed `independent` updates. Each cell gives the paired worker change in ms, largest A/A gap and wins out of four. Keep each comparison within one build and process.
+
+| Actors | Always · Vulkan | Always · DX12 | WhenVisible · Vulkan | WhenVisible · DX12 |
+| ---: | ---: | ---: | ---: | ---: |
+| 384 | −0.22 / 0.08 / 3 | −0.25 / 0.08 / 4 | −0.21 / 0.22 / 4 | −0.28 / 0.06 / 4 |
+| 512 | −0.30 / 0.30 / 4 | −0.24 / 1.21 / 3 | −0.44 / 0.19 / 4 | −0.10 / 0.05 / 2 |
+| 768 | −0.35 / 0.12 / 4 | −0.45 / 0.16 / 4 | −0.44 / 0.16 / 4 | −0.48 / 0.23 / 4 |
+| 1,024 | −0.47 / 0.32 / 4 | −0.74 / 0.07 / 4 | −0.64 / 0.18 / 4 | −0.58 / 0.23 / 4 |
+
+The 512 DX12 `WhenVisible` worst p95 rose from 4.64 to 4.95 ms in the repeat. The first series at 1,024 on Vulkan saved 0.50 ms in CPU spans with `WhenVisible` despite a slower median frame. The focused repeat improved both, with worst p95 falling from 5.83 to 5.39 ms. At 768 and 1,024 all 32 focused pairs favoured workers with lower worst p95 in all eight comparisons. **768 is a conservative starting point for sustained moving rosters on this host.** The data do not establish a universal crossover.
+
+**What the trial switches.** The [test system](../../crates/bevy_voxel_anim/src/animation/parallel.rs) counts changed skeletons per worker. The next update uses their sum as a demand estimate. Newly paused players can need one final sample. External edits can count too. Keeping the same query and change ticks lets either executor update all clocks and preserve event order. Keep bounds beside sampling and use the same [masked staging](../../crates/bevy_voxel_anim/src/poses/staging.rs) in both modes. A clean mask exits immediately. A full refresh still uses the existing parallel fill. The low-demand arm of this experiment therefore differs from production serial.
+
+**Switching test.** The [ramp](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/playback/batches.rs) holds 1,024 actors in view. Change the number playing every four updates, from zero to 1,024 and back, including 512 → 480 → 544. The 64 updates include the cost of changing executors. Replay all 64 with counters separately. Compare serial, fixed workers (what a 512-actor roster rule selects throughout), a single 512 threshold and entry at 512 with exit below 384. These are test values. H.5A suggested gains at 512 moving actors and inconsistent gains for 274. See the focused middle sizes above.
+
+**C · Demand ramp.** Run `ramp` in the H.5 build. After two serial A/A pairs use S = serial, M = `16+mask`, T = `16+demand512-512`, H = `16+demand512-384`. Order SMTH, HTMS, TSHM, MHST. All four arms match on counts and the schedule repeats exactly. Median (worst p95) in ms.
+
+| Policy and API | Serial | Fixed workers | Single threshold | Two thresholds | A/A |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Always · Vulkan | 4.42 (5.21) | 4.03 (4.58) | 4.22 (5.06) | 4.23 (4.96) | 0.31 |
+| Always · DX12 | 4.87 (5.88) | 4.32 (5.34) | 4.56 (5.57) | 4.33 (5.66) | 0.19 |
+| WhenVisible · Vulkan | 4.51 (5.37) | 4.38 (5.12) | 4.40 (5.46) | 4.26 (4.98) | 0.18 |
+| WhenVisible · DX12 | 4.91 (5.82) | 4.52 (5.21) | 4.59 (5.29) | 4.54 (5.40) | 0.26 |
+
+The single threshold switched at zero-based updates 17, 22, 25 and 54. Hysteresis switched at 17 and 58 only. It spent 41 updates on workers against 34. Neither rule established a frame advantage over fixed workers. For example, with 384 changing poses among 1,024, the four CPU spans under `WhenVisible` took 132 / 182 µs with fixed workers against 320 / 335 µs with hysteresis. Fixed workers also avoid running the first sudden burst on one thread.
+
+**Quiet control.** Repeat A’s order at 5,000 actors with `16+mask` against `16+demand512-384` and `pause,sparse`. Serial execution of the masked path saved 30–46 µs across the four CPU spans when paused and 5–18 µs with 20 moving. Only paused DX12 `Always` improved beyond A/A (−0.310 ms against 0.053 ms). Paused Vulkan `WhenVisible` cost 0.188 ms against 0.194 ms A/A. No sparse result cleared A/A.
+
+**D · Correctness.** Rebuild the H.2 release tests with the H.5 fixture. SHA-256 `A4D1CA3D2DDEF47B1A38F673DE3F137ADAC24B701CE25FCA48F68FF6734A5F16`. The threaded renderer suite passed 284 unit tests with 135 ignored. Run the ignored [mixed-rig replay](../../crates/bevy_voxel_anim/src/rotation/pose_controls/bounds_trial/parity.rs) separately with H.2’s environment. All 40 updates at 274, 1,000 and 5,000 actors matched serial, including 69, 250 and 1,250 ordered completions. Checked transitions, seeks, reverse playback, hot replacements, pose and staged bytes, bounds and guide invalidation on idle workers. The two larger rosters entered, left and re-entered worker mode. The ordinary grid stayed serial.
+
+Repeat `playback::parity::reentry` with `serial,16+mask,16+guard,16+demand1-1,16+demand512-384`. The one-pose threshold exercises the branch in the small scene. Both policies on both APIs agreed with the serial trace and all 11 two-camera sample pairs matched the H.3E hashes, including off-screen completion and re-entry.
+
+**Verification.** `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` passed. Repeat Clippy separately with `--features bevy/multi_threaded` and `--features visibility-probe`. Both passed. `cargo test --locked -p bevy_voxel_anim` passed 284 unit, 15 integration and four doc tests, with 135 ignored. The selected ignored trials above ran separately.
+
+**Evidence.** 29 supervised processes on the H.1 host (RTX 5070 Ti, driver 617.42), 12 Bevy compute workers, 4× MSAA and Ultra HDR. Both builds used the same 4,864 MiB peak, 1,536 MiB overlap and 2,048 MiB reserve. All process recovery checks passed. Maximum sampled board use 3,588 MiB, maximum growth 2,029 MiB. Across the series 51,968 timed and 12,320 counter rows agreed on matched submissions and replay counts. See the per-case `stderr.log` and `result.json` under the local evidence directory. Headless results apply to this hardware and workload. No interactive run.
+
+**Batch sizes approved.** Keep `PLAYBACK_BATCH_SIZE` at 16 actors per worker job and `STAGING_ROWS` at 64 matrix rows per dirty mask. In the [H.2 narrow screen](#97h2--compare-bevy-batches-under-both-policies) 32 saved 12 µs over 16 at 5,000 on DX12 but cost 17 µs at 1,024. H.5 retained 16 throughout. These values are independent. Keep batch sizing fixed and consider a plugin override only if future hosts need one.
+
+**H.5 recommendation.** Keep production serial and LAB BENCH on `WhenVisible`. Offer the 16-actor worker path as an opt-in for hosts with sustained large moving rosters if approved separately. Use 768 as a starting point for validation on another host. Keep the 64-row mask for mixed populations and the guard as a dense control. Defer automatic switching, explicit SIMD and Rayon. This trial changed test code only. A production implementation must preserve standalone playback, change tracking, post-playback edits and ordering, and discuss threaded feature requirements.
+
+##### 9.7H.6 — Production integration
+
+Give hosts with sustained large moving populations an explicit way to use Bevy workers. Keep serial playback as the default for both public plugins. Build animatrwr with Bevy threading by default. Preserve serial pose execution in the viewer, LAB BENCH, F12 and Photographrwr. Keep LAB BENCH’s `WhenVisible` policy. [H.5](#97h5--when-to-use-workers) supports testing at 768 moving actors on this machine. No actor count should automatically change execution.
+
+- [x] **[A · Investigate the host contract](#97h6a--host-contract).** Compare a startup resource such as `VoxelPlaybackExecution::{Serial, Parallel}` with a plugin builder. Prefer one startup choice shared by [both plugins](../../crates/bevy_voxel_anim/src/lib.rs), preserving existing unit-plugin calls. Keep execution separate from per-character `PoseEvaluationPolicy`. Check the resolved Bevy features in a standalone consumer and the workspace. Propose how hosts enable `bevy/multi_threaded`, how they see the effective mode and how a single-threaded build or pool falls back to serial. Keep Bevy’s pool size under host control.
+
+  **Review H / [Plan 43 Review B](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover).** Approved the startup resource, optional plugin feature and observable serial fallback. Keep adaptive switching, configurable batch sizes, Rayon and explicit SIMD deferred.
+
+- [x] **[B · Integrate playback](#97h6b--integrate-playback).** Share the serial rules with [16-actor workers](../../crates/bevy_voxel_anim/src/animation/workers.rs). Register exactly one executor in [`Animate`](../../crates/bevy_voxel_anim/src/schedule.rs) after visibility selection where present. Join before publishing completions in ECS query order. Preserve paused invalidation, deferred sampling and re-entry, all visibility policies, transitions and guide invalidation on idle workers. Standalone playback must work without cameras, render children or pose slots. Keep counters and experimental variants test-only.
+- [x] **[C · Integrate rendered bounds and uploads](#97h6c--integrate-rendered-bounds-and-uploads).** Compute model-space centres alongside sampling. Keep child padding after transform propagation and before visibility checks. Stage changed poses in independent [64-row masks](../../crates/bevy_voxel_anim/src/poses/staging.rs) at `UploadMaterials`. Verify that a host edit between `Animate` and upload reaches both matrices and [bounds](../../crates/bevy_voxel_anim/src/bounds.rs) that frame. Cover slot reuse, clean rows, buffer recreation, bypass, new children and edited transforms. Retain the dense guard as a comparison.
+- [x] **[D · Verify the public path](#97h6d--verify-the-public-path).** Extend [standalone and rendered tests](../../crates/bevy_voxel_anim/tests/playback.rs) and the [mixed-rig replay](../../crates/bevy_voxel_anim/src/rotation/pose_controls/bounds_trial/parity.rs). Check serial defaults, opt-in, single-worker fallback, reverse, seek, pause, fades, asset replacement and ordered events. Use the public plugins in the fixture. Compare H.5’s two-camera hashes on both APIs outside timing. Document setup in Rustdoc and the [playback example](../../crates/bevy_voxel_anim/examples/playback.rs). Run formatting, locked workspace checks, crate tests, examples, docs and strict Clippy with default, threaded and visibility-probe builds.
+- [x] **[E · Qualify and review](#97h6e--qualify-and-review).** Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md). At 50 and 274 actors compare serial playback against `f903535` with Bevy threading off, then measure the new threaded build with serial playback. Keep the renderer schedule and Bevy features matched when comparing pose executors. Compare serial and opt-in playback at 512, 768, 1,024 and 5,000 with matched H.5 settings. Include both policies, dense motion, partial visibility, mixed, paused and sparse cases. Record median, p95, A/A variation, worker count and memory recovery for Vulkan and DX12. Separate hardware-specific results from portability claims.
+
+**Integration review.** [H.6E](#97h6e--qualify-and-review) met the parity and large-roster goals. The user accepted the measured small-roster regression as a trade-off for scalability. Keep Checkpoint E separate.
+
+###### 9.7H.6A — Host contract
+
+**Review H approved · investigated on `c3ee13c`.** Keep [both unit plugins](../../crates/bevy_voxel_anim/src/lib.rs). Use one startup resource, following [`VoxelRenderPreferences`](../../crates/bevy_voxel_anim/src/strategy.rs). A builder makes the choice visible at the call site, but preserving existing unit-plugin calls would require a configured wrapper or parallel entry points. A resource works with either plugin and leaves per-character `PoseEvaluationPolicy` independent.
+
+Usage for H.6B in a host that wants parallel poses.
+
+```toml
+[dependencies]
+bevy_voxel_anim = { path = "crates/bevy_voxel_anim", features = ["parallel-playback"] }
+```
+
+```rust
+// After DefaultPlugins. For CPU-only hosts use MinimalPlugins, AssetPlugin
+// and the same request before adding VoxelPlaybackPlugin instead.
+app.insert_resource(VoxelPlaybackExecution::Parallel)
+    .add_plugins(VoxelAnimPlugin);
+let status = app.world().resource::<VoxelPlaybackStatus>();
+```
+
+- **Build.** Use a non-default `parallel-playback = ["bevy/multi_threaded"]` feature on the plugin crate. It guarantees the ECS query and pool features together on native targets. Enabling it also affects Bevy assets, rendering and transforms in the shared dependency graph. Enable `bevy/multi_threaded` by default on the root application only. Keep an opt-out via `--no-default-features`. Standalone consumers choose their own build features. Keep request and status types available in every build. A host enabling only Bevy threading still needs the plugin feature to include this path.
+- **Request.** Use `VoxelPlaybackExecution::{Serial, Parallel}` once per app. Absence means serial even if another dependency enables the feature. Read the request before either plugin registers systems. Later edits have no effect. Keep batch sizes private at 16 actors and 64 staging rows.
+- **Resolution.** Use `ComputeTaskPool::try_get()` during plugin setup. The host installs its task pools first. Never create or resize a pool from the plugin. Honour an explicit parallel request only on a supported threaded build with at least two compute workers. Otherwise install ordinary serial playback, bounds and uploads. Expose the original request, effective mode, observed pool size if available and a typed fallback reason through `VoxelPlaybackStatus` after registration. Distinguish a disabled plugin feature, unsupported target, absent pool and single worker. No fallback reason for an intentional serial choice. No per-frame warnings.
+- **Registration.** The [render plugin registers first](../../crates/bevy_voxel_anim/src/lib.rs). Resolve once and share the decision with both [registration functions](../../crates/bevy_voxel_anim/src/schedule.rs), including rendered hosts without a RenderApp. Order selection before the chosen playback executor. Currently it targets only `animate_skeletons`. CPU-only hosts should never require render storage. Test late requests and feature unification explicitly.
+
+**Before the default change · `c3ee13c` · Windows x64, Bevy 0.20.1, Cargo 1.100.1.** Inspected normal dependency edges with `cargo tree --locked --offline -e normal --prefix none -f "{p} {f}"`. Run for `-p bevy_voxel_anim`, `-p animatrwr`, the app with `--features bevy/dynamic_linking`, and `--workspace`. None enabled `multi_threaded` on Bevy, ECS or tasks. Repeating both package checks with `--features bevy/multi_threaded` enabled all three plus assets, rendering and transforms. An isolated Cargo workspace with a path dependency on this checkout and Bevy defaults off confirmed the same default and threaded feature sets. Enabling only `bevy_tasks/multi_threaded` left ECS serial.
+
+**CPU check.** In a separate minimal Bevy host, configure `TaskPoolPlugin` through `MinimalPlugins` before accessing the pool. In fresh processes set compute minimum and maximum to the requested size, run `QueryState::par_iter_mut` in fixed batches of 16 and check all 4,096 rows increment exactly once. Count distinct executing thread IDs including the caller. The pool was absent before setup. Local probe in ignored `experiments/97h6a/`, using `cargo run --offline --locked --manifest-path experiments/97h6a/Cargo.toml --target-dir target/97h6a --features <features> -- <count>`.
+
+| Probe features | Requested | Pool | Observed query threads |
+| --- | ---: | ---: | ---: |
+| `runtime` (std and async executor) | 4 | 1 | 1 |
+| `runtime,tasks-only` | 4 | 4 | 1 |
+| `runtime,threaded` (Bevy multi_threaded) | 1 | 1 | 1 |
+| `runtime,threaded` | 4 | 4 | 5 including the caller |
+
+Thread participation varies with scheduling. Pool size alone cannot prove ECS support. The pinned `bevy_ecs/src/query/par_iter.rs` takes the serial branch without ECS threading, on wasm32 or with one worker. `bevy_tasks/src/usages.rs` provides the non-initialising lookup. The CPU probe tested Bevy directly. Public plugin integration, fallback tests and performance checks remain in B–E.
+
+**Application default after `d7c0f60`.** The [root feature](../../Cargo.toml) enables `bevy/multi_threaded`. Repeating the tree check above confirmed Bevy, ECS and task threading in the app, the dynamic-linking build and the workspace. Both app builds opt out with `--no-default-features`. The standalone plugin and path consumer retain their original defaults. The interactive viewer uses Bevy’s pipelined renderer. [Windowless hosts](../../src/plugins/windowless.rs) and [timed windowed benchmarks](../../src/main.rs) keep synchronous rendering so the host retains access to `RenderApp` after cleanup. No playback executor changed.
+
+**Verification.** `cargo fmt --all --check`, `cargo check --workspace --locked --all-targets` and the app checks with `--no-default-features` or `--features bevy/dynamic_linking` passed. `cargo test --locked -p animatrwr --lib --bins` passed 259 tests with 36 ignored in each of the default and opt-out builds. `cargo test --locked -p animatrwr -p bevy_voxel_anim --test playback` passed all 15. Strict Clippy stopped on two existing `rwr_catalog` findings. With `--no-deps`, both app builds reported the same 18 findings in unchanged files. The user approved `cargo dev` on `2e8a2fe`. No GPU timings or separate F12 result recorded.
+
+###### 9.7H.6B — Integrate playback
+
+- [x] Add the optional `parallel-playback` feature and [startup request, status and fallback reasons](../../crates/bevy_voxel_anim/src/execution.rs). Resolve once for either plugin without initialising a pool.
+- [x] Register one [playback executor](../../crates/bevy_voxel_anim/src/schedule.rs) after rendered selection. Use the serial step for each [16-actor batch](../../crates/bevy_voxel_anim/src/animation/workers.rs), refresh idle samplers on settings changes and merge completion messages in query order. Keep the [research variants](../../crates/bevy_voxel_anim/src/animation/parallel.rs) test-only.
+- [x] Verify the defaults, explicit requests, fallback, playback order and visibility re-entry.
+
+**Results · Windows x64, based on `2e8a2fe`.** The [isolated host](../../crates/bevy_voxel_anim/tests/playback_execution.rs) supplied two compute workers. With the feature enabled it selected parallel execution, advanced 129 actors once and reported 86 completions in query order without repeats. Bevy threading alone returned `FeatureDisabled`. Missing and single-worker pools were tested through the resolver. No wasm run. Both plugins matched the [serial trace](../../crates/bevy_voxel_anim/src/plugin_tests.rs) through reverse play, transitions, pause, completion and loop restart. [Rendered re-entry](../../crates/bevy_voxel_anim/src/animation/culling/tests.rs) caught up in the first visible update. Standalone playback needed no pose slots, draw children or cameras.
+
+An existing [deferred completion test](../../crates/bevy_voxel_anim/src/animation/deferred.rs) compared a newly constructed query with a system that had already encountered the first table. The expected query now observes both tables in the same sequence as playback. Both that test and the isolated host passed 12 fresh processes each with exact event order.
+
+**Checks.** `cargo test --locked -p bevy_voxel_anim` with and without `--features parallel-playback` passed 288 unit, 16 integration and four doc tests per build, with 135 ignored. Also passed `--features bevy/multi_threaded --test playback_execution`, formatting, locked workspace and all-feature plugin checks, and strict all-target plugin Clippy in both builds. `cargo test --locked -p animatrwr --lib --bins` passed 259 with 36 ignored. Keep the app on serial playback. Bounds and uploads stay on their existing systems until H.6C. Image parity and timing remain in D–E.
+
+###### 9.7H.6C — Integrate rendered bounds and uploads
+
+- [x] Evaluate model-space centres alongside [parallel playback](../../crates/bevy_voxel_anim/src/animation/workers.rs) for roots with render bounds. Recheck geometry and pose change ticks plus skinning bypass in [PostUpdate](../../crates/bevy_voxel_anim/src/bounds.rs). Keep per-child padding after transform propagation and before visibility.
+- [x] Select [64-row mask staging](../../crates/bevy_voxel_anim/src/poses/staging.rs) at `UploadMaterials` only for effective parallel playback. Record leases before skipping clean frames. Keep serial uploads for serial and fallback hosts, and the dense guard for research comparisons.
+- [x] Verify late edits against both the pose buffer and the child bounds. Check clean rows, mask boundaries, slot reuse, recreated buffers, bypass, new children and edited transforms.
+
+**Evidence · Windows x64, based on `7c6266e`.** The [late-edit check](../../crates/bevy_voxel_anim/src/bounds.rs) compares the pose and bounds change ticks after ordinary parallel sampling. They match, so padding did not recompute the model-space box. A host then overrides all 17 skin matrices after `Animate` and before `UploadMaterials`. The staged row, cached box and child centre all reflect the override that update. Child scale, appearance and new children still affect padding independently.
+
+The [rendered plugin tests](../../crates/bevy_voxel_anim/tests/playback.rs) exercise serial and parallel requests through table growth, slot reuse, last-owner release, settled pauses, palette edits, bypass and cross-fades. The [staging fixture](../../crates/bevy_voxel_anim/src/poses/staging.rs) checks rows 63, 64 and 129, replacing an empty buffer under the same handle and reassigning a populated slot. The masks limit CPU comparisons and writes. Bevy still receives a single modified buffer when any row changes. No reduction in GPU transfer size or frame time is claimed.
+
+**Checks.** `cargo test --locked -p bevy_voxel_anim` with and without `--features parallel-playback` passed 289 unit, 16 integration and four doc tests per build, with 135 ignored. `cargo test --locked -p animatrwr --lib --bins` passed 259 with 36 ignored. `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` passed, including the Clippy repeat with `--all-features`. No interactive, GPU or timing runs for H.6C.
+
+###### 9.7H.6D — Verify the public path
+
+- [x] Document startup and effective execution in [Rustdoc](../../crates/bevy_voxel_anim/src/lib.rs) and the [bundled example](../../crates/bevy_voxel_anim/examples/playback.rs).
+- [x] Check both public plugins with the mixed-rig roster, first-update consumers, ordered completions and an isolated one-worker pool.
+- [x] Compare both startup modes and both visibility policies with H.5’s 11 paired camera hashes on each backend. Keep timing separate.
+- [x] Verify the workspace, plugin test suites, example outputs, docs, formatting and strict plugin Clippy.
+
+**Host checks.** Both [first-update consumers](../../crates/bevy_voxel_anim/tests/playback.rs) ran with and without a parallel request. The separate `tests/playback_single_worker.rs` process confirmed `SingleWorker` and serial execution with the feature enabled. The [two-worker process](../../crates/bevy_voxel_anim/tests/playback_execution.rs) observed all 86 completions once in query order.
+
+**Public replay · Windows x64, based on `9166f5c`.** Run `cargo test --locked -p bevy_voxel_anim --features parallel-playback --lib rotation::pose_controls::bounds_trial::parity::public::mixed_rigs -- --ignored --exact --nocapture --test-threads=1` with installed vanilla `RWR_DIR`, [RWR_POSE_ROSTER](ref/plan_00018_pose_roster.txt), `RWR_POSE_WORKERS=12` and `RWR_POSE_BATCH=16`. Both public plugins matched default serial against requested parallel for all 40 updates at 274, 1,000 and 5,000 actors. Each run produced 69, 250 and 1,250 ordered completions respectively. The checks include reverse, seek, cross-fades, rotation changes and a key edit during a pause. The full plugin also compares child bounds and the staged pose buffer without a GPU.
+
+The first comparison hashed raw Bevy entity IDs. Actor zero was `39v0` in the standalone serial app and `40v0` in the parallel app. The replay now identifies each actor by its original roster position while retaining query and completion order. The original `verify_parallel_playback` fixture still hashes raw IDs and also passed all three sizes.
+
+**Example.** Loading the bundled assets sometimes advanced the first reported pose to 0.1 s in a threaded build. The example now holds the clock at zero until the first pose arrives. Use `cargo run --locked -p bevy_voxel_anim --features parallel-playback --example playback -- --parallel` to print the effective execution on stderr and the trajectory on stdout.
+
+**Camera parity · Windows x64, based on `9166f5c`.** The [two-camera replay](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/playback/parity.rs) selects the executor before plugin registration and asserts its status. Each process compares `WhenVisible` with `Always` across 11 updates, including first visible poses, a camera pan, clip transition and offscreen completion. The two sample hashes per update matched [H.5](#97h5--when-to-use-workers) exactly for serial and parallel on Vulkan and DX12. All four supervised runs reached both boundaries and recovered. Peak board use ranged from 1,716 to 1,756 MiB. No timings collected.
+
+Build `cargo test --release --locked -p bevy_voxel_anim --features parallel-playback --lib --no-run` (test executable SHA-256 prefix `86B26E1474FD4E03`). Use H.5’s supervisor budgets, 12 workers, 16 actors per batch, Ultra HDR and 320 px width. Run exact ignored tests `render::raster::tests::plugin::playback::parity::public_serial` and `public_parallel` in separate processes with `--nocapture --test-threads=1`. Compare every `parity,` line in `target/gpu-benchmark/97h6d/<api>-<mode>/stderr.log` with the corresponding `97h5/<api>-274-parity2/stderr.log`.
+
+**Checks.** Passed `cargo fmt --all --check` and `cargo check --locked --workspace --all-targets`. Ran `cargo test`, `cargo doc --no-deps` and `cargo clippy --all-targets -- -D warnings` for `--locked -p bevy_voxel_anim` across the four configurations below. The workspace checks used the same plugin feature combinations. With and without `--parallel`, all eight example runs produced the same 20 samples from 0.0 to 1.9 s.
+
+| Plugin features | Unit passed | Integration passed | Doc passed | Ignored by ordinary suite |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 289 | 16 | 5 | 136 |
+| `parallel-playback` | 289 | 17 | 5 | 138 |
+| `visibility-probe` | 292 | 16 | 5 | 136 |
+| Both | 292 | 17 | 5 | 138 |
+
+The mixed-rig, historical and camera replays ran separately. No interactive viewer, wasm or performance qualification in D. Keep app playback serial pending H.6E.
+
+###### 9.7H.6E — Qualify and review
+
+- [x] Verify the serial release baseline and startup-selected [H.6E fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/playback/batches.rs).
+- [x] Compare `f903535` without Bevy threading against the current threaded build with serial playback at 50 and 274 actors.
+- [x] Compare serial and parallel playback in the same threaded executable at 512, 768, 1,024 and 5,000 actors on Vulkan and DX12.
+- [x] Isolate the small-roster regression with the saved threaded H.5 executable and the same serial timing harness on both revisions.
+- [x] Check variation, p95, visibility, workload equivalence and memory recovery.
+- [x] Review whether to retain the opt-in executor and how to investigate app threading costs.
+
+**Builds.** Base `2cab6af` plus the H.6E timing fixture and a test-only [worker timer](../../crates/bevy_voxel_anim/src/animation/workers.rs). Build `cargo test --release --locked -p bevy_voxel_anim --lib --no-run --features parallel-playback` once for both public modes (SHA-256 prefix `42839543EFE3E20B`). Use an isolated `git archive` of `f903535` without the feature for the earlier unthreaded baseline (`A1166F53E233A275`). Its test-only `batches::compare` runs two serial repetitions with the trial registration and configuration calls omitted. No changes to its production systems.
+
+**Protocol.** Use the [supervisor](../../tools/gpu-benchmark/supervise.py) with H.5’s 4,864 MiB peak, 1,536 MiB resize, 2,048 MiB reserve and 300 s deadline. Set `RWR_VIEW_PROFILE=ultra`, `RWR_VIEW_HDR=1`, `RWR_VIEW_WIDTH=1920`, `RWR_POSE_WORKERS=12`, `RWR_POSE_BATCH=16`, `RWR_POSE_STEPS=24`, installed vanilla `RWR_DIR`, `WGPU_DX12_COMPILER=dxc` and `RWR_POSE_PHASES=independent,sync,mixed,pause,sparse,fringe`. Set `RWR_POSE_CASE` to each population. Run the release tests with `--ignored --nocapture --test-threads=1 --exact` and `render::raster::tests::plugin::playback::batches::` followed by `compare`, `public_serial` or `public_parallel`. Check startup resolution, completed updates and recovery. Logs under `target/gpu-benchmark/97h6e/`.
+
+Each size and API uses six fresh processes in AA, AB, BA order. Each process runs both policies twice, reversing policy order on repeat. Each phase has 12 warmups, 24 serially drained frame measurements and a separate four-update counter replay after another 12 warmups. Pair corresponding repetitions. Four paired differences come from two process pairs. A/A is the larger absolute paired difference of the two control repeats.
+
+**Small rosters.** With serial poses on both sides, changing from the old unthreaded build to the new threaded build increased median frame time beyond A/A variation in 47 of 48 comparisons. Only 4–22 µs of the 458–872 µs paired increase below came from the combined selection, playback, bounds and staging spans. This measures the whole build change. It cannot isolate worker execution.
+
+Independent clocks and `WhenVisible`. Times in ms show the median of four run medians and the worst nearest-rank p95 in parentheses. Δ and percent are medians of paired changes. Negative values favour B.
+
+| Actors | API | Unthreaded serial | Threaded serial | A/A | Δ | Change |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 | Vulkan | 1.90 (2.71) | 2.63 (3.33) | 0.32 | +0.62 | +33.0% |
+| 50 | DX12 | 2.22 (3.08) | 2.94 (3.60) | 0.24 | +0.74 | +36.5% |
+| 274 | Vulkan | 2.50 (3.45) | 3.19 (3.69) | 0.07 | +0.46 | +16.5% |
+| 274 | DX12 | 2.67 (3.63) | 3.61 (4.38) | 0.14 | +0.87 | +34.5% |
+
+Across both policies and all six phases, the median extra time from frame start through render preparation was 0.41–0.48 ms across the four size/API combinations. The median change in the final GPU wait was −0.06 to −0.02 ms. Preparation includes scheduling, extraction and other work outside the pose systems. These spans do not identify a specific Bevy system.
+
+**Public executor comparison.** Same threaded executable, 12 compute workers. Independent clocks and `WhenVisible`. Each policy uses two repeats in each process. Wins count faster parallel medians across the four paired repetitions.
+
+| Actors | API | Serial ms (p95) | Parallel ms (p95) | A/A ms | Δ ms | Change | Wins |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | Vulkan | 3.83 (4.88) | 3.45 (4.18) | 0.17 | −0.33 | −8.6% | 4 |
+| 512 | DX12 | 3.92 (4.71) | 3.71 (4.34) | 0.30 | −0.19 | −4.8% | 4 |
+| 768 | Vulkan | 4.25 (4.93) | 3.78 (4.74) | 0.54 | −0.48 | −11.3% | 4 |
+| 768 | DX12 | 4.36 (5.16) | 3.98 (4.72) | 0.48 | −0.40 | −9.1% | 4 |
+| 1,024 | Vulkan | 4.25 (5.06) | 3.49 (4.36) | 0.04 | −0.83 | −19.6% | 4 |
+| 1,024 | DX12 | 5.34 (5.89) | 4.62 (5.39) | 0.56 | −0.71 | −13.3% | 4 |
+| 5,000 | Vulkan | 13.99 (15.61) | 10.09 (10.96) | 0.27 | −3.80 | −27.2% | 4 |
+| 5,000 | DX12 | 14.24 (15.65) | 10.42 (11.51) | 0.25 | −3.85 | −26.9% | 4 |
+
+At 512 actors the DX12 improvement was smaller than A/A. At 768 both APIs were inside A/A. At 1,024 and 5,000 both exceeded it. Use 1,024 as a useful point to start profiling on this machine. The results do not establish a portable switching threshold.
+
+**Demand at 5,000 actors.** The 10,515,204-point roster repeats the 274 vanilla models. Median paired frame changes in ms with A/A in parentheses. The off-centre camera drew a median 1,102 actors. Conservative visibility required 1,624 poses while all clocks advanced.
+
+| Motion | Evaluations with `WhenVisible` | Vulkan `WhenVisible` | DX12 `WhenVisible` | Vulkan `Always` | DX12 `Always` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent | 5,000 | −3.80 (0.27) | −3.85 (0.25) | −3.62 (0.25) | −3.62 (0.14) |
+| Synchronised | 5,000 | −3.35 (0.24) | −3.72 (0.17) | −3.65 (0.31) | −3.68 (0.10) |
+| Half moving | 2,500 | −1.81 (0.33) | −2.01 (0.26) | −1.92 (0.18) | −1.90 (0.22) |
+| Off-centre | 1,624 | −0.93 (0.25) | −1.12 (0.44) | −3.39 (0.18) | −3.33 (0.21) |
+| Every 256th moving | 20 | +0.06 (0.26) | −0.07 (0.48) | +0.03 (0.16) | −0.09 (0.30) |
+| Paused | 0 | −0.06 (0.49) | +0.20 (0.55) | +0.02 (0.19) | −0.07 (0.41) |
+
+Both policies won all four paired repetitions of each dense, synchronised, half-moving and off-centre case at 5,000 on both APIs. Sparse and paused changes were within A/A. At this size the worst p95 across both policies and all phases fell from 15.61 to 11.29 ms on Vulkan and 15.65 to 11.51 ms on DX12. Both executors stayed below 16.67 ms in these headless trials.
+
+**Main series.** All 72 processes passed admission, both boundaries and process recovery on the RTX 5070 Ti. Peak board use was 3,664 MiB Vulkan and 3,549 MiB DX12, at most 2,115 and 2,006 MiB above idle respectively. All 1,248 updates between boundaries completed per process. Visible counts matched step by step. Separate counter replays matched evaluations, writes, advancing clocks, deferrals and reuse. Raw logs and `summary.csv` stay local. No windowed performance or other hardware claims.
+
+**Matched threaded control.** The saved [H.5 executable](#97h5--when-to-use-workers) matched its recorded SHA-256 (`A4D1CA3D2DDEF47B…`). Run `batches::compare` with `RWR_POSE_VARIANTS=serial,serial` on both that executable and the new threaded one. Both use the historical trial schedule with serial playback, 12 compute workers and the same AA, AB, BA process order. This checks the cost of integrating the plugin under matched Bevy threading. The harness differs from the public series. Compare the two revisions within this control.
+
+| Actors | API | H.5 ms (p95) | H.6E ms (p95) | A/A ms | Δ ms | Faster repeats |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 | Vulkan | 2.49 (3.69) | 2.51 (3.42) | 0.060 | −0.010 | 2/4 |
+| 50 | DX12 | 2.97 (3.55) | 2.92 (3.58) | 0.309 | −0.032 | 2/4 |
+| 274 | Vulkan | 2.85 (4.03) | 2.96 (3.64) | 0.118 | +0.081 | 1/4 |
+| 274 | DX12 | 3.62 (4.35) | 3.48 (4.16) | 0.051 | −0.173 | 3/4 |
+
+The table uses independent clocks with `WhenVisible`. Across the 48 small-roster cases the median paired change went from +0.540 ms in the cross-build series to −0.010 ms under matched threading. Of those 48 controls, 39 were within A/A, six faster beyond A/A and three slower beyond A/A. All three losses were at 50 actors and lost three of four repetitions.
+
+- Independent `Always` cost +0.088 ms against 0.064 ms A/A on Vulkan and +0.126 ms against 0.112 ms on DX12. DX12 p95 rose from 4.58 to 4.99 ms.
+- Off-centre `WhenVisible` on DX12 cost +0.195 ms against 0.177 ms A/A. The p95 fell from 4.42 to 4.20 ms.
+- Combined pose spans changed by less than 3 µs in these cases. No 274-actor control regressed beyond A/A. All 24 control processes under `97h6e/control/` matched workload counters and recovered. Peak board use reached 2,286 MiB Vulkan and 2,488 MiB DX12, up to 753 and 951 MiB above idle.
+
+**Verification.** Passed `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` with default features, `parallel-playback` and all features. `cargo test --locked -p bevy_voxel_anim --lib` passed 289 with 137 ignored by default and 292 with 140 ignored under `--all-features`. The supervised release runs exercised the ignored timing fixtures separately. No interactive run or production behaviour change in this step.
+
+**Integration decision.** The large-roster and parity goals passed. The small-roster serial criterion did not pass across the build change. Matched controls suggest most of that cost accompanies Bevy threading. They do not prove a particular cause. Keep serial playback in animatrwr and `WhenVisible` in LAB BENCH. The user approved retaining the worker option for hosts with sustained motion. The user accepted the small-roster overhead for now and kept Bevy threading enabled by default in the app build. Automatic switching, Rayon and explicit SIMD remain deferred.
+
+The [threading investigation](#bevy-threading-overhead) is deferred and no longer blocks H.6.
 
 ## Stage 10 — Evaluate a reusable renderer
 
-**Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings). The recommended next change is [permanent build availability](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) for the existing renderer. This can precede new formats, extraction and Auto selection. [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route) remain open.
+**Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings). [Permanent build availability](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) shipped before [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route). Review these results before considering new formats, extraction or Auto selection.
 
 - [x] Trace the current inputs, view admission and output. Identify the smallest reusable contract and where RWR assumptions still enter.
 - [x] Review coordinate limits, bone IDs, chunk origins and [17- and 32-matrix pose tables](plan_00020_extended_voxel_rigs.md). Record portability, compatibility and migration risks.
@@ -4297,15 +5601,35 @@ After extracting camera reuse into a helper, one Vulkan rerun stopped before cap
 | 9.6B.3D · Standalone plugin | [Results](#96b3d--connect-the-standalone-plugin) based on `b191840` · 22 supervised runs and 64 matching hashes | Keep the per-camera opt-in isolated. Next verify simultaneous views and resource lifetimes in 3E. |
 | 9.6B.3E · Camera lifetimes | [Results](#96b3e--verify-camera-and-resource-lifetimes) based on `cf99f51` · 10 supervised runs and 16 matching reference hashes | Per-camera fallback, shared pages, recovery and teardown verified. Proceed to 3F for application checks. |
 | 9.6B.3F · Viewer and LAB BENCH | [Automated checks](#96b3f--verify-the-viewer-and-lab-bench) based on `7ac8fea` · 40 captures, 14 supervised runs | Overlap fix approved after the interactive review. Native proximity was verified in [Plan 39](archive/plan_00039_compute_camera_fade.md). |
+| 9.7A · Dispatch | [Verified](#97a-results) at `1f789ef` | Approved proceeding to demand measurement. |
+| 9.7B · Capacity | [Measurements and replays](#97b-results) based on `1f789ef` | Approved 4×, a 1 MiB floor capped at worst case, 50% growth headroom and delayed shrink. Keep 64 tiles through qualification, then investigate selective regional lists. |
+| 9.7C · Recovery | [Paired GPU checks](#97c-results) based on `ed90b45` | Carried direct recovery and the adaptive pool into D. |
+| 9.7D · Integrated scale | [Replays, viewer and stress tests](#97d-results) based on `8123583` | Carried the flat 64-tile route and direct recovery into E as the control. |
+| 9.7E · Regional bins | [Seven routes and warmed pairs](#97e-results) from `e03dabc` | Flat 64 remains the default. Approved testing adaptive selection in F before deciding on regional 64. |
+| 9.7F · Routing selector | [Motion, shared scratch and three-way timings](#97f-results) from `1a86de6` | Approved regional 64 as the production default. Keep capacity unchanged. |
+| 9.7 · Production | [Isolated route and viewport checks](#regional-64-promotion) from `1a86de6` with 9.7F changes | Regional 64 enabled. No repeat of the 1080p contour gap. |
+| 9.7G · Capacity | [Readiness review](#97g4-readiness-review) on `95c22a7` with G.4 changes | Approved the 3 GiB budget and device-based selection. The full-grid overhead is acceptable. |
+| 9.7H.1 · Serial baseline | [30 supervised processes](#97h1-results) recorded in `1c44a1a` | Approved paused-pose reuse with invalidation, conservative animation spheres with a safety margin and per-character policy. Review H.1E before H.2. |
+| 9.7H.1E · Serial optimisations | [Two-camera parity and paired timings](#97h1e--verify-and-review-before-h2) on `923e8bd` with test instrumentation | Approved reuse and opt-in selection. Keep LAB BENCH on `WhenVisible` pending [H.2](#97h2--compare-bevy-batches-under-both-policies). |
+| 9.7H.2 · Bevy batches | [Paired playback, selection and sparse grids](#97h2--compare-bevy-batches-under-both-policies) based on `9404cf0` | Use Bevy batches of 16 for H.3. Keep LAB BENCH serial during the experiment. Rayon deferred. |
+| 9.7H.3 · Contiguous workers | [Gathering, staging and full frames](#97h3--contiguous-batches-on-bevys-compute-pool) at `3665bb3` | Accepted split staging as the large moving workload reference. Investigate skipping clean rows in [H.3E](#97h3e--skip-unchanged-staging-rows). Keep LAB BENCH serial. |
+| 9.7H.3E · Clean staging | [Guard and row mask comparisons](#97h3e--skip-unchanged-staging-rows) based on `3665bb3` | Approved. Carry the mask into large mixed workloads. Retain the guard for the dense control and repeat Vulkan `Always` before adoption. Keep production serial. |
+| 9.7H.5 · Worker crossover | [Serial, fixed and switching trials](#97h5--when-to-use-workers) based on `1d1757b` | H.4 SIMD deferred by agreement. Batch sizes approved at 16 actors and 64 staging rows. Opt-in production workers remain a separate decision. |
+| 9.7H.6 · Production integration | [H.6A](#97h6--production-integration) follows `f903535` | [Host contract](#97h6a--host-contract) investigated on `c3ee13c`. Review H approved. Enabled Bevy threading in the app by default. [H.6B](#97h6b--integrate-playback) added opt-in playback with serial fallback. [H.6C](#97h6c--integrate-rendered-bounds-and-uploads) verified worker bounds and masked staging on CPU. [H.6D](#97h6d--verify-the-public-path) matched both public plugins and H.5 camera hashes on both APIs from `9166f5c`. [H.6E](#97h6e--qualify-and-review) measured with 96 supervised processes. Opt-in workers approved. Keep app playback serial. Accepted the small-roster overhead for now. Schedule and pool tuning deferred. |
 | E · Integration and reuse | | |
 
 ## Future possibilities
 
+### Bevy threading overhead
+
+Deferred after [H.6E](#97h6e--qualify-and-review) at `c63ea21`. If small-roster latency becomes a priority, first compare the same revision with Bevy threading disabled and enabled while keeping pose playback serial. Repeat the 50- and 274-actor controls, including the three cases outside A/A variation. Confirm the effect in the viewer.
+
+- **A · Schedule execution.** Profile lightweight schedules and try Bevy’s single-threaded executor on one schedule at a time. Keep the compute pool available for parallel pose jobs.
+- **B · Compute pool size.** Compare 2, 4, 8 and 12 compute workers with the same schedules. Configure the pool in the host. Recheck large moving rosters to quantify any loss of throughput.
+
 ### Adaptive tile reference allocation
 
-- [ ] Before [Ultra promotion](plan_00027_point_cloud_render_strategies.md#25d--review-promotion), measure the actual reference count from the prefix totals, including the shared bin for footprints above 64 tiles. Compare the high-water mark with [the current reservation](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) for still, moving, zoomed, partial and full grids, including a private fade. The 577,013-point grid reserves 140.9 MiB for IDs at 64 four-byte entries per point. Measure occupancy on the same workload before choosing a smaller initial capacity.
-- [ ] Compare a reusable capacity per pass with headroom and delayed shrink against the fixed maximum. Budget old and new allocations during growth. Past counts can guide sizing but cannot guarantee the current frame fits. Check the actual total before scatter. Require exact same-frame recovery, such as bounded rebins or a complete fallback, before reducing capacity. Never truncate IDs, read incomplete lists or wait for a CPU readback each frame.
-- [ ] Force overflow with abrupt camera moves and verify identical winners and colours against fixed capacity. Measure peak allocated memory, frame-time tails, growth frequency and fallback cost on Vulkan and DX12.
+Follow [9.7B](#97b-results) → [9.7C](#97c--recover-overflow-in-the-same-frame) → [9.7D](#97d--retest-ten-million-points) → [9.7E](#97e--bin-oversized-voxels-by-region). Carry the results into the [Ultra promotion review](plan_00027_point_cloud_render_strategies.md#25d--review-promotion).
 
 ### Other research
 

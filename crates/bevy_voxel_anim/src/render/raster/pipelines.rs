@@ -52,6 +52,7 @@ pub(super) enum Access {
 use Access::{Read, Texture, Uniform, Write};
 
 pub(super) type Entry = (u32, Slot, Access);
+#[cfg_attr(test, derive(Clone))]
 pub(super) struct Stage {
     pub bindings: &'static [Entry],
     pub groups: fn(&layout::Layout) -> UVec3,
@@ -96,6 +97,7 @@ fn layout(
     BindGroupLayoutDescriptor::new(label, &entries)
 }
 
+#[cfg_attr(test, derive(Clone))]
 pub(super) struct Pipelines {
     stages: Vec<Stage>,
     present: CachedRenderPipelineId,
@@ -108,6 +110,14 @@ pub(super) struct Ready {
     pub bindings: &'static [Entry],
 }
 
+const PROJECT: &[Entry] = &[
+    (0, Table, Read),
+    (19, Ranges, Read),
+    (20, Sources, Write),
+    (1, Centres, Read),
+    (2, Points, Read),
+    (3, Records, Write),
+];
 const SHADE: &[Entry] = &[
     (0, Draw, Uniform),
     (3, Records, Write),
@@ -139,15 +149,77 @@ const BIN: &[Entry] = &[
     (16, Region, Read),
 ];
 const FLAGS: &[&str] = &["MAIN_ONLY", "LOCAL_OFFSETS", "SINGLE_VIEW"];
+fn shade_flags(adaptive: bool) -> &'static [&'static str] {
+    if adaptive {
+        &[
+            "PACKED",
+            "LOCAL_OFFSETS",
+            "SKIP_EMPTY",
+            "SINGLE_VIEW",
+            "RECOVER",
+        ]
+    } else {
+        &["PACKED", "LOCAL_OFFSETS", "SKIP_EMPTY", "SINGLE_VIEW"]
+    }
+}
+
+// Capacity changes how many IDs we reserve, never which bins own them.
+pub(super) const REGIONAL_64: &[&str] = &["REGIONAL"];
+
+// When recovery collapses all regions into one list, shading reads the
+// final global cursor to find the actual number of scattered IDs.
+fn shade_bindings(adaptive: bool, routing: &[&str]) -> &'static [Entry] {
+    const RECOVERY_SHADE: &[Entry] = &{
+        let mut entries = [(4, Cursors, Write); SHADE.len() + 1];
+        entries.split_at_mut(SHADE.len()).0.copy_from_slice(SHADE);
+        entries
+    };
+    if adaptive && routing.contains(&"REGIONAL") {
+        RECOVERY_SHADE
+    } else {
+        SHADE
+    }
+}
+
+pub(super) fn required_storage_buffers(adaptive: bool, routing: &[&str]) -> u32 {
+    // Shading is the widest stage. Only Draw is a uniform.
+    u32::try_from(shade_bindings(adaptive, routing).len() - 1).unwrap_or(u32::MAX)
+}
+
+const RECOVERY_BIN: &[Entry] = &[
+    (3, Records, Write),
+    (4, Cursors, Write),
+    (5, Headers, Write),
+    (6, Sums, Write),
+    (7, Status, Write),
+    (8, Ids, Write),
+    (16, Region, Read),
+    (21, Raw, Write),
+];
 
 impl Pipelines {
-    pub fn queue(cache: &PipelineCache, server: &AssetServer) -> Self {
+    #[cfg(test)]
+    pub fn queue(cache: &PipelineCache, server: &AssetServer, adaptive: bool) -> Self {
+        Self::queue_with(cache, server, adaptive, REGIONAL_64)
+    }
+
+    pub(super) fn queue_with(
+        cache: &PipelineCache,
+        server: &AssetServer,
+        adaptive: bool,
+        routing: &[&'static str],
+    ) -> Self {
         let mut stages = Vec::new();
         let mut stage = |shader: Handle<Shader>,
                          name: &'static str,
                          flags: &[&'static str],
                          bindings: &'static [Entry],
                          groups: fn(&layout::Layout) -> UVec3| {
+            let extra = if flags.contains(&"SINGLE_VIEW") {
+                routing
+            } else {
+                &[]
+            };
             let id = cache.queue_compute_pipeline(ComputePipelineDescriptor {
                 // The scan claims lane ranges from zero and packed depth
                 // arbitration starts with no winner in each sample.
@@ -156,7 +228,7 @@ impl Pipelines {
                 layout: vec![layout(name, ShaderStages::COMPUTE, bindings)],
                 shader,
                 entry_point: Some(name.into()),
-                shader_defs: flags.iter().map(|&f| f.into()).collect(),
+                shader_defs: flags.iter().chain(extra).map(|&f| f.into()).collect(),
                 ..default()
             });
             stages.push(Stage {
@@ -165,7 +237,7 @@ impl Pipelines {
                 id,
             });
         };
-        let camera = Self::kernels(server, &mut stage);
+        let camera = Self::kernels(server, adaptive, routing, &mut stage);
         Self {
             stages,
             present: super::super::standard::present(cache, &camera, false),
@@ -175,6 +247,8 @@ impl Pipelines {
 
     fn kernels(
         server: &AssetServer,
+        adaptive: bool,
+        routing: &[&str],
         mut stage: impl FnMut(
             Handle<Shader>,
             &'static str,
@@ -202,36 +276,25 @@ impl Pipelines {
         stage(
             server.load("embedded://bevy_voxel_anim/skin_centres.wesl"),
             "skin_centres",
-            &[],
+            &["VIEW_BATCH"],
             &[
                 (0, Points, Read),
                 (1, Poses, Read),
                 (2, Jobs, Read),
                 (3, Centres, Write),
             ],
-            |l| UVec3::new(l.jobs, 1, 1),
+            |l| l.skin_groups,
         );
         stage(
             bins.clone(),
             "project",
             &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH"],
-            &[
-                (0, Table, Read),
-                (19, Ranges, Read),
-                (20, Sources, Write),
-                (1, Centres, Read),
-                (2, Points, Read),
-                (3, Records, Write),
-            ],
-            |l| UVec3::new(l.ranges, 1, 1),
+            PROJECT,
+            |l| l.projection_groups,
         );
-        stage(
-            atlas.clone(),
-            "count_actor_tiles",
-            FLAGS,
-            BIN,
-            layout::Layout::project,
-        );
+        stage(atlas.clone(), "count_actor_tiles", FLAGS, BIN, |l| {
+            l.bin_groups
+        });
         stage(
             bins.clone(),
             "wave_scan",
@@ -251,18 +314,29 @@ impl Pipelines {
             &[(6, Sums, Write), (7, Status, Write), (8, Ids, Write)],
             |_| UVec3::ONE,
         );
-        stage(
-            atlas,
-            "fill_actor_tiles",
-            FLAGS,
-            BIN,
-            layout::Layout::project,
-        );
+        if adaptive {
+            stage(
+                atlas.clone(),
+                "clear_recovery",
+                &["RECOVER"],
+                &[(9, Raw, Write), (11, Status, Read)],
+                |l| l.tiles.extend(1),
+            );
+            stage(
+                atlas,
+                "fill_actor_tiles",
+                &["MAIN_ONLY", "LOCAL_OFFSETS", "SINGLE_VIEW", "RECOVER"],
+                RECOVERY_BIN,
+                |l| l.bin_groups,
+            );
+        } else {
+            stage(atlas, "fill_actor_tiles", FLAGS, BIN, |l| l.bin_groups);
+        }
         stage(
             module("distribute"),
             "shade_candidates",
-            &["PACKED", "LOCAL_OFFSETS", "SKIP_EMPTY", "SINGLE_VIEW"],
-            SHADE,
+            shade_flags(adaptive),
+            shade_bindings(adaptive, routing),
             |l| l.tiles.extend(1),
         );
         stage(
@@ -329,5 +403,34 @@ impl Pipelines {
                 })
                 .collect::<Option<_>>()?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::test_support::{
+        scale::shaders::DISTRIBUTE,
+        shader::{kernel_bindings, validate},
+    };
+
+    #[test]
+    fn shade_bindings_match_fixed_and_recovery_shaders() {
+        for routing in [REGIONAL_64, &[]] {
+            for adaptive in [false, true] {
+                let flags = [shade_flags(adaptive), routing].concat().join(",");
+                let module = validate(DISTRIBUTE, Some(&flags)).unwrap();
+                let mut host: Vec<_> = shade_bindings(adaptive, routing)
+                    .iter()
+                    .map(|entry| entry.0)
+                    .collect();
+                host.sort_unstable();
+                assert_eq!(
+                    kernel_bindings(&module, "shade_candidates"),
+                    host,
+                    "{flags}"
+                );
+            }
+        }
     }
 }

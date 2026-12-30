@@ -5,7 +5,10 @@ use super::{
 };
 use bevy::prelude::*;
 use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::{components::AnimationPlayer, spawn_voxel_character_with_playback};
+use bevy_voxel_anim::{
+    PoseEvaluationPolicy, VoxelAnimSet, components::AnimationPlayer,
+    spawn_voxel_character_with_playback,
+};
 use rwr_catalog::integration::LoadedCatalog;
 
 /// Requests one transition between the single viewer and LAB BENCH.
@@ -19,7 +22,13 @@ impl Plugin for StressTestPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ToggleGrid>()
             .init_resource::<StressTestState>()
-            .add_systems(Update, toggle.in_set(super::ViewerSet::Mode));
+            .add_systems(Update, toggle.in_set(super::ViewerSet::Mode))
+            .add_systems(
+                Update,
+                grid_pose_policy
+                    .after(VoxelAnimSet::Spawn)
+                    .before(VoxelAnimSet::Animate),
+            );
     }
 }
 
@@ -31,6 +40,22 @@ struct StressTestState {
 
 #[derive(Component)]
 pub(super) struct StressTestCharacter;
+
+// Stick overlays consume joints directly. Single-view characters also keep
+// the default policy for camera fitting and frozen F12 captures.
+fn grid_pose_policy(
+    viewer: Res<super::AnimationViewer>,
+    mut grid: Query<&mut PoseEvaluationPolicy, With<StressTestCharacter>>,
+) {
+    let policy = if viewer.show_sticks {
+        PoseEvaluationPolicy::Always
+    } else {
+        PoseEvaluationPolicy::WhenVisible
+    };
+    for mut current in &mut grid {
+        current.set_if_neq(policy);
+    }
+}
 
 /// A square footprint with a possibly incomplete last row.
 pub(super) struct Grid {
@@ -176,7 +201,9 @@ impl StressTestState {
                 Transform::from_translation(grid.position(index)),
                 playback.clone(),
             );
-            commands.entity(entity).insert(StressTestCharacter);
+            commands
+                .entity(entity)
+                .insert((StressTestCharacter, PoseEvaluationPolicy::WhenVisible));
             self.characters.push(entity);
         }
         self.clip_name = playback.clip_name;

@@ -1,7 +1,7 @@
 // 8D.3. One workgroup per actor tile, one list entry per lane per round.
 // Keep the same four independent sample winners as the pixel traversal.
-import bevy_voxel_anim::shaders::raster::atlas::{regions, opaque, surface_key, raster_region, BIN_SIDE};
-import bevy_voxel_anim::shaders::raster::compact::{TILE, records, tile_header, ids, rejected, keys, headers, sums, BLOCK};
+import bevy_voxel_anim::shaders::raster::atlas::{regions, opaque, surface_key, raster_region, BIN_SIDE, region_bin, collapse_regions};
+import bevy_voxel_anim::shaders::raster::compact::{TILE, records, tile_header, ids, rejected, keys, headers, sums, BLOCK, cursors};
 import bevy_voxel_anim::shaders::raster::footprint::{draw, locations};
 
 // WebGPU zero-initialises workgroup memory. Rank + 1 distinguishes a
@@ -93,8 +93,25 @@ fn visit_range(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
     @if(BROADCAST_BASE || SKIP_EMPTY) var header = headers[tile];
     // Leave only the candidate walk. Even empty tiles must still reach
     // the caller's barrier and publish zero winners over the previous frame.
+    @if(REGIONAL && RECOVER) if rejected == 2u {
+        // Only oversized candidates were scattered. Their entries start at
+        // zero and a collapsed global list uses its actual scatter count.
+        let extent = regions[0].extent;
+        let base_offset = tile_header(extent.x * extent.y).offset;
+        let global = arrayLength(&headers) - 1u;
+        if collapse_regions(base_offset, global) {
+            if tile != global { return; }
+            header.count = atomicLoad(&cursors[global]);
+            header.offset = 0u;
+        } else {
+            header.offset = tile_header(tile).offset - base_offset;
+        }
+    }
     @if(SKIP_EMPTY) if header.count == 0u { return; }
-    @if(SKIP_EMPTY && LOCAL_OFFSETS) header.offset += sums[tile / BLOCK];
+    @if(REGIONAL && RECOVER) if rejected == 0u { header.offset += sums[tile / BLOCK]; }
+    @if(SKIP_EMPTY && LOCAL_OFFSETS && (!REGIONAL || !RECOVER)) header.offset += sums[tile / BLOCK];
+    // On a capacity miss the shared bin is the only list in the pool.
+    @if(RECOVER && !REGIONAL) if rejected == 2u { header.offset = 0u; }
     // 8D review. Only packed shading gives all active lanes the same tile.
     // The workgroup lane identifies the first active invocation even on
     // machines where the subgroup width or the lane mapping differs.
@@ -151,7 +168,13 @@ fn publish_parent(actor: u32, tile: u32, origin: vec2<u32>, lane: u32) {
     let pixel = origin + vec2<u32>(lane % TILE, lane / TILE);
     for (var s = 0u; s < 4u; s++) {
         let slot = lane * 4u + s;
-        let pair = result(slot);
+        var pair = result(slot);
+        @if(RECOVER) if rejected == 2u {
+            // Each lane owns this pixel after the scatter dispatch. Merge
+            // the local winner with the shared one before scene depth.
+            let local = keys[tile * 256u + slot].yx;
+            if local.x > pair.x || (local.x == pair.x && local.y > pair.y) { pair = local; }
+        }
         var priority = 0u;
         if pair.y != 0u && pair.x >= opaque[(pixel.y * draw.size.x + pixel.x) * 4u + s] {
             priority = pair.y;
@@ -177,7 +200,14 @@ fn shade_candidates(@builtin(workgroup_id) group: vec3<u32>,
         workgroupBarrier();
         if active_tile { visit_tail(tile, origin, lane); }
     }
-    @if(SINGLE_VIEW) if active_tile {
+    @if(REGIONAL) if active_tile || (live && rejected == 2u) {
+        visit(region_bin(region.extent, group.xy), origin, lane, false, 0u, TILE, LANES);
+        visit(arrayLength(&headers) - 1u, origin, lane, false, 0u, TILE, LANES);
+    }
+    @if(RECOVER && !REGIONAL) if live && rejected == 2u {
+        visit(region.extent.x * region.extent.y, origin, lane, false, 0u, TILE, LANES);
+    }
+    @if(SINGLE_VIEW && !REGIONAL) if active_tile {
         visit(region.extent.x * region.extent.y, origin, lane, false, 0u, TILE, LANES);
     }
     // Keep barriers uniform even for rejected, empty and padded groups.
