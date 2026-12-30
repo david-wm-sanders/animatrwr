@@ -1,5 +1,7 @@
 //! Plan 25 worker trials share playback rules and publish events in ECS order.
 pub(crate) mod contiguous;
+pub(crate) use super::workers::PLAYBACK_BATCH_SIZE;
+use super::workers::{Worker, finish};
 use super::*;
 use crate::rotation::GuidePool;
 use crate::{BoneBounds, VoxelRenderSettings, bounds::PosedCenters};
@@ -9,22 +11,11 @@ use bevy::{
 };
 use std::sync::Arc;
 
-/// Actors per playback job. The staging mask has its own row count.
-pub(crate) const PLAYBACK_BATCH_SIZE: usize = 16;
-
 #[derive(Resource)]
 pub(crate) struct WorkerBounds;
 
 #[derive(Resource)]
 pub(crate) struct StageRows;
-
-#[derive(Default)]
-struct Worker {
-    sampler: PoseSampler,
-    completed: Vec<AnimationFinished>,
-    rows: usize,
-    changed: usize,
-}
 
 #[derive(Resource)]
 pub(crate) struct Workers {
@@ -163,12 +154,7 @@ impl Frame<'_, '_> {
         let (entity, mut pose, player, set, model, transition) = actor;
         worker.rows += 1;
         let actor = (entity, pose.reborrow(), player, set, model, transition);
-        if let Some(message) =
-            self.playback
-                .step(&mut worker.sampler, (actor, policy, state), self.refresh)
-        {
-            worker.completed.push(message);
-        }
+        worker.step(self.playback, (actor, policy, state), self.refresh);
         let edited = pose.is_changed();
         worker.changed += usize::from(edited);
         let changed = self.bypass_changed || (!self.bypass && edited);
@@ -298,32 +284,6 @@ pub(crate) fn animate_parallel(
         &mut finished,
         query.iter().map(|(((entity, ..), ..), _)| entity),
     );
-}
-
-fn finish(
-    locals: &mut Parallel<Worker>,
-    pending: &mut EntityHashMap<AnimationFinished>,
-    finished: &mut MessageWriter<AnimationFinished>,
-    order: impl Iterator<Item = Entity>,
-) {
-    // A thread's completion order has no relation to ECS iteration order.
-    // Only revisit the query on frames where at least one clip ended.
-    for worker in locals.iter_mut() {
-        for message in worker.completed.drain(..) {
-            assert!(pending.insert(message.entity, message).is_none());
-        }
-    }
-    if !pending.is_empty() {
-        for entity in order {
-            if let Some(message) = pending.remove(&entity) {
-                finished.write(message);
-                if pending.is_empty() {
-                    break;
-                }
-            }
-        }
-        assert!(pending.is_empty());
-    }
 }
 
 // Select the pool once per benchmark process. Bevy's pool is global.

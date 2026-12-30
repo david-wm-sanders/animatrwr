@@ -221,7 +221,10 @@ fn trace(app: &mut App, force_evaluation: bool) -> Vec<SkeletonData> {
 }
 
 pub(crate) fn full_host() -> App {
-    let mut full = App::new();
+    full_host_with(App::new())
+}
+
+pub(crate) fn full_host_with(mut full: App) -> App {
     full.add_plugins((
         MinimalPlugins,
         AssetPlugin::default(),
@@ -239,7 +242,43 @@ fn standalone_matches_rendered_poses_and_completion_in_both_directions() {
     let mut standalone = App::new();
     standalone.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
     let expected = trace(&mut full_host(), true);
-    let actual = trace(&mut standalone, false);
+    assert_eq!(
+        standalone
+            .world()
+            .resource::<VoxelPlaybackStatus>()
+            .effective,
+        VoxelPlaybackExecution::Serial
+    );
+    check_trace(&mut standalone, &expected);
+}
+
+#[test]
+fn playback_choice_is_shared_by_both_plugins_and_frozen_at_registration() {
+    let expected = trace(&mut full_host(), true);
+    let mut standalone = App::new();
+    standalone
+        .insert_resource(VoxelPlaybackExecution::Parallel)
+        .add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
+    let mut rendered = App::new();
+    rendered.insert_resource(VoxelPlaybackExecution::Parallel);
+    let mut rendered = full_host_with(rendered);
+    let status = *standalone.world().resource::<VoxelPlaybackStatus>();
+    assert_eq!(status.requested, VoxelPlaybackExecution::Parallel);
+    for app in [&mut standalone, &mut rendered] {
+        app.insert_resource(VoxelPlaybackExecution::Serial);
+        check_trace(app, &expected);
+        assert_eq!(*app.world().resource::<VoxelPlaybackStatus>(), status);
+    }
+    assert!(!standalone.world().contains_resource::<PoseTable>());
+    assert!(
+        !standalone
+            .world()
+            .contains_resource::<Assets<ShaderBuffer>>()
+    );
+}
+
+fn check_trace(app: &mut App, expected: &[SkeletonData]) {
+    let actual = trace(app, false);
     assert_eq!(actual.len(), expected.len());
     for (a, b) in actual.iter().zip(expected) {
         assert_eq!(a.particle_positions, b.particle_positions);

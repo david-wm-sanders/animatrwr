@@ -36,7 +36,10 @@ fn camera(app: &mut App, transform: Transform) -> Entity {
 }
 
 fn actor() -> (App, Entity, Entity) {
-    let mut app = plugin_tests::full_host();
+    actor_in(plugin_tests::full_host())
+}
+
+fn actor_in(mut app: App) -> (App, Entity, Entity) {
     app.add_plugins(TransformPlugin)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             125,
@@ -59,6 +62,40 @@ fn actor() -> (App, Entity, Entity) {
 
 fn pending(app: &App, root: Entity) -> bool {
     app.world().get::<PoseState>(root).unwrap().pending
+}
+
+#[test]
+fn parallel_request_respects_current_visibility_and_resamples_on_reentry() {
+    let mut app = App::new();
+    app.insert_resource(crate::VoxelPlaybackExecution::Parallel);
+    let (mut app, camera, root) = actor_in(plugin_tests::full_host_with(app));
+    let held = app
+        .world()
+        .get::<SkeletonData>(root)
+        .unwrap()
+        .particle_positions
+        .clone();
+    app.update();
+    assert!(pending(&app, root));
+    assert_eq!(
+        app.world()
+            .get::<SkeletonData>(root)
+            .unwrap()
+            .particle_positions,
+        held
+    );
+    app.world_mut()
+        .entity_mut(camera)
+        .insert(Transform::from_xyz(0., 2., 10.));
+    app.update();
+    assert!(!pending(&app, root));
+    assert_ne!(
+        app.world()
+            .get::<SkeletonData>(root)
+            .unwrap()
+            .particle_positions,
+        held
+    );
 }
 
 #[test]

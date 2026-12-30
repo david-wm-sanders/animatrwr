@@ -1,5 +1,7 @@
 //! Main-world ordering shared by the plugin and its hosts.
-use super::{VoxelRenderPlugin, animation, appearance, bounds, cache, poses, spawn};
+use super::{
+    VoxelPlaybackStatus, VoxelRenderPlugin, animation, appearance, bounds, cache, poses, spawn,
+};
 use bevy::{camera::visibility::VisibilitySystems, prelude::*};
 
 /// Ordered phases in Bevy's `Update` schedule. Controls and debug drawing are extension points.
@@ -31,7 +33,24 @@ pub enum VoxelSpawnSet {
 }
 
 pub(super) fn register_playback(app: &mut App) {
+    let rendered = app.is_plugin_added::<VoxelRenderPlugin>();
+    if !rendered {
+        VoxelPlaybackStatus::install(app);
+    }
     let playback = animation::animate_skeletons.in_set(VoxelAnimSet::Animate);
+    #[cfg(all(feature = "parallel-playback", not(target_arch = "wasm32")))]
+    let playback = if app.world().resource::<VoxelPlaybackStatus>().effective
+        == crate::VoxelPlaybackExecution::Parallel
+    {
+        animation::workers::animate.in_set(VoxelAnimSet::Animate)
+    } else {
+        playback
+    };
+    let playback = if rendered {
+        playback.after(animation::culling::select)
+    } else {
+        playback
+    };
     #[cfg(test)]
     let playback = playback.run_if(not(resource_exists::<animation::parallel::Workers>));
     // Keep the extension points ordered even when a host adds no systems to them.
@@ -59,7 +78,7 @@ pub(super) fn register_playback(app: &mut App) {
     )
     .add_systems(Update, playback);
 
-    if !app.is_plugin_added::<VoxelRenderPlugin>() {
+    if !rendered {
         app.add_systems(
             Update,
             spawn::prepare_playback.in_set(VoxelSpawnSet::Prepare),
@@ -68,6 +87,8 @@ pub(super) fn register_playback(app: &mut App) {
 }
 
 pub(super) fn register_rendering(app: &mut App) {
+    // Rendering registers first. Playback reuses the same startup decision.
+    VoxelPlaybackStatus::install(app);
     let upload = poses::upload.in_set(VoxelAnimSet::UploadMaterials);
     let bounds = bounds::update_bounds
         .after(TransformSystems::Propagate)
@@ -87,9 +108,7 @@ pub(super) fn register_rendering(app: &mut App) {
                     .chain()
                     .in_set(VoxelSpawnSet::Geometry),
                 spawn::rendered::prepare.in_set(VoxelSpawnSet::Prepare),
-                animation::culling::select
-                    .in_set(VoxelAnimSet::Animate)
-                    .before(animation::animate_skeletons),
+                animation::culling::select.in_set(VoxelAnimSet::Animate),
                 upload,
                 appearance::update_bone_colors.in_set(VoxelAnimSet::UploadMaterials),
             ),

@@ -1734,7 +1734,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_voxel_anim"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "bevy",
  "bevy_msaa_oit",

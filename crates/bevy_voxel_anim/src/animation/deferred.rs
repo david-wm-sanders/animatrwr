@@ -90,16 +90,20 @@ fn reverse_loop_and_moving_blend_resume_at_the_current_sample() {
 
 #[test]
 fn off_camera_finishes_keep_query_order_and_never_repeat_on_return() {
-    let (mut app, reference, root) = pair();
-    let other = plugin_tests::spawn_paused_arm(app.world_mut());
-    app.world_mut()
-        .entity_mut(other)
-        .insert(PoseEvaluationPolicy::WhenVisible);
+    let (mut app, reference) = paused_arm();
+    // Mirror playback's query history. A fresh query made after both tables
+    // exist can discover them in a different order from the running system.
+    let mut actors = app.world_mut().query::<PlaybackActor>();
+    let [root, other] = std::array::from_fn(|_| {
+        let root = plugin_tests::spawn_paused_arm(app.world_mut());
+        app.world_mut()
+            .entity_mut(root)
+            .insert(PoseEvaluationPolicy::WhenVisible);
+        root
+    });
     app.update();
-    let world = app.world_mut();
-    let mut actors = world.query::<(Entity, &mut AnimationPlayer)>();
     let mut order = Vec::new();
-    for (id, mut player) in actors.iter_mut(world) {
+    for ((id, _, mut player, ..), ..) in actors.iter_mut(app.world_mut()) {
         order.push(id);
         player.clip_name = "once".into();
         player.playing = true;

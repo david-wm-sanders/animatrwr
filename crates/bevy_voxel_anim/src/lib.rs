@@ -21,6 +21,7 @@
 //! | Handle failure | Query `Added<VoxelSpawnFailed>` for a terminal [`components::VoxelSpawnFailed`]. Inspect its [`VoxelSpawnError`]. The host owns cleanup. |
 //! | Control playback | After [`VoxelSpawnSet::Prepare`] and before [`VoxelAnimSet::Animate`], edit [`components::AnimationPlayer`] or switch clips with [`components::ClipTransition`]. [`RotationSettings`] and optional [`LoopMode`] apply globally. |
 //! | Observe a pose | After [`VoxelAnimSet::Animate`], query [`components::SkeletonData`] and read the buffered [`components::AnimationFinished`] message. See its consumer example. Use [`PoseSampler`] for independent sampling. |
+//! | Choose playback execution | Insert [`VoxelPlaybackExecution`] before either plugin. Inspect [`VoxelPlaybackStatus`] after registration. Playback defaults to serial. |
 //! | Request a fresh pose | Keep [`PoseEvaluationPolicy::Always`] (the default) for off-camera consumers. Visibility policies can defer joint and matrix updates independently of playback. |
 //! | Configure a view | Supply [`VoxelRenderPreferences`] before installing the renderer. See [`VoxelStandardCamera`], [`VoxelRasterCamera`] and [`VoxelCameraFade`] for camera options. |
 //! | Inspect a draw | Read [`SkinnedUniforms`] after [`VoxelAnimSet::UploadMaterials`]. World bounds update after transform propagation in `PostUpdate`. [`VoxelDraws::snapshot`] returns a [`VoxelSnapshot`] or [`SnapshotError`]. |
@@ -43,6 +44,7 @@ mod bounds;
 mod cache;
 pub mod components;
 mod error;
+mod execution;
 #[cfg(test)]
 mod plugin_tests;
 mod point_buffer;
@@ -84,6 +86,7 @@ pub use error::{
     AllocationError, BillboardError, BoundsError, SnapshotError, TransportRangeError,
     VoxelSpawnError,
 };
+pub use execution::{VoxelPlaybackExecution, VoxelPlaybackFallback, VoxelPlaybackStatus};
 pub use point_pool::PointAllocation;
 pub use proximity::VoxelCameraFadeRange;
 pub use render::{BillboardBuffers, BillboardDraw, VoxelBindGroups};
@@ -99,8 +102,8 @@ pub mod prelude {
     pub use crate::{
         LoopMode, PoseEvaluationPolicy, PoseSampler, RotationMethod, RotationSettings, SurfaceFade,
         TransportRange, VoxelAnimPlugin, VoxelAnimSet, VoxelCameraFade, VoxelCameraFadeRange,
-        VoxelPlaybackPlugin, VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet,
-        VoxelSurfaceOpacity,
+        VoxelPlaybackExecution, VoxelPlaybackFallback, VoxelPlaybackPlugin, VoxelPlaybackStatus,
+        VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet, VoxelSurfaceOpacity,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,

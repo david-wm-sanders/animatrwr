@@ -18,6 +18,8 @@ pub(crate) mod parallel;
 mod paused;
 #[cfg(test)]
 pub(crate) mod profile;
+#[cfg(any(test, all(feature = "parallel-playback", not(target_arch = "wasm32"))))]
+pub(crate) mod workers;
 
 type Actor = (
     Entity,
