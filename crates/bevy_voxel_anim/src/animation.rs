@@ -3,12 +3,14 @@ use super::components::{
     AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition, SkeletonData, VoxelModelRef,
 };
 use super::{
-    LoopMode, PoseSampler, RotationSettings,
+    LoopMode, PoseEvaluationPolicy, PoseSampler, RotationSettings,
     rotation::{Sample, Stick},
 };
 use bevy::prelude::*;
 use bevy_rwr_assets::{AnimationClip, Keyframe, VoxelAnimationAsset, VoxelModelAsset};
 
+#[cfg(test)]
+mod deferred;
 #[cfg(test)]
 pub(crate) mod parallel;
 #[cfg(test)]
@@ -25,6 +27,38 @@ type Actor = (
     &'static mut ClipTransition,
 );
 
+// Only the need to catch up persists. A camera exclusion is evidence for
+// one update, never a licence to reuse last frame's visibility.
+#[derive(Component, Default)]
+pub(super) struct PoseState {
+    pending: bool,
+    outside_distance: Option<f32>,
+}
+
+impl PoseState {
+    fn can_defer(&self, policy: PoseEvaluationPolicy) -> bool {
+        let Some(distance) = self.outside_distance else {
+            return false;
+        };
+        if !distance.is_finite() || distance < 0. {
+            return false;
+        }
+        match policy {
+            PoseEvaluationPolicy::Always => false,
+            PoseEvaluationPolicy::WhenVisible => true,
+            PoseEvaluationPolicy::WhenVisibleOrNearby { radius } => {
+                radius >= 0. && distance > radius
+            }
+        }
+    }
+}
+
+type PlaybackActor = (
+    Actor,
+    Option<Ref<'static, PoseEvaluationPolicy>>,
+    &'static mut PoseState,
+);
+
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Playback<'w> {
     time: Res<'w, Time>,
@@ -39,7 +73,7 @@ pub(super) fn animate_skeletons(
     mut sampler: Local<PoseSampler>,
     mut previous_loop: Local<bool>,
     mut finished: MessageWriter<AnimationFinished>,
-    mut query: Query<Actor>,
+    mut query: Query<PlaybackActor>,
 ) {
     #[cfg(test)]
     let _timer = profile::PLAYBACK.start();
@@ -55,11 +89,21 @@ pub(super) fn animate_skeletons(
         || playback.loop_just_enabled();
     *previous_loop = force_loop;
     sampler.configure(settings);
-    for actor in &mut query {
-        if !refresh && unchanged_pause(&actor) {
+    for (actor, policy, mut state) in &mut query {
+        let defer = policy.is_some_and(|policy| !policy.is_changed() && state.can_defer(*policy))
+            && !actor.1.particle_positions.is_empty();
+        if state.outside_distance.is_some() {
+            state.outside_distance = None;
+        }
+        if !refresh && (!state.pending || defer) && unchanged_pause(&actor) {
             continue;
         }
-        if let Some(message) = playback.evaluate(&mut sampler, actor) {
+        let (message, updated) = playback.evaluate((!defer).then_some(&mut sampler), actor);
+        let pending = !updated;
+        if state.pending != pending {
+            state.pending = pending;
+        }
+        if let Some(message) = message {
             finished.write(message);
         }
     }
@@ -95,19 +139,25 @@ impl Playback<'_> {
             .is_some_and(|mode| mode.0 && mode.is_changed())
     }
 
-    // Each character owns its playback state. The caller decides when to
-    // publish completions and how long to retain the sampler's guides.
+    // An absent sampler advances only the logical state. Completion belongs
+    // to the clock, even when the terminal pose will be sampled later.
     fn evaluate(
         &self,
-        sampler: &mut PoseSampler,
+        sampler: Option<&mut PoseSampler>,
         (entity, mut skeleton, mut player, animation_set, model_ref, mut transition): bevy::ecs::query::QueryItem<'_, '_, Actor>,
-    ) -> Option<AnimationFinished> {
-        let animation = self.animations.get(&animation_set.0)?;
-        let model = self.models.get(&model_ref.0)?;
-        let &clip_idx = animation.name_to_index.get(&player.clip_name)?;
+    ) -> (Option<AnimationFinished>, bool) {
+        let (Some(animation), Some(model)) = (
+            self.animations.get(&animation_set.0),
+            self.models.get(&model_ref.0),
+        ) else {
+            return (None, false);
+        };
+        let Some(&clip_idx) = animation.name_to_index.get(&player.clip_name) else {
+            return (None, false);
+        };
         let clip = &animation.clips[clip_idx];
         if clip.keyframes.is_empty() {
-            return None;
+            return (None, false);
         }
         let force_loop = self.force_loop();
         if self.loop_just_enabled()
@@ -132,37 +182,61 @@ impl Playback<'_> {
             clip_name: player.clip_name.clone(),
         });
 
-        let Some(pose) = sample(clip, player.time, player.playing, force_loop) else {
-            return message;
+        let outgoing = advance_transition(
+            &mut transition,
+            animation,
+            self.time.delta_secs(),
+            force_loop,
+        );
+        let Some(sampler) = sampler else {
+            return (message, false);
         };
-        if let Some(outgoing) = transition.outgoing.as_mut() {
-            outgoing.elapsed += self.time.delta_secs();
-            if let Some(&old_idx) = animation.name_to_index.get(&outgoing.clip_name) {
-                let old_clip = &animation.clips[old_idx];
-                advance_clip(
-                    &mut outgoing.time,
-                    &mut outgoing.playing,
-                    outgoing.speed,
-                    old_clip,
-                    self.time.delta_secs(),
-                    force_loop,
-                );
-                if let Some(old_pose) =
-                    sample(old_clip, outgoing.time, outgoing.playing, force_loop)
-                {
-                    let amount = (outgoing.elapsed / outgoing.duration).clamp(0.0, 1.0);
-                    sampler.update_bones_blended(&mut skeleton, old_pose, pose, amount, model);
-                    if amount >= 1.0 {
-                        transition.outgoing = None;
-                    }
-                    return message;
-                }
-            }
-            transition.outgoing = None;
-        }
-        sampler.update_bones_blended(&mut skeleton, pose, pose, 1.0, model);
-        message
+        let Some(pose) = sample(clip, player.time, player.playing, force_loop) else {
+            return (message, false);
+        };
+        let (old, amount) = outgoing
+            .and_then(|(clip, time, playing, amount)| {
+                sample(clip, time, playing, force_loop).map(|old| (old, amount))
+            })
+            .unwrap_or((pose, 1.));
+        let updated = sampler.update_bones_blended(&mut skeleton, old, pose, amount, model);
+        (message, updated)
     }
+}
+
+// Keep the final blend sample available for this frame even after retiring
+// the outgoing clock. No particle lookup is needed to advance the blend.
+fn advance_transition<'a>(
+    transition: &mut ClipTransition,
+    animation: &'a VoxelAnimationAsset,
+    delta: f32,
+    force_loop: bool,
+) -> Option<(&'a AnimationClip, f32, bool, f32)> {
+    let outgoing = transition.outgoing.as_mut()?;
+    let Some(clip) = animation
+        .name_to_index
+        .get(&outgoing.clip_name)
+        .map(|&index| &animation.clips[index])
+        .filter(|clip| !clip.keyframes.is_empty())
+    else {
+        transition.outgoing = None;
+        return None;
+    };
+    outgoing.elapsed += delta;
+    advance_clip(
+        &mut outgoing.time,
+        &mut outgoing.playing,
+        outgoing.speed,
+        clip,
+        delta,
+        force_loop,
+    );
+    let amount = (outgoing.elapsed / outgoing.duration).clamp(0., 1.);
+    let blend = (clip, outgoing.time, outgoing.playing, amount);
+    if amount >= 1. {
+        transition.outgoing = None;
+    }
+    Some(blend)
 }
 
 /// Evaluate a pose with the default local transport range. Use [`PoseSampler`] for configurable rotation.
@@ -286,7 +360,7 @@ impl PoseSampler {
         incoming: Sample<'_>,
         amount: f32,
         model: &VoxelModelAsset,
-    ) {
+    ) -> bool {
         let (old0, old1, _) = outgoing.frames;
         let (new0, new1, _) = incoming.frames;
         if old0.positions.len() != model.particle_count
@@ -295,7 +369,7 @@ impl PoseSampler {
             || new1.positions.len() != model.particle_count
         {
             error_once!("Animation frame positions do not match the model particle count");
-            return;
+            return false;
         }
         let positions = &mut skeleton.particle_positions;
         positions.clear();
@@ -317,6 +391,7 @@ impl PoseSampler {
             skeleton.skin_matrices[bone] =
                 skeleton.bone_matrices[bone] * model.inverse_bind_poses[bone];
         }
+        true
     }
 }
 

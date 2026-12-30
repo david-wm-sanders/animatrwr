@@ -147,7 +147,7 @@ pub(crate) fn animate_parallel(
             |worker, ((entity, mut pose, player, set, model, transition), bounds)| {
                 worker.rows += 1;
                 let actor = (entity, pose.reborrow(), player, set, model, transition);
-                if let Some(message) = playback.evaluate(&mut worker.sampler, actor) {
+                if let (Some(message), _) = playback.evaluate(Some(&mut worker.sampler), actor) {
                     worker.completed.push(message);
                 }
                 if let Some((boxes, mut centers)) = bounds {

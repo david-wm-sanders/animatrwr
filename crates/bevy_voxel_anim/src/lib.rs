@@ -21,6 +21,7 @@
 //! | Handle failure | Query `Added<VoxelSpawnFailed>` for a terminal [`components::VoxelSpawnFailed`]. Inspect its [`VoxelSpawnError`]. The host owns cleanup. |
 //! | Control playback | After [`VoxelSpawnSet::Prepare`] and before [`VoxelAnimSet::Animate`], edit [`components::AnimationPlayer`] or switch clips with [`components::ClipTransition`]. [`RotationSettings`] and optional [`LoopMode`] apply globally. |
 //! | Observe a pose | After [`VoxelAnimSet::Animate`], query [`components::SkeletonData`] and read the buffered [`components::AnimationFinished`] message. See its consumer example. Use [`PoseSampler`] for independent sampling. |
+//! | Request a fresh pose | Keep [`PoseEvaluationPolicy::Always`] (the default) for off-camera consumers. Visibility policies can defer joint and matrix updates independently of playback. |
 //! | Configure a view | Supply [`VoxelRenderPreferences`] before installing the renderer. See [`VoxelStandardCamera`], [`VoxelRasterCamera`] and [`VoxelCameraFade`] for camera options. |
 //! | Inspect a draw | Read [`SkinnedUniforms`] after [`VoxelAnimSet::UploadMaterials`]. World bounds update after transform propagation in `PostUpdate`. [`VoxelDraws::snapshot`] returns a [`VoxelSnapshot`] or [`SnapshotError`]. |
 //! | Check rendering | [`VoxelRenderStatus`] reports the previous render frame. Order extraction readers after [`VoxelStatusPublished`]. [`diagnostics`] includes live counts. The `visibility-probe` feature adds offline instrumentation. |
@@ -78,7 +79,7 @@ pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
 pub use bounds::BoneBounds;
 pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
-pub use components::{SurfaceFade, VoxelCameraFade, VoxelSurfaceOpacity};
+pub use components::{PoseEvaluationPolicy, SurfaceFade, VoxelCameraFade, VoxelSurfaceOpacity};
 pub use error::{
     AllocationError, BillboardError, BoundsError, SnapshotError, TransportRangeError,
     VoxelSpawnError,
@@ -96,9 +97,10 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 /// [`VoxelAnimSet::Animate`]. Import specialised render and capture types from the crate root.
 pub mod prelude {
     pub use crate::{
-        LoopMode, PoseSampler, RotationMethod, RotationSettings, SurfaceFade, TransportRange,
-        VoxelAnimPlugin, VoxelAnimSet, VoxelCameraFade, VoxelCameraFadeRange, VoxelPlaybackPlugin,
-        VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet, VoxelSurfaceOpacity,
+        LoopMode, PoseEvaluationPolicy, PoseSampler, RotationMethod, RotationSettings, SurfaceFade,
+        TransportRange, VoxelAnimPlugin, VoxelAnimSet, VoxelCameraFade, VoxelCameraFadeRange,
+        VoxelPlaybackPlugin, VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet,
+        VoxelSurfaceOpacity,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,

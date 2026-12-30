@@ -9,7 +9,8 @@ pub enum VoxelAnimSet {
     Controls,
     /// Resolve pending assets and create skeletons, with children when rendering.
     Spawn,
-    /// Advance players and compute bone transforms.
+    /// Advance players, publish completions and sample poses according to
+    /// [`crate::PoseEvaluationPolicy`]. Read the resulting state after this set.
     Animate,
     /// Update the shared pose table and bone colours.
     /// The original set name preserves scheduling for existing hosts.

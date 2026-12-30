@@ -5,8 +5,35 @@ use bevy::prelude::*;
 
 use bevy_rwr_assets::{AnimationClip, MAX_BONES, VoxelAnimationAsset, VoxelModelAsset};
 
+/// Controls when a character root needs a fresh pose. Its clip clocks, blends
+/// and [completion messages](AnimationFinished) always advance normally.
+///
+/// A missing policy is equivalent to [`Always`](Self::Always). Standalone
+/// playback and renderers without reliable current camera bounds also evaluate
+/// every changed pose. Visibility policies permit reuse of the previous pose
+/// only after the character has been excluded from every relevant camera.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub enum PoseEvaluationPolicy {
+    /// Keep poses current for gameplay, attachments, debug draws and capture.
+    #[default]
+    Always,
+    /// Allow stale poses outside all padded camera frusta.
+    WhenVisible,
+    /// Also keep poses current near any relevant camera, even behind it.
+    WhenVisibleOrNearby {
+        /// Radius in world units. Invalid or negative radii force evaluation.
+        radius: f32,
+    },
+}
+
 /// The most recently evaluated pose in model space.
+///
+/// With a visibility-based [`PoseEvaluationPolicy`], this can lag behind the
+/// player's clock while off camera. For a fresh pose, set the root's policy to
+/// [`PoseEvaluationPolicy::Always`] before [`crate::VoxelAnimSet::Animate`]
+/// and read the pose after that set. The clip and model must be available.
 #[derive(Component, Clone, Debug)]
+#[require(crate::animation::PoseState)]
 pub struct SkeletonData {
     /// Interpolated joint positions shared by bone evaluation and stick overlays.
     pub particle_positions: Vec<Vec3>,
@@ -174,6 +201,8 @@ pub use SkinnedBillboard as SkinnedMeshInstance;
 /// Read this buffered message in `Update` after [`crate::VoxelAnimSet::Animate`].
 /// A stopped player emits nothing on subsequent updates. Loop wraps and the
 /// outgoing side of a cross-fade also produce no completion message.
+/// If the reader needs the terminal pose, use [`PoseEvaluationPolicy::Always`]
+/// before the finishing update. Deferred characters still emit this message on time.
 ///
 /// # Example
 ///

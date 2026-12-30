@@ -4,7 +4,7 @@ use crate::{RotationMethod, VoxelPlaybackPlugin, plugin_tests};
 use bevy::{ecs::change_detection::Tick, time::TimeUpdateStrategy};
 use std::time::Duration;
 
-fn paused_arm() -> (App, Entity) {
+pub(super) fn paused_arm() -> (App, Entity) {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
@@ -19,14 +19,14 @@ fn paused_arm() -> (App, Entity) {
     (app, root)
 }
 
-fn tip(app: &App, root: Entity) -> Vec3 {
+pub(super) fn tip(app: &App, root: Entity) -> Vec3 {
     app.world()
         .get::<SkeletonData>(root)
         .unwrap()
         .particle_positions[2]
 }
 
-fn tick(app: &App, root: Entity) -> Tick {
+pub(super) fn tick(app: &App, root: Entity) -> Tick {
     app.world()
         .entity(root)
         .get_ref::<SkeletonData>()
