@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [G.3](#97g3-results) matched D through 10M points on both backends. At 5,000 actors the 60 Hz target remains unreliable. Continue with [G.4 admission and strict reporting](#97g--combine-regional-64-with-adaptive-capacity) on `feature/ultra-benchmark`. Review [G.2 gameplay](#97g2-results) separately from synthetic scale. The unusually fast flat contour measurement remains unexplained. Ordinary Ultra and strict timings still use fixed capacity. Review G before [parallel CPU poses](#97h--revisit-parallel-cpu-pose-evaluation). Keep the 2 GiB budget and Auto policy. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [Review G approved and verified](#97g4--production-verification) on `feature/ultra-benchmark`. Ultra uses adaptive Regional 64 on devices with at least nine storage bindings and fixed capacity at eight. The [3 GiB budget](#97g4--3-gib-ultra-budget) passed simultaneous 4K F12 and live composition. Auto is unchanged. Continue with [9.7H.1](#97h--revisit-parallel-cpu-pose-evaluation) to separate CPU costs. [G.3](#97g3-results) matched D through 10M points, but the 5,000-actor workload still misses 60 Hz. The unusually fast flat contour measurement remains unexplained. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -66,8 +66,8 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
 | 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Qualification verified](#97d-results) · [E · Regional trial verified](#97e-results) · [F · Selector reviewed](#97f-results) · [Regional 64](#regional-64-promotion) |
-| 9.7G | [Combine Regional 64 with adaptive capacity](#97g--combine-regional-64-with-adaptive-capacity) | [G.1 · Pilots passed](#97g1-results) · [G.2 · Gameplay verified](#97g2-results) · [G.3 · Scale verified](#97g3-results) · G.4 next |
-| 9.7H | [Revisit parallel CPU pose evaluation](#97h--revisit-parallel-cpu-pose-evaluation) | After G review · Bevy batches, Rayon and SIMD |
+| 9.7G | [Combine Regional 64 with adaptive capacity](#97g--combine-regional-64-with-adaptive-capacity) | [G.1 · Pilots passed](#97g1-results) · [G.2 · Gameplay verified](#97g2-results) · [G.3 · Scale verified](#97g3-results) · [G.4 · Approved and verified](#97g4--production-verification) |
+| 9.7H | [Revisit parallel CPU pose evaluation](#97h--revisit-parallel-cpu-pose-evaluation) | H.1 next · Profile serial playback before testing Bevy batches, Rayon and SIMD |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4671,7 +4671,7 @@ Formatting, locked workspace all-target check and strict renderer Clippy with an
 - [x] **G.1 · Integrate under supervision.** Reuse the [capacity policy](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) with Regional 64 for opaque and private fade passes. Keep fixed Regional 64 as the gameplay control and D’s adaptive flat route as the scale control. Leave the F routing selector off. Match layout, shader and binding checks, including the ninth storage binding for recovery. Keep the eight-binding fixed path available on devices that require it.
 - [x] **G.2 · Prove recovery and gameplay parity.** Replay [production hashes](ref/plan_00025_97_production.csv), full and partial grid motion, abrupt cuts, close zoom, fading crowds, overlaps and resizes on Vulkan and DX12. Force misses down to one ID per point. Check regional recovery and the global fallback against fixed winners, depth and outlined samples on the affected frame. Delay or drop feedback, test camera recreation and refused growth. Record recovery frequency, cost, peak allocation and any whole-view fallback separately.
 - [x] **G.3 · Repeat integrated scale.** Extend the [qualification fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) to preflight the actual route, device limits and overlapping reservations before allocation. Repeat D’s 1M, 5M and 10M tiers at 1080p on both APIs with serial ECS, independent clocks, Standard contours and 4× MSAA. At 10M compare 50 × 200,000 with 5,000 × 2,000. Verify submitted counts, composition and hashes against [D](ref/plan_00025_97d_scale.csv). Measure fresh paired controls, including forced dispatch splitting for parity. Report CPU preparation, GPU stages, frame median and p95, frames above 16.67 ms, ID demand, allocation and board growth. Do not count a fallback as an Ultra pass.
-- [ ] **G.4 · Review production readiness.** Compare gameplay and stress results separately. Check simultaneous views, F12 and export admission, including old and replacement buffers. Report unsupported configurations and strict benchmark behaviour. Review whether to promote adaptive capacity, restrict it to qualifying devices or retain fixed allocation. After approval, verify the selected ordinary build and strict reporting without trial overrides.
+- [x] **G.4 · Review production readiness.** Compare gameplay and stress results separately. Check simultaneous views, F12 and export admission, including old and replacement buffers. Report unsupported configurations and strict benchmark behaviour. Review whether to promote adaptive capacity, restrict it to qualifying devices or retain fixed allocation. After approval, verify the selected ordinary build and strict reporting without trial overrides.
 
 **Allocation contract.** Keep [C’s policy](#97c-results) per pass. Start at four IDs per point with a 1 MiB floor capped at 64 IDs per point. Above 80% utilisation target 1.5× demand. Shrink only after 120 consecutive completed samples below one third, retaining headroom over the window peak. Feedback sizes future buffers. Current-frame correctness must survive a late sample or a failed allocation.
 
@@ -4766,6 +4766,81 @@ python -B tools/gpu-benchmark/supervise.py --case "97g3-$label" --backend $api `
 
 **Checks.** Workspace formatting and locked all-target check passed. Strict renderer Clippy passed with and without `visibility-probe`. The default renderer suite passed 278 including doctests, with 131 ignored. The two supervised scale tests ran separately. No interactive review or production change. Continue to G.4 with adaptive Regional 64 as the candidate.
 
+##### 9.7G.4 readiness review
+
+Base `95c22a7`. Keep the candidate behind the supervised trial until Review G.
+
+- [x] Check fixed and adaptive binding limits and the 2 GiB aggregate budget with simultaneous views, frozen captures and outgoing scratch.
+- [x] Check supervised F12 and explicit Ultra exports against the fixed renderer on Vulkan and DX12.
+- [x] Compare gameplay with fixed Regional 64 separately from G.3’s synthetic scale controls. Verify strict report requirements and identify unsupported cases.
+- [x] Review the recommendation together before changing the default. The user approved adaptive Regional 64 at nine or more bindings and fixed capacity at eight.
+
+**Admission.** Run `cargo test --locked -p bevy_voxel_anim --lib render::raster::tests::plugin::qualification -- --test-threads=1 --nocapture`. Three CPU tests passed. The two ignored stress cases ran separately in G.3. The [fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) uses the renderer’s admission functions and checks exact-fit and one-byte-short budgets. These are logical reservations in MiB, not board readings.
+
+| Adaptive Regional 64 | Standalone cowboy | Live + frozen F12 | Resize from previous row | Resize + F12 | Grid + second grid | Grid + private fade |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1080p | 294 | 587 | — | — | 662 | 627 |
+| 1440p | 522 | 1,043 | 815 | 1,336 | 1,118 | 1,083 |
+| 2160p | 1,173 | **2,346** | 1,694 | **2,867** | **2,420** | **2,385** |
+
+The 1,923-point cowboy already reaches the 64× cap below the 1 MiB floor. Fixed and adaptive therefore give the same rounded single and F12 costs. F12 shares the point buffer and owns a frozen pose. The resize columns charge outgoing scratch and reuse the adaptive pool when its size is unchanged. The two grid columns are independent camera stress cases. F12 is available in single view. Bold totals exceeded the original 2 GiB allowance. All listed totals fit the [revised 3 GiB allowance](#97g4--3-gib-ultra-budget). A standalone export does not have that live camera.
+
+**Device limits.** A 128 MiB storage binding cannot fit the fixed grid’s 147,715,328-byte ID list. Adaptive starts at 9,232,208 bytes, admitting 1080p and 1440p at that binding limit. Each 4K raw or outlined buffer alone needs 265,420,800 bytes. A 256 MiB binding fits those buffers. A larger total budget cannot bypass a binding or dispatch limit. [Device checks](../../crates/bevy_voxel_anim/src/render/raster.rs) still require packed 64-bit atomics, subgroups and adequate workgroup limits. Adaptive regional recovery requires nine storage bindings per stage. Fixed Regional 64 needs eight. These limit checks simulate devices. Both live APIs use the same GPU.
+
+**Transparent captures.** Run the [9.6C controls](#96c--verify-capture-and-export) with explicit Ultra, in fixed then adaptive order for each API. The [supervised capture hook](../../src/plugins/photographrwr/capture.rs) uses the same `visibility-probe` trial as the offscreen viewer. Require its marker on adaptive captures only. Use `f12_standard_reference`, `f12_preserves_moving_pose_during_compute_rasterisation` and two `render shot` sizes. The fixed F12 test requires concurrent composition of the live and frozen cameras. The moving test changes the live pose and ink, then despawns the live character. Both passed on each route and API.
+
+- All eight 320 × 240 cowboy F12 and shot files reproduced [9.6C’s decoded RGBA hash](#96c--verify-capture-and-export). Run `ffmpeg -v error -i $png -pix_fmt rgba -f hash -hash sha256 -` outside timing.
+- Repeat the shot with `--size 3840x2160`. Each backend matched its own control. Vulkan SHA-256 `75912b2c11b9425d924aa35673980c26736d62ba104b2ebdca2ca05046f229eb`, DX12 `1c933d6e35b0ac9eafc93565fe242d8c89dd4afa6f831398866065fb0b14a79f`. Across APIs 409 of 8,294,400 pixels differed by at most one byte value per channel on **both** policies. Peak sampled board growth was 1,508 MiB. No 4K F12 GPU request was made.
+- `raster_recovery` resized the viewer, set its budget to zero and observed `Budget`, one billboard and zero raster actors. Restoring the budget restored Ultra on both policies and APIs. The adaptive selection requires a supervised instrumented build. Ordinary capture defaults are unchanged.
+
+**Gameplay.** [Per-run CSV](ref/plan_00025_97g4_viewer.csv). Compare fixed → adaptive Regional 64 in one binary. Mean of two run medians, worst run p95 and peak sampled wgpu allocation. Single, full and partial are playing at 1080p. Opaque and fade use the paused 800 × 600 pair. These serial offscreen controls include composition and the GPU drain. Two pairs indicate direction only.
+
+| Scene | API | Median (ms) | Worst p95 (ms) | Allocated (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| single | Vulkan | 2.64 → 2.66 | 3.30 → 3.22 | 352 → 352 |
+| single | DX12 | 2.92 → 3.04 | 3.70 → 3.95 | 367 → 367 |
+| full | Vulkan | 3.15 → 3.29 | 3.84 → 4.07 | 533 → 401 |
+| full | DX12 | 3.48 → 3.63 | 4.24 → 4.65 | 548 → 416 |
+| partial | Vulkan | 4.09 → 3.76 | 5.28 → 4.61 | 493 → 395 |
+| partial | DX12 | 4.06 → 4.35 | 5.25 → 6.15 | 508 → 410 |
+| opaque | Vulkan | 2.04 → 2.05 | 2.73 → 2.69 | 141 → 148 |
+| opaque | DX12 | 2.43 → 2.41 | 3.05 → 3.34 | 157 → 165 |
+| fade | Vulkan | 2.33 → 2.35 | 3.12 → 2.98 | 193 → 193 |
+| fade | DX12 | 3.00 → 2.73 | 4.35 → 3.56 | 212 → 212 |
+
+All 3,840 adaptive updates reported complete composition and in-capacity demand. No adaptive update exceeded 16.67 ms. One of 3,840 fixed updates did, on Vulkan’s paused full grid. The full grid saved about 132 MiB for 0.14–0.15 ms more per playing frame. Partial timings moved in opposite directions across APIs. There is no general speedup claim. Peak board growth in the full viewer series fell from 1,248 to 995 MiB on Vulkan and 1,208 to 963 MiB on DX12. These readings cover the entire process including view changes.
+
+**Strict LAB BENCH.** On each API run `benchmark --headless --graphics ultra --preset quick` under the same supervisor with the trial variable unset. These are fixed-capacity controls. Each reported native compute rasterisation, 137,000 compositions over 250 playing and 250 paused frames plus 35 transitions, zero missing reports, fallback, billboards, partial or hidden actors. The [audit](../../src/plugins/viewer/benchmark/renderer.rs) rejects stale or incomplete reports and mixed paths during measurement and transitions. A successful recovery still composes in Ultra. The ordinary report cannot distinguish that cost from a frame that fit the pool. Keep recovery diagnostics separate from the path audit.
+
+**Reproduction.** Use G.3’s supervisor settings and hardware. Build `cargo test --release --locked -p animatrwr --lib --no-run --features visibility-probe` and `cargo build --release --locked --bin animatrwr --features visibility-probe` (SHA-256 prefixes `881E8FBCBD51` and `05F89B33CE5B`). Set `RWR_DIR`, `RWR_VIEW_HDR=1`, `RWR_VIEW_PROFILE=ultra`, `RUST_LOG=warn` and a fresh `RWR_CAMERA_OUTPUT` per run. Set `RWR_ADAPTIVE_TILES=1` only for the candidate. Use exact ignored test names under `plugins::viewer::photo::tests::` for F12 and `plugins::viewer::tests::offscreen::colour::raster::` for recovery and intervals. Run `raster_intervals` and `raster_pair_intervals` in fixed, adaptive, adaptive, fixed order per API. All 38 processes passed both boundaries and recovered. Local logs under `target/gpu-benchmark/97g4/`.
+
+**Verification.** Formatting, workspace all-target check and strict renderer Clippy with and without `visibility-probe` passed. Renderer tests passed 280 including doctests, 131 ignored. Viewer library passed 215, 30 ignored. Supervised tests above ran separately. Strict app library Clippy with `visibility-probe` still reports existing `map_unwrap_or` findings in `rwr_catalog` (roots.rs:95 and lib.rs:106) and Photographrwr (mod.rs:99). A separate check allowing only that lint passed. No interactive review.
+
+**Review G approved.** Enable adaptive allocation for Ultra when the device meets all requirements including nine storage bindings. Select fixed Regional 64 on eight-binding devices before queuing shaders. Keep Auto, capture selection and strict path checks. Allow optional growth to wait when old and new allocations cannot coexist. Retain whole-view fallback or explicit failure for unsupported requests. The memory saving and G.3’s scale headroom justify the measured full-grid overhead. Fixed alone needs 2.56 GB for ten million points’ IDs. Adaptive reserves 160 MB initially. The additional 0.14–0.15 ms at 1080p is acceptable to the user. Neither policy solves the CPU preparation cost at 5,000 actors.
+
+- [x] After approval, verify the selected device policy without `visibility-probe` or trial overrides. Repeat strict full and partial Ultra checks, capture parity and device-limit tests. Leave interactive viewer review to the user.
+
+##### 9.7G.4 — 3 GiB Ultra budget
+
+The user approved raising [animatrwr’s aggregate allowance](../../src/plugins/mod.rs) from 2 to 3 GiB. The viewer, LAB BENCH and Photographrwr share one value. Allocation remains on demand. Independent plugin hosts still choose their own budget. Device limits and the supervisor’s memory guards are unchanged.
+
+- [x] Keep both limits in the CPU checks. Live plus frozen 4K costs about 2,346 MiB. A 1440p → 4K replacement overlapping F12 also fits at 2,867 MiB. Two 4K grids plus a private pass still exceed 3 GiB at 3,593 MiB. A 128 MiB storage binding still excludes this 4K layout.
+- [x] Verify ordinary fixed Regional 64 on Vulkan and DX12 with no trial overrides. Build `cargo test --locked -p animatrwr --lib --no-run` and `cargo build --locked --bin animatrwr` (SHA-256 prefixes `75B8AAF5E483`, `D55A78CDE4A4`). Repeat the G.4 supervised 320 × 240 pilot, then `plugins::viewer::photo::tests::f12_ultra_4k_reference` and the standalone 4K shot. Keep the G.3 supervisor limits. All six processes passed both boundaries and recovered.
+
+**Result.** The live camera kept composing while the frozen camera produced a 3840 × 2160 transparent screenshot. Each decoded F12 image matched the standalone shot and the backend’s G.4 reference hash. Sampled board growth during F12 reached 2,788 MiB on Vulkan and 1,722 MiB on DX12. Those process-interval readings can miss transient peaks and differ from the logical admission estimate. Logs under `target/gpu-benchmark/97g4-3gib/`.
+
+##### 9.7G.4 — Production verification
+
+The [capacity policy](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) follows the device’s storage buffers per shader stage before queueing pipelines. The ordinary viewer, LAB BENCH and captures all use this decision. Keep the fixed route for eight bindings. Older research comparisons explicitly start with a fixed control. G.4’s fixed and adaptive A/B numbers above describe the pre-promotion build.
+
+Repeat the 3 GiB build commands after promotion (test SHA-256 prefix `7F9FAC8D48D2`, binary `84B6C64AE309`). Use the same supervisor limits, no features, no `RWR_ADAPTIVE_TILES` or other trial overrides, and `RUST_LOG=warn,bevy_voxel_anim::render::raster=debug`. All 16 processes under `target/gpu-benchmark/97g4-promoted/` recorded adaptive capacity, passed both boundaries and recovered. These debug builds verify the path. Use the release A/B above for timings.
+
+- **Strict Ultra.** Run `benchmark --headless --graphics ultra --preset quick` on both APIs and repeat with `--grid partial`. Each checked 250 playing, 250 paused and 35 transition frames with zero fallback, missing reports, billboards, hidden or partially faded actors. Full grids recorded 137,000 compositions each. Partial grids recorded 90,633 on Vulkan and 90,602 on DX12. Moving partial membership varies.
+- **Capture.** Both APIs repeated the 320 × 240 F12 pilot, live 4K F12 and standalone 4K export. All decoded hashes matched their respective controls. Moving F12, budget rejection and restoration, and the opaque and near-fade pair passed on both APIs.
+- **Limits.** The RTX 5070 Ti tested adaptive selection on both backends. CPU tests cover rejection at seven bindings, fixed at eight, adaptive at nine and sixteen, and the grid’s initial ID counts. No physical eight-binding device or interactive viewer was tested.
+
+**Checks after promotion.** Workspace formatting and locked all-target check passed. Strict renderer Clippy passed with and without `visibility-probe`. Renderer tests passed 281 including doctests (131 ignored), application library 215 (31 ignored), binary 42 (5 ignored). The supervised GPU runs above are separate. Application Clippy passed with only `clippy::map_unwrap_or` relaxed for the existing findings recorded above.
+
 #### 9.7H — Revisit parallel CPU pose evaluation
 
 [D’s serial ECS runs](#97d-results) reached 6.38–7.04 ms worst p95 for 50 actors and 23.35–23.39 ms for 5,000 at the same ten million points. Actor count also changes rendering and upload costs. Measure how much of this gap comes from pose evaluation before choosing a parallel implementation.
@@ -4832,6 +4907,7 @@ For both stages follow the [supervised benchmark workflow](../skills/benchmark-l
 | 9.7E · Regional bins | [Seven routes and warmed pairs](#97e-results) from `e03dabc` | Flat 64 remains the default. Approved testing adaptive selection in F before deciding on regional 64. |
 | 9.7F · Routing selector | [Motion, shared scratch and three-way timings](#97f-results) from `1a86de6` | Approved regional 64 as the production default. Keep capacity unchanged. |
 | 9.7 · Production | [Isolated route and viewport checks](#regional-64-promotion) from `1a86de6` with 9.7F changes | Regional 64 enabled. No repeat of the 1080p contour gap. |
+| 9.7G · Capacity | [Readiness review](#97g4-readiness-review) on `95c22a7` with G.4 changes | Approved the 3 GiB budget and device-based selection. The full-grid overhead is acceptable. |
 | E · Integration and reuse | | |
 
 ## Future possibilities

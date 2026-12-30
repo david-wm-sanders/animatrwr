@@ -269,7 +269,7 @@ fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), Selectio
     app.insert_resource(request.rotation);
     // The resolved Ultra profile opts the viewer camera into rasterisation.
     if request.ultra {
-        app.insert_resource(bevy_voxel_anim::VoxelRasterBudget(2 << 30));
+        app.insert_resource(animatrwr::plugins::ULTRA_RASTER_BUDGET);
     }
     if let Some(startup) = &request.startup {
         app.insert_resource(startup.clone());

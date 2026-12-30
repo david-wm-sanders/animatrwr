@@ -6,7 +6,7 @@ use crate::{
     components::{AnimationPlayer, SkeletonData},
     render::{
         raster::{
-            Views, audit, capacity, check_device,
+            Issue, Views, audit, capacity, check_device,
             layout::{Layout, Reservation, charge},
             pipelines,
         },
@@ -32,7 +32,9 @@ use bevy_rwr_assets::VoxelAnimationAsset;
 use gpu_benchmark::supervision;
 use std::time::Instant;
 
+// Retain the historical qualification limit alongside the new host budget.
 const BUDGET: u64 = 2 << 30;
+const ULTRA_BUDGET: u64 = 3 << 30;
 const HD: UVec2 = UVec2::new(1920, 1080);
 const SPLIT_LIMIT: u32 = 2048;
 
@@ -141,7 +143,87 @@ fn preflight() {
         }
         assert_eq!(totals[2] > BUDGET, size.x == 3840);
         assert_eq!(totals[3] > BUDGET, size.x == 3840);
+        assert!(totals[..4].iter().all(|&bytes| bytes <= ULTRA_BUDGET));
+        assert_eq!(totals[4] > ULTRA_BUDGET, size.x == 3840);
         eprintln!("admission,{size:?},{totals:?}");
+    }
+}
+
+// F12 shares the live character's points, but owns a frozen pose page.
+// A standalone photograph has no concurrent live camera. Exercise the
+// production admission calculation at both the old and new host limits.
+#[test]
+fn capture_and_resize_admission() {
+    let pages = [(BufferId::new(), 1923 * 8), (BufferId::new(), 1088)];
+    let frozen = [pages[0], (BufferId::new(), 1088)];
+    for adaptive in [false, true] {
+        let limits = WgpuLimits {
+            max_storage_buffers_per_shader_stage: 9,
+            max_storage_buffer_binding_size: 256 << 20,
+            ..default()
+        };
+        let mut old = None;
+        for size in [HD, UVec2::new(2560, 1440), HD * 2] {
+            let rect = UVec4::new(0, 0, size.x, size.y);
+            let mut layout = Layout::new(size, &[1923], &limits).unwrap();
+            if adaptive {
+                layout.ids = capacity::initial(layout.points).unwrap();
+            }
+            let reserve = |inputs, previous, held: &[Reservation], budget| {
+                capacity::admit(layout, previous, adaptive, held, budget, |l| {
+                    Reservation::with_layout(rect, size, l, inputs, &limits)
+                })
+            };
+            let (live, _) = reserve(pages, None, &[], BUDGET).unwrap();
+            let (shot, _) = reserve(frozen, None, &[], BUDGET).unwrap();
+            let single = charge([shot].into_iter(), BUDGET).unwrap();
+            let pair = charge([live, shot].into_iter(), u64::MAX).unwrap();
+            assert_eq!(pair, 2 * single - pages[0].1);
+            assert!(reserve(frozen, None, &[live], pair).is_ok());
+            assert_eq!(reserve(frozen, None, &[live], pair - 1), Err(Issue::Budget));
+            assert_eq!(
+                reserve(frozen, None, &[live], BUDGET).is_ok(),
+                size != HD * 2
+            );
+            assert!(reserve(frozen, None, &[live], ULTRA_BUDGET).is_ok());
+            let (_, extra) = reserve(pages, old, old.as_slice(), BUDGET).unwrap();
+            let resize = charge(old.into_iter().chain([extra]), BUDGET).unwrap();
+            if let Some(outgoing) = old {
+                let held = [outgoing, extra];
+                let combined = charge(held.into_iter().chain([shot]), u64::MAX).unwrap();
+                assert!(reserve(frozen, None, &held, ULTRA_BUDGET).is_ok());
+                assert_eq!(
+                    reserve(frozen, None, &held, BUDGET).is_ok(),
+                    combined <= BUDGET
+                );
+                assert_eq!(
+                    reserve(pages, old, &[outgoing], resize - 1),
+                    Err(Issue::Budget)
+                );
+            }
+            eprintln!(
+                "capture-admission,{adaptive},{},{single},{pair},{resize}",
+                size.x
+            );
+            old = Some(live);
+        }
+    }
+}
+
+#[test]
+fn binding_limit_depends_on_route_and_resolution() {
+    let pages = [(BufferId::new(), 577_013 * 8), (BufferId::new(), 1088)];
+    let limits = WgpuLimits {
+        max_storage_buffer_binding_size: 128 << 20,
+        ..default()
+    };
+    for size in [HD, UVec2::new(2560, 1440), HD * 2] {
+        let rect = UVec4::new(0, 0, size.x, size.y);
+        let mut layout = Layout::new(size, &[577_013], &limits).unwrap();
+        let check = |l| Reservation::with_layout(rect, size, l, pages, &limits);
+        assert_eq!(check(layout), Err(Issue::Binding));
+        layout.ids = capacity::initial(layout.points).unwrap();
+        assert_eq!(check(layout).is_ok(), size != HD * 2);
     }
 }
 

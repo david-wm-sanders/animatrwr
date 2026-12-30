@@ -37,7 +37,7 @@ fn start_sized(external: bool, timed: bool, size: UVec2) -> (App, Entity) {
         _ => panic!("unknown test profile"),
     };
     if matches!(profile().as_str(), "ultra" | "rings") {
-        app.insert_resource(VoxelRasterBudget(2 << 30));
+        app.insert_resource(crate::plugins::ULTRA_RASTER_BUDGET);
     }
     app.insert_resource(prefs);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
@@ -700,7 +700,8 @@ fn raster_recovery() {
             Some(bevy_voxel_anim::VoxelRasterIssue::Budget)
         );
         assert_eq!((result.composed, result.billboards), (0, 1));
-        app.world_mut().insert_resource(VoxelRasterBudget(2 << 30));
+        app.world_mut()
+            .insert_resource(crate::plugins::ULTRA_RASTER_BUDGET);
     }
     resize(&mut app, cam, SIZE);
     gpu_benchmark::supervision::admit_timing(&mut app, "post-resize").unwrap();

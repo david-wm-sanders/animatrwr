@@ -6,7 +6,7 @@ use crate::{
     components::PendingVoxelCharacter,
     point_pool::tests::read_range_on,
     render::{
-        raster::{Views, capacity::Trial, pipelines::Slot},
+        raster::{Views, capacity::Policy, pipelines::Slot},
         test_support::camera::{Shot, render_id},
     },
 };
@@ -167,10 +167,10 @@ pub(super) fn force(app: &mut App, ids: Option<u32>) {
         .sub_app_mut(RenderApp)
         .world_mut()
         .resource_mut::<Views>();
-    if views.trial.is_none() {
+    if views.capacity_override == Some(Policy::Fixed) {
         *views = Views::default();
     }
-    views.trial = Some(Trial { force: ids });
+    views.capacity_override = Some(ids.map_or(Policy::Adaptive, Policy::Forced));
 }
 
 fn scene(app: &mut App, camera: Entity, distance: f32, fade: bool) {

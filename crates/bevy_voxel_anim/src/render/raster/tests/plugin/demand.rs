@@ -6,7 +6,7 @@ use crate::{
     components::{AnimationPlayer, PendingVoxelCharacter},
     point_pool::tests::read_range_on,
     render::{
-        raster::{Views, pipelines::Slot},
+        raster::{Views, capacity::Policy, pipelines::Slot},
         test_support::camera::{Shot, render_id},
     },
 };
@@ -111,6 +111,11 @@ fn grid_sample(app: &mut App, camera: Entity, case: &str, frame: u16, buffer: &m
 pub(super) fn host() -> (App, Entity) {
     // The compute fallback also installs extraction of private fade requests.
     let mut app = lifetime::host(VoxelPath::ComputeDirect);
+    // Historical comparisons start with fixed capacity until recovery::force.
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .resource_mut::<Views>()
+        .capacity_override = Some(Policy::Fixed);
     app.insert_resource(VoxelRasterBudget(2 << 30));
     supervision::admit(&mut app, "camera").unwrap();
     let camera = Shot::new(&mut app).cam;

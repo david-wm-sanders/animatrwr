@@ -32,7 +32,7 @@ use bevy::{
 };
 use std::sync::atomic::Ordering::Relaxed;
 
-/// Request the experimental Standard rasteriser on this perspective HDR
+/// Request the Standard compute rasteriser on this perspective HDR
 /// camera. Requires 4× MSAA, sampleable depth and a [`VoxelRasterBudget`].
 #[derive(Component, Default)]
 pub struct VoxelRasterCamera;
@@ -139,9 +139,8 @@ pub(super) struct Views {
     test_routing: Option<&'static [&'static str]>,
     #[cfg(test)]
     test_flat: Option<pipelines::Pipelines>,
-    // The renderer and strict LAB BENCH stay fixed until qualification.
     #[cfg(any(test, feature = "visibility-probe"))]
-    trial: Option<capacity::Trial>,
+    capacity_override: Option<capacity::Policy>,
     pipes: Option<pipelines::Pipelines>,
     states: EntityHashMap<Layers>,
     routes: EntityHashMap<Result<(), Issue>>,
@@ -154,14 +153,14 @@ struct Layers {
     partial: usize,
 }
 
-/// Select adaptive Regional 64 lists before a supervised host queues its first view.
-/// Recovery requires nine storage buffers per shader stage. Ordinary Ultra needs eight.
+/// Require adaptive lists in a supervised comparison, even if the device
+/// would normally select fixed capacity. Unsupported requests report Device.
 #[cfg(feature = "visibility-probe")]
 pub fn enable_adaptive_tile_trial(render_app: &mut bevy::app::SubApp) {
     use bevy::render::{RenderStartup, init_gpu_resource};
     render_app.add_systems(
         RenderStartup,
-        (|mut views: ResMut<Views>| views.trial = Some(default()))
+        (|mut views: ResMut<Views>| views.capacity_override = Some(capacity::Policy::Adaptive))
             .after(init_gpu_resource::<Views>),
     );
 }
@@ -419,17 +418,18 @@ impl Views {
     ) -> Result<(), Issue> {
         check_camera(camera, view, settings, *msaa)?;
         let device = &inputs.device;
-        #[cfg(any(test, feature = "visibility-probe"))]
-        let trial = self.trial;
-        #[cfg(not(any(test, feature = "visibility-probe")))]
-        let trial: Option<capacity::Trial> = None;
         let routing = pipelines::REGIONAL_64;
         #[cfg(test)]
         let routing = self.test_routing.unwrap_or(routing);
+        let policy =
+            capacity::Policy::for_device(limits.max_storage_buffers_per_shader_stage, routing);
+        #[cfg(any(test, feature = "visibility-probe"))]
+        let policy = self.capacity_override.unwrap_or(policy);
+        let adaptive = policy != capacity::Policy::Fixed;
         check_device(
             device.features(),
             limits,
-            pipelines::required_storage_buffers(trial.is_some(), routing),
+            pipelines::required_storage_buffers(adaptive, routing),
         )?;
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
         let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
@@ -456,7 +456,7 @@ impl Views {
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
         let layers = self.states.entry(id).or_default();
-        if trial.is_some() && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {
+        if adaptive && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {
             layers.passes.swap(0, 1);
         }
         layers.hidden = hidden;
@@ -468,12 +468,10 @@ impl Views {
             let fade = alpha.is_some();
             let mut layout =
                 layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
-            let role = trial.map(|_| fade);
+            let role = adaptive.then_some(fade);
             let previous = layers.matching(i, role);
             let old = previous.as_ref().map(|p| p.reservation);
-            if let Some(trial) = trial {
-                layout.ids = trial.choose(layout.points, previous)?;
-            }
+            layout.ids = policy.choose(&layout, previous)?;
             #[cfg(test)]
             let selector = self.test_flat.as_ref().map(|_| layers.selector(i, role));
             let target = camera.physical_target_size.ok_or(Issue::Extent)?;
@@ -481,14 +479,13 @@ impl Views {
             let estimate =
                 |l| layout::Reservation::with_layout(view.viewport, target, l, pages, limits);
             let (reservation, extra) =
-                capacity::admit(layout, old, trial.is_some(), reserved, budget, estimate)?;
+                capacity::admit(layout, old, adaptive, reserved, budget, estimate)?;
             let pipes = self.pipes.get_or_insert_with(|| {
-                pipelines::Pipelines::queue_with(
-                    &inputs.cache,
-                    &inputs.server,
-                    trial.is_some(),
-                    routing,
-                )
+                debug!(
+                    "Ultra tile capacity: {policy:?} ({} storage buffers per stage)",
+                    limits.max_storage_buffers_per_shader_stage
+                );
+                pipelines::Pipelines::queue_with(&inputs.cache, &inputs.server, adaptive, routing)
             });
             // Both routes scan the full reservation. Flat uses the first
             // non-fine header as its global bin and leaves the rest empty.
@@ -632,6 +629,36 @@ mod tests {
                 Err(Issue::Device),
                 "{feature:?}"
             );
+        }
+    }
+
+    #[test]
+    fn ultra_selects_capacity_before_checking_shader_bindings() {
+        use capacity::Policy;
+        let routing = pipelines::REGIONAL_64;
+        for (buffers, expected) in [
+            (7, Err(Issue::Device)),
+            (8, Ok(Policy::Fixed)),
+            (9, Ok(Policy::Adaptive)),
+            (16, Ok(Policy::Adaptive)),
+        ] {
+            let limits = WgpuLimits {
+                max_storage_buffers_per_shader_stage: buffers,
+                ..default()
+            };
+            let policy = Policy::for_device(buffers, routing);
+            let required = pipelines::required_storage_buffers(policy != Policy::Fixed, routing);
+            assert_eq!(
+                check_device(WgpuFeatures::all(), &limits, required).map(|()| policy),
+                expected
+            );
+            let layout = layout::Layout::new(UVec2::new(1920, 1080), &[577_013], &limits).unwrap();
+            if let Ok(policy) = expected {
+                assert_eq!(
+                    policy.choose(&layout, None).unwrap(),
+                    if buffers == 8 { 36_928_832 } else { 2_308_052 }
+                );
+            }
         }
     }
 

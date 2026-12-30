@@ -59,13 +59,13 @@ pub fn run_headless_package_with_raster(
     request: PhotoRequest,
     rotation: bevy_voxel_anim::RotationSettings,
 ) -> AppExit {
-    use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRasterBudget, VoxelRenderPreferences};
+    use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
     run(
         package,
         request,
         rotation,
         VoxelRenderPreferences::new(VoxelPath::ComputeDirect, VoxelFallback::RequireRequested),
-        Some(VoxelRasterBudget(2 << 30)),
+        Some(crate::plugins::ULTRA_RASTER_BUDGET),
     )
 }
 

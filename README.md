@@ -218,6 +218,8 @@ In **F10 → Display**, **Requested** shows the launch choice from `--graphics` 
 
 **Ultra** uses compute to select the front surface with the same Standard outlines. Try `cargo dev -- view soldier_cowboy_pink -a running --graphics ultra`. It requires subgroup operations and 64-bit shader atomics. Leave submission on auto. Ultra supports F12, headless rendering and interactive LAB BENCH with one independent proximity fade at a time. Run `animatrwr benchmark --headless --graphics ultra` for opaque timings. Each measured frame and grid transition must finish the entire compute composite. A fallback or missing report aborts the run.
 
+Ultra allocates GPU buffers on demand within a shared 3 GiB allowance. That covers a 4K viewer and a simultaneous 4K F12 capture on supported hardware. With nine or more storage buffers per shader stage, Ultra adapts tile list capacity to the scene. With eight it uses fixed capacity. Individual device limits still apply.
+
 On Windows, Vulkan is preferred when both backends rank equally. To try DX12 in PowerShell, set `$env:WGPU_BACKEND = 'dx12'` before launching. Run `Remove-Item Env:WGPU_BACKEND` to restore automatic selection.
 
 High can help with distant crowds. At close range, it keeps points whose surface or outline exceeds 16 px in either dimension and lets hardware draw them normally. The retained count can reach the full model size. Compare with `--graphics medium --submission indirect` on your hardware.

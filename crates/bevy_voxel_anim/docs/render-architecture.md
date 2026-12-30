@@ -100,6 +100,8 @@ After Bevy draws opaque geometry, the [camera pass](../src/render/raster/pass.rs
 
 **Regional 64** keeps each point in at most 64 lists. A square touching up to 64 fine tiles gets one ID per 8×8 px tile it touches. Larger squares get one ID per 64×64 px region they touch, up to 64 regions. Anything larger goes once into the global list. Each tile checks its own list, its enclosing region and the global list. Contours also check regions touched by the block’s border before skipping empty space. This works independently for the opaque batch and a fading character.
 
+The [capacity policy](../src/render/raster/capacity.rs) follows the render device’s storage-buffer limit per shader stage. Eight bindings support a fixed 64 IDs per point. Nine or more support adaptive allocation, starting at four IDs per point with a 1 MiB floor capped at the fixed size. Each pass has its own pool. Completed demand samples guide growth and delayed shrinking. If the pool fills, the GPU can collapse regional lists or recover directly in the same frame. The CPU never needs to wait for a sample to decide which pixels to draw.
+
 The [dispatch layout](../src/render/raster/layout.rs) spreads long lists over multiple workgroup rows when they exceed the device's X limit. Skinning jobs and projection ranges restart at each character. Tile counting and filling share a continuous list of point ranks across characters. Each kernel skips padding in its last row, keeping buffer sizes and rank order independent of dispatch shape.
 
 The CPU orders characters by main-world entity before assigning point ranks. Changing the order in which Bevy reports visible characters therefore leaves depth ties stable. Only the main square enters the tile lists. Standard outlines come from the winning surfaces, so this route needs no second billboard instance.
@@ -125,7 +127,7 @@ commands.spawn((
 ));
 ```
 
-The [storage estimate](../src/render/raster/layout.rs) counts shared input pages once and charges each view for its targets and scratch buffers. Compatible frames reuse buffers. During a resize, old and replacement allocations can overlap. The viewer allows 2 GiB in total. Leave headroom for the rest of the scene and driver.
+The [storage estimate](../src/render/raster/layout.rs) counts shared input pages once and charges each view for its targets and scratch buffers. Compatible frames reuse buffers. During a resize, old and replacement allocations can overlap. [animatrwr](../../../src/plugins/mod.rs) allows 3 GiB across Ultra views, including a live 4K viewer and its frozen F12 camera. The budget limits admission. Buffers are allocated on demand and individual device limits still apply. Leave headroom for the rest of the scene and driver.
 
 Inspect [`VoxelRenderStatus::raster(camera)`](../src/render/status.rs) for the previous frame. Check the frame and device generation, then require `matches_request()` for a strict comparison. It confirms the composite recorded every expected character, with nonempty membership, zero billboard submissions and no fallback or issue. Inspect `issue` and `fallback` when it fails. The ordinary `view(camera)` counts billboard work only. Allow a deadline for shader warm-up.
 

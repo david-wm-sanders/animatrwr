@@ -486,7 +486,7 @@ fn adaptive() {
 }
 
 #[test]
-#[ignore = "Supervised production Ultra check against the isolated flat control"]
+#[ignore = "Supervised fixed-capacity Ultra check against the isolated flat control"]
 fn production() {
     let name = std::env::var("RWR_SCENE").unwrap();
     let flat = std::env::var_os("RWR_FLAT_CONTROL").is_some();

@@ -43,19 +43,36 @@ impl Selector {
 const IDLE: u32 = u32::MAX;
 const PENDING: u32 = IDLE - 1;
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct Trial {
-    pub force: Option<u32>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Policy {
+    Fixed,
+    Adaptive,
+    #[cfg(test)]
+    Forced(u32),
 }
 
-impl Trial {
+impl Policy {
+    // Recovery reads the scatter cursors in addition to the fixed shader's
+    // inputs. Keep the smaller binding layout on eight-buffer devices.
+    pub fn for_device(storage_buffers: u32, routing: &[&str]) -> Self {
+        if storage_buffers >= super::pipelines::required_storage_buffers(true, routing) {
+            Self::Adaptive
+        } else {
+            Self::Fixed
+        }
+    }
+
     pub fn choose(
         self,
-        points: u32,
+        layout: &Layout,
         old: Option<&mut super::pass::CameraPass>,
     ) -> Result<u32, Issue> {
-        if let Some(ids) = self.force {
-            #[cfg(test)]
+        if self == Self::Fixed {
+            return Ok(layout.ids);
+        }
+        let points = layout.points;
+        #[cfg(test)]
+        if let Self::Forced(ids) = self {
             if let Some(pass) = old
                 && let Some(f) = &mut pass.feedback
                 && f.selector.is_some()
