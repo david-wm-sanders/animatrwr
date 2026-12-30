@@ -270,6 +270,11 @@ fn recovery() {
     compare(&short, &fade);
     force(&mut app, None);
     compare(&frame(&mut app, cam, "auto-fade"), &fade);
+    let views = app.sub_app(RenderApp).world().resource::<Views>();
+    for pass in &views.active(render_id(&app, cam)).unwrap().passes {
+        assert!(pass.reservation.layout.regional_bins > 0);
+        assert!(pass.feedback.as_ref().unwrap().selector.is_none());
+    }
     independent_views(&mut app, cam, &far, &fade);
     lifetime::settled(&mut app, 2);
 }

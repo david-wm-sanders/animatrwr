@@ -30,7 +30,7 @@ impl Routes {
         let cache = w.resource::<PipelineCache>();
         let assets = w.resource::<AssetServer>();
         let routes = Self {
-            flat: Pipelines::queue(cache, assets, true),
+            flat: Pipelines::queue_with(cache, assets, true, &[]),
             regional: Pipelines::queue_with(cache, assets, true, REGION64.flags),
             shared_scratch: std::env::var_os("RWR_SHARED_SCRATCH").is_some(),
         };

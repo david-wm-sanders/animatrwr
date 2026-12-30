@@ -149,11 +149,43 @@ const BIN: &[Entry] = &[
     (16, Region, Read),
 ];
 const FLAGS: &[&str] = &["MAIN_ONLY", "LOCAL_OFFSETS", "SINGLE_VIEW"];
-// Layout and shaders must agree on the global header. The historical
-// adaptive-capacity experiment retains its flat control.
-pub(super) const fn routing(adaptive: bool) -> &'static [&'static str] {
-    if adaptive { &[] } else { &["REGIONAL"] }
+fn shade_flags(adaptive: bool) -> &'static [&'static str] {
+    if adaptive {
+        &[
+            "PACKED",
+            "LOCAL_OFFSETS",
+            "SKIP_EMPTY",
+            "SINGLE_VIEW",
+            "RECOVER",
+        ]
+    } else {
+        &["PACKED", "LOCAL_OFFSETS", "SKIP_EMPTY", "SINGLE_VIEW"]
+    }
 }
+
+// Capacity changes how many IDs we reserve, never which bins own them.
+pub(super) const REGIONAL_64: &[&str] = &["REGIONAL"];
+
+// When recovery collapses all regions into one list, shading reads the
+// final global cursor to find the actual number of scattered IDs.
+fn shade_bindings(adaptive: bool, routing: &[&str]) -> &'static [Entry] {
+    const RECOVERY_SHADE: &[Entry] = &{
+        let mut entries = [(4, Cursors, Write); SHADE.len() + 1];
+        entries.split_at_mut(SHADE.len()).0.copy_from_slice(SHADE);
+        entries
+    };
+    if adaptive && routing.contains(&"REGIONAL") {
+        RECOVERY_SHADE
+    } else {
+        SHADE
+    }
+}
+
+pub(super) fn required_storage_buffers(adaptive: bool, routing: &[&str]) -> u32 {
+    // Shading is the widest stage. Only Draw is a uniform.
+    u32::try_from(shade_bindings(adaptive, routing).len() - 1).unwrap_or(u32::MAX)
+}
+
 const RECOVERY_BIN: &[Entry] = &[
     (3, Records, Write),
     (4, Cursors, Write),
@@ -168,7 +200,7 @@ const RECOVERY_BIN: &[Entry] = &[
 impl Pipelines {
     #[cfg(test)]
     pub fn queue(cache: &PipelineCache, server: &AssetServer, adaptive: bool) -> Self {
-        Self::queue_with(cache, server, adaptive, routing(adaptive))
+        Self::queue_with(cache, server, adaptive, REGIONAL_64)
     }
 
     pub(super) fn queue_with(
@@ -183,20 +215,6 @@ impl Pipelines {
                          flags: &[&'static str],
                          bindings: &'static [Entry],
                          groups: fn(&layout::Layout) -> UVec3| {
-            #[cfg(test)]
-            let bindings =
-                if adaptive && name == "shade_candidates" && routing.contains(&"REGIONAL") {
-                    // Recovery may collapse the regional lists. Only that shader
-                    // needs the final global cursor as an additional binding.
-                    const REGIONAL: &[Entry] = &{
-                        let mut entries = [(4, Cursors, Write); SHADE.len() + 1];
-                        entries.split_at_mut(SHADE.len()).0.copy_from_slice(SHADE);
-                        entries
-                    };
-                    REGIONAL
-                } else {
-                    bindings
-                };
             let extra = if flags.contains(&"SINGLE_VIEW") {
                 routing
             } else {
@@ -219,7 +237,7 @@ impl Pipelines {
                 id,
             });
         };
-        let camera = Self::kernels(server, adaptive, &mut stage);
+        let camera = Self::kernels(server, adaptive, routing, &mut stage);
         Self {
             stages,
             present: super::super::standard::present(cache, &camera, false),
@@ -230,6 +248,7 @@ impl Pipelines {
     fn kernels(
         server: &AssetServer,
         adaptive: bool,
+        routing: &[&str],
         mut stage: impl FnMut(
             Handle<Shader>,
             &'static str,
@@ -316,18 +335,8 @@ impl Pipelines {
         stage(
             module("distribute"),
             "shade_candidates",
-            if adaptive {
-                &[
-                    "PACKED",
-                    "LOCAL_OFFSETS",
-                    "SKIP_EMPTY",
-                    "SINGLE_VIEW",
-                    "RECOVER",
-                ]
-            } else {
-                &["PACKED", "LOCAL_OFFSETS", "SKIP_EMPTY", "SINGLE_VIEW"]
-            },
-            SHADE,
+            shade_flags(adaptive),
+            shade_bindings(adaptive, routing),
             |l| l.tiles.extend(1),
         );
         stage(
@@ -394,5 +403,34 @@ impl Pipelines {
                 })
                 .collect::<Option<_>>()?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::test_support::{
+        scale::shaders::DISTRIBUTE,
+        shader::{kernel_bindings, validate},
+    };
+
+    #[test]
+    fn shade_bindings_match_fixed_and_recovery_shaders() {
+        for routing in [REGIONAL_64, &[]] {
+            for adaptive in [false, true] {
+                let flags = [shade_flags(adaptive), routing].concat().join(",");
+                let module = validate(DISTRIBUTE, Some(&flags)).unwrap();
+                let mut host: Vec<_> = shade_bindings(adaptive, routing)
+                    .iter()
+                    .map(|entry| entry.0)
+                    .collect();
+                host.sort_unstable();
+                assert_eq!(
+                    kernel_bindings(&module, "shade_candidates"),
+                    host,
+                    "{flags}"
+                );
+            }
+        }
     }
 }

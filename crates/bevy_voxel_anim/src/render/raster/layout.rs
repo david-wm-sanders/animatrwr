@@ -42,7 +42,7 @@ fn linear_dispatch(groups: u32, limit: u32) -> Result<UVec3, Issue> {
 impl Layout {
     #[cfg(test)]
     pub fn new(size: UVec2, counts: &[u32], limits: &WgpuLimits) -> Result<Self, Issue> {
-        Self::for_route(size, counts, limits, super::pipelines::routing(false))
+        Self::for_route(size, counts, limits, super::pipelines::REGIONAL_64)
     }
 
     pub fn for_route(

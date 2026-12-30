@@ -154,7 +154,8 @@ struct Layers {
     partial: usize,
 }
 
-/// Select adaptive lists before a supervised render host queues its first view.
+/// Select adaptive Regional 64 lists before a supervised host queues its first view.
+/// Recovery requires nine storage buffers per shader stage. Ordinary Ultra needs eight.
 #[cfg(feature = "visibility-probe")]
 pub fn enable_adaptive_tile_trial(render_app: &mut bevy::app::SubApp) {
     use bevy::render::{RenderStartup, init_gpu_resource};
@@ -365,13 +366,17 @@ fn prepare(
         .retain(|id, _| views.routes.get(id) == Some(&Ok(())));
 }
 
-fn check_device(features: WgpuFeatures, limits: &WgpuLimits) -> Result<(), Issue> {
+fn check_device(
+    features: WgpuFeatures,
+    limits: &WgpuLimits,
+    storage_buffers: u32,
+) -> Result<(), Issue> {
     let required = WgpuFeatures::SHADER_INT64
         | WgpuFeatures::SHADER_INT64_ATOMIC_ALL_OPS
         | WgpuFeatures::SHADER_INT64_ATOMIC_MIN_MAX
         | WgpuFeatures::SUBGROUP;
     if !features.contains(required)
-        || limits.max_storage_buffers_per_shader_stage < 8
+        || limits.max_storage_buffers_per_shader_stage < storage_buffers
         || limits.max_compute_invocations_per_workgroup < 256
         || limits.max_compute_workgroup_size_x < 256
         || limits.max_compute_workgroup_size_y < 16
@@ -414,7 +419,18 @@ impl Views {
     ) -> Result<(), Issue> {
         check_camera(camera, view, settings, *msaa)?;
         let device = &inputs.device;
-        check_device(device.features(), limits)?;
+        #[cfg(any(test, feature = "visibility-probe"))]
+        let trial = self.trial;
+        #[cfg(not(any(test, feature = "visibility-probe")))]
+        let trial: Option<capacity::Trial> = None;
+        let routing = pipelines::REGIONAL_64;
+        #[cfg(test)]
+        let routing = self.test_routing.unwrap_or(routing);
+        check_device(
+            device.features(),
+            limits,
+            pipelines::required_storage_buffers(trial.is_some(), routing),
+        )?;
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
         let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
         if !members.entities_gpu_culling.is_empty() {
@@ -439,13 +455,6 @@ impl Views {
         } = inputs.partition(id, visible, buffers, poses.size())?;
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
-        #[cfg(any(test, feature = "visibility-probe"))]
-        let trial = self.trial;
-        #[cfg(not(any(test, feature = "visibility-probe")))]
-        let trial: Option<capacity::Trial> = None;
-        let routing = pipelines::routing(trial.is_some());
-        #[cfg(test)]
-        let routing = self.test_routing.unwrap_or(routing);
         let layers = self.states.entry(id).or_default();
         if trial.is_some() && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {
             layers.passes.swap(0, 1);
@@ -616,14 +625,37 @@ mod tests {
             | WgpuFeatures::SHADER_INT64_ATOMIC_MIN_MAX
             | WgpuFeatures::SUBGROUP;
         let limits = WgpuLimits::default();
-        assert_eq!(check_device(required, &limits), Ok(()));
+        assert_eq!(check_device(required, &limits, 8), Ok(()));
         for feature in required.iter() {
             assert_eq!(
-                check_device(required - feature, &limits),
+                check_device(required - feature, &limits, 8),
                 Err(Issue::Device),
                 "{feature:?}"
             );
         }
+    }
+
+    #[test]
+    fn regional_recovery_alone_needs_a_ninth_storage_buffer() {
+        let mut limits = WgpuLimits {
+            max_storage_buffers_per_shader_stage: 8,
+            ..default()
+        };
+        let check = |limits: &WgpuLimits, adaptive, routing: &[&str]| {
+            check_device(
+                WgpuFeatures::all(),
+                limits,
+                pipelines::required_storage_buffers(adaptive, routing),
+            )
+        };
+        assert_eq!(check(&limits, false, pipelines::REGIONAL_64), Ok(()));
+        assert_eq!(check(&limits, true, &[]), Ok(()));
+        assert_eq!(
+            check(&limits, true, pipelines::REGIONAL_64),
+            Err(Issue::Device)
+        );
+        limits.max_storage_buffers_per_shader_stage = 9;
+        assert_eq!(check(&limits, true, pipelines::REGIONAL_64), Ok(()));
     }
 
     #[test]

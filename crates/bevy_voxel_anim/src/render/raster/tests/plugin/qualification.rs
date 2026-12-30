@@ -8,6 +8,7 @@ use crate::{
         raster::{
             Views, audit, capacity,
             layout::{Layout, Reservation, charge},
+            pipelines,
         },
         test_support::{
             camera::render_id,
@@ -39,15 +40,20 @@ fn reservation(
     counts: &[u32],
     pages: [(BufferId, u64); 2],
     limits: &WgpuLimits,
+    routing: &[&str],
 ) -> Reservation {
-    let mut l = Layout::new(size, counts, limits).unwrap();
+    assert!(
+        limits.max_storage_buffers_per_shader_stage
+            >= pipelines::required_storage_buffers(true, routing)
+    );
+    let mut l = Layout::for_route(size, counts, limits, routing).unwrap();
     l.ids = capacity::initial(l.points).unwrap();
     Reservation::with_layout(UVec4::new(0, 0, size.x, size.y), size, l, pages, limits)
         .unwrap()
         .with_feedback()
 }
 
-fn check_scale(w: &Workload, size: UVec2, limits: &WgpuLimits) -> Reservation {
+fn check_scale(w: &Workload, size: UVec2, limits: &WgpuLimits, routing: &[&str]) -> Reservation {
     assert!(w.actors.next_power_of_two() <= crate::poses::MAX_POSE_SLOTS);
     let points = u64::from(w.per_actor);
     assert!(u32::try_from(points * 6).is_ok());
@@ -55,7 +61,8 @@ fn check_scale(w: &Workload, size: UVec2, limits: &WgpuLimits) -> Reservation {
     let pose_bytes =
         u64::from(w.actors.next_power_of_two()) * size_of::<crate::poses::Pose>() as u64;
     let pages = [(BufferId::new(), points * 8), (BufferId::new(), pose_bytes)];
-    let view = reservation(size, &vec![w.per_actor; w.actors as usize], pages, limits);
+    let counts = vec![w.per_actor; w.actors as usize];
+    let view = reservation(size, &counts, pages, limits, routing);
     let live = charge([view].into_iter(), BUDGET).unwrap();
     assert_eq!(view.layout.points, w.points);
     // Verify with a smaller group limit. The outgoing and incoming
@@ -64,12 +71,7 @@ fn check_scale(w: &Workload, size: UVec2, limits: &WgpuLimits) -> Reservation {
         max_compute_workgroups_per_dimension: 2048,
         ..limits.clone()
     };
-    let split = reservation(
-        size,
-        &vec![w.per_actor; w.actors as usize],
-        pages,
-        &split_limits,
-    );
+    let split = reservation(size, &counts, pages, &split_limits, routing);
     let extra = split.admit(Some(view), true, &[view], BUDGET).unwrap();
     let peak = charge([view, extra].into_iter(), BUDGET).unwrap();
     eprintln!(
@@ -82,6 +84,7 @@ fn check_scale(w: &Workload, size: UVec2, limits: &WgpuLimits) -> Reservation {
 #[test]
 fn preflight() {
     let limits = WgpuLimits {
+        max_storage_buffers_per_shader_stage: 9,
         max_storage_buffer_binding_size: 2 << 30,
         max_buffer_size: 4 << 30,
         ..default()
@@ -89,7 +92,11 @@ fn preflight() {
     for shape in [Shape::Dense, Shape::Many] {
         for m in [1, 5, 10] {
             let w = Workload::new(m * 1_000_000, shape, Geometry::Shared).unwrap();
-            check_scale(&w, HD, &limits);
+            let flat = check_scale(&w, HD, &limits, &[]);
+            let regional = check_scale(&w, HD, &limits, pipelines::REGIONAL_64);
+            assert_eq!(flat.layout.regional_bins, 0);
+            assert_eq!(regional.layout.regional_bins, 30 * 17);
+            assert_eq!(regional.layout.ids, flat.layout.ids);
         }
     }
     let pages = [(BufferId::new(), 5_227_200 - 1088), (BufferId::new(), 1088)];
@@ -97,8 +104,8 @@ fn preflight() {
     let mut counts = [1_u32; 274];
     counts[0] = 577_013 - 273;
     for size in [HD, UVec2::new(2560, 1440), HD * 2] {
-        let grid = reservation(size, &counts, pages, &limits);
-        let private = reservation(size, &[1923], pages, &limits);
+        let grid = reservation(size, &counts, pages, &limits, pipelines::REGIONAL_64);
+        let private = reservation(size, &[1923], pages, &limits, pipelines::REGIONAL_64);
         let mut grown = grid.layout;
         grown.ids += grown.ids / 2;
         let replacement = Reservation::with_layout(
@@ -234,11 +241,23 @@ fn qualify(shape: Shape) {
         .clone();
     let view = app.world().get::<Camera>(cam).unwrap();
     let size = view.viewport.as_ref().unwrap().physical_size;
-    let planned = check_scale(&w, size, &device.limits());
+    let flat = std::env::var_os("RWR_FLAT_CONTROL").is_some();
+    let routing = if flat { &[] } else { pipelines::REGIONAL_64 };
+    let planned = check_scale(&w, size, &device.limits(), routing);
     supervision::admit(&mut app, "scale").unwrap();
     recovery::force(&mut app, None);
+    if flat {
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .resource_mut::<Views>()
+            .test_routing = Some(routing);
+    }
     spawn(&mut app, cam, shape, &w, expansion);
     activate(&mut app, cam);
+    let views = app.sub_app(RenderApp).world().resource::<Views>();
+    let actual = &views.active(render_id(&app, cam)).unwrap().passes[0];
+    assert_eq!(actual.reservation.layout, planned.layout);
+    assert!(actual.feedback.as_ref().unwrap().selector.is_none());
     let mut hashes = Vec::new();
     for split in [false, true] {
         app.sub_app_mut(RenderApp)
