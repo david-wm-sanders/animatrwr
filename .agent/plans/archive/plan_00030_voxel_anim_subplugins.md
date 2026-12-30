@@ -48,7 +48,7 @@ Use the full plugin for windowless PNG capture. A headless renderer still needs 
 
 **Alternatives.** Private helpers alone simplify registration but leave the example coupled to renderer resources. A public `PluginGroup` would let hosts disable or reorder individual plugins, adding combinations we would need to support. Start with two supported entry points. Revisit a group if a real host needs finer control.
 
-**Related work.** Keep the existing vertex, compute and multi-draw paths working during this refactor. [Plan 18](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) owns the performance comparison. Use these boundaries before implementing [Plan 27](../plan_00027_point_cloud_render_strategies.md), which owns runtime strategy selection and possible renderer extraction. [Plan 25](../plan_00025_compute_rasterisation.md) owns compute rasterisation. Leave those experiments out of this change.
+**Related work.** Keep the existing vertex, compute and multi-draw paths working during this refactor. [Plan 18](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) owns the performance comparison. Use these boundaries before implementing [Plan 27](../plan_00027_point_cloud_render_strategies.md), which owns runtime strategy selection and possible renderer extraction. [Plan 25](plan_00025_compute_rasterisation.md) owns compute rasterisation. Leave those experiments out of this change.
 
 ## Stage 1 — Trace the current lifecycle
 

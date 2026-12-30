@@ -57,7 +57,7 @@ The working tree at `0835a9c` with this change has 85 tracked Markdown files. Th
 | --- | --- |
 | Fix · 35 | 29 links to files deleted in Git history, four missing headings and two invalid pinned line numbers. Three links in Plan 18 still point to `#character-uniform`. Plan 25 points to `#experimental-standard-camera`. |
 | Pinned examples | Plan 18 line 573 requests line 172 of a 167-line file. Plan 25 line 1432 requests line 467 of a 447-line file. Both files exist in their named trees. |
-| Review · 1 | [Plan 25](../plan_00025_compute_rasterisation.md#stage-8-handover) line 1257 labels the Stage 8 destination “Stage 7 handover”. Check the intended meaning before editing. |
+| Review · 1 | [Plan 25](plan_00025_compute_rasterisation.md#stage-8-handover) line 1257 labels the Stage 8 destination “Stage 7 handover”. Check the intended meaning before editing. |
 | Unsupported · 9 | All nine are placeholders in reusable agent templates. Leave them for the reader installing the template. |
 | Local evidence · 318 | All 318 references resolved here. A checkout without captures reports absent local evidence separately. |
 

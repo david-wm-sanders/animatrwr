@@ -180,7 +180,7 @@ Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as ma
 
 - [ ] Compare spread-out and stacked footprints with matched sample visits. Measure updates per distinct pixel and sample, plus mask writes per word. Use timings to establish whether collisions actually stall the GPU.
 - [ ] Try an atomic load before `atomicMax` to skip already beaten depth updates. Measure the extra load on sparse scenes. Preserve equal-depth ownership rules in any diagnostic path.
-- [ ] Where supported, combine depths targeting the same pixel **and sample** within a subgroup. Separately combine mask bits targeting the same word. Compare each with the portable implementation. Reuse the [Plan 38 probes](archive/plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention) and compare with [Plan 25’s per-actor winner experiment](plan_00025_compute_rasterisation.md#8d6b--test-wave-cooperation).
+- [ ] Where supported, combine depths targeting the same pixel **and sample** within a subgroup. Separately combine mask bits targeting the same word. Compare each with the portable implementation. Reuse the [Plan 38 probes](archive/plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention) and compare with [Plan 25’s per-actor winner experiment](archive/plan_00025_compute_rasterisation.md#8d6b--test-wave-cooperation).
 
 **Checkpoint C** — Choose whether tile ownership is worth its setup cost. Record adapter requirements and the fallback. Revisit fusion only if scan time or intermediate traffic remains material.
 
@@ -190,7 +190,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 
 - [ ] Bin projected bounds into 8 × 8 and 16 × 16 pixel tiles. Give each tile one workgroup and each sample one owner. Resolve the tile locally and write completed depths once.
 - [ ] Include bin construction, duplicated large footprints, list storage, imbalance and overflow recovery. Force a hotspot and list overflow. Fall back safely without consuming partial results.
-- [ ] Share [coverage and contention findings](plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention) with [Plan 25’s hierarchical depth trial](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection). Separate points skipped before skinning from projected samples rejected in a tile. The hybrid draw can leave extra contenders to hardware. A full compute rasteriser must resolve the actual winning sample and draw-order ties.
+- [ ] Share [coverage and contention findings](archive/plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention) with [Plan 25’s hierarchical depth trial](archive/plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection). Separate points skipped before skinning from projected samples rejected in a tile. The hybrid draw can leave extra contenders to hardware. A full compute rasteriser must resolve the actual winning sample and draw-order ties.
 
 ## Stage 8 — Fuse the mask and compaction
 

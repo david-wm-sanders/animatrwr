@@ -4,7 +4,7 @@
 
 Make it easier to find a character, follow its movement and inspect its skeleton without relying on colour alone, precise mouse control or short-lived messages. Cover the single viewer and interactive LAB BENCH. Keep the current viewer appearance available and preserve the source colours of exported artwork by default.
 
-This plan is independent of [compute rasterisation](plan_00025_compute_rasterisation.md). It leaves the current work order unchanged. Recheck the baseline and agree on the first set of improvements before implementation.
+This plan is independent of [compute rasterisation](archive/plan_00025_compute_rasterisation.md). It leaves the current work order unchanged. Recheck the baseline and agree on the first set of improvements before implementation.
 
 ## Progress
 
@@ -90,7 +90,7 @@ These observations come from source inspection. Screen reader behaviour, rendere
 
 ## Future exploration
 
-If [per-sample voxel IDs](plan_00025_compute_rasterisation.md#stage-3--resolve-depth-and-contention) become available, investigate pointer picking for bone, source position and original colour inspection. Keep the keyboard-accessible list usable on the billboard renderer.
+If [per-sample voxel IDs](archive/plan_00025_compute_rasterisation.md#stage-3--resolve-depth-and-contention) become available, investigate pointer picking for bone, source position and original colour inspection. Keep the keyboard-accessible list usable on the billboard renderer.
 
 ## Review log
 

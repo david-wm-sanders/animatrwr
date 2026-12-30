@@ -18,7 +18,7 @@ python tools/gpu-benchmark/supervise.py --case "workload-$height" --backend vulk
     -- $exe --ignored hardware_workload --nocapture --test-threads=1
 ```
 
-After both runs, use `python tools/voxel-visibility/workload.py "$root/workload-600" "$root/workload-1080" --output "$root/results.csv"`. Compare the counters and hashes with [Plan 25](../../.agent/plans/plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload). IDs include allocated slots. Check the draw table before comparing independent processes.
+After both runs, use `python tools/voxel-visibility/workload.py "$root/workload-600" "$root/workload-1080" --output "$root/results.csv"`. Compare the counters and hashes with [Plan 25](../../.agent/plans/archive/plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload). IDs include allocated slots. Check the draw table before comparing independent processes.
 
 - `draws.csv` lists actors in draw order with slots, clip times and point counts. Each little-endian `points.bin` record has two u32 counts of covered samples before depth rejection and the f32 projected main width in pixels. Negative marks a point whose **whole outline** lies outside the viewport.
 - `owners.bin` and `depth.bin` are four little-endian u32 words per pixel each, in row-major sample order. Depth uses float bits. For a nonzero ID subtract one, then decode the slot above bit 14, local point in bits 1–14 and layer in bit 0. Main-only replays still use the same ID encoding.

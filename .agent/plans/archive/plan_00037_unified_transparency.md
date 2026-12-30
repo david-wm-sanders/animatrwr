@@ -46,7 +46,7 @@ Can a transparent pane pass through two fading characters while preserving the r
 
 [Plan 35 · 5C](../archive/plan_00035_surface_storage.md#5c-results) found correct opaque blocking at all 12 probes. Ordinary alpha blending ordered the mesh correctly at only four. Once Bevy has blended glass into the scene colour, the compositor cannot insert a character behind that glass. Drawing the whole overlay earlier merely reverses the error.
 
-Order-independent transparency (OIT) allows contributors to arrive in any draw order. Exact source-over blending still needs their depth order at each sample. Keep the GPU’s triangle rasteriser for meshes. [Plan 25](../plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) can replace the cloud rasteriser independently. The reusable part is the merge, including opaque depth tests, indexing, sorting, overflow handling and resolve.
+Order-independent transparency (OIT) allows contributors to arrive in any draw order. Exact source-over blending still needs their depth order at each sample. Keep the GPU’s triangle rasteriser for meshes. [Plan 25](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) can replace the cloud rasteriser independently. The reusable part is the merge, including opaque depth tests, indexing, sorting, overflow handling and resolve.
 
 [Plan 27](../plan_00027_point_cloud_render_strategies.md#stage-4--integrate-compute-rasterisation) can proceed with typed layouts, opaque compute and independent cloud transparency. Gate the claim of **correct intersections with participating transparent meshes** on this plan. Keep mixed transparency optional for hosts and avoid an OIT dependency in point formats.
 
@@ -1044,7 +1044,7 @@ Local series under `target/gpu-benchmark/qualify-3f921cf-*`. Series c supplied s
 - [x] **A · Triangle-driven bins.** Visit only the clipped tile range of each projected triangle. Preserve draw order, conservative eye-plane handling, partial tiles and the 32-cloud path. Compare with 4G’s full scan.
 - [x] **B · Persistent uploads.** Reuse per-view mesh buffers, skip identical data and test replacement, motion, edits, rejection and resize. Compare A+B against A alone.
 - [x] Compare the [4G hashes](../ref/plan_00037_4g.csv) before supervised timings. Both variants matched 24/24 backend-specific images across 256², 1080p and 4K. The rebuilt 4K control matched 4/4. The four 4F motion, resize and deep-stack captures matched with reuse enabled.
-- [x] Separate CPU preparation and command encoding from GPU passes and serial latency. Keep [GPU binning and indirect dispatch](../plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) for the unified compute rasteriser.
+- [x] Separate CPU preparation and command encoding from GPU passes and serial latency. Keep [GPU binning and indirect dispatch](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) for the unified compute rasteriser.
 
 **Implementation.** [Binning](https://github.com/david-wm-sanders/animatrwr/blob/2123fd6ead1dc46dbf8079e6a18c2ce488df4f83/crates/bevy_voxel_anim/src/render/surface/tests/oit/live.rs) clips triangle bounds, rounds outwards and visits a half-open tile range. A row-major map retains primitive order within each tile. The 32-cloud case keeps the full scan for the shared flag bit. If every triangle misses the viewport, one empty header initialises validation without claiming any cloud pixels.
 

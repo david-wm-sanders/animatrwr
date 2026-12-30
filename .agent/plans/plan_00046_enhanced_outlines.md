@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — Proposed · Stage 1 next · [Plan 25 · 9.6C](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) signed off at `b31247b`. Standard is the capture reference. Agree on the first effect before implementing Enhanced. Keep the [Photographrwr default](../../README.md#headless-png-export) independent of this investigation.
+**Handover** — Proposed · Stage 1 next · [Plan 25 · 9.6C](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) signed off at `b31247b`. Standard is the capture reference. Agree on the first effect before implementing Enhanced. Keep the [Photographrwr default](../../README.md#headless-png-export) independent of this investigation.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 

@@ -2,7 +2,7 @@
 
 > **Historical commands.** Use revision `62f9a5c` for the three fusion profiles. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone wave, scale and outline comparisons. See the [4B inventory](../ref/plan_00042_renderer_inventory.md#stage-4b-retirements).
 
-**Status** — Archived 26 December 2026 · Checkpoint E signed off at `866a508` · [Research handover](#research-handover) · Independent of [Plan 25, Stage 7D](../plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Archived 26 December 2026 · Checkpoint E signed off at `866a508` · [Research handover](#research-handover) · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -27,7 +27,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 
 The [test shader](../../../crates/bevy_voxel_anim/src/render/raster/tests/subgroups.wesl) uses uniform collectives for each predicate. The [CPU check](../../../crates/bevy_voxel_anim/src/render/raster/tests/subgroups.rs) groups rows by the broadcast leader and sorts by the reported lane. It checks each output against the original local index. Sweep every live prefix from empty to full and a sparse predicate with gaps. Keep this independent of raster timing.
 
-- [x] Recheck [Plan 25’s hardware observation](../plan_00025_compute_rasterisation.md#later-experiment--vulkan-subgroups-and-dx12-waves). The RTX 5070 Ti reported 32 lanes on Vulkan at `452bb0a`. Record adapter, driver, backend, compiler, supported and enabled device features, reported limits and observed subgroup sizes on each run. Try another wave width when hardware permits.
+- [x] Recheck [Plan 25’s hardware observation](plan_00025_compute_rasterisation.md#later-experiment--vulkan-subgroups-and-dx12-waves). The RTX 5070 Ti reported 32 lanes on Vulkan at `452bb0a`. Record adapter, driver, backend, compiler, supported and enabled device features, reported limits and observed subgroup sizes on each run. Try another wave width when hardware permits.
 - [x] Start in the [standalone WESL harness](../../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone.rs) with the locked versions of WESL, Naga and wgpu. Check [wgpu’s compute subgroup feature](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.SUBGROUP) before requesting it. Probe barriers and 64-bit operations separately. Compile a portable variant on a device created without the optional features.
 - [x] Run tiny known-answer tests for any/all votes, active lane counts, election, broadcast, shuffle, exclusive sums, integer maximum and bitwise OR. Record which operations compile, validate and execute through Vulkan and DX12 with static DXC. Probe partitioning by address and 64-bit maximum as optional extensions.
 - [x] Test empty and partial groups, divergent predicates and several waves per workgroup. Keep collectives in uniform control flow with neutral values for invalid lanes. Validate local IDs independently of lane indices. Exercise sizes just below, at and above the observed lane count. Keep workgroup barriers where different waves exchange data.
@@ -73,32 +73,32 @@ python tools/gpu-benchmark/supervise.py --case "waves-$kind-$api" --backend $api
 
 Formatting passed. Release tests passed 238 with 149 ignored. Clippy completed with the same 45 existing warnings. All four supervised runs recovered. Local logs and complete feature lists are under `target/subgroups/01063a1/<kind>-<api>-2383bdb6/`.
 
-**Approved at A.** Carry the common 32-bit operations forward behind `SUBGROUP`. Keep the ordinary projector and direct atomics available without it. Use workgroup barriers across waves. Keep Vulkan barriers and DX12 native wide reduction as optional research. Prioritise [Stage 3 tile address agreement](#stage-3--reduce-atomic-contention) on [Plan 25’s gameplay batches](../plan_00025_compute_rasterisation.md#mixed-size-projection-results) before revisiting Stage 2. Measure distinct addresses inside actual waves before changing atomics.
+**Approved at A.** Carry the common 32-bit operations forward behind `SUBGROUP`. Keep the ordinary projector and direct atomics available without it. Use workgroup barriers across waves. Keep Vulkan barriers and DX12 native wide reduction as optional research. Prioritise [Stage 3 tile address agreement](#stage-3--reduce-atomic-contention) on [Plan 25’s gameplay batches](plan_00025_compute_rasterisation.md#mixed-size-projection-results) before revisiting Stage 2. Measure distinct addresses inside actual waves before changing atomics.
 
 **Checkpoint A signed off** — Use the common 32-bit operations for experiments with the original fallback. Keep the experiments out of normal device requirements and graphics presets.
 
 ## Stage 2 — Revisit projection and culling
 
-[7B](../plan_00025_compute_rasterisation.md#7b-results) saved transforms but added a mask pass. [7C](../plan_00025_compute_rasterisation.md#7c-results) increased partial-grid projection time by about 85 µs on Vulkan and 70 µs on DX12 for 64-point source-order compact lists, even with CPU preparation excluded. Removing empty groups alone cannot recover that cost.
+[7B](plan_00025_compute_rasterisation.md#7b-results) saved transforms but added a mask pass. [7C](plan_00025_compute_rasterisation.md#7c-results) increased partial-grid projection time by about 85 µs on Vulkan and 70 µs on DX12 for 64-point source-order compact lists, even with CPU preparation excluded. Removing empty groups alone cannot recover that cost.
 
 - [ ] Repeat 7A posed character selection and the unculled correctness control on the same build. Freeze point order, cameras, pose sharing, 4× MSAA and Classic layers. Measure adjacent lanes’ agreement on bone, visibility and tile separately from timings.
 - [ ] **A · Vote before extra work.** Keep contiguous source reads and original projection slots. Compare ordinary per-lane rejection with an all-rejected vote and a mixed-lane path. Keep the test predicate and its production cost identical. Check whether ordinary branching already handles coherent groups efficiently.
 - [ ] **B · Compact within the dispatch.** Use an exclusive sum of live flags for local offsets. Reserve one range per nonempty wave and broadcast its base. Compare with per-point atomics and the portable workgroup scan. Charge list writes, downstream reads, clearing and any new dispatch. Keep original rank alongside compacted data. Allocation order across waves can vary.
-- [ ] **C · Revisit 7B and 7C selectively.** Try sharing one mask lookup or transform when lanes agree on a bone. Separate sorting and remapping costs. Compare dense torsos, thin limbs, boots, the full and partial grids, disjoint views and a [7D opaque wall](../plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection) once available. Skin the union across views and project each view independently.
+- [ ] **C · Revisit 7B and 7C selectively.** Try sharing one mask lookup or transform when lanes agree on a bone. Separate sorting and remapping costs. Compare dense torsos, thin limbs, boots, the full and partial grids, disjoint views and a [7D opaque wall](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection) once available. Skin the union across views and project each view independently.
 - [ ] Check zero survivors, all survivors, short tails, page boundaries, shared geometry with distinct poses, equal depths and overflow. Fall back to a complete result if a reservation fails. Only consider GPU-written dispatch counts if downstream work on empty groups is material.
 
 **Checkpoint B** — Compare each step against 7A and its closest portable equivalent. Keep 7A unless the total improves beyond repeat noise. A failed culling trial can still leave a worthwhile contention experiment.
 
 ## Stage 3 — Reduce atomic contention
 
-Use [Plan 25’s binning profile](../plan_00025_compute_rasterisation.md#8d35--profile-binning-and-cpu-poses) to decide whether to prioritise tile reservations after capability checks. Distinguish global list construction from competition for per-sample winners inside a tile.
+Use [Plan 25’s binning profile](plan_00025_compute_rasterisation.md#8d35--profile-binning-and-cpu-poses) to decide whether to prioritise tile reservations after capability checks. Distinguish global list construction from competition for per-sample winners inside a tile.
 
 - [x] **3A · Measure tile agreement.** Record wave membership inside the existing count and scatter kernels. Replay tile references independently per view, page and actor. Compare the same wave visiting the same destination at any time with lanes visiting that destination on the same loop iteration. Validate hashes and counts before drawing conclusions.
 - [x] **3B · Tile reservations.** Compare [first-writer and bounded multi-round grouping](#3b--first-writer-and-bounded-multi-round-grouping) with direct writes. Review counting before extending the experiment to scatter.
 - [x] **3B.6 · Automatic selection.** [Compare projected width with tile density](#3b6--choose-direct-or-grouped-writes-automatically) before choosing the automatic path.
 - [ ] **Workgroup histograms.** Compare a portable shared-memory count per destination with direct global atomics. Include clearing, barriers, sparse-key lookup, local ranks and safe fallback for a full table. Test aggregation within waves before updating the shared histogram only if each technique paid for itself separately.
 
-- [ ] Reuse [Plan 25’s packed winner and two-pass reference](../plan_00025_compute_rasterisation.md#stage-3-results) and [Plan 34’s collision tests](../plan_00034_voxel_visibility_optimisation.md#stage-6--reduce-competing-atomic-writes). Hold sample visits constant across sparse, dense and hotspot cases. Count distinct addresses per wave and actual global updates outside timed runs.
+- [ ] Reuse [Plan 25’s packed winner and two-pass reference](plan_00025_compute_rasterisation.md#stage-3-results) and [Plan 34’s collision tests](../plan_00034_voxel_visibility_optimisation.md#stage-6--reduce-competing-atomic-writes). Hold sample visits constant across sparse, dense and hotspot cases. Count distinct addresses per wave and actual global updates outside timed runs.
 - [ ] Start with lanes targeting one identical destination. Reduce the packed key and let one active lane issue the atomic. Keep independent writes for mixed destinations. Try grouping equal addresses only if collisions justify the additional votes and shuffles.
 - [ ] Match the complete address, including view, surface owner where applicable, pixel and MSAA sample. For a two-word reduction, select maximum reverse-depth bits first, then maximum original priority **only among lanes at that depth**. Preserve the global two-pass boundary if using separate depth and owner atomics.
 - [ ] Separately combine mask bits by destination word with OR. Keep overlapping translucent characters’ surfaces independent. Verify one-sample gaps, outline ties, depth-zero hits and repeated frames.
@@ -126,7 +126,7 @@ Based on `a5d25d3` plus the pilot instrumentation. The [count and scatter entry 
 
 **Verification.** On the Stage 1 adapter and drivers, all 80 images matched the existing [contour](../ref/plan_00025_contour_trials.csv) and [changing-roster](../ref/plan_00025_mixed_projection.csv) hashes. Across 112 page evaluations the posed centres, projected records, header hashes, tile totals, coverage and winner checks matched the uninstrumented replay. All 20 supervised runs recovered. Maximum observed growth was 491 MiB. Formatting passed, 239 release library tests passed with 149 ignored, and Clippy retained 45 existing warnings.
 
-**Reproduction.** Use the [Plan 25 mixed projection inputs](../plan_00025_compute_rasterisation.md#mixed-size-projection-results) with the approved gameplay defaults, `profile_tier`, `RWR_TIER_PILOT=1`, `RWR_SAMPLE_WORK=1` and `RWR_WAVE_AUDIT=1`. Run `RWR_TIER_ORDER=s` on the seven review scenes and `S` on the three scale controls, leaving `RWR_TIER_PROJECTION` unset. Use the Stage 1 supervisor command with 2,048 MiB peak and reserve, a 300 s deadline and a fresh directory per case. Logs are local under `target/subgroups/a5d25d3/`. The extra two words per candidate cost 7.63 MiB for a million main-layer points. Disable the trace for timings.
+**Reproduction.** Use the [Plan 25 mixed projection inputs](plan_00025_compute_rasterisation.md#mixed-size-projection-results) with the approved gameplay defaults, `profile_tier`, `RWR_TIER_PILOT=1`, `RWR_SAMPLE_WORK=1` and `RWR_WAVE_AUDIT=1`. Run `RWR_TIER_ORDER=s` on the seven review scenes and `S` on the three scale controls, leaving `RWR_TIER_PROJECTION` unset. Use the Stage 1 supervisor command with 2,048 MiB peak and reserve, a 300 s deadline and a fresh directory per case. Logs are local under `target/subgroups/a5d25d3/`. The extra two words per candidate cost 7.63 MiB for a million main-layer points. Disable the trace for timings.
 
 ### 3B — First-writer and bounded multi-round grouping
 
@@ -172,7 +172,7 @@ The table shows **cumulative atomic increments avoided** relative to one per ref
 
 [Counts and marginal gains](../ref/plan_00038_wave_groups.csv) separate count and scatter on each backend. All four sets agreed for every scene on this 32-lane adapter. Each pass on each API covered 55,894,799 references across the ten scenes. For each tile-loop iteration, sort the matching sets by their lowest lane. Set `i` saves its size minus one in grouping round `i`. Sum these savings over the four phases and all pages before dividing by total references. A singleton uses its turn even when a later set is larger.
 
-**Verification · `2de60ad` plus the CPU replay.** Repeated the [3A pilot](#3a-results--actual-wave-membership) on the same RTX 5070 Ti with driver 617.42. Used the Stage 1 release commands with [ATL on the process library path](../plan_00025_compute_rasterisation.md#35a-results) and `RWR_CROSS_PAGE=1` for the five-page overlap. The replay emits `wave_groups,pass,round1,round2,round3,round4` with marginal savings for each page. All 20 supervised processes recovered, with peak growth of 515 MiB. Logs are under `target/subgroups/2de60ad/`.
+**Verification · `2de60ad` plus the CPU replay.** Repeated the [3A pilot](#3a-results--actual-wave-membership) on the same RTX 5070 Ti with driver 617.42. Used the Stage 1 release commands with [ATL on the process library path](plan_00025_compute_rasterisation.md#35a-results) and `RWR_CROSS_PAGE=1` for the five-page overlap. The replay emits `wave_groups,pass,round1,round2,round3,round4` with marginal savings for each page. All 20 supervised processes recovered, with peak growth of 515 MiB. Logs are under `target/subgroups/2de60ad/`.
 
 All 80 image hashes matched the approved Plan 25 references. The original wave statistics, including first-writer and ideal totals, matched 3A across 112 page evaluations in both passes. Posed centres, projections, headers, tile totals, coverage and winner checks also matched. Formatting passed. The release suite passed 240 tests with 149 ignored. The active cases covered sparse and empty input, unanimous and distinct destinations, and a large fifth group beyond the cap. Clippy retained 45 existing warnings.
 
@@ -445,11 +445,11 @@ At 180 the candidate won all eight paired GPU blocks per API. The saving was und
 
 | Candidate | Wave experiment | Cost to include |
 | --- | --- | --- |
-| [Compact tile lists](../plan_00025_compute_rasterisation.md#stage-4d--compact-tile-lists) | Count contributions to one tile, reserve a range together, scatter by prefix | Mixed tiles, list capacity, extra scans and downstream locality |
-| [Hierarchical depth](../plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection) | Reduce conservative reverse-Z minima within waves, then across the workgroup | Uncovered samples, partial cells, shared memory and barriers |
+| [Compact tile lists](plan_00025_compute_rasterisation.md#stage-4d--compact-tile-lists) | Count contributions to one tile, reserve a range together, scatter by prefix | Mixed tiles, list capacity, extra scans and downstream locality |
+| [Hierarchical depth](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection) | Reduce conservative reverse-Z minima within waves, then across the workgroup | Uncovered samples, partial cells, shared memory and barriers |
 | Point and draw compaction | Replace only the local scan in an existing portable implementation | Cross-wave offsets, stable order where required, indirect arguments and synchronisation |
 
-- [x] Compare wave prefix sums plus cross-wave offsets against the [portable scan alternatives](../plan_00025_compute_rasterisation.md#binning-experiments). Include serial block totals, extra barriers and partial groups in the comparison.
+- [x] Compare wave prefix sums plus cross-wave offsets against the [portable scan alternatives](plan_00025_compute_rasterisation.md#binning-experiments). Include serial block totals, extra barriers and partial groups in the comparison.
 - [ ] Pick one measured bottleneck at a time. Keep workgroup shape fixed first, then sweep it independently. Retire candidates with little lane agreement or negligible total cost.
 
 ### 4A and 4B — Outline queue and checked prefix scan
@@ -482,7 +482,7 @@ Median contour time in µs including clear, list construction and indirect dispa
 
 On the partial grid, the list reduced 243,072 contour workgroups to about 20,596 across all four samples. Either queue saved about 0.10 ms on Vulkan and 0.21 ms on DX12 in whole GPU time. Both won every paired block there. The full grid removed only 11,344 groups and the extra dispatch and clear outweighed the saving. For 1 M points the grouped queue increased whole GPU time by 42 µs on Vulkan and 138 µs on DX12 against early rejection. These are measurements of the complete contour operation. They do not isolate the atomic instruction.
 
-**Control correction.** The first comparison held both renderers resident. Vulkan partial-grid delivery rose to 968 µs with the queue and the resolve also slowed. Running the original `profile_tier` with `RWR_TIER_ORDER=ssCCCssCCssCCCsss` restored the [earlier result](../plan_00025_compute_rasterisation.md#8d37b-results) on both APIs. The corrected trial drops the previous renderer before switching styles and shares one queue allocation between append methods. Only these reruns appear in the table. Extra residency and allocation order changed together. The underlying cause remains open.
+**Control correction.** The first comparison held both renderers resident. Vulkan partial-grid delivery rose to 968 µs with the queue and the resolve also slowed. Running the original `profile_tier` with `RWR_TIER_ORDER=ssCCCssCCssCCCsss` restored the [earlier result](plan_00025_compute_rasterisation.md#8d37b-results) on both APIs. The corrected trial drops the previous renderer before switching styles and shares one queue allocation between append methods. Only these reruns appear in the table. Extra residency and allocation order changed together. The underlying cause remains open.
 
 #### 4B results · Checked prefix scan
 
@@ -524,7 +524,7 @@ All 2,920 pilot and warm-up hashes in the final series matched the [contour](../
 
 Can we count tiles while each projected box is still in registers and improve whole-frame time on a changing roster? Fusion removes one count dispatch per page and a logical read of the candidate bounds. Scatter and shading still need the stored candidate.
 
-[Earlier fusion](../plan_00025_compute_rasterisation.md#projection-and-tile-counting-results) increased projection plus binning time by 41.2% for 500 actors with individual dispatches on both APIs. One padded batch changed that to +2.1% on Vulkan and −3.2% on DX12. We have since added [point ranges](../plan_00025_compute_rasterisation.md#mixed-size-projection-results) and cap 2 counting. The earlier timings do not establish whether atomic contention caused the regression.
+[Earlier fusion](plan_00025_compute_rasterisation.md#projection-and-tile-counting-results) increased projection plus binning time by 41.2% for 500 actors with individual dispatches on both APIs. One padded batch changed that to +2.1% on Vulkan and −3.2% on DX12. We have since added [point ranges](plan_00025_compute_rasterisation.md#mixed-size-projection-results) and cap 2 counting. The earlier timings do not establish whether atomic contention caused the regression.
 
 | Variant | Projection and tile count | Counter updates |
 | --- | --- | --- |
@@ -552,7 +552,7 @@ Hold the projection ranges, actor order, Standard outlines, portable local prefi
 
 - [x] Follow the [Stage 5 protocol](#stage-5--review-cost-and-portability). Start with mixed motion and the full and partial grids. Include the single close-up, nearby crowd, switching pages and 1 M Many. Use matched 1080p 4× MSAA release runs with A/A controls and balanced order.
 - [x] Compare C against A and D against B for fusion, then B against A and D against C for grouping. Measure projection through scatter once, including setup and clears. The fused count interval already includes projection. Report paired changes, whole GPU and serial median and p95, CPU preparation and variation. Treat register pressure, occupancy and stalls as hypotheses unless measured.
-- [x] Record revision, commands and results here. Link the evidence from [Plan 25](../plan_00025_compute_rasterisation.md#binning-experiments).
+- [x] Record revision, commands and results here. Link the evidence from [Plan 25](plan_00025_compute_rasterisation.md#binning-experiments).
 
 #### 4C pilot results · Range dispatch and projection parity
 
@@ -710,7 +710,7 @@ A beat the control in 178/216 GPU pairs and 159/216 serial pairs. Both repeats f
 ## Stage 5 — Review cost and portability
 
 - [x] Use [supervised release runs](../../skills/benchmark-lab-bench/SKILL.md) and [capture hashes](../../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Require same-backend parity for coverage, IDs, layers, depth bits and final colour. Inspect intermediate lists by original identity when append order is irrelevant.
-- [x] Run A/A controls and both A/B orders per backend. Record median and p95 GPU and serial times, preparation, uploads, scratch memory, worst regression and hardware coverage. Include the one-character case and [million-point workloads](../plan_00025_compute_rasterisation.md#stage-8--scale-to-millions-of-points) when available.
+- [x] Run A/A controls and both A/B orders per backend. Record median and p95 GPU and serial times, preparation, uploads, scratch memory, worst regression and hardware coverage. Include the one-character case and [million-point workloads](plan_00025_compute_rasterisation.md#stage-8--scale-to-millions-of-points) when available.
 - [x] Recommend adoption, a narrower experiment or retirement per operation. Link any proposed runtime specialisation to [Plan 27](../plan_00027_point_cloud_render_strategies.md). Preserve the portable implementation and test forced fallback.
 
 **Checkpoint C** — Review repeatability and hardware coverage before any production change. Record the revision, commands, adapter, evidence and decision below.
@@ -1204,7 +1204,7 @@ Within each pair calculate median and nearest-rank p95 per trial. Summarise each
 
 ## Research handover
 
-At `866a508`, [Checkpoint C](#checkpoint-c-recommendation) supplies the standalone binning strategy and [Checkpoint E](#7c-whole-view-results) supplies nearest-first Standard contours. Keep [direct reads](#6d-results--cost-and-portability) for jump flooding and blur. Production defaults remain unchanged. Continue with [Plan 25, tile measurements](../plan_00025_compute_rasterisation.md#8d4a--measure-tile-costs). Recheck [DX12 partial-grid shading](../plan_00025_compute_rasterisation.md#dx12-partial-grid-shading) after choosing the tile layout and before runtime adoption.
+At `866a508`, [Checkpoint C](#checkpoint-c-recommendation) supplies the standalone binning strategy and [Checkpoint E](#7c-whole-view-results) supplies nearest-first Standard contours. Keep [direct reads](#6d-results--cost-and-portability) for jump flooding and blur. Production defaults remain unchanged. Continue with [Plan 25, tile measurements](plan_00025_compute_rasterisation.md#8d4a--measure-tile-costs). Recheck [DX12 partial-grid shading](plan_00025_compute_rasterisation.md#dx12-partial-grid-shading) after choosing the tile layout and before runtime adoption.
 
 ### Future wave experiments
 
@@ -1212,7 +1212,7 @@ These are hypotheses. Measure how often lanes can cooperate before adding instru
 
 | Opportunity | When to revisit and what to test |
 | --- | --- |
-| Depth and winner selection | [Plan 25, 8D.6b](../plan_00025_compute_rasterisation.md#8d6b--test-wave-cooperation) covers conservative depth reductions, early-exit votes and combining competing writes to the same actor sample. Preserve depth and rank together. |
+| Depth and winner selection | [Plan 25, 8D.6b](plan_00025_compute_rasterisation.md#8d6b--test-wave-cooperation) covers conservative depth reductions, early-exit votes and combining competing writes to the same actor sample. Preserve depth and rank together. |
 | Bone transforms and visibility | Reopen [Stage 2](#stage-2--revisit-projection-and-culling) if contiguous projection becomes expensive. Measure agreement on pose and bone before broadcasting a matrix. Compare whole-wave rejection with reserving a contiguous range for survivors, including remapping and stable ranks. |
 | Uneven billboard sizes | If a few large footprints keep most lanes idle, share their pixel ranges across lanes. Compare with ordinary per-candidate traversal on mixed sizes and close-ups, including redistribution overhead. |
 | Wider effects | Revisit jump flooding and blur separately if effect radii grow beyond 4 px. Measure the crossover against direct reads with the intended tap counts and coverage. |

@@ -167,7 +167,7 @@ The original compute investigation below records the opt-in behaviour at the tes
 
 - The original review command enabled Medium compute rasterisation. Without the proximity flag the camera can cross individual billboards abruptly. The [F8 opacity preview](../../../src/plugins/viewer/opacity.rs) is a separate single-view effect. It cannot exercise LAB BENCH proximity.
 - The [viewer](../../../src/main.rs) installs `VoxelCameraFade` on request. [Raster extraction](../../../crates/bevy_voxel_anim/src/render/raster.rs) at that revision excluded the camera whenever the marker is present, even when no actor is close. The [billboard implementation](../../../crates/bevy_voxel_anim/src/render/surface.rs) already computes per-view factors. Testing the flag alone cannot prove that compute performed the fade.
-- [Plan 18 · 7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) established the distance curve. [Plan 25 · 9.3](../plan_00025_compute_rasterisation.md#93-results) proved a single private compute surface in a test adapter. That renderer used one shared opaque winner per sample. Applying alpha after that selection would lose the rear character.
+- [Plan 18 · 7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) established the distance curve. [Plan 25 · 9.3](plan_00025_compute_rasterisation.md#93-results) proved a single private compute surface in a test adapter. That renderer used one shared opaque winner per sample. Applying alpha after that selection would lose the rear character.
 
 ## Plan 27 integration
 
@@ -275,7 +275,7 @@ The smoothness review concluded in [39E](#39e--review-in-the-viewer). [39C](#39c
 ## Future work
 
 - [Smooth GPU-built indirect fading](../plan_00041_smooth_gpu_indirect_and_model_fades.md#stage-2--smooth-gpu-built-indirect-fading) continues in Plan 41.
-- [ ] Bound private work to projected coverage plus a four-pixel contour margin. Use the full viewport when the near plane cuts those bounds. Compare results against full-view rendering over clear colour, walls and another character. Revisit concurrent views, replacement peaks, resize and teardown under [3A admission](../plan_00025_compute_rasterisation.md#96b3a--calculate-resource-requirements).
+- [ ] Bound private work to projected coverage plus a four-pixel contour margin. Use the full viewport when the near plane cuts those bounds. Compare results against full-view rendering over clear colour, walls and another character. Revisit concurrent views, replacement peaks, resize and teardown under [3A admission](plan_00025_compute_rasterisation.md#96b3a--calculate-resource-requirements).
 - [ ] Extend native composition to overlapping fades and transparent meshes with [independent storage](plan_00035_surface_storage.md) and [shared ordering](plan_00037_unified_transparency.md). Two half-opacity actors over a wall should contribute 50%, 25% and 25% in linear colour at full coverage. Preserve posed height for manual sweeps.
 - [Model-specific fade distances](../plan_00041_smooth_gpu_indirect_and_model_fades.md#stage-3--model-specific-fade-distances) continue in Plan 41.
 

@@ -6,8 +6,9 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00025 · 9.7H.4](.agent/plans/plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) · Inspect compiler and glam vectorisation before testing SIMD across actors. |
-| Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
+| 1 · Enhanced outlines | [00046 · Stage 1](.agent/plans/plan_00046_enhanced_outlines.md#stage-1--recover-the-visual-reference) · Compare selection effects against Standard on High and Ultra. |
+| 2 · Voxel visibility | [00034 · Stage 3](.agent/plans/plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) · Revisit the two-footprint test for High after the outline work. |
+| 3 · Reusable renderer | [00027 · Stage 3](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats) · Prove static and animated non-RWR inputs before considering extraction. |
 
 Follow the user's current request. Check the handover and review log against the working tree.
 

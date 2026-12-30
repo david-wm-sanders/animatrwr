@@ -45,7 +45,7 @@ Low can supply the surface from vertex-skinned geometry. Check the outline pass'
 
 ## How the investigations fit together
 
-**Research order.** Start with the hardware billboard renderer. Capture the existing two-layer result and a main-only control, then test internal contours and external silhouettes separately and together. Review appearance, frame time and peak memory at [Checkpoint E](#stage-10--benchmark-and-decide) before starting [Plan 25](../plan_00025_compute_rasterisation.md). Keep the current renderer as the fallback throughout. A useful result can be a surface specification even if the new outlines cost too much.
+**Research order.** Start with the hardware billboard renderer. Capture the existing two-layer result and a main-only control, then test internal contours and external silhouettes separately and together. Review appearance, frame time and peak memory at [Checkpoint E](#stage-10--benchmark-and-decide) before starting [Plan 25](plan_00025_compute_rasterisation.md). Keep the current renderer as the fallback throughout. A useful result can be a surface specification even if the new outlines cost too much.
 
 | Prior evidence | What to reuse |
 | --- | --- |
@@ -771,7 +771,7 @@ Run the four cases forwards and backwards. Each process rotates two copies of ea
 - [x] Run the 9E explicit pair kernel with six passes or a single pass. Share one pipeline and all six bind groups. Keep every dispatch and intermediate field write.
 - [x] Compare both slots at all six steps, including the tie fixture, the five-owner board and the 9E pair and trio. Check archived hashes.
 - [x] Measure host recording and GPU propagation separately. Repeat each method, reverse scene order and report queue submissions and logical writes.
-- [x] [Carry the findings into Plan 25](../plan_00025_compute_rasterisation.md#stage-3--resolve-depth-and-contention) and recommend which schedule to take to Stage 10.
+- [x] [Carry the findings into Plan 25](plan_00025_compute_rasterisation.md#stage-3--resolve-depth-and-contention) and recommend which schedule to take to Stage 10.
 
 #### Stage 9F results
 
@@ -815,7 +815,7 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 - [x] Verify the [preset instance counts](#outline-presets) in frozen direct and indirect controls, exercise width changes on one extraction and compare the production Classic paths on Low, Medium and High.
 - [ ] **Conditional on viewer integration.** Exercise live width changes, the compatibility fallback and High with compaction bypassed in a live Standard view. See [integration limits](#integration-checks-and-limits).
 - [x] Test small and large projected characters, sparse and crowded views, overlapping effects, playback and pause. Include 4K where practical. Record per-pass GPU time where available, end-to-end median and p95, scratch memory, draw calls and dispatches. Keep readbacks and diagnostic captures outside timings.
-- [x] Compare contour continuity, incorrect owner counts, uncovered gaps, temporal instability and alpha against the agreed references. Report the cost of adding D to E and E to D separately. Confirm which results transfer to [Plan 25](../plan_00025_compute_rasterisation.md).
+- [x] Compare contour continuity, incorrect owner counts, uncovered gaps, temporal instability and alpha against the agreed references. Report the cost of adding D to E and E to D separately. Confirm which results transfer to [Plan 25](plan_00025_compute_rasterisation.md).
 
 ### Stage 10 comparison protocol
 
@@ -900,7 +900,7 @@ The frozen trial takes the posed geometry before High compaction. Release tests 
 
 - [x] Retain Classic for its sharp edges, lower measured cost and hardware compatibility. Accept its thinner silhouettes at range for now. Keep the [1.25–4 px exterior](#distance-scaling-results) and [optional glow](#glow-comparison) as visual targets for later experiments.
 - [x] Carry the [paired image hashes](../ref/plan_00033_1c.csv), [hardware depth and coverage](#stage-2-results), [owner diagnostics](#stage-6-results), [overlap tests](#stage-7-results) and [time and memory costs](#timing-and-storage) into Plan 25. Preserve character and point identity, depth and deterministic ties per MSAA lane. The 8-byte record and tile dimensions can change.
-- [ ] Start [Plan 25 · Stage 1](../plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload) with those references. Compare hardware and compute winners before changing the outline algorithm. Carry the two-layer reference and failure cases forward. Production adoption is a separate decision.
+- [ ] Start [Plan 25 · Stage 1](plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload) with those references. Compare hardware and compute winners before changing the outline algorithm. Carry the two-layer reference and failure cases forward. Production adoption is a separate decision.
 
 ## Review log
 
