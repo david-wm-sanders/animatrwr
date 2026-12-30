@@ -6,7 +6,7 @@ Use this plan to pick up an unanswered question without replaying the renderer's
 
 ## Handover
 
-- **Resume** — Deferred. If resumed, start with [Stage 1](#stage-1--qualify-billboard-rendering), the DX12 GPU-counted moving-grid failure. The [ECS crossover](#stage-2--find-the-ecs-crossover) is a separate experiment.
+- **Resume** — [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) will run the ECS crossover and Rayon/SIMD comparisons after 9.7G review. The separate [Stage 1](#stage-1--qualify-billboard-rendering) DX12 GPU-counted investigation remains deferred.
 - **Last verified** — `bdd522d` [transferred the open work](#review-log). [Renderer cleanup](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) records retained checks and known differences.
 - **Review** — No run pending. Stop at Review A before recommending a submission path.
 - **Next action** — Check that the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) before comparing DX12 with Vulkan. Isolate one camera first.
@@ -19,7 +19,7 @@ Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement i
 | Stage | Question | Status |
 | --- | --- | --- |
 | [1](#stage-1--qualify-billboard-rendering) | Can we explain the DX12 failure and trust fallback and reporting? | Proposed first · Review A |
-| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | Deferred · Review B |
+| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | Scheduled in [9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) · Review B |
 | [3](#stage-3--reduce-pose-and-upload-work) | Can we avoid or accelerate the remaining CPU work? | Conditional |
 | [4](#stage-4--evaluate-poses-on-the-gpu) | Would GPU sampling pay for the extra data and consumers? | Conditional |
 | [5](#stage-5--check-visibility-and-sample-costs) | Can High do less work without losing coverage? | Deferred · Coordinate with Plan 34 |
@@ -37,6 +37,8 @@ The tracks can run independently. Apply Stage 6 to each candidate before adoptio
 **Review A** — Record reproducible failures, device coverage and the smallest reliable set of paths. Keep DX12 GPU-counted submission out of recommendations until it passes.
 
 ## Stage 2 — Find the ECS crossover
+
+Use [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) for the runs and evidence, including the Rayon and SIMD item in Stage 3. Apply Review H here as Review B. Keep the other Stage 3 questions conditional.
 
 The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) showed no parallel frame-time win. The 500–5,000 actor standalone fixtures benefited from parallel ranges. Those workloads differ. **512 actors is a test point**, and the switching threshold remains unknown.
 
