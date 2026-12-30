@@ -26,6 +26,7 @@ use std::time::Instant;
 
 const SAMPLES: usize = 36;
 const PROFILE: u32 = 12;
+mod selector;
 const POOL: u32 = 4_194_304;
 
 #[derive(Clone, Copy)]
@@ -159,7 +160,7 @@ fn scene(app: &mut App, cam: Entity, name: &str) {
 fn select(app: &mut App, cam: Entity, r: Route, capacity: u32) {
     recovery::force(app, Some(capacity));
     let world = app.sub_app_mut(RenderApp).world_mut();
-    if world.resource::<Views>().test_routing != r.flags {
+    if world.resource::<Views>().test_routing != Some(r.flags) {
         let pipes = Pipelines::queue_with(
             world.resource::<bevy::render::render_resource::PipelineCache>(),
             world.resource::<AssetServer>(),
@@ -167,7 +168,7 @@ fn select(app: &mut App, cam: Entity, r: Route, capacity: u32) {
             r.flags,
         );
         let mut views = world.resource_mut::<Views>();
-        views.test_routing = r.flags;
+        views.test_routing = Some(r.flags);
         views.pipes = Some(pipes);
         // The main-world report trails the render world by one update.
         // Consume the previous variant's report before checking readiness.
@@ -276,6 +277,18 @@ fn audit(app: &App, cam: Entity, r: Route, demand: u32) {
 }
 
 fn checked_update(app: &mut App, cam: Entity, expected: u32) -> f64 {
+    let (ms, demand) = update(app, cam);
+    assert_eq!(demand, expected);
+    ms
+}
+
+fn update(app: &mut App, cam: Entity) -> (f64, u32) {
+    let ms = render_frame(app, cam);
+    let pass = current(app, cam);
+    (ms, pass.feedback.as_ref().unwrap().completed().unwrap())
+}
+
+fn render_frame(app: &mut App, cam: Entity) -> f64 {
     let start = Instant::now();
     app.update();
     let ms = start.elapsed().as_secs_f64() * 1000.;
@@ -291,13 +304,13 @@ fn checked_update(app: &mut App, cam: Entity, expected: u32) -> f64 {
         pass.composed.load(std::sync::atomic::Ordering::Relaxed),
         pass.reservation.layout.actors
     );
-    assert_eq!(pass.feedback.as_ref().unwrap().completed(), Some(expected));
     ms
 }
 
 // Record the actual integrated dispatches in a separate interval. Resolve
 // timestamps only once all measured work has finished.
-fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 2] {
+fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 3] {
+    let feedback = current(app, cam).feedback.is_some();
     let device = app
         .sub_app(RenderApp)
         .world()
@@ -311,7 +324,7 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 2] {
     let queries = gpu.create_query_set(&wgpu::QuerySetDescriptor {
         label: Some("9.7E bins and shading"),
         ty: wgpu::QueryType::Timestamp,
-        count: PROFILE * 3,
+        count: PROFILE * 4,
     });
     let id = render_id(app, cam);
     for i in 0..PROFILE {
@@ -319,8 +332,12 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 2] {
             .sub_app_mut(RenderApp)
             .world_mut()
             .resource_mut::<Views>();
-        views.states.get_mut(&id).unwrap().passes[0].stamps = Some((queries.clone(), 3 * i));
-        checked_update(app, cam, expected);
+        views.states.get_mut(&id).unwrap().passes[0].stamps = Some((queries.clone(), 4 * i));
+        if feedback {
+            checked_update(app, cam, expected);
+        } else {
+            render_frame(app, cam);
+        }
     }
     app.sub_app_mut(RenderApp)
         .world_mut()
@@ -331,7 +348,7 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 2] {
         .passes[0]
         .stamps = None;
     let queue = app.sub_app(RenderApp).world().resource::<RenderQueue>();
-    let size = u64::from(PROFILE) * 24;
+    let size = u64::from(PROFILE) * 32;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("timestamps"),
         size,
@@ -339,11 +356,11 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 2] {
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&default());
-    encoder.resolve_query_set(&queries, 0..PROFILE * 3, &buffer, 0);
+    encoder.resolve_query_set(&queries, 0..PROFILE * 4, &buffer, 0);
     queue.submit([encoder.finish()]);
     let raw = read_range_on(&device, queue, &buffer, 0, size);
-    let stamps: &[[u64; 3]] = bytemuck::cast_slice(&raw);
-    [0, 1].map(|i| {
+    let stamps: &[[u64; 4]] = bytemuck::cast_slice(&raw);
+    [0, 1, 2].map(|i| {
         let mut values = stamps
             .iter()
             .map(|q| {
@@ -356,6 +373,84 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 2] {
         values.sort_by(f64::total_cmp);
         values[5].midpoint(values[6])
     })
+}
+
+// Keep one fixed-capacity layout for the life of the process. An optional
+// viewport excursion replaces scratch without changing the final camera.
+#[test]
+#[ignore = "Supervised production Ultra check against the isolated flat control"]
+fn production() {
+    let name = std::env::var("RWR_SCENE").unwrap();
+    let flat = std::env::var_os("RWR_FLAT_CONTROL").is_some();
+    let resize = std::env::var_os("RWR_RESIZE").is_some();
+    let (mut app, cam) = demand::host();
+    supervision::admit(&mut app, "production").unwrap();
+    scene(&mut app, cam, &name);
+    if flat {
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .resource_mut::<Views>()
+            .test_routing = Some(&[]);
+    }
+    activate(&mut app, cam);
+    let mut sample = recovery::frame(&mut app, cam, "start").remove(0);
+    if resize {
+        let old = current(&app, cam).buffers[&Slot::Raw].id();
+        let viewport = app.world().get::<Camera>(cam).unwrap().viewport.clone();
+        for v in [
+            Some(crate::render::test_support::camera::viewport(0, 0, 160, 90)),
+            viewport,
+        ] {
+            supervision::admit(&mut app, "resize").unwrap();
+            app.world_mut().get_mut::<Camera>(cam).unwrap().viewport = v;
+            app.update();
+            activate(&mut app, cam);
+            assert_ne!(current(&app, cam).buffers[&Slot::Raw].id(), old);
+        }
+        let restored = recovery::frame(&mut app, cam, "restored").remove(0);
+        assert_eq!(sample.samples, restored.samples);
+        sample = restored;
+    }
+    let pass = current(&app, cam);
+    let layout = pass.reservation.layout;
+    assert!(pass.feedback.is_none());
+    assert_eq!(layout.regional_bins == 0, flat);
+    assert_eq!(layout.ids, layout.points * 64);
+    let ids = |a: &App| {
+        [
+            Slot::Ids,
+            Slot::Headers,
+            Slot::Scene,
+            Slot::Raw,
+            Slot::Output,
+        ]
+        .map(|s| current(a, cam).buffers[&s].id())
+    };
+    let before = ids(&app);
+    audit(
+        &app,
+        cam,
+        if flat { CONTROL } else { REGION64 },
+        sample.demand,
+    );
+    supervision::admit_timing(&mut app, "isolated").unwrap();
+    for _ in 0..60 {
+        render_frame(&mut app, cam);
+    }
+    supervision::boundary(&mut app, "before").unwrap();
+    let mut times: [f64; 96] = std::array::from_fn(|_| render_frame(&mut app, cam));
+    times.sort_by(f64::total_cmp);
+    let [bins, shade, contour] = profile(&mut app, cam, sample.demand);
+    supervision::boundary(&mut app, "after").unwrap();
+    assert_eq!(ids(&app), before);
+    eprintln!(
+        "isolated,{name},{flat},{resize},{},{},{},{:.5},{:.5},{bins:.5},{shade:.5},{contour:.5}",
+        sample.samples,
+        layout.ids,
+        sample.demand,
+        times[47].midpoint(times[48]),
+        times[91]
+    );
 }
 
 // Inject exact half-open boxes into the projected record buffer for a
@@ -480,7 +575,7 @@ fn compare_routes() {
                 *v = checked_update(&mut app, cam, expected);
             }
             wall.sort_by(f64::total_cmp);
-            let [bin, shade] = profile(&mut app, cam, expected);
+            let [bin, shade, _] = profile(&mut app, cam, expected);
             eprintln!(
                 "route,{name},{},{},{round},{:.5},{:.5},{bin:.5},{shade:.5}",
                 r.name,

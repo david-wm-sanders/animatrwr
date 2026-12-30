@@ -1,5 +1,4 @@
-//! Budget the visible opaque batch before allocation. The extra
-//! header is a shared list for footprints spanning more than 64 tiles.
+//! Budget fine, regional and global lists before allocating the camera pass.
 use super::{VoxelRasterIssue as Issue, pipelines::Slot};
 use bevy::{
     prelude::*,
@@ -8,13 +7,12 @@ use bevy::{
 use std::collections::HashSet;
 
 pub(super) const CHUNK: u32 = 2048;
-// Matches visit_actor in atlas.wesl. Larger footprints use a single
-// entry in the last bin. Even a full list must fit in a u32 prefix sum.
+// Each point selects one tier in atlas.wesl. Both fine and regional
+// lists cap its references at 64, so the same u32 prefix bound applies.
 pub(super) const MAX_REFERENCES: u32 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Layout {
-    #[cfg(test)]
     pub regional_bins: u32,
     pub ids: u32,
     pub tiles: UVec2,
@@ -42,7 +40,17 @@ fn linear_dispatch(groups: u32, limit: u32) -> Result<UVec3, Issue> {
 }
 
 impl Layout {
+    #[cfg(test)]
     pub fn new(size: UVec2, counts: &[u32], limits: &WgpuLimits) -> Result<Self, Issue> {
+        Self::for_route(size, counts, limits, super::pipelines::routing(false))
+    }
+
+    pub fn for_route(
+        size: UVec2,
+        counts: &[u32],
+        limits: &WgpuLimits,
+        flags: &[&str],
+    ) -> Result<Self, Issue> {
         // Each member starts fresh jobs even for a partly filled final chunk.
         let actors = u32::try_from(counts.len()).map_err(|_| Issue::Extent)?;
         let mut points = 0_u32;
@@ -66,15 +74,24 @@ impl Layout {
             return Err(Issue::Extent);
         }
         let tiles = size.map(|n| n.div_ceil(8));
-        let blocks = (tiles.element_product() + 1).div_ceil(256);
+        #[cfg(test)]
+        if flags.contains(&"FINE128") && points > u32::MAX / 128 {
+            return Err(Issue::Extent);
+        }
+        // One region spans 8 x 8 fine tiles, including partial edge regions.
+        let regional_bins = if flags.contains(&"REGIONAL") {
+            tiles.map(|n| n.div_ceil(8)).element_product()
+        } else {
+            0
+        };
+        let blocks = (tiles.element_product() + regional_bins + 1).div_ceil(256);
 
         let limit = limits.max_compute_workgroups_per_dimension;
         if tiles.max_element().max(blocks).max(4) > limit {
             return Err(Issue::Dispatch);
         }
         Ok(Self {
-            #[cfg(test)]
-            regional_bins: 0,
+            regional_bins,
             ids: points * MAX_REFERENCES,
             tiles,
             points,
@@ -89,21 +106,6 @@ impl Layout {
         })
     }
 
-    #[cfg(test)]
-    pub fn configure_routing(&mut self, flags: &[&str], limits: &WgpuLimits) -> Result<(), Issue> {
-        if flags.contains(&"FINE128") && self.points > u32::MAX / 128 {
-            return Err(Issue::Extent);
-        }
-        if flags.contains(&"REGIONAL") {
-            self.regional_bins = self.tiles.map(|n| n.div_ceil(8)).element_product();
-            self.blocks = (self.tiles.element_product() + self.regional_bins + 1).div_ceil(256);
-            if self.blocks > limits.max_compute_workgroups_per_dimension {
-                return Err(Issue::Dispatch);
-            }
-        }
-        Ok(())
-    }
-
     pub fn buffers(self, size: UVec2) -> [(Slot, u64); 20] {
         use Slot::{
             Centres, Cursors, Draw, DrawSize, Headers, Ids, Jobs, Output, Paint, Ranges, Raw,
@@ -111,9 +113,7 @@ impl Layout {
         };
         let n = u64::from(self.points);
         let tiles = u64::from(self.tiles.element_product());
-        let bins = tiles + 1;
-        #[cfg(test)]
-        let bins = bins + u64::from(self.regional_bins);
+        let bins = tiles + u64::from(self.regional_bins) + 1;
         let plane = u64::from(size.element_product()) * 16;
         [
             (Rect, 16),
@@ -274,6 +274,30 @@ pub(super) fn charge(views: impl Iterator<Item = Reservation>, limit: u64) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regional_directory_covers_edge_tiles_without_growing_the_id_pool() {
+        let limits = WgpuLimits::default();
+        for (size, regions) in [
+            (UVec2::splat(64), 1),
+            (UVec2::splat(65), 4),
+            (UVec2::new(1920, 1080), 510),
+            (UVec2::new(2560, 1440), 920),
+        ] {
+            let layout = Layout::new(size, &[1923], &limits).unwrap();
+            let bins = layout.tiles.element_product() + regions + 1;
+            assert_eq!(layout.regional_bins, regions);
+            assert_eq!(layout.blocks, bins.div_ceil(256));
+            assert_eq!(layout.ids, 1923 * 64);
+            for (slot, bytes) in layout.buffers(size) {
+                match slot {
+                    Slot::Headers => assert_eq!(bytes, u64::from(bins) * 8),
+                    Slot::Cursors => assert_eq!(bytes, u64::from(bins) * 4),
+                    _ => {}
+                }
+            }
+        }
+    }
 
     #[test]
     fn linear_dispatch_keeps_one_row_until_the_limit() {

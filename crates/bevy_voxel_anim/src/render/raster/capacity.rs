@@ -17,7 +17,28 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 
-pub(super) const FEEDBACK_BYTES: u64 = 16;
+pub(super) const FEEDBACK_BYTES: u64 = if cfg!(test) { 24 } else { 16 };
+
+// One per camera pass. A single oversized point defeats the flat contour
+// empty-block test. Wait for two completed clear frames before going back.
+#[cfg(test)]
+#[derive(Default, Clone, Copy)]
+pub(super) struct Selector {
+    quiet: u8,
+    pub regional: bool,
+}
+
+#[cfg(test)]
+impl Selector {
+    fn observe(&mut self, oversized: Option<u32>) {
+        match oversized {
+            None => return,
+            Some(0) => self.quiet = self.quiet.saturating_add(1),
+            Some(_) => self.quiet = 0,
+        }
+        self.regional = self.quiet == 0 || (self.regional && self.quiet < 2);
+    }
+}
 // The largest possible prefix is 64 * floor(u32::MAX / 64).
 const IDLE: u32 = u32::MAX;
 const PENDING: u32 = IDLE - 1;
@@ -34,6 +55,13 @@ impl Trial {
         old: Option<&mut super::pass::CameraPass>,
     ) -> Result<u32, Issue> {
         if let Some(ids) = self.force {
+            #[cfg(test)]
+            if let Some(pass) = old
+                && let Some(f) = &mut pass.feedback
+                && f.selector.is_some()
+            {
+                f.next(ids, points)?;
+            }
             // A forced limit applies to both passes. The larger opaque
             // roster must still have room for one shared ID per point.
             return Ok(ids.max(points));
@@ -108,6 +136,10 @@ impl Window {
 }
 
 pub(super) struct Feedback {
+    #[cfg(test)]
+    pub selector: Option<(Selector, u32)>,
+    #[cfg(test)]
+    pub oversized: Arc<AtomicU32>,
     pub fade: bool,
     staging: Buffer,
     // A late callback after device recreation, pass replacement or
@@ -125,6 +157,10 @@ impl Feedback {
 
     pub fn new(device: &RenderDevice, fade: bool) -> Self {
         Self {
+            #[cfg(test)]
+            selector: None,
+            #[cfg(test)]
+            oversized: Arc::default(),
             fade,
             staging: device.create_buffer(&BufferDescriptor {
                 label: Some("Tile list demand"),
@@ -143,6 +179,10 @@ impl Feedback {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
                 (value < PENDING).then_some(IDLE)
             });
+        #[cfg(test)]
+        if let Some((selector, _)) = &mut self.selector {
+            selector.observe(demand.ok().map(|_| self.oversized.load(Ordering::Relaxed)));
+        }
         let next = demand.map_or(ids, |n| self.window.observe(ids, points, n));
         Ok(next.max(initial(points)?))
     }
@@ -155,8 +195,8 @@ impl Feedback {
         {
             return;
         }
-        // The last header is the global bin. Add its block base, local
-        // exclusive offset and count, including on a recoverable miss.
+        // The last header ends the prefix, including on a recoverable miss.
+        // In the padded flat trial the global bin precedes empty headers.
         for (slot, offset, size) in [
             (Slot::Status, 0, 4),
             (Slot::Sums, 4, 4),
@@ -165,6 +205,24 @@ impl Feedback {
             let src = &buffers[&slot];
             encoder.copy_buffer_to_buffer(src, src.size() - size, &self.staging, offset, size);
         }
+        #[cfg(test)]
+        let oversized = self.selector.map(|(_, first)| {
+            // First non-fine bin's exclusive prefix. Subtract it from total
+            // demand to count all regional and global IDs before recovery.
+            for (slot, src, dst) in [
+                (Slot::Sums, first / 256 * 4, 16),
+                (Slot::Headers, first * 8, 20),
+            ] {
+                encoder.copy_buffer_to_buffer(
+                    &buffers[&slot],
+                    u64::from(src),
+                    &self.staging,
+                    dst,
+                    4,
+                );
+            }
+            self.oversized.clone()
+        });
         let read = self.staging.clone();
         let sample = self.sample.clone();
         encoder.map_buffer_on_submit(&self.staging, MapMode::Read, .., move |result| {
@@ -172,12 +230,18 @@ impl Feedback {
             if result.is_ok() {
                 if let Ok(bytes) = read.slice(..).get_mapped_range() {
                     let [status, base, local, shared]: [u32; 4] =
-                        bytemuck::pod_read_unaligned(&bytes);
+                        bytemuck::pod_read_unaligned(&bytes[..16]);
                     if matches!(status, 0 | 2) {
                         demand = base
                             .checked_add(local)
                             .and_then(|n| n.checked_add(shared))
                             .unwrap_or(IDLE);
+                        #[cfg(test)]
+                        if let Some(signal) = oversized {
+                            let [block, offset]: [u32; 2] =
+                                bytemuck::pod_read_unaligned(&bytes[16..]);
+                            signal.store(demand - block - offset, Ordering::Relaxed);
+                        }
                     }
                 }
                 read.unmap();
@@ -190,6 +254,25 @@ impl Feedback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routing_only_changes_on_completed_feedback() {
+        let mut s = Selector::default();
+        for (count, expected) in [
+            (None, false),
+            (Some(0), false),
+            (Some(1), true),
+            (Some(0), true),
+            (None, true),
+            (Some(64), true),
+            (Some(0), true),
+            (Some(0), false),
+            (None, false),
+        ] {
+            s.observe(count);
+            assert_eq!(s.regional, expected);
+        }
+    }
 
     #[test]
     fn initial_ids_are_bounded() {

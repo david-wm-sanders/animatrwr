@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.7F next](#97f--choose-flat-or-regional-bins-per-view) on `feature/ultra-benchmark`. Compare adaptive selection with both fixed routes after the [9.7E review](#97e-results). Ordinary Ultra and strict timings still use fixed capacity. Keep the 2 GiB budget and Auto policy. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [Regional 64 is now the production default](#regional-64-promotion) on `feature/ultra-benchmark`. Review the isolated checks. The unusually fast flat contour measurement remains unexplained. Ordinary Ultra and strict timings still use fixed capacity. Keep the 2 GiB budget and Auto policy. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -65,7 +65,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
-| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Qualification verified](#97d-results) · [E · Regional trial verified](#97e-results) · [F · Select a route](#97f--choose-flat-or-regional-bins-per-view) |
+| 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Qualification verified](#97d-results) · [E · Regional trial verified](#97e-results) · [F · Selector reviewed](#97f-results) · [Regional 64](#regional-64-promotion) |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4571,11 +4571,96 @@ The 1440p zoom p95 improved by 0.857 ms on Vulkan and 0.834 ms on DX12. Neither 
 
 Decide whether switching buys enough to justify a second set of pipelines. Compare always flat 64, always regional 64 and adaptive routing. Keep ordinary Ultra unchanged during the trial.
 
-- [ ] **F.1 · Select without waiting.** Start flat. Reuse completed GPU feedback to detect oversized footprints, distinguishing the regional lists from the last global bin. Add hysteresis, keep the last choice while feedback is pending, and avoid reallocating on switches. Keep capacity decisions independent. Test transitions and limits.
-- [ ] **F.2 · Check moving views.** Compare raw winners, depth and outlined samples against flat 64 on both APIs. Include zoom in and out, camera cuts, a fading surface, and overflow. Record transitions, feedback delay and the frequency of capacity misses.
-- [ ] **F.3 · Measure and decide.** Use supervised Vulkan and DX12 runs at 1080p and 1440p. Compare E’s grids, close-up, mixed crowd and motion with matched warm-ups, control pairs and reversed order. Measure contours separately from shading. Report median, p95, noise, switching overhead, memory and remaining limits.
+- [x] **F.1 · Select without waiting.** Start flat. Reuse completed GPU feedback to detect oversized footprints, distinguishing the regional lists from the last global bin. Add hysteresis, keep the last choice while feedback is pending, and avoid reallocating on switches. Keep capacity decisions independent. Test transitions and limits.
+- [x] **F.2 · Check moving views.** Compare raw winners, depth and outlined samples against flat 64 on both APIs. Include zoom in and out, camera cuts, a fading surface, and overflow. Record transitions, feedback delay and the frequency of capacity misses.
+- [x] **F.3 · Measure and decide.** Use supervised Vulkan and DX12 runs at 1080p and 1440p. Compare E’s grids, close-up, mixed crowd and motion with matched warm-ups, control pairs and reversed order. Measure contours separately from shading. Report median, p95, noise, switching overhead, memory and remaining limits.
 
 **Review after F** — Prefer always regional if its common-case cost is negligible or switching adds more cost than it saves. Prefer adaptive only if it reliably preserves the close-up wins and protects distant grids. Keep flat if neither qualifies. Decide together before production changes.
+
+##### 9.7F results
+
+**Design.** The [supervised selector trial](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/routing/selector.rs) starts each camera pass on flat 64. A single oversized point makes the flat contour pass consider every block, so one completed non-zero sample enables regional 64. Two consecutive completed zero samples restore flat. Pending feedback holds the choice. The opaque batch and a private fade each have their own history. Both shaders are warmed before measuring a switch.
+
+The [feedback callback](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) already has total demand. Two additional 4-byte copies give the block base and local prefix of the first non-fine header. Subtraction gives the number of oversized **IDs**, which can exceed the number of oversized points. Only zero versus non-zero matters here. The selector reuses the same asynchronous map. It reads the original prefix even during overflow. The test reserves 24 bytes for staging, including the extra eight bytes. Both fixed controls omit the extra copies. All routes use D’s adaptive capacity policy independently of the routing decision.
+
+**Switching.** Adaptive reserves E’s regional header space throughout. The flat shader uses the first header after the fine bins for its global list, leaving the remaining headers empty. The full scan therefore still reports the correct total. Switching reuses the same ID, header and output buffers. There is no readback wait for routing and no unbounded retry. The serial harness drains GPU work for measurement. Feedback can arrive later in interactive use.
+
+**Correctness.** The [motion trace](ref/plan_00025_97f_trace.csv) holds the running cowboy at E’s frame 45 pose. Move the camera from 320 to 16 units and back over 32 frames, cut to distance 24 for eight frames, then back to 320 for eight. All three routes matched the raw winner, depth and outlined hash at 12 checkpoints per run, including the frames either side of the cuts. The two APIs matched each other. The 48-frame trace used regional bins on 22 frames at 1080p and 24 at 1440p. With zero-based numbering, the cut on frame 32 switched to regional on 33 and the return on 40 switched back on 42. Each timed replay made exactly four switches. The zoom test held slot capacities and buffer identities steady.
+
+There were no natural misses in 4,608 measured moving frames across the three modes, including flat controls. Peak demand on the adaptive trace reached 74,495 IDs at 1080p and 86,230 at 1440p against 123,072 reserved. The [fixed-scene checks](ref/plan_00025_97f_checks.csv) compare the same poses and cameras against E’s hashes. The fade case checks a separate private pass. The one-ID-per-point stress test forces recovery on zoom and fade, three frames each per API and resolution.
+
+**Timing.** Three flat/flat controls precede all six permutations of the three modes. Each [leg](ref/plan_00025_97f_legs.csv) warms 48 frames and measures 48. The table gives paired changes from flat in milliseconds. Negative favours the candidate. Columns show **always regional / adaptive**. Median columns also give the largest absolute flat/flat difference as a noise reference. The p95 uses the 46th sorted frame per leg. These are medians of paired differences across the six orders.
+
+| Resolution | Camera | Vulkan median / control | Vulkan p95 | DX12 median / control | DX12 p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p | Full | +0.766 / +0.789 / 0.058 | +0.786 / +0.800 | −0.043 / −0.009 / 0.092 | −0.126 / −0.051 |
+| 1080p | Partial | +0.796 / +0.758 / 0.179 | +0.836 / +0.911 | +0.617 / +0.688 / 0.396 | +0.725 / +0.726 |
+| 1080p | Zoom | +0.340 / +0.359 / 0.171 | +0.243 / −0.049 | +0.270 / +0.400 / 0.608 | +0.071 / +0.297 |
+| 1080p | Fade | −0.048 / −0.042 / 0.191 | +0.085 / +0.069 | −0.310 / −0.241 / 0.105 | −0.292 / −0.313 |
+| 1080p | Mixed 100 | +0.542 / +0.599 / 0.134 | +0.650 / +0.625 | +0.324 / +0.259 / 0.018 | +0.334 / +0.063 |
+| 1080p | Motion | +0.582 / +0.614 / 0.116 | +0.116 / +0.103 | +0.749 / +0.688 / 0.192 | +0.314 / +0.401 |
+| 1440p | Full | −0.007 / +0.078 / 0.085 | +0.107 / +0.144 | −0.027 / −0.033 / 0.104 | +0.030 / +0.109 |
+| 1440p | Partial | +0.043 / −0.061 / 0.172 | +0.113 / −0.139 | −0.038 / −0.026 / 0.080 | −0.166 / −0.091 |
+| 1440p | Zoom | −0.819 / −0.814 / 0.368 | −0.698 / −0.876 | −0.899 / −0.812 / 0.087 | −0.700 / −0.732 |
+| 1440p | Fade | −1.375 / −1.460 / 0.321 | −1.425 / −1.434 | −1.603 / −1.640 / 0.509 | −1.556 / −1.697 |
+| 1440p | Mixed 100 | −0.600 / −0.490 / 0.017 | −0.710 / −0.666 | −0.618 / −0.597 / 0.151 | −0.601 / −0.452 |
+| 1440p | Motion | −0.142 / −0.089 / 0.236 | −0.537 / −0.469 | −0.097 / −0.033 / 0.280 | −0.541 / −0.680 |
+
+**Where E’s results held.** The 1440p regional route saved 0.819 ms on Vulkan and 0.899 ms on DX12 at the original zoom, and 0.600 and 0.618 ms when one of 100 characters was close. All six orders favoured regional over flat in each case. [GPU intervals](ref/plan_00025_97f_passes.csv) average two medians of 12 separately profiled frames in opposite order. Zoom contour time fell from 2.145 to 1.674 ms and 2.139 to 1.674 ms respectively. The private fade’s Vulkan shading interval actually rose from 1.129 to 1.384 ms, but its contour interval fell from 2.153 to 0.973 ms.
+
+**DX12 full grid.** At 1440p E’s +0.163 ms slowdown did not repeat. The original two-route test rerun with this binary returned −0.043 ms against 0.337 ms control variation. A fresh three-way repeat returned +0.004 ms against 0.132 ms, with regional faster in three of six orders. That leaves the original observation unresolved. No reliable win for the selector here.
+
+**1080p discrepancy.** On the Vulkan full grid the first comparison measured 0.236 ms for flat contours and 0.855 ms with adaptive, even though the latter also ran flat shaders in all timed frames. The first run compared native sizes. Changing the header reservation also replaces the per-view scratch buffers between legs. These replacements are outside the timed intervals, but the resulting buffers persist throughout the measurement.
+
+**Hold allocation constant.** In a second build (`2C3614A845A6`), set `RWR_SHARED_SCRATCH=1` and keep one regional-sized directory throughout. The fixed flat shader now has the same empty tail as adaptive on distant frames. Check the IDs of the headers, pooled IDs, scene depth, raw samples and output after every comparison leg. All measured modes must use the same physical buffers. Repeat every 1080p case and the 1440p full grid and motion, using [the same wall-time protocol](ref/plan_00025_97f_shared_legs.csv) and [separate timestamps](ref/plan_00025_97f_shared_passes.csv).
+
+On Vulkan at 1080p the full-grid contour medians now agree to within 0.004 ms (flat 0.785, regional 0.789, adaptive 0.787). The previous flat result was faster than **all three** of these. Matching allocations isolates shader choice but does not establish why the native layouts differed. Buffer placement, order and driver state remain possible explanations. The selector itself always reserves the larger directory, so it cannot recover a benefit that depends on the smaller allocation.
+
+| Resolution | Camera | Vulkan median / control | Vulkan p95 | DX12 median / control | DX12 p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p | Full | −0.002 / +0.045 / 0.098 | −0.021 / +0.008 | +0.009 / +0.040 / 0.034 | −0.050 / −0.002 |
+| 1080p | Partial | −0.058 / −0.044 / 0.055 | −0.135 / −0.001 | +0.031 / −0.010 / 0.244 | −0.064 / −0.089 |
+| 1080p | Zoom | −0.046 / −0.059 / 0.067 | +0.031 / −0.026 | −0.280 / −0.271 / 0.064 | −0.284 / −0.380 |
+| 1080p | Fade | −0.113 / −0.183 / 0.102 | −0.128 / −0.060 | −0.340 / −0.330 / 0.105 | −0.353 / −0.345 |
+| 1080p | Mixed 100 | −0.048 / −0.032 / 0.053 | +0.010 / +0.018 | −0.092 / −0.096 / 0.115 | −0.089 / −0.111 |
+| 1080p | Motion | +0.006 / +0.026 / 0.089 | −0.046 / −0.179 | −0.022 / −0.035 / 0.226 | −0.205 / −0.270 |
+| 1440p | Full | −0.037 / +0.000 / 0.186 | −0.057 / +0.098 | +0.041 / +0.009 / 0.315 | +0.065 / −0.011 |
+| 1440p | Motion | −0.084 / −0.088 / 0.154 | −0.369 / −0.262 | −0.047 / −0.009 / 0.258 | −0.473 / −0.463 |
+
+The [shared-buffer checks](ref/plan_00025_97f_shared_checks.csv) reproduced all corresponding hashes and all 192 rows of the adaptive motion trace. Both series together had zero capacity misses in 9,216 measured moving frames and 36 successful deliberately forced recoveries. All supervisor guards passed. Peak board growth was 1,504 MiB for native layouts and 991 MiB for the shared series. The case sets differ, so these process-level peaks cannot establish per-route memory savings.
+
+[Switch-frame intervals](ref/plan_00025_97f_shared_switches.csv) compare the same camera positions on all three routes. Average the four transitions within each leg, then take the median over six orders. At 1440p the fixed regional and adaptive times were 3.765 and 3.968 ms on Vulkan, 4.088 and 4.099 ms on DX12. At 1080p they were 2.024 and 1.940 ms on Vulkan, 2.928 and 2.952 ms on DX12. These include rendering the scene. No consistent benefit from switching emerged.
+
+**Recommendation for review.** Carry regional 64 forward as the production candidate. It preserves the existing 64-reference ceiling. Both candidates remove most global traversal on close-ups and neither needs extra ID capacity for the sampled grids. Adaptive adds two copies, delayed decisions, a second pipeline set and state per camera pass without a consistent grid win. Keep the shipping route flat until review. Before promotion compare isolated flat and regional starts at 1080p, one layout per process, including the first allocation and after resizing. Record contour times and buffer reuse. Separate that question from any decision about D’s adaptive ID allocation.
+
+**Reproduce.** Based on `1a86de6` with the F working changes, use E’s release build command and D’s supervisor budgets on the RTX 5070 Ti with 4× MSAA, HDR Ultra, Standard contours and the installed vanilla catalogue. Use exact ignored test `render::raster::tests::plugin::routing::selector::compare` on both Vulkan and DX12 (DXC). The native layout build preceded the added shared-buffer assertions and eight settling updates. Its test executable SHA-256 starts with `25DBBC3AA746`. Set `RWR_VIEW_WIDTH` to 2560 then 1920 and `RWR_SCENE` to `motion`, `fade`, `zoom`, `full`, `partial` or `crowd100`. Give each process a fresh directory under `target/gpu-benchmark/97f/`. Exclude the 320 px pilots. Repeat DX12 full at 2560 separately with E’s `confirm_routes` and F’s `compare`. All wall intervals are supervised, serial and headless. They do not predict displayed FPS.
+
+Formatting, locked workspace all-target check, and strict all-target renderer Clippy with and without `visibility-probe` passed. The default renderer suite passed 275 including doctests, with 129 ignored. GPU tests ran separately. No interactive `cargo dev` check or public API change.
+
+##### Regional 64 promotion
+
+- [x] Make regional 64 the ordinary Ultra layout for both opaque and private fade passes. Keep the 64-ID bound and existing storage binding requirements. Keep adaptive routing and allocation as experiments.
+- [x] Verify isolated starts and restored viewports on Vulkan and DX12. Compare raw samples, contours and timings with flat 64. Check the GPU buffer identities during each measurement.
+- [x] Confirm the production path against close-ups, depth ties and fades. Record limits and remaining work.
+
+The user approved regional 64 after the F comparison. The [camera layout](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) budgets the extra headers, cursors and block prefixes. Count, scatter, shading and contours use the same directory. Ordinary Ultra keeps its existing fixed allocation and eight storage buffers at shading. Only the supervised recovery variant reads a ninth storage binding. The adaptive capacity trial keeps its historical flat control. No changes to Auto graphics selection, the camera budget or exports.
+
+**Isolated check.** Use the E release build command and D supervisor settings. Run `render::raster::tests::plugin::routing::production` in a fresh process per case, with the ordinary fixed-capacity path. Set `RWR_FLAT_CONTROL=1` for the previous flat shader and directory. With `RWR_RESIZE=1` change the viewport to 160 × 90 and back before timing, leaving the target intact. Check the raw and outlined hash before and after the excursion. Warm 60 frames after startup or restoration, measure 96 serial updates and take separate GPU timestamps over 12 further frames. Verify the same five buffer handles survive each timing interval. This measures steady use following allocation, excluding allocation time itself.
+
+[Production runs](ref/plan_00025_97_production.csv) used the same GPU, backends, catalogue and camera settings as F. The release test executable SHA-256 was `48AAAF3861B503F0938F166A3924C52EA3502FAC5CF50ACBAE302A6ED0BC0508`. All 30 comparisons matched the earlier raw and outlined hashes. Each backend ran the 1080p full grid eight times, plus partial, zoom, fade and crowd100 at 1080p and zoom, giant and ties at 1440p. Both 320 px resize pilots are excluded. All 32 supervised processes passed recovery checks. Peak board usage rose by at most 1,002 MiB above idle.
+
+Each cell below averages two run medians. The 1080p full grid ran flat, regional, regional, flat on initial allocation and in reverse order by strategy with viewport restoration.
+
+| API | 1080p full grid | Frame ms flat → regional | Contour ms flat → regional |
+| --- | --- | ---: | ---: |
+| Vulkan | Initial | 2.572 → 2.589 | 0.834 → 0.834 |
+| Vulkan | Restored | 2.619 → 2.639 | 0.839 → 0.838 |
+| DX12 | Initial | 2.972 → 2.877 | 0.843 → 0.845 |
+| DX12 | Restored | 2.881 → 3.027 | 0.841 → 0.842 |
+
+**Decision.** Keep regional 64. The original 0.236 ms flat contour time remains unexplained. The isolated runs show no repeatable contour penalty, even when each strategy gets its own allocation. Buffer IDs verify object reuse within a run and cannot establish physical placement in GPU memory. Whole-frame differences varied, particularly on DX12 where regional was 0.095 ms quicker initially and 0.146 ms slower after restoration. These are headless results on one card.
+
+Formatting, locked workspace all-target check and strict renderer Clippy with and without `visibility-probe` passed. The default renderer suite passed 276 tests including doctests, with 130 ignored. The supervised runs above were separate. Interactive `cargo dev` remains with the user.
 
 ## Stage 10 — Evaluate a reusable renderer
 
@@ -4625,6 +4710,8 @@ Decide whether switching buys enough to justify a second set of pipelines. Compa
 | 9.7C · Recovery | [Paired GPU checks](#97c-results) based on `ed90b45` | Carried direct recovery and the adaptive pool into D. |
 | 9.7D · Integrated scale | [Replays, viewer and stress tests](#97d-results) based on `8123583` | Carried the flat 64-tile route and direct recovery into E as the control. |
 | 9.7E · Regional bins | [Seven routes and warmed pairs](#97e-results) from `e03dabc` | Flat 64 remains the default. Approved testing adaptive selection in F before deciding on regional 64. |
+| 9.7F · Routing selector | [Motion, shared scratch and three-way timings](#97f-results) from `1a86de6` | Approved regional 64 as the production default. Keep capacity unchanged. |
+| 9.7 · Production | [Isolated route and viewport checks](#regional-64-promotion) from `1a86de6` with 9.7F changes | Regional 64 enabled. No repeat of the 1080p contour gap. |
 | E · Integration and reuse | | |
 
 ## Future possibilities

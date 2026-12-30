@@ -52,6 +52,7 @@ pub(super) enum Access {
 use Access::{Read, Texture, Uniform, Write};
 
 pub(super) type Entry = (u32, Slot, Access);
+#[cfg_attr(test, derive(Clone))]
 pub(super) struct Stage {
     pub bindings: &'static [Entry],
     pub groups: fn(&layout::Layout) -> UVec3,
@@ -96,6 +97,7 @@ fn layout(
     BindGroupLayoutDescriptor::new(label, &entries)
 }
 
+#[cfg_attr(test, derive(Clone))]
 pub(super) struct Pipelines {
     stages: Vec<Stage>,
     present: CachedRenderPipelineId,
@@ -147,6 +149,11 @@ const BIN: &[Entry] = &[
     (16, Region, Read),
 ];
 const FLAGS: &[&str] = &["MAIN_ONLY", "LOCAL_OFFSETS", "SINGLE_VIEW"];
+// Layout and shaders must agree on the global header. The historical
+// adaptive-capacity experiment retains its flat control.
+pub(super) const fn routing(adaptive: bool) -> &'static [&'static str] {
+    if adaptive { &[] } else { &["REGIONAL"] }
+}
 const RECOVERY_BIN: &[Entry] = &[
     (3, Records, Write),
     (4, Cursors, Write),
@@ -159,8 +166,9 @@ const RECOVERY_BIN: &[Entry] = &[
 ];
 
 impl Pipelines {
+    #[cfg(test)]
     pub fn queue(cache: &PipelineCache, server: &AssetServer, adaptive: bool) -> Self {
-        Self::queue_with(cache, server, adaptive, &[])
+        Self::queue_with(cache, server, adaptive, routing(adaptive))
     }
 
     pub(super) fn queue_with(
@@ -176,18 +184,19 @@ impl Pipelines {
                          bindings: &'static [Entry],
                          groups: fn(&layout::Layout) -> UVec3| {
             #[cfg(test)]
-            let bindings = if name == "shade_candidates" && routing.contains(&"REGIONAL") {
-                // Recovery may collapse the regional lists. Only that shader
-                // needs the final global cursor as an additional binding.
-                const REGIONAL: &[Entry] = &{
-                    let mut entries = [(4, Cursors, Write); SHADE.len() + 1];
-                    entries.split_at_mut(SHADE.len()).0.copy_from_slice(SHADE);
-                    entries
+            let bindings =
+                if adaptive && name == "shade_candidates" && routing.contains(&"REGIONAL") {
+                    // Recovery may collapse the regional lists. Only that shader
+                    // needs the final global cursor as an additional binding.
+                    const REGIONAL: &[Entry] = &{
+                        let mut entries = [(4, Cursors, Write); SHADE.len() + 1];
+                        entries.split_at_mut(SHADE.len()).0.copy_from_slice(SHADE);
+                        entries
+                    };
+                    REGIONAL
+                } else {
+                    bindings
                 };
-                REGIONAL
-            } else {
-                bindings
-            };
             let extra = if flags.contains(&"SINGLE_VIEW") {
                 routing
             } else {

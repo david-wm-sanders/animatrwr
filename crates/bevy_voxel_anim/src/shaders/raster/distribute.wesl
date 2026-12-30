@@ -93,7 +93,7 @@ fn visit_range(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
     @if(BROADCAST_BASE || SKIP_EMPTY) var header = headers[tile];
     // Leave only the candidate walk. Even empty tiles must still reach
     // the caller's barrier and publish zero winners over the previous frame.
-    @if(REGIONAL) if rejected == 2u {
+    @if(REGIONAL && RECOVER) if rejected == 2u {
         // Only oversized candidates were scattered. Their entries start at
         // zero and a collapsed global list uses its actual scatter count.
         let extent = regions[0].extent;
@@ -108,8 +108,8 @@ fn visit_range(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
         }
     }
     @if(SKIP_EMPTY) if header.count == 0u { return; }
-    @if(REGIONAL) if rejected == 0u { header.offset += sums[tile / BLOCK]; }
-    @if(SKIP_EMPTY && LOCAL_OFFSETS && !REGIONAL) header.offset += sums[tile / BLOCK];
+    @if(REGIONAL && RECOVER) if rejected == 0u { header.offset += sums[tile / BLOCK]; }
+    @if(SKIP_EMPTY && LOCAL_OFFSETS && (!REGIONAL || !RECOVER)) header.offset += sums[tile / BLOCK];
     // On a capacity miss the shared bin is the only list in the pool.
     @if(RECOVER && !REGIONAL) if rejected == 2u { header.offset = 0u; }
     // 8D review. Only packed shading gives all active lanes the same tile.
@@ -200,7 +200,7 @@ fn shade_candidates(@builtin(workgroup_id) group: vec3<u32>,
         workgroupBarrier();
         if active_tile { visit_tail(tile, origin, lane); }
     }
-    @if(REGIONAL) if live && (rejected == 0u || rejected == 2u) {
+    @if(REGIONAL) if active_tile || (live && rejected == 2u) {
         visit(region_bin(region.extent, group.xy), origin, lane, false, 0u, TILE, LANES);
         visit(arrayLength(&headers) - 1u, origin, lane, false, 0u, TILE, LANES);
     }

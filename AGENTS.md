@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00025 · 9.7F](.agent/plans/plan_00025_compute_rasterisation.md#97f--choose-flat-or-regional-bins-per-view) · Decide between fixed and adaptive regional bins. |
+| Rendering | [00025 · Regional 64](.agent/plans/plan_00025_compute_rasterisation.md#regional-64-promotion) · Review production checks and the remaining 1080p contour question. |
 | Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 
 Follow the user's current request. Check the handover and review log against the working tree.

@@ -138,6 +138,13 @@ impl CameraPass {
         }
     }
 
+    pub fn prepare_opacity(&self, queue: &RenderQueue, alpha: Option<f32>) {
+        self.composed.store(0, Relaxed);
+        if let Some(alpha) = alpha {
+            queue.write_buffer(&self.buffers[&Slot::Opacity], 0, bytemuck::bytes_of(&alpha));
+        }
+    }
+
     pub fn update(
         &mut self,
         queue: &RenderQueue,
@@ -253,9 +260,11 @@ impl CameraPass {
                 if self.frozen_records && stage == 2 {
                     continue;
                 }
-                // Adaptive pipeline boundaries before counting, shading and contours.
+                // Shading and contours are always last. Only the adaptive
+                // capacity experiment has an extra recovery dispatch.
+                let end = self.ready.stages.len();
                 if let Some((queries, first)) = &self.stamps
-                    && let Some(i) = [3, 8, 9].iter().position(|&s| s == stage)
+                    && let Some(i) = [3, end - 2, end - 1].iter().position(|&s| s == stage)
                 {
                     pass.write_timestamp(queries, first + u32::try_from(i).unwrap());
                 }
@@ -269,6 +278,10 @@ impl CameraPass {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &*group, &[]);
             pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        }
+        #[cfg(test)]
+        if let Some((queries, first)) = &self.stamps {
+            pass.write_timestamp(queries, first + 3);
         }
         drop(pass);
         if let Some(feedback) = &self.feedback {

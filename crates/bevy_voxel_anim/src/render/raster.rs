@@ -136,7 +136,9 @@ pub(super) struct Views {
     #[cfg(test)]
     test_group_limit: Option<u32>,
     #[cfg(test)]
-    test_routing: &'static [&'static str],
+    test_routing: Option<&'static [&'static str]>,
+    #[cfg(test)]
+    test_flat: Option<pipelines::Pipelines>,
     // The renderer and strict LAB BENCH stay fixed until qualification.
     #[cfg(any(test, feature = "visibility-probe"))]
     trial: Option<capacity::Trial>,
@@ -380,6 +382,23 @@ fn check_device(features: WgpuFeatures, limits: &WgpuLimits) -> Result<(), Issue
     Ok(())
 }
 
+fn check_camera(
+    camera: &ExtractedCamera,
+    view: &ExtractedView,
+    settings: &Camera3d,
+    msaa: Msaa,
+) -> Result<(), Issue> {
+    if camera.schedule != Core3d.intern()
+        || msaa.samples() != 4
+        || view.target_format != TextureFormat::Rgba16Float
+        || !TextureUsages::from(settings.depth_texture_usages)
+            .contains(TextureUsages::TEXTURE_BINDING)
+    {
+        return Err(Issue::Camera);
+    }
+    Ok(())
+}
+
 impl Views {
     fn select(
         &mut self,
@@ -393,14 +412,7 @@ impl Views {
         budget: u64,
         reserved: &mut Vec<layout::Reservation>,
     ) -> Result<(), Issue> {
-        if camera.schedule != Core3d.intern()
-            || msaa.samples() != 4
-            || view.target_format != TextureFormat::Rgba16Float
-            || !TextureUsages::from(settings.depth_texture_usages)
-                .contains(TextureUsages::TEXTURE_BINDING)
-        {
-            return Err(Issue::Camera);
-        }
+        check_camera(camera, view, settings, *msaa)?;
         let device = &inputs.device;
         check_device(device.features(), limits)?;
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
@@ -431,6 +443,9 @@ impl Views {
         let trial = self.trial;
         #[cfg(not(any(test, feature = "visibility-probe")))]
         let trial: Option<capacity::Trial> = None;
+        let routing = pipelines::routing(trial.is_some());
+        #[cfg(test)]
+        let routing = self.test_routing.unwrap_or(routing);
         let layers = self.states.entry(id).or_default();
         if trial.is_some() && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {
             layers.passes.swap(0, 1);
@@ -442,15 +457,16 @@ impl Views {
         let mut used = 0;
         for (i, (rows, counts, alpha)) in opaque.into_iter().chain(fading).enumerate() {
             let fade = alpha.is_some();
-            let mut layout = layout::Layout::new(view.viewport.zw(), &counts, limits)?;
-            #[cfg(test)]
-            layout.configure_routing(self.test_routing, limits)?;
+            let mut layout =
+                layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
             let role = trial.map(|_| fade);
             let previous = layers.matching(i, role);
             let old = previous.as_ref().map(|p| p.reservation);
             if let Some(trial) = trial {
                 layout.ids = trial.choose(layout.points, previous)?;
             }
+            #[cfg(test)]
+            let selector = self.test_flat.as_ref().map(|_| layers.selector(i, role));
             let target = camera.physical_target_size.ok_or(Issue::Extent)?;
             let pages = [points, poses].map(|b| (b.id(), b.size()));
             let estimate =
@@ -458,8 +474,20 @@ impl Views {
             let (reservation, extra) =
                 capacity::admit(layout, old, trial.is_some(), reserved, budget, estimate)?;
             let pipes = self.pipes.get_or_insert_with(|| {
-                pipelines::Pipelines::queue(&inputs.cache, &inputs.server, trial.is_some())
+                pipelines::Pipelines::queue_with(
+                    &inputs.cache,
+                    &inputs.server,
+                    trial.is_some(),
+                    routing,
+                )
             });
+            // Both routes scan the full reservation. Flat uses the first
+            // non-fine header as its global bin and leaves the rest empty.
+            #[cfg(test)]
+            let pipes = match (&self.test_flat, selector) {
+                (Some(flat), Some(s)) if !s.regional => flat,
+                _ => pipes,
+            };
             let ready = pipes
                 .ready(&inputs.cache, &reservation.layout, fade)
                 .ok_or_else(|| pipes.unavailable(&inputs.cache))?;
@@ -472,15 +500,12 @@ impl Views {
             }
             layers.install(i, device, [points, poses], ready, reservation, role);
             let pass = &mut layers.passes[i];
-            pass.composed.store(0, Relaxed);
-            if let Some(alpha) = alpha {
-                inputs.queue.write_buffer(
-                    &pass.buffers[&pipelines::Slot::Opacity],
-                    0,
-                    bytemuck::bytes_of(&alpha),
-                );
+            #[cfg(test)]
+            if let Some(feedback) = &mut pass.feedback {
+                feedback.selector = selector.map(|s| (s, layout.tiles.element_product()));
             }
             let outlines = capture.and_then(|c| c.outlines).unwrap_or(*inputs.outlines);
+            pass.prepare_opacity(&inputs.queue, alpha);
             pass.update(&inputs.queue, view, &rows, &counts, outlines);
             used += 1;
         }
@@ -490,6 +515,13 @@ impl Views {
 }
 
 impl Layers {
+    #[cfg(test)]
+    fn selector(&mut self, i: usize, role: Option<bool>) -> capacity::Selector {
+        self.matching(i, role)
+            .and_then(|p| p.feedback.as_ref()?.selector)
+            .map_or_default(|(s, _)| s)
+    }
+
     fn matching(&mut self, i: usize, role: Option<bool>) -> Option<&mut pass::CameraPass> {
         self.passes
             .get_mut(i)

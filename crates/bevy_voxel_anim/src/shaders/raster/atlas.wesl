@@ -118,8 +118,8 @@ fn visit_actor(row_info: Region, b: Candidate, rank: u32, scatter: bool) {
         return;
     }
     // The single-view host cannot read a failed page back before presenting.
-    // Keep large footprints once in an extra bin shared by every tile. Thus
-    // the default caps each point at 64 references even inside the actor.
+    // A large footprint uses at most 64 regions or a single global entry.
+    // The flat comparison sends every large footprint to the global list.
     @if(SINGLE_VIEW) {
         let span = last - start + 1u;
         if span.x * span.y > FINE_LIMIT {
