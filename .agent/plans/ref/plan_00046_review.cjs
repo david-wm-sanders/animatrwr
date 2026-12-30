@@ -13,8 +13,9 @@ const depth = mode === '--depth' || !!previous;
 const palette = mode === '--palette';
 const footprint = mode === '--footprint';
 const review = mode === '--review';
+const fade = mode === '--fade';
 const blend = mode === '--blend' || footprint || review;
-const gpu = mode === '--selection' || kernels || pair || depth || palette || blend;
+const gpu = mode === '--selection' || kernels || pair || depth || palette || blend || fade;
 const frames = {}, manifest = ['backend,graphics,frame,width,height,rgba_sha256'];
 const baseline = fs.readFileSync(path.join(__dirname,'plan_00046_hashes.csv'),'utf8').trim().split(/\r?\n/);
 function add(api,graphics,name,file,rgba=fs.readFileSync(file)) {
@@ -258,6 +259,11 @@ function reviewOcclusion(api,graphics,folder) {
 for (const api of ['vulkan','dx12']) {
   for (const graphics of ['high','ultra']) {
     const folder = path.join(root, api+'-'+graphics, 'images');
+    if(fade){
+      console.log(api,graphics,'pose,palette,selection_dropped,covered_pixels,transmission,max_linear_error');
+      require('./plan_00046_fade.cjs')(folder,(...args)=>add(api,graphics,...args));
+      continue;
+    }
     if(review){
       reviewOcclusion(api,graphics,folder);
       continue;
@@ -373,7 +379,7 @@ for (const api of ['vulkan','dx12']) {
 }
 const template = gpu ? 'plan_00046_selection.html' : 'plan_00046_review.html';
 const html = fs.readFileSync(path.join(__dirname,template),'utf8');
-if (gpu && !kernels && !pair && !depth && !palette && !blend) {
+if (gpu && !kernels && !pair && !depth && !palette && !blend && !fade) {
   for (const row of baseline) {
     if (!manifest.includes(row)) throw Error('Standard mismatch '+row);
   }

@@ -36,7 +36,8 @@ const palette='vulkan-high-cross-0-red-blue' in frames;
 const blend='vulkan-high-cross-1-cyan-weighted' in frames;
 const footprint='vulkan-high-level-cyan-combined' in frames;
 const review='vulkan-high-edge-cyan-wide-combined' in frames;
-const depth=blend||palette||'vulkan-high-cross-0' in frames;
+const fade='vulkan-high-approach-0-off' in frames;
+const depth=fade||blend||palette||'vulkan-high-cross-0' in frames;
 const ownership='vulkan-high-previous-0' in frames;
 const labels=depth?['No wall','Wall · Standard','Wall · Both glows']:pair?['Cowboy','Panda','Both']:kernels?['5 taps','7 taps','9 taps']:['Standard','Unblurred','Soft glow'];
 const badges=depth?['BOTH GLOWS','OFF','4× MSAA']:pair?['RED · 12 PX','CYAN · 8 PX','DEPTH ORDER']:kernels?['BASELINE','SOFTER','WIDEST']:['OFF','DISTANCE','DISTANCE + BLUR'];
@@ -112,6 +113,30 @@ if(depth){
     $('shortcuts').textContent='Use 1, 2 and 3 for full-size views, 0 for the wall without glows and C for crops.';
   }
 }
+if(fade){
+  document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3D';
+  document.title=document.querySelector('h1').textContent='Selection glow · Camera fade';
+  document.querySelectorAll('nav button').forEach((b,i)=>{
+    b.value=['approach','reverse','near'][i];
+    b.textContent=['Cowboy in front','Panda in front','Camera travel'][i];
+  });
+  $('bg').hidden=false;
+  $('bg').setAttribute('aria-label','Palette');
+  $('bg').replaceChildren(new Option('Red + cyan','cyan'),new Option('Red + blue','blue'));
+  const actor=document.createElement('select');
+  actor.id='actor';
+  actor.setAttribute('aria-label','Selection');
+  for(const name of ['Both selected','Rear only','Front only','Standard'])actor.add(new Option(name));
+  $('bg').before(actor,' ');
+  const slider=document.createElement('label');
+  slider.innerHTML='Opacity <input type="range" id="step" min="0" max="6" value="5" style="vertical-align:middle;accent-color:#8be5d5"> <output id="alpha" for="step"></output>';
+  $('layout').after(slider);
+  $('step').oninput=render;
+  labels.splice(0,3,'Fully opaque','Current fade','Smooth reference');
+  badges.splice(0,3,'GPU','GPU','LINEAR PREVIEW');
+  $('shortcuts').textContent='Compare 100% and 99.3% to see the foreground glow drop. Select Rear only to check transmission. Press 1–3 for full frames, 0 for Standard or C for crops.';
+  document.querySelector('main > p:last-child').textContent='800 × 600 · 4× MSAA. The preview blends matched opaque and hidden GPU captures in linear colour. It illustrates a possible transition and is not a live shader.';
+}
 if(pair){
   $('bg').hidden=true;
   const scenes=[['cowboy','Cowboy in front'],['panda','Panda in front'],['apart','Separated'],['edge','Screen edge']];
@@ -124,17 +149,17 @@ if(kernels||pair){
 }
 if(kernels||pair||depth){
   labels.forEach((label,i)=>$('layout').options[i+1].text='Full · '+label);
-  if(!depth||ownership||palette||blend)$('layout').add(new Option('Full · Standard','3'));
+  if(!depth||ownership||palette||blend||fade)$('layout').add(new Option('Full · Standard','3'));
   $('layout').add(new Option('Magnify crops','zoom'));
   $('shortcuts').hidden=false;
   document.addEventListener('keydown',event=>{
     if(event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
     const keys=kernels?{5:'0',7:'1',9:'2'}:{1:'0',2:'1',3:'2'};
-    const choice=({...keys,0:depth&&!ownership&&!palette&&!blend?'1':'3',c:'all'})[event.key.toLowerCase()];
+    const choice=({...keys,0:depth&&!ownership&&!palette&&!blend&&!fade?'1':'3',c:'all'})[event.key.toLowerCase()];
     if(choice!==undefined){$('layout').value=choice;render()}
   });
 }
-let scene=review?'0':footprint?'level':palette||blend?'1':depth?'0':'cowboy', ticket=0;
+let scene=fade?'approach':review?'0':footprint?'level':palette||blend?'1':depth?'0':'cowboy', ticket=0;
 if(footprint||review)$('layout').value='zoom';
 const canvases=labels.map((title,i)=>{
   const item=document.createElement('figure');
@@ -174,6 +199,37 @@ function reviewFrames(prefix){
   });
   return [...columns.map(([name])=>base+name),base+'off'];
 }
+function fadeFrames(prefix){
+  const i=6-Number($('step').value);
+  const t=[1,.95,.75,.5,.25,.05,0][i],alpha=t*t*(3-2*t);
+  const moving=scene==='near', key=prefix+scene+'-'+i;
+  const tint=$('bg').value, reverse=scene==='reverse';
+  const variant=['pair-'+tint,reverse?'red':tint,reverse?tint:'red','off'][$('actor').selectedIndex];
+  const solid=moving?(i===0||i===6?key:key+'-solid'):prefix+scene+'-0';
+  const gone=moving?(i===0||i===6?key:key+'-gone'):prefix+scene+'-6';
+  const title=moving&&i===6?'Fully hidden':'Fully opaque';
+  $('layout').options[1].text='Full · '+title;
+  canvases[0].nextElementSibling.firstChild.textContent=title;
+  $('alpha').value=Number((alpha*100).toFixed(1))+'%';
+  return {alpha,names:[solid+'-'+variant,key+'-'+variant,gone+'-'+variant,key+'-off'],
+    caption:moving?'Default fade · '+[30.25,29.25,26.25,22.5,18.75,15.75,14.75][i]+' units from the bind axis':'Fixed camera · changing only the fade range'};
+}
+// Reference only. Interpolate resolved opaque screenshots in linear light.
+function fadePreview(front,back,alpha){
+  if(alpha===0||alpha===1)return alpha===0?back:front;
+  const linear=Array.from({length:256},(_,i)=>{
+    const v=i/255;
+    return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+  });
+  const out=new ImageData(800,600);
+  for(let i=0;i<out.data.length;i++){
+    const a=front.data[i],b=back.data[i];
+    if(a===b){out.data[i]=a;continue}
+    const l=linear[a]*alpha+linear[b]*(1-alpha);
+    out.data[i]=255*(l<=.0031308?12.92*l:1.055*l**(1/2.4)-.055);
+  }
+  return out;
+}
 async function render(){
   const now=++ticket;
   for(const button of document.querySelectorAll('button'))button.setAttribute('aria-pressed',button.value===scene);
@@ -182,7 +238,10 @@ async function render(){
   const prefix=[$('api').value,$('gfx').value,''].join('-');
   const steps=ownership?['previous-'+scene,'cross-'+scene,'wall-'+scene+'-both','wall-'+scene+'-off']:['cross-'+scene,'wall-'+scene+'-off','wall-'+scene+'-both'];
   const names=depth?steps.map(s=>prefix+s):variants.map(s=>key+s);
-  if(review){
+  const sweep=fade?fadeFrames(prefix):null;
+  if(sweep){
+    names.splice(0,names.length,...sweep.names);
+  }else if(review){
     names.splice(0,names.length,...reviewFrames(prefix));
   }else if(blend){
     const base=prefix+(['0','1','2'].includes(scene)?'cross-':'')+scene+'-';
@@ -222,6 +281,7 @@ async function render(){
   }
   const images=await Promise.all(names.map(load));
   if(now!==ticket)return;
+  if(sweep)images[2]=fadePreview(images[0],images[2],sweep.alpha);
   const detail=$('layout').value;
   const crop=detail==='all'||detail==='zoom';
   $('detail').hidden=crop;
@@ -229,6 +289,9 @@ async function render(){
   const grid=scene==='grid';
   const src=document.querySelector('#detail canvas').getContext('2d');
   let x=400,y=300;
+  // Track the receding edge of the cowboy in the live camera sweep.
+  if(fade&&scene==='near')x=[200,200,235,265,290,305,310][Number($('step').value)];
+  if(fade&&scene!=='near'&&detail==='zoom')[x,y]=scene==='approach'?[425,260]:[400,260];
   if((palette||blend)&&detail==='zoom')[x,y]=[[425,260],[394,384],[385,267]][scene]??[400,260];
   if(review&&detail==='zoom'){
     // The tilted wall hides the hand. Follow the exposed rim in each pose.
@@ -266,6 +329,7 @@ async function render(){
   if(!crop)src.putImageData(images[Number(detail)],0,0);
   const magnification=scene==='apart'&&detail==='zoom'?' · split crop':crop&&zoom>1?' · '+zoom+'× crop':'';
   $('caption').textContent=(pair||depth?'7 taps per axis':grid?'6 px · 274 actors':'12 px')+magnification+'  /  75% strength  /  running · 0.20 s';
+  if(sweep)$('caption').textContent+='  /  '+sweep.caption;
   if(palette||blend){
     $('caption').textContent+='  /  Cowboy 12 px · Panda 8 px';
     if(footprint&&scene==='level'&&crop)$('caption').textContent+='  /  Follow the gap between the orange glove and the black sleeve.';
