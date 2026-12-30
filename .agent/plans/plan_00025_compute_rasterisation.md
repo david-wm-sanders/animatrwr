@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [Review G approved and verified](#97g4--production-verification) on `feature/ultra-benchmark`. Ultra uses adaptive Regional 64 on devices with at least nine storage bindings and fixed capacity at eight. The [3 GiB budget](#97g4--3-gib-ultra-budget) passed simultaneous 4K F12 and live composition. Auto is unchanged. Continue with [9.7H.1](#97h--revisit-parallel-cpu-pose-evaluation) to separate CPU costs. [G.3](#97g3-results) matched D through 10M points, but the 5,000-actor workload still misses 60 Hz. The unusually fast flat contour measurement remains unexplained. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.7H.1 serial profiling](#97h1-results) complete on `feature/ultra-benchmark`. Review before H.2. Compare serial and worker queries within the same threaded build. Keep production serial. The 5,000-actor fixture spends more time adapting synthetic poses than evaluating them. [Review G](#97g4--production-verification) retained adaptive Regional 64 at nine or more storage bindings and fixed capacity at eight with a 3 GiB budget. The unusually fast flat contour measurement remains unexplained. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -67,7 +67,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
 | 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Qualification verified](#97d-results) · [E · Regional trial verified](#97e-results) · [F · Selector reviewed](#97f-results) · [Regional 64](#regional-64-promotion) |
 | 9.7G | [Combine Regional 64 with adaptive capacity](#97g--combine-regional-64-with-adaptive-capacity) | [G.1 · Pilots passed](#97g1-results) · [G.2 · Gameplay verified](#97g2-results) · [G.3 · Scale verified](#97g3-results) · [G.4 · Approved and verified](#97g4--production-verification) |
-| 9.7H | [Revisit parallel CPU pose evaluation](#97h--revisit-parallel-cpu-pose-evaluation) | H.1 next · Profile serial playback before testing Bevy batches, Rayon and SIMD |
+| 9.7H | [Revisit parallel CPU pose evaluation](#97h--revisit-parallel-cpu-pose-evaluation) | [H.1 measured](#97h1-results) · Review before H.2 |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -4847,7 +4847,7 @@ Repeat the 3 GiB build commands after promotion (test SHA-256 prefix `7F9FAC8D48
 
 Use the renderer selected at G review throughout. This stage owns the integrated results for [Plan 43 Stage 2](plan_00043_voxel_renderer_follow_ups.md#stage-2--find-the-ecs-crossover) and its Rayon and SIMD comparisons. [Earlier results](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) favour serial playback on the synchronised grid and parallel ranges in large standalone fixtures. They establish no production threshold.
 
-- [ ] **H.1 · Profile serial playback.** Separate clock and clip sampling, transport guides, bone matrices, bounds, pose uploads, extraction and GPU waits. Account for synthetic fixture work separately. Measure actors actually evaluated, including off-camera actors. Compare synchronised and independent clocks at matched populations of 274, 512 and 1,024, with 50 and 5,000 as controls. Include mixed rigs, pause, clip changes, blends and cold guides. Stop if the potential frame saving is negligible.
+- [x] **H.1 · Profile serial playback.** Separate clock and clip sampling, transport guides, bone matrices, bounds, pose uploads, extraction and GPU waits. Account for synthetic fixture work separately. Measure actors actually evaluated, including off-camera actors. Compare synchronised and independent clocks at matched populations of 274, 512 and 1,024, with 50 and 5,000 as controls. Include mixed rigs, pause, clip changes, blends and cold guides. Stop if the potential frame saving is negligible.
 - [ ] **H.2 · Tune Bevy batches.** Reuse the [worker prototype](../../crates/bevy_voxel_anim/src/animation/parallel.rs) with `par_iter_mut()`, worker-local scratch and ordered completion. Compare serial, Bevy’s automatic batching and fixed chunks starting at 16 actors. Bracket smaller and larger sizes, then narrow around the best range. Isolate shared guides, worker-computed bounds and 64-row upload staging in separate comparisons.
 - [ ] **H.3 · Compare Rayon.** Trial `par_chunks_mut` on contiguous actors with the same worker budget and sampling code. Include gathering, scheduling, synchronisation and ECS writeback. Avoid oversubscribing Bevy’s pools. Keep Rayon experimental unless it beats the best Bevy result across whole frames.
 - [ ] **H.4 · Test SIMD where arithmetic dominates.** Inspect compiler and glam vectorisation first. Batch the same joint across compatible actors, starting with interpolation and normalisation. Compare scalar, SIMD, workers and both together. Include packing, incomplete batches, mixed clips and divergent transport. Retain a portable scalar path. Check numerical differences around rotation thresholds before extending to matrix construction.
@@ -4856,6 +4856,55 @@ Use the renderer selected at G review throughout. This stage owns the integrated
 **Review H.** Keep production serial until a repeatable whole-frame gain justifies a change and small scenes remain responsive. Review scheduling, dependencies and any new CPU requirements separately. Leave GPU pose evaluation to [Plan 43 Stage 4](plan_00043_voxel_renderer_follow_ups.md#stage-4--evaluate-poses-on-the-gpu).
 
 For both stages follow the [supervised benchmark workflow](../skills/benchmark-lab-bench/SKILL.md). Record revision, commands, hardware, worker counts and raw summaries. Compare approved hashes first. Keep correctness captures separate from timing and report headless results separately from interactive observations.
+
+##### 9.7H.1 results
+
+Base `e8a2148` with [test-only counters](../../crates/bevy_voxel_anim/src/animation/profile.rs) and a [supervised serial fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/playback.rs). Production playback is unchanged.
+
+- [x] Qualify a 50-actor Vulkan pilot and a 274-actor DX12 pilot. Confirm the selected route and count evaluated actors independently of the camera.
+- [x] Compare the two clocks on both APIs. Measure paused, blended, cold and off-camera work.
+- [x] Isolate the synthetic 10M-point workload and decide if playback justifies a worker trial.
+
+**Reproduction.** Build the G.3 release test executable with `cargo test --release --locked -p bevy_voxel_anim --lib --no-run`. SHA-256 `6E329AEC344B411279324CF29B551F325DFDAD57FC920576F1F9DD3F6211B4EF`. Use the installed vanilla `RWR_DIR`, `RWR_VIEW_HDR=1`, `RWR_VIEW_PROFILE=ultra`, `RWR_VIEW_WIDTH=1920`, `WGPU_DX12_COMPILER=dxc` and Windows SDK 10.0.26100.0 x64 DXC on PATH. Set `RWR_POSE_CASE` to `50`, `274`, `512`, `1024`, `5000`, `dense` or `many`. Use a fresh label for each backend, case and repetition.
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case "97h1-$label" --backend $api `
+    --peak-mib 4864 --resize-mib 1536 --reserve-mib 2048 --deadline 300 `
+    --output "target/gpu-benchmark/97h1/$label" -- $exe --ignored --nocapture `
+    --test-threads=1 --exact render::raster::tests::plugin::playback::serial
+```
+
+**Method.** Core Ultra 7 265KF, one Bevy compute worker in the default test build, RTX 5070 Ti (617.42), 1080p HDR, 4× MSAA, Standard contours, 3 GiB Ultra budget and adaptive Regional 64. Use 60 Hz manual time. Cycle through the sorted vanilla models with a shared animation asset. Keep the same rigs, camera and `running` clip within each population. Start every clock at zero at speed 1, then spread start times evenly across the clip with speeds 0.75–1.25. At 274, 512 and 1,024 actors also pause the spread poses, blend into `walking` over one second and repeat independent playback at 30% camera distance. Change settings and assign clips outside the clock.
+
+Warm up 12 updates, measure 48 serial updates, then repeat with nested timers and counters. The second pass counts actual bone loops, guide requests, builds and changed pose rows. Time from update start through render preparation includes main-world systems and extraction. The final GPU wait includes poll callbacks. Pose staging measures the CPU compare and copy in `poses::upload`. Bevy queues the initialised buffer prefix when modified. Device transfer time is not isolated. Extraction wraps the whole render sub-app extraction function. Separate medians need not add up.
+
+**Evidence.** [Per-process summaries](ref/plan_00025_97h1.csv) cover two pilots and 28 measured processes. Run A alternated backend order by population. B reversed the process order. All 30 passed both boundaries and process recovery. Peak board growth was 1,512 MiB. All 9,048 sampled updates including pilots and detailed replays completed on Ultra. No image changes were proposed or compared. Keep the [G.3 hashes](ref/plan_00025_97g3.csv) for H.2 parity checks on the synthetic cases.
+
+**Vanilla playback in ms.** Each cell gives Vulkan / DX12. Use the midpoint of two run medians and the worse nearest-rank p95, excluding pilots and detailed replays. The five bind configurations share the same 15-particle, 17-stick topology. At 5,000 actors the repeated roster contains 10,515,204 points.
+
+| Evaluated | Sync playback | Independent playback | Independent frame | Independent frame p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 50 | 0.027 / 0.028 | 0.030 / 0.030 | 2.30 / 2.46 | 2.79 / 2.96 |
+| 274 | 0.147 / 0.152 | 0.154 / 0.194 | 2.63 / 3.20 | 3.19 / 3.76 |
+| 512 | 0.273 / 0.280 | 0.276 / 0.286 | 3.01 / 3.28 | 3.54 / 3.77 |
+| 1,024 | 0.527 / 0.549 | 0.558 / 0.560 | 4.25 / 4.61 | 4.70 / 5.43 |
+| 5,000 | 2.643 / 2.642 | 2.739 / 2.766 | 12.24 / 12.79 | 14.07 / 15.07 |
+
+- **Where CPU time goes.** At 5,000 independent actors, preparation took 8.12 / 8.48 ms including playback, bounds 0.72 / 0.78 ms, pose staging 0.35 / 0.37 ms and extraction 1.78 / 1.79 ms. Median changed rows reached 5,000, a 5.44 MB initialised prefix. The final wait took 3.49 ms on both. The remainder includes other ECS and render preparation work.
+- **Inside playback.** Per-actor clocks raise the measured playback time to 3.07 / 3.04 ms in the detailed replay. Subtract nested durations per frame before taking medians. The residual for iteration, clock advancement, clip lookup and particle interpolation was 0.57 / 0.56 ms. Bone direction, rotation and matrices took 2.38 / 2.36 ms excluding the guide path. Guide lookup and evaluation took 0.11 / 0.11 ms with 731 median requests and zero builds. The timers include their own overhead. Use the coarse pass for the potential saving.
+- **Culling and pause.** Partial views composed 210–212, 377–379 and 724–729 actors while evaluating 274, 512 and 1,024 respectively. At 1,024 actors the paused replay wrote no rows but still spent 0.54 ms evaluating poses on both APIs. Extraction dropped from about 0.37 to 0.11 ms. Skipping repeated paused poses would require invalidation on seeks, clip or rig edits, rotation changes and ongoing blends.
+- **Transitions.** Blending 1,024 actors took 0.96 / 0.98 ms, including work for both clips. Separately alternate a shortest-arc reset frame with local transport, switch to the first reversal (`walking`, clip 0 at 0 s), and repeat the same paused pose. Each of 12 cold frames per run built two guides. Warm repeats built none. The cold guide span at 1,024 actors was 0.33 / 0.28 ms against 0.11 / 0.10 ms warm. This is a shared cold miss, not a cache eviction stress test.
+
+**10M-point synthetic control.** Use the unchanged four-phase G.3 sequence. Its clock setter and [synthetic conversion](../../crates/bevy_voxel_anim/src/render/test_support/scale/fixture.rs) run separately from playback. The latter decomposes all 17 skin matrices per actor, interpolates each rotation towards identity and rebuilds the matrix with reduced translation.
+
+| Actors | CPU prep | Playback | Clock override | Synthetic conversion | Extraction | Frame p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 0.72 / 0.93 | 0.029 / 0.030 | <0.001 / <0.001 | 0.027 / 0.027 | 0.063 / 0.069 | 6.07 / 9.26 |
+| 5,000 | 10.84 / 10.88 | 2.73 / 2.66 | 0.013 / 0.012 | 2.90 / 2.85 | 1.83 / 1.84 | 20.04 / 19.26 |
+
+**Recommendation.** Continue to H.2 for large populations. Playback accounts for about 27% of the synthetic CPU preparation gap. The fixture conversion alone costs more. Prioritise the mixed roster for gameplay and preserve both synthetic controls. The real 5,000-actor runs met 16.67 ms p95 on this machine, the synthetic many-actor runs did not. These are short, headless serial observations. Sync always ran first, and frame timings include GPU work that changes with the poses. No crossover or parallel speedup has been established. Use a fresh serial reference with the same Bevy worker count as each candidate before comparing whole frames.
+
+**Checks.** `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict all-target renderer Clippy with and without `visibility-probe` passed. `cargo test --locked -p bevy_voxel_anim` passed 281 including doctests, with 132 ignored. The supervised release runs above exercised the new ignored test separately.
 
 ## Stage 10 — Evaluate a reusable renderer
 
@@ -4908,6 +4957,7 @@ For both stages follow the [supervised benchmark workflow](../skills/benchmark-l
 | 9.7F · Routing selector | [Motion, shared scratch and three-way timings](#97f-results) from `1a86de6` | Approved regional 64 as the production default. Keep capacity unchanged. |
 | 9.7 · Production | [Isolated route and viewport checks](#regional-64-promotion) from `1a86de6` with 9.7F changes | Regional 64 enabled. No repeat of the 1080p contour gap. |
 | 9.7G · Capacity | [Readiness review](#97g4-readiness-review) on `95c22a7` with G.4 changes | Approved the 3 GiB budget and device-based selection. The full-grid overhead is acceptable. |
+| 9.7H.1 · Serial baseline | [30 supervised processes](#97h1-results) on `e8a2148` with test instrumentation | Review pending before H.2. Separate fixture conversion from production playback. |
 | E · Integration and reuse | | |
 
 ## Future possibilities

@@ -128,7 +128,7 @@ fn pose(app: &mut App, actors: &[Entity], time: f32) {
     }
 }
 
-pub(super) fn roster(app: &mut App, clip: &bevy_rwr_assets::AnimationClip) -> (Vec<Entity>, usize) {
+pub(super) fn models() -> impl Iterator<Item = bevy_rwr_assets::VoxelModelAsset> {
     let root = std::path::PathBuf::from(std::env::var_os("RWR_DIR").unwrap())
         .join("media/packages/vanilla/models");
     let mut paths: Vec<_> = std::fs::read_dir(root)
@@ -139,14 +139,17 @@ pub(super) fn roster(app: &mut App, clip: &bevy_rwr_assets::AnimationClip) -> (V
         })
         .collect();
     paths.sort();
+    paths.into_iter().filter_map(|path| {
+        let xml = std::fs::read_to_string(path).unwrap();
+        xml.contains("<stick")
+            .then(|| bevy_rwr_assets::parse_voxel_model(&xml).unwrap())
+    })
+}
+
+pub(super) fn roster(app: &mut App, clip: &bevy_rwr_assets::AnimationClip) -> (Vec<Entity>, usize) {
     let mut actors = vec![];
     let mut points = 0;
-    for path in paths {
-        let xml = std::fs::read_to_string(path).unwrap();
-        if !xml.contains("<stick") {
-            continue;
-        }
-        let model = bevy_rwr_assets::parse_voxel_model(&xml).unwrap();
+    for model in models() {
         points += model.points.len();
         let i = u16::try_from(actors.len()).unwrap();
         let actor = spawn_actor(app, model, clip.clone(), 0.35);

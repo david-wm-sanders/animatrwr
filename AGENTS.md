@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00025 · 9.7H.1](.agent/plans/plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) · Profile serial playback and CPU preparation after [Ultra capacity promotion](.agent/plans/plan_00025_compute_rasterisation.md#97g4--production-verification). |
+| Rendering | [00025 · 9.7H.1 results](.agent/plans/plan_00025_compute_rasterisation.md#97h1-results) · Review serial playback before H.2. Compare Bevy batches with serial in the same threaded build. |
 | Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 
 Follow the user's current request. Check the handover and review log against the working tree.

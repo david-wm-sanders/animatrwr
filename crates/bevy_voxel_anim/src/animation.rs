@@ -11,6 +11,8 @@ use bevy_rwr_assets::{AnimationClip, Keyframe, VoxelAnimationAsset, VoxelModelAs
 
 #[cfg(test)]
 pub(crate) mod parallel;
+#[cfg(test)]
+pub(crate) mod profile;
 
 type Actor = (
     Entity,
@@ -36,6 +38,8 @@ pub(super) fn animate_skeletons(
     mut finished: MessageWriter<AnimationFinished>,
     mut query: Query<Actor>,
 ) {
+    #[cfg(test)]
+    let _timer = profile::PLAYBACK.start();
     sampler.configure(playback.settings());
     for actor in &mut query {
         if let Some(message) = playback.evaluate(&mut sampler, actor) {
@@ -260,6 +264,8 @@ impl PoseSampler {
             (0..model.particle_count)
                 .map(|i| outgoing.position(i).lerp(incoming.position(i), amount)),
         );
+        #[cfg(test)]
+        let _bones = profile::BONES.detail();
         for (bone, &(a, b)) in model.stick_particle_indices.iter().enumerate() {
             let pos_a = positions[a];
             let pos_b = positions[b];

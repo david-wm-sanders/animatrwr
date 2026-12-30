@@ -1,15 +1,15 @@
 # animatrwr — Voxel renderer follow-ups
 
-**Status** — Deferred research · Transferred from [Plan 18](archive/plan_00018_voxel_rendering.md) on 29 December 2026 · No experiments started
+**Status** — Stage 2 serial baseline measured in Plan 25 · Other research deferred
 
 Use this plan to pick up an unanswered question without replaying the renderer's development history. [Plan 18](archive/plan_00018_voxel_rendering.md#review-log) preserves the original comparisons. The [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) describes the current paths. Keep Auto on Low and ECS playback serial until separately reviewed.
 
 ## Handover
 
-- **Resume** — [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) will run the ECS crossover and Rayon/SIMD comparisons after 9.7G review. The separate [Stage 1](#stage-1--qualify-billboard-rendering) DX12 GPU-counted investigation remains deferred.
-- **Last verified** — `bdd522d` [transferred the open work](#review-log). [Renderer cleanup](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) records retained checks and known differences.
-- **Review** — No run pending. Stop at Review A before recommending a submission path.
-- **Next action** — Check that the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) before comparing DX12 with Vulkan. Isolate one camera first.
+- **Resume** — [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) owns the ECS crossover and Rayon/SIMD comparisons. The separate [Stage 1](#stage-1--qualify-billboard-rendering) investigation remains deferred.
+- **Last verified** — [H.1 serial profiles](plan_00025_compute_rasterisation.md#97h1-results) on `e8a2148` with test instrumentation. All five populations passed on both APIs.
+- **Review** — Check in before H.2. The crossover is still unknown.
+- **Next action** — Compare the serial and batch queries with the same worker budget. For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
 - **Known issue** — Keep DX12 GPU-counted submission out of recommendations pending [diagnosis](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). High uses CPU-counted submission.
 
 Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) for historical filters. See [High and Ultra sign-off](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review), [capture qualification](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) and [fading](plan_00041_smooth_gpu_indirect_and_model_fades.md) for related work.
@@ -19,7 +19,7 @@ Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement i
 | Stage | Question | Status |
 | --- | --- | --- |
 | [1](#stage-1--qualify-billboard-rendering) | Can we explain the DX12 failure and trust fallback and reporting? | Proposed first · Review A |
-| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | Scheduled in [9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) · Review B |
+| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | [Serial profile complete](plan_00025_compute_rasterisation.md#97h1-results) · Review B pending |
 | [3](#stage-3--reduce-pose-and-upload-work) | Can we avoid or accelerate the remaining CPU work? | Conditional |
 | [4](#stage-4--evaluate-poses-on-the-gpu) | Would GPU sampling pay for the extra data and consumers? | Conditional |
 | [5](#stage-5--check-visibility-and-sample-costs) | Can High do less work without losing coverage? | Deferred · Coordinate with Plan 34 |
@@ -42,7 +42,8 @@ Use [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-c
 
 The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) showed no parallel frame-time win. The 500–5,000 actor standalone fixtures benefited from parallel ranges. Those workloads differ. **512 actors is a test point**, and the switching threshold remains unknown.
 
-- [ ] Measure full ECS frames at 274, 512 and 1,024 evaluated actors, including off-camera actors. Narrow any crossover with intermediate counts. Compare synchronised and independent clocks, mixed rigs, pause, clip changes and cold transport guides.
+- [x] Measure serial ECS frames at 274, 512 and 1,024 evaluated actors, including off-camera actors. Compare synchronised and independent clocks, mixed rigs, pause, clip changes and cold transport guides. [H.1](plan_00025_compute_rasterisation.md#97h1-results) also measured 50 and 5,000 actors.
+- [ ] Narrow any crossover with intermediate counts after the worker comparison.
 - [ ] Compare serial playback with Bevy workers in 16-actor batches, worker-computed bounds and same-frame guide sharing. Hold worker count, renderer and uploader fixed. Measure 64-row staging separately. Reuse the [retained pose checks](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) for parity. The retired `profile_pose_scale` harness is available at `renderer-research-8a0f4b2` if needed.
 - [ ] If a crossover repeats beyond A/A variation, grow and shrink the population. Compare separate entry and exit thresholds. Check p95, guide lifetime, completion order, bounds, pose hashes and visible results.
 

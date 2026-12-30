@@ -130,6 +130,8 @@ pub(super) fn update_bounds(
     characters: Query<(&BoneBounds, &SkeletonData, &Children)>,
     mut draws: Query<RenderChild, With<SkinnedBillboard>>,
 ) {
+    #[cfg(test)]
+    let _timer = crate::animation::profile::BOUNDS.start();
     for (boxes, skeleton, children) in &characters {
         let centers = if settings.bypass_skinning {
             boxes.posed(&[Mat4::IDENTITY; MAX_BONES])

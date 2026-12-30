@@ -117,6 +117,8 @@ pub(super) fn upload(
     characters: Query<(&PoseSlot, &SkeletonData)>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
+    #[cfg(test)]
+    let _timer = crate::animation::profile::UPLOAD.start();
     let Some(mut buffer) = table.prepare(&mut buffers) else {
         return;
     };
@@ -137,6 +139,8 @@ pub(super) fn upload(
             && let Some(poses) = buffer.cast_slice_mut::<Pose>()
         {
             poses[index] = *bones;
+            #[cfg(test)]
+            crate::animation::profile::WRITES.record();
         }
     }
 }

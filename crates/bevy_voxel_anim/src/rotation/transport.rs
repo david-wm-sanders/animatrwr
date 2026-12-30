@@ -79,12 +79,15 @@ impl PoseSampler {
         }
         // Compare actual key content, including the endpoints of a reloaded asset.
         // The same path can be reused by every model with this bind direction.
+        #[cfg(test)]
+        let _guide = crate::animation::profile::GUIDES.detail();
         if let Some(guide) = self.guides.iter().rev().find(|g| g.matches(sample, stick)) {
             return guide.at(sample.time, d, base, weight);
         }
         #[cfg(test)]
         {
             self.builds += 1;
+            crate::animation::profile::BUILDS.record();
         }
         let Some(guide) = Guide::build(sample, stick, range) else {
             return base;

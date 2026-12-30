@@ -227,7 +227,7 @@ fn binding_limit_depends_on_route_and_resolution() {
     }
 }
 
-fn spawn(app: &mut App, cam: Entity, shape: Shape, w: &Workload, expansion: f32) {
+pub(super) fn spawn(app: &mut App, cam: Entity, shape: Shape, w: &Workload, expansion: f32) {
     let (mut model, clip) = running_cowboy();
     let extent = shape.extent();
     model.points.clear();
@@ -275,6 +275,7 @@ fn spawn(app: &mut App, cam: Entity, shape: Shape, w: &Workload, expansion: f32)
     app.add_systems(
         Update,
         (move |mut actors: Query<&mut AnimationPlayer>, mut step: Local<u16>| {
+            let _timer = crate::animation::profile::CLOCK_OVERRIDE.start();
             let phase = f32::from(*step % 4) * 0.25;
             let count = f32::from(u16::try_from(actors.iter().len()).unwrap());
             for (i, mut actor) in actors.iter_mut().enumerate() {
@@ -288,6 +289,7 @@ fn spawn(app: &mut App, cam: Entity, shape: Shape, w: &Workload, expansion: f32)
     app.add_systems(
         Update,
         (|mut poses: Query<&mut SkeletonData>| {
+            let _timer = crate::animation::profile::ADAPT.start();
             for mut pose in &mut poses {
                 pose.skin_matrices = adapt_synthetic(&pose.skin_matrices);
             }

@@ -1,0 +1,336 @@
+//! Plan 25 H.1. One serial Ultra host per supervised run. Rewind the
+//! players before repeating the workload with per-actor instrumentation.
+use super::{activate, demand, qualification, running_cowboy, selected};
+use crate::{
+    PoseSampler, RotationMethod, RotationSettings, VoxelRasterBudget,
+    animation::profile as meter,
+    components::{AnimationPlayer, ClipTransition, SkeletonData},
+    render::{
+        raster::Views,
+        test_support::{
+            camera::render_id,
+            scale::{Geometry, Shape, Workload},
+        },
+    },
+    spawn_voxel_character_with_playback,
+};
+use bevy::{
+    prelude::*,
+    render::{Render, RenderApp, RenderSystems},
+    time::TimeUpdateStrategy,
+};
+use bevy_rwr_assets::{VoxelAnimationAsset, parse_animation_asset};
+use gpu_benchmark::{completed, serial_wait, supervision};
+use std::{
+    sync::atomic::Ordering::Relaxed,
+    time::{Duration, Instant},
+};
+
+#[derive(Resource)]
+struct Prepared(Instant);
+
+fn install(app: &mut App) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1. / 60.,
+    )));
+    let render = app.sub_app_mut(RenderApp);
+    let mut extract = render.take_extract().unwrap();
+    render.set_extract(move |main, world| {
+        let _timer = meter::EXTRACT.start();
+        extract(main, world);
+    });
+    render
+        .insert_resource(Prepared(Instant::now()))
+        .add_systems(
+            Render,
+            (|mut t: ResMut<Prepared>| t.0 = Instant::now())
+                .after(RenderSystems::Prepare)
+                .before(RenderSystems::Render),
+        );
+}
+
+struct Scene {
+    camera: Entity,
+    count: u16,
+    end: f32,
+    reversal: (String, f32),
+}
+
+fn reversal(library: &VoxelAnimationAsset) -> (String, f32) {
+    let (cowboy, _) = running_cowboy();
+    let mut pose = SkeletonData::default();
+    for (id, clip) in library.clips.iter().enumerate() {
+        for key in &clip.keyframes {
+            let mut sampler = PoseSampler::default();
+            sampler.sample_paused_pose(&mut pose, &cowboy, clip, key.time);
+            if sampler.builds > 0 {
+                return (id.to_string(), key.time);
+            }
+        }
+    }
+    panic!("expected a local transport reversal")
+}
+
+fn roster(app: &mut App, camera: Entity, count: u16) -> Scene {
+    let path = std::path::PathBuf::from(std::env::var_os("RWR_DIR").unwrap())
+        .join("media/packages/vanilla/models/soldier_animations.xml");
+    let library = parse_animation_asset(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let end = library.clips[library.name_to_index["running"]].end_time;
+    let reversal = reversal(&library);
+    let library = app.world_mut().resource_mut::<Assets<_>>().add(library);
+    let models: Vec<_> = demand::models()
+        .map(|model| {
+            let n = model.points.len();
+            (app.world_mut().resource_mut::<Assets<_>>().add(model), n)
+        })
+        .collect();
+    assert_eq!(
+        (models.len(), models.iter().map(|m| m.1).sum::<usize>()),
+        (274, 577_013)
+    );
+    let edge = (count - 1).isqrt() + 1;
+    let centre = f32::from(edge - 1) * 0.5;
+    let mut commands = app.world_mut().commands();
+    let mut points = 0;
+    for i in 0..count {
+        let (model, n) = &models[usize::from(i) % models.len()];
+        points += n;
+        let pos = Vec3::new(
+            f32::from(i % edge) - centre,
+            0.,
+            f32::from(i / edge) - centre,
+        );
+        spawn_voxel_character_with_playback(
+            &mut commands,
+            model.clone(),
+            library.clone(),
+            Transform::from_translation(pos * 65.),
+            AnimationPlayer {
+                clip_name: "running".into(),
+                time: 0.,
+                speed: 1.,
+                playing: false,
+            },
+        );
+    }
+    app.world_mut().flush();
+    demand::grid_camera(app, camera, f32::from(edge) / 17.);
+    eprintln!("roster,{count},{points},{reversal:?}");
+    Scene {
+        camera,
+        count,
+        end,
+        reversal,
+    }
+}
+
+impl Scene {
+    fn reset(&self, app: &mut App, phase: &str) {
+        let world = app.world_mut();
+        let mut query = world.query::<(&mut AnimationPlayer, &mut ClipTransition)>();
+        assert_eq!(query.iter(world).len(), usize::from(self.count));
+        for (index, (mut player, mut transition)) in query.iter_mut(world).enumerate() {
+            let i = u16::try_from(index).unwrap();
+            let shared = phase == "sync";
+            transition.outgoing = None;
+            player.play_clip(&mut transition, "running", 0.);
+            player.time = if shared {
+                0.
+            } else {
+                f32::from(i) / f32::from(self.count) * self.end
+            };
+            player.speed = if shared {
+                1.
+            } else {
+                0.75 + f32::from(i % 11) * 0.05
+            };
+            player.playing = phase != "pause";
+            if phase == "blend" {
+                player.play_clip(&mut transition, "walking", 1.);
+            } else if phase == "cold" {
+                player.play_clip(&mut transition, &self.reversal.0, 0.);
+                player.time = self.reversal.1;
+                player.playing = false;
+            }
+        }
+    }
+
+    fn visible(&self, app: &App) -> u32 {
+        assert!(selected(app, self.camera));
+        let views = app.sub_app(RenderApp).world().resource::<Views>();
+        let layers = views.active(render_id(app, self.camera)).unwrap();
+        let [pass] = &layers.passes[..] else {
+            panic!("expected one opaque pass")
+        };
+        let layout = pass.reservation.layout;
+        assert!(layout.regional_bins > 0);
+        assert!(pass.feedback.as_ref().unwrap().selector.is_none());
+        assert_eq!(pass.composed.load(Relaxed), layout.actors);
+        layout.actors
+    }
+
+    fn sample(&self, app: &mut App, phase: &str, step: u32, detail: bool) {
+        let before = completed(app);
+        let start = Instant::now();
+        app.update();
+        let wall = start.elapsed().as_nanos();
+        let prep = (app.sub_app(RenderApp).world().resource::<Prepared>().0 - start).as_nanos();
+        let wait = serial_wait(app).as_nanos();
+        assert_eq!(completed(app), before + 1);
+        let visible = self.visible(app);
+        if phase == "partial" {
+            assert!(visible > 0 && visible < u32::from(self.count));
+        } else {
+            assert_eq!(visible, u32::from(self.count));
+        }
+        let [
+            play,
+            bones,
+            guides,
+            bounds,
+            upload,
+            clock,
+            adapt,
+            extract,
+            writes,
+            builds,
+        ] = drain();
+        assert_eq!([play.1, bounds.1, upload.1, extract.1], [1; 4]);
+        if detail {
+            assert_eq!(bones.1, u64::from(self.count));
+            if phase == "pause" {
+                assert_eq!(writes.1, 0);
+            }
+            if phase == "cold" {
+                assert!(builds.1 > 0);
+            }
+        }
+        eprintln!(
+            "pose,{phase},{step},{detail},{visible},{wall},{prep},{wait},{},{},{},{},{},{},{},{},{},{},{},{}",
+            play.0,
+            bones.0,
+            guides.0,
+            bounds.0,
+            upload.0,
+            clock.0,
+            adapt.0,
+            extract.0,
+            bones.1,
+            guides.1,
+            writes.1,
+            builds.1
+        );
+    }
+
+    fn series(&self, app: &mut App, phase: &str) {
+        for detail in [false, true] {
+            meter::DETAIL.store(detail, Relaxed);
+            if phase != "fixture" {
+                self.reset(app, phase);
+            }
+            for _ in 0..12 {
+                app.update();
+            }
+            drain();
+            for step in 0..48 {
+                self.sample(app, phase, step, detail);
+            }
+        }
+    }
+
+    fn switches(&self, app: &mut App) {
+        // Changing method clears the real sampler cache. Exclude the setup
+        // update and clip assignment, then compare the first two evaluations.
+        meter::DETAIL.store(true, Relaxed);
+        for step in 0..12 {
+            self.reset(app, "sync");
+            app.world_mut().resource_mut::<RotationSettings>().method = RotationMethod::ShortestArc;
+            app.update();
+            drain();
+            app.world_mut().resource_mut::<RotationSettings>().method =
+                RotationMethod::LocalTransport;
+            self.reset(app, "cold");
+            self.sample(app, "cold", step, true);
+            self.sample(app, "warm", step, true);
+        }
+    }
+}
+
+fn drain() -> [(u64, u64); 10] {
+    use meter::{
+        ADAPT, BONES, BOUNDS, BUILDS, CLOCK_OVERRIDE, EXTRACT, GUIDES, PLAYBACK, UPLOAD, WRITES,
+    };
+    [
+        &PLAYBACK,
+        &BONES,
+        &GUIDES,
+        &BOUNDS,
+        &UPLOAD,
+        &CLOCK_OVERRIDE,
+        &ADAPT,
+        &EXTRACT,
+        &WRITES,
+        &BUILDS,
+    ]
+    .map(meter::Meter::take)
+}
+
+#[test]
+#[ignore = "Supervised Ultra serial playback with installed vanilla assets"]
+fn serial() {
+    let case = std::env::var("RWR_POSE_CASE").unwrap();
+    let (mut app, camera) = demand::host();
+    app.insert_resource(VoxelRasterBudget(3 << 30));
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .resource_mut::<Views>()
+        .capacity_override = None;
+    install(&mut app);
+    supervision::admit(&mut app, "actors").unwrap();
+    let fixture = matches!(case.as_str(), "many" | "dense");
+    let scene = if fixture {
+        let shape = if case == "many" {
+            Shape::Many
+        } else {
+            Shape::Dense
+        };
+        let w = Workload::new(10_000_000, shape, Geometry::Shared).unwrap();
+        qualification::spawn(&mut app, camera, shape, &w, 2.8);
+        Scene {
+            camera,
+            count: u16::try_from(w.actors).unwrap(),
+            end: 0.,
+            reversal: (String::new(), 0.),
+        }
+    } else {
+        roster(&mut app, camera, case.parse().unwrap())
+    };
+    activate(&mut app, camera);
+    eprintln!(
+        "workers,{}",
+        bevy::tasks::ComputeTaskPool::get().thread_num()
+    );
+    supervision::admit_timing(&mut app, "poses").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    meter::ENABLED.store(true, Relaxed);
+    if fixture {
+        scene.series(&mut app, "fixture");
+    } else {
+        scene.series(&mut app, "sync");
+        scene.series(&mut app, "independent");
+        if matches!(scene.count, 274 | 512 | 1024) {
+            scene.series(&mut app, "pause");
+            scene.series(&mut app, "blend");
+            scene.switches(&mut app);
+            demand::grid_camera(
+                &mut app,
+                camera,
+                0.3 * f32::from((scene.count - 1).isqrt() + 1) / 17.,
+            );
+            scene.series(&mut app, "partial");
+        }
+    }
+    meter::DETAIL.store(false, Relaxed);
+    meter::ENABLED.store(false, Relaxed);
+    supervision::boundary(&mut app, "after").unwrap();
+}
