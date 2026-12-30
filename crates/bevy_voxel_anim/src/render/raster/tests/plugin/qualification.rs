@@ -1,4 +1,4 @@
-//! Plan 25, 9.7D. Reuse the 8F synthetic geometry and motion under
+//! Plan 25, 9.7D/G.3. Reuse the 8F synthetic geometry and motion under
 //! production ECS playback, visibility, camera admission and composition.
 use super::{activate, demand, recovery, running_cowboy, selected};
 use crate::{
@@ -6,7 +6,7 @@ use crate::{
     components::{AnimationPlayer, SkeletonData},
     render::{
         raster::{
-            Views, audit, capacity,
+            Views, audit, capacity, check_device,
             layout::{Layout, Reservation, charge},
             pipelines,
         },
@@ -23,7 +23,7 @@ use crate::{
 use bevy::{
     prelude::*,
     render::{
-        RenderApp,
+        Render, RenderApp, RenderSystems,
         render_resource::{BufferId, WgpuLimits},
         renderer::RenderDevice,
     },
@@ -34,6 +34,7 @@ use std::time::Instant;
 
 const BUDGET: u64 = 2 << 30;
 const HD: UVec2 = UVec2::new(1920, 1080);
+const SPLIT_LIMIT: u32 = 2048;
 
 fn reservation(
     size: UVec2,
@@ -53,7 +54,12 @@ fn reservation(
         .with_feedback()
 }
 
-fn check_scale(w: &Workload, size: UVec2, limits: &WgpuLimits, routing: &[&str]) -> Reservation {
+fn check_scale(
+    w: &Workload,
+    size: UVec2,
+    limits: &WgpuLimits,
+    routing: &[&str],
+) -> (Reservation, Layout) {
     assert!(w.actors.next_power_of_two() <= crate::poses::MAX_POSE_SLOTS);
     let points = u64::from(w.per_actor);
     assert!(u32::try_from(points * 6).is_ok());
@@ -68,17 +74,19 @@ fn check_scale(w: &Workload, size: UVec2, limits: &WgpuLimits, routing: &[&str])
     // Verify with a smaller group limit. The outgoing and incoming
     // layouts overlap, retaining the same ID pool and its mailbox.
     let split_limits = WgpuLimits {
-        max_compute_workgroups_per_dimension: 2048,
+        max_compute_workgroups_per_dimension: SPLIT_LIMIT
+            .min(limits.max_compute_workgroups_per_dimension),
         ..limits.clone()
     };
     let split = reservation(size, &counts, pages, &split_limits, routing);
+    assert!(split.layout.projection_groups.y > 1);
     let extra = split.admit(Some(view), true, &[view], BUDGET).unwrap();
     let peak = charge([view, extra].into_iter(), BUDGET).unwrap();
     eprintln!(
         "preflight,{},{},{live},{peak},{:?}",
         w.points, w.actors, view.layout
     );
-    view
+    (view, split.layout)
 }
 
 #[test]
@@ -92,8 +100,8 @@ fn preflight() {
     for shape in [Shape::Dense, Shape::Many] {
         for m in [1, 5, 10] {
             let w = Workload::new(m * 1_000_000, shape, Geometry::Shared).unwrap();
-            let flat = check_scale(&w, HD, &limits, &[]);
-            let regional = check_scale(&w, HD, &limits, pipelines::REGIONAL_64);
+            let (flat, _) = check_scale(&w, HD, &limits, &[]);
+            let (regional, _) = check_scale(&w, HD, &limits, pipelines::REGIONAL_64);
             assert_eq!(flat.layout.regional_bins, 0);
             assert_eq!(regional.layout.regional_bins, 30 * 17);
             assert_eq!(regional.layout.ids, flat.layout.ids);
@@ -207,21 +215,54 @@ fn spawn(app: &mut App, cam: Entity, shape: Shape, w: &Workload, expansion: f32)
     );
 }
 
-fn check_frame(app: &App, cam: Entity, expected: &Workload) -> u32 {
+fn check_frame(app: &App, cam: Entity, expected: Layout) -> u32 {
+    assert!(selected(app, cam));
     let views = app.sub_app(RenderApp).world().resource::<Views>();
     let layers = views.active(render_id(app, cam)).unwrap();
     let [pass] = &layers.passes[..] else {
         panic!("expected one pass")
     };
     let l = pass.reservation.layout;
-    assert_eq!((l.actors, l.points), (expected.actors, expected.points));
+    assert_eq!(l, expected);
     assert_eq!(
         pass.composed.load(std::sync::atomic::Ordering::Relaxed),
         l.actors
     );
-    let demand = pass.feedback.as_ref().unwrap().completed().unwrap();
+    let feedback = pass.feedback.as_ref().unwrap();
+    assert!(feedback.selector.is_none());
+    let demand = feedback.completed().unwrap();
     assert!(demand > 0 && demand <= l.ids);
     demand
+}
+
+// Add the marker only after the wall-time series. This synchronous host
+// includes main-world updates, extraction and preparation up to Render.
+fn profile(app: &mut App, cam: Entity, layout: Layout) {
+    #[derive(Resource)]
+    struct Prepared(Instant);
+    app.sub_app_mut(RenderApp)
+        .insert_resource(Prepared(Instant::now()))
+        .add_systems(
+            Render,
+            (|mut t: ResMut<Prepared>| t.0 = Instant::now())
+                .after(RenderSystems::Prepare)
+                .before(RenderSystems::Render),
+        );
+    let mut cpu = Vec::new();
+    let [snapshot, skin, project, bins, shade, contours, total] =
+        super::routing::profile_stages(app, cam, |app| {
+            let start = Instant::now();
+            app.update();
+            let end = app.sub_app(RenderApp).world().resource::<Prepared>().0;
+            cpu.push(end.checked_duration_since(start).unwrap().as_secs_f64() * 1000.);
+            check_frame(app, cam, layout);
+        });
+    cpu.sort_by(f64::total_cmp);
+    let mid = cpu.len() / 2;
+    let prep = cpu[mid - 1].midpoint(cpu[mid]);
+    eprintln!(
+        "scale-profile,{prep:.5},{snapshot:.5},{skin:.5},{project:.5},{bins:.5},{shade:.5},{contours:.5},{total:.5}"
+    );
 }
 
 fn qualify(shape: Shape) {
@@ -243,7 +284,16 @@ fn qualify(shape: Shape) {
     let size = view.viewport.as_ref().unwrap().physical_size;
     let flat = std::env::var_os("RWR_FLAT_CONTROL").is_some();
     let routing = if flat { &[] } else { pipelines::REGIONAL_64 };
-    let planned = check_scale(&w, size, &device.limits(), routing);
+    assert_eq!(app.world().get::<Msaa>(cam), Some(&Msaa::Sample4));
+    let limits = device.limits();
+    check_device(
+        device.features(),
+        &limits,
+        pipelines::required_storage_buffers(true, routing),
+    )
+    .unwrap();
+    let (planned, split_layout) = check_scale(&w, size, &limits, routing);
+    assert_eq!(planned.layout.actors, w.actors);
     supervision::admit(&mut app, "scale").unwrap();
     recovery::force(&mut app, None);
     if flat {
@@ -254,19 +304,15 @@ fn qualify(shape: Shape) {
     }
     spawn(&mut app, cam, shape, &w, expansion);
     activate(&mut app, cam);
-    let views = app.sub_app(RenderApp).world().resource::<Views>();
-    let actual = &views.active(render_id(&app, cam)).unwrap().passes[0];
-    assert_eq!(actual.reservation.layout, planned.layout);
-    assert!(actual.feedback.as_ref().unwrap().selector.is_none());
     let mut hashes = Vec::new();
-    for split in [false, true] {
+    for (limit, layout) in [(None, planned.layout), (Some(SPLIT_LIMIT), split_layout)] {
         app.sub_app_mut(RenderApp)
             .world_mut()
             .resource_mut::<Views>()
-            .test_group_limit = split.then_some(2048);
+            .test_group_limit = limit;
         for _ in 0..PHASE_COUNT {
             let frame = recovery::frame(&mut app, cam, "scale");
-            check_frame(&app, cam, &w);
+            check_frame(&app, cam, layout);
             hashes.push(frame[0].samples);
         }
     }
@@ -279,7 +325,7 @@ fn qualify(shape: Shape) {
         .test_group_limit = None;
     for _ in 0..12 {
         app.update();
-        check_frame(&app, cam, &w);
+        check_frame(&app, cam, planned.layout);
     }
     let inventory = audit::inspect(&app, "scale");
     assert_eq!(
@@ -295,8 +341,7 @@ fn qualify(shape: Shape) {
         let now = Instant::now();
         app.update();
         *time = now.elapsed().as_secs_f64() * 1000.;
-        assert!(selected(&app, cam));
-        ids = ids.max(check_frame(&app, cam, &w));
+        ids = ids.max(check_frame(&app, cam, planned.layout));
         peak = peak.max(
             device
                 .wgpu_device()
@@ -305,6 +350,7 @@ fn qualify(shape: Shape) {
                 .total_allocated_bytes,
         );
     }
+    profile(&mut app, cam, planned.layout);
     supervision::boundary(&mut app, "after").unwrap();
     samples.sort_by(f64::total_cmp);
     eprintln!(

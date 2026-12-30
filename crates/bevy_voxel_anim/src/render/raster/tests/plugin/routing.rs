@@ -311,6 +311,23 @@ fn render_frame(app: &mut App, cam: Entity) -> f64 {
 // timestamps only once all measured work has finished.
 fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 3] {
     let feedback = current(app, cam).feedback.is_some();
+    let [_, _, _, bins, shade, contour, _] = profile_stages(app, cam, |app| {
+        if feedback {
+            checked_update(app, cam, expected);
+        } else {
+            render_frame(app, cam);
+        }
+    });
+    [bins, shade, contour]
+}
+
+/// Six dispatch intervals and the full compute pass, excluding composition.
+pub(super) fn profile_stages(
+    app: &mut App,
+    cam: Entity,
+    mut update: impl FnMut(&mut App),
+) -> [f64; 7] {
+    const COUNT: u32 = PROFILE * 7;
     let device = app
         .sub_app(RenderApp)
         .world()
@@ -322,9 +339,9 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 3] {
             .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES)
     );
     let queries = gpu.create_query_set(&wgpu::QuerySetDescriptor {
-        label: Some("9.7E bins and shading"),
+        label: Some("Integrated raster stages"),
         ty: wgpu::QueryType::Timestamp,
-        count: PROFILE * 4,
+        count: COUNT,
     });
     let id = render_id(app, cam);
     for i in 0..PROFILE {
@@ -332,12 +349,8 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 3] {
             .sub_app_mut(RenderApp)
             .world_mut()
             .resource_mut::<Views>();
-        views.states.get_mut(&id).unwrap().passes[0].stamps = Some((queries.clone(), 4 * i));
-        if feedback {
-            checked_update(app, cam, expected);
-        } else {
-            render_frame(app, cam);
-        }
+        views.states.get_mut(&id).unwrap().passes[0].stamps = Some((queries.clone(), 7 * i));
+        update(app);
     }
     app.sub_app_mut(RenderApp)
         .world_mut()
@@ -348,7 +361,7 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 3] {
         .passes[0]
         .stamps = None;
     let queue = app.sub_app(RenderApp).world().resource::<RenderQueue>();
-    let size = u64::from(PROFILE) * 32;
+    let size = u64::from(COUNT) * 8;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("timestamps"),
         size,
@@ -356,15 +369,15 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 3] {
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&default());
-    encoder.resolve_query_set(&queries, 0..PROFILE * 4, &buffer, 0);
+    encoder.resolve_query_set(&queries, 0..COUNT, &buffer, 0);
     queue.submit([encoder.finish()]);
     let raw = read_range_on(&device, queue, &buffer, 0, size);
-    let stamps: &[[u64; 4]] = bytemuck::cast_slice(&raw);
-    [0, 1, 2].map(|i| {
+    let stamps: &[[u64; 7]] = bytemuck::cast_slice(&raw);
+    [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (0, 6)].map(|(start, end)| {
         let mut values = stamps
             .iter()
             .map(|q| {
-                let ticks = q[i + 1].checked_sub(q[i]).unwrap();
+                let ticks = q[end].checked_sub(q[start]).unwrap();
                 assert!(ticks > 0);
                 f64::from(u32::try_from(ticks).unwrap()) * f64::from(queue.get_timestamp_period())
                     / 1e6

@@ -260,11 +260,13 @@ impl CameraPass {
                 if self.frozen_records && stage == 2 {
                     continue;
                 }
-                // Shading and contours are always last. Only the adaptive
-                // capacity experiment has an extra recovery dispatch.
+                // Snapshot, skin, project, binning (including recovery),
+                // shade and contours. The middle dispatch count varies.
                 let end = self.ready.stages.len();
                 if let Some((queries, first)) = &self.stamps
-                    && let Some(i) = [3, end - 2, end - 1].iter().position(|&s| s == stage)
+                    && let Some(i) = [0, 1, 2, 3, end - 2, end - 1]
+                        .iter()
+                        .position(|&s| s == stage)
                 {
                     pass.write_timestamp(queries, first + u32::try_from(i).unwrap());
                 }
@@ -281,7 +283,7 @@ impl CameraPass {
         }
         #[cfg(test)]
         if let Some((queries, first)) = &self.stamps {
-            pass.write_timestamp(queries, first + 3);
+            pass.write_timestamp(queries, first + 6);
         }
         drop(pass);
         if let Some(feedback) = &self.feedback {

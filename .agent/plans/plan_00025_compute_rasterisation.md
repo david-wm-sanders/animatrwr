@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.7G.2](#97g2-results) passed on both backends. Continue with [G.3 integrated scale](#97g--combine-regional-64-with-adaptive-capacity) on `feature/ultra-benchmark`. [Regional 64](#regional-64-promotion) passed isolated checks. The unusually fast flat contour measurement remains unexplained. Ordinary Ultra and strict timings still use fixed capacity. Review G before [parallel CPU poses](#97h--revisit-parallel-cpu-pose-evaluation). Keep the 2 GiB budget and Auto policy. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [G.3](#97g3-results) matched D through 10M points on both backends. At 5,000 actors the 60 Hz target remains unreliable. Continue with [G.4 admission and strict reporting](#97g--combine-regional-64-with-adaptive-capacity) on `feature/ultra-benchmark`. Review [G.2 gameplay](#97g2-results) separately from synthetic scale. The unusually fast flat contour measurement remains unexplained. Ordinary Ultra and strict timings still use fixed capacity. Review G before [parallel CPU poses](#97h--revisit-parallel-cpu-pose-evaluation). Keep the 2 GiB budget and Auto policy. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -66,7 +66,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C approved](#96c--verify-capture-and-export) · [9.6D measurements](#96d--measure-the-integrated-route) |
 | 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Qualification verified](#97d-results) · [E · Regional trial verified](#97e-results) · [F · Selector reviewed](#97f-results) · [Regional 64](#regional-64-promotion) |
-| 9.7G | [Combine Regional 64 with adaptive capacity](#97g--combine-regional-64-with-adaptive-capacity) | [G.1 · Pilots passed](#97g1-results) · [G.2 · Gameplay verified](#97g2-results) · G.3 next |
+| 9.7G | [Combine Regional 64 with adaptive capacity](#97g--combine-regional-64-with-adaptive-capacity) | [G.1 · Pilots passed](#97g1-results) · [G.2 · Gameplay verified](#97g2-results) · [G.3 · Scale verified](#97g3-results) · G.4 next |
 | 9.7H | [Revisit parallel CPU pose evaluation](#97h--revisit-parallel-cpu-pose-evaluation) | After G review · Bevy batches, Rayon and SIMD |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
@@ -4670,7 +4670,7 @@ Formatting, locked workspace all-target check and strict renderer Clippy with an
 
 - [x] **G.1 · Integrate under supervision.** Reuse the [capacity policy](../../crates/bevy_voxel_anim/src/render/raster/capacity.rs) with Regional 64 for opaque and private fade passes. Keep fixed Regional 64 as the gameplay control and D’s adaptive flat route as the scale control. Leave the F routing selector off. Match layout, shader and binding checks, including the ninth storage binding for recovery. Keep the eight-binding fixed path available on devices that require it.
 - [x] **G.2 · Prove recovery and gameplay parity.** Replay [production hashes](ref/plan_00025_97_production.csv), full and partial grid motion, abrupt cuts, close zoom, fading crowds, overlaps and resizes on Vulkan and DX12. Force misses down to one ID per point. Check regional recovery and the global fallback against fixed winners, depth and outlined samples on the affected frame. Delay or drop feedback, test camera recreation and refused growth. Record recovery frequency, cost, peak allocation and any whole-view fallback separately.
-- [ ] **G.3 · Repeat integrated scale.** Extend the [qualification fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) to preflight the actual route, device limits and overlapping reservations before allocation. Repeat D’s 1M, 5M and 10M tiers at 1080p on both APIs with serial ECS, independent clocks, Standard contours and 4× MSAA. At 10M compare 50 × 200,000 with 5,000 × 2,000. Verify submitted counts, composition and hashes against [D](ref/plan_00025_97d_scale.csv). Measure fresh paired controls, including forced dispatch splitting for parity. Report CPU preparation, GPU stages, frame median and p95, frames above 16.67 ms, ID demand, allocation and board growth. Do not count a fallback as an Ultra pass.
+- [x] **G.3 · Repeat integrated scale.** Extend the [qualification fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) to preflight the actual route, device limits and overlapping reservations before allocation. Repeat D’s 1M, 5M and 10M tiers at 1080p on both APIs with serial ECS, independent clocks, Standard contours and 4× MSAA. At 10M compare 50 × 200,000 with 5,000 × 2,000. Verify submitted counts, composition and hashes against [D](ref/plan_00025_97d_scale.csv). Measure fresh paired controls, including forced dispatch splitting for parity. Report CPU preparation, GPU stages, frame median and p95, frames above 16.67 ms, ID demand, allocation and board growth. Do not count a fallback as an Ultra pass.
 - [ ] **G.4 · Review production readiness.** Compare gameplay and stress results separately. Check simultaneous views, F12 and export admission, including old and replacement buffers. Report unsupported configurations and strict benchmark behaviour. Review whether to promote adaptive capacity, restrict it to qualifying devices or retain fixed allocation. After approval, verify the selected ordinary build and strict reporting without trial overrides.
 
 **Allocation contract.** Keep [C’s policy](#97c-results) per pass. Start at four IDs per point with a 1 MiB floor capped at 64 IDs per point. Above 80% utilisation target 1.5× demand. Shrink only after 120 consecutive completed samples below one third, retaining headroom over the window peak. Feedback sizes future buffers. Current-frame correctness must survive a late sample or a failed allocation.
@@ -4717,6 +4717,54 @@ For the separate 1440p ties replay, reducing the pool to 17,307 IDs forced globa
 - Run `routing::adaptive` with `RWR_SCENE=zoom` at 320 first. Replay full, partial, zoom, fade and crowd100 at 1920, then zoom, giant and ties at 2560. Compare with [production](ref/plan_00025_97_production.csv) by backend, width and scene, ignoring repeated controls.
 - At both gameplay sizes run `recovery::recovery`, `recovery::grid`, `recovery::crowd`, `demand::adaptive_grid` and `demand::adaptive_zoom`. The CSV calls the last two motion and sweep. The fit column uses exact capacity for recovery and steady adaptive capacity for frozen cases. Minimum means one ID per point. Allocation snapshots come from held and settled checks.
 - Workspace formatting and locked all-target check passed. Strict renderer Clippy passed with and without `visibility-probe`. The default renderer suite passed 278 including doctests, with 131 ignored. The supervised cases above ran separately. No interactive review or G.3 scale timing in this step.
+
+##### 9.7G.3 results
+
+Base `49de1a0` with G.3 test instrumentation. Compare adaptive flat and adaptive Regional 64 in the same release binary.
+
+- [x] Verify preflight and actual normal and split layouts against device limits. The release preflight and both 1M-point API pilots passed. Require the exact predicted layout on every checked frame.
+- [x] Check 1M and 5M points against D on Vulkan and DX12. Both distributions and dispatch limits matched all four motion phases.
+- [x] Repeat at 10M with 50 and 5,000 actors.
+- [x] Compare fresh paired timings, split CPU and GPU costs, and report memory and 60 Hz misses.
+
+**Reproduction.** Build with `cargo test --release --locked -p bevy_voxel_anim --lib --no-run`. The measured executable’s SHA-256 was `3BED531DB28189479B31ABD1FB0398F5EE5AB198D0C6FC255F3BC7032C9B7037`. Run the exact `render::raster::tests::plugin::qualification::preflight` test first. For each GPU case use G.1’s environment with `RWR_VIEW_WIDTH=1920`, Windows SDK 10.0.26100.0 x64 DXC on PATH and `RWR_SCALE=1`, `5` or `10`. Set `RWR_FLAT_CONTROL=1` for the control and **unset** it for Regional 64. Run one process at a time. Use a fresh label for each run.
+
+```powershell
+# $exe is the release test executable. Choose vulkan or dx12 and dense or many.
+python -B tools/gpu-benchmark/supervise.py --case "97g3-$label" --backend $api `
+    --peak-mib 4864 --resize-mib 1536 --reserve-mib 2048 --deadline 300 `
+    --output "target/gpu-benchmark/97g3/$label" -- $exe --ignored --nocapture `
+    --test-threads=1 --exact "render::raster::tests::plugin::qualification::scale_$shape"
+```
+
+**Timing.** Use D’s synthetic geometry, serial ECS, independent clocks, Standard contours and 4× MSAA. Hash raw and outlined samples together at the normal and forced 2,048-group limits. Restore normal dispatch, warm up for 12 frames and time 36 serial updates including composition and the GPU wait. Then profile 12 separate updates. CPU preparation spans update start through Bevy render preparation, including the synthetic motion adjustment, extraction and uploads scheduled by then. GPU timestamps span scene snapshot, skinning, projection, binning, shading and contours. They exclude composition and the final drain. The CPU and GPU medians do not sum to the frame median.
+
+**Outcome.** On the RTX 5070 Ti (driver 617.42), [60 supervised processes](ref/plan_00025_97g3.csv) passed both boundaries and recovered. Each first reported pending vertex-direct during activation. All checks after activation confirmed Ultra, the predicted layout and composition of every submitted actor. All 480 phase hashes and every run’s peak ID demand matched [D](ref/plan_00025_97d_scale.csv). The eight verification frames per run used zero shared IDs and reported no overflow. This workload exercises the extra regional directory without needing its oversized-point path. Use [G.2](#97g2-results) for that case.
+
+**1080p results.** Flat → Regional 64, in ms except for miss counts. Report the median of run medians and worst run p95. Alternate order across two pairs at 1M and 5M (72 frames per route), three at 10M (108 frames per route), starting with flat for dense and regional for many actors. The last two columns show Regional 64 only.
+
+| Points · actors | API | Median | Worst p95 | Above 16.67 ms | CPU prep | GPU compute |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1M · 5 | Vulkan | 3.48 → 3.49 | 4.13 → 4.04 | 0 → 0 | 0.54 | 1.91 |
+| 1M · 5 | DX12 | 4.23 → 4.97 | 5.71 → 5.73 | 0 → 0 | 0.88 | 2.82 |
+| 1M · 500 | Vulkan | 3.93 → 3.93 | 4.59 → 4.55 | 0 → 0 | 1.36 | 1.91 |
+| 1M · 500 | DX12 | 5.44 → 5.21 | 6.65 → 6.40 | 0 → 0 | 1.91 | 1.78 |
+| 5M · 25 | Vulkan | 4.55 → 4.58 | 5.07 → 5.13 | 0 → 0 | 0.76 | 2.76 |
+| 5M · 25 | DX12 | 4.70 → 4.82 | 5.22 → 5.66 | 0 → 0 | 1.05 | 2.78 |
+| 5M · 2,500 | Vulkan | 9.05 → 9.18 | 11.31 → 11.39 | 0 → 0 | 5.76 | 2.75 |
+| 5M · 2,500 | DX12 | 9.89 → 9.98 | 12.62 → 12.58 | 0 → 0 | 6.00 | 2.79 |
+| 10M · 50 | Vulkan | 5.66 → 5.53 | 6.19 → 6.15 | 0 → 0 | 0.84 | 3.68 |
+| 10M · 50 | DX12 | 5.87 → 5.86 | 6.88 → 6.46 | 0 → 0 | 0.97 | 3.76 |
+| 10M · 5,000 | Vulkan | 15.39 → 15.25 | 16.84 → 19.19 | 4 → 6 | 10.74 | 3.74 |
+| 10M · 5,000 | DX12 | 16.18 → 16.59 | 21.37 → 20.51 | 29 → 42 | 11.18 | 3.83 |
+
+**Interpretation.** At 10M, increasing actor count from 50 to 5,000 added roughly 10 ms of CPU preparation on both APIs. Median GPU compute increased by only 0.06–0.07 ms. The six stage timings in the CSV put binning at 0.85–0.92 ms and contours at 1.17–1.30 ms across the four regional cases (medians across runs). [H.1](#97h--revisit-parallel-cpu-pose-evaluation) should separate pose work from other per-actor costs. Both routes improved over D at 5,000 actors, so the historical difference cannot be attributed to Regional 64.
+
+**Variation.** Exclude the four preliminary flat 1M dense A/A runs (`aa`, `ab`) from the table. Vulkan medians were 3.53 ms twice. DX12 medians were 4.99 and 3.68 ms with contour medians of 1.96 and 1.03 ms. At 5,000 actors on DX12 the regional median differed from its paired flat control by +0.36, −0.01 and +0.70 ms. Record the additional misses without claiming a consistent speed change. Neither route reliably meets 60 Hz there.
+
+**Capacity.** At 10M, 13,576,212 and 13,652,136 IDs fit in 40 million slots (160 MB) for 50 and 5,000 actors respectively. Regional 64 added 6,128 bytes to each live estimate. The two regional views tested individually cost 906 and 914 MiB, peaking at 1,657 and 1,666 MiB with overlapping split layouts and the shared ID pool. Peak sampled wgpu allocation during timing was 1,124 MiB. Peak board growth above idle over the whole process was 1,766 MiB. Board readings include other processes and can miss short peaks.
+
+**Checks.** Workspace formatting and locked all-target check passed. Strict renderer Clippy passed with and without `visibility-probe`. The default renderer suite passed 278 including doctests, with 131 ignored. The two supervised scale tests ran separately. No interactive review or production change. Continue to G.4 with adaptive Regional 64 as the candidate.
 
 #### 9.7H — Revisit parallel CPU pose evaluation
 
