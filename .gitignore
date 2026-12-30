@@ -2,13 +2,11 @@
 __pycache__/
 
 target/
-/experiments/
+experiments/
 .agent/
 ref/
 renders/
-
-/docs/outline-tuning/oblique-0.5.png
-/docs/outline-tuning/oblique-1.png
-/docs/outline-tuning/oblique-1.5.png
+frames/
+screenshots/
 
 *.png
