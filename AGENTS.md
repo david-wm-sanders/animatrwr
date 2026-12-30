@@ -43,4 +43,5 @@ Use the [read-only helper](scripts/plans.py) from the workspace root when availa
 ## Git
 
 - Commit and push only when authorised. Include plan updates, explicitly stage intended files under ignored `.agent/` and review the staged diff.
+- Try `git merge --no-ff` for research-heavy branches so experimental commits remain reachable. Use `git log --first-parent` for a concise main history. Prefer squash merges when the combined commit preserves everything we need.
 - Before implementation commits, review package versions and `Cargo.lock`. Discuss breaking changes. Documentation alone needs no version bump.
