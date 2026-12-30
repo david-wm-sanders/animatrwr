@@ -197,9 +197,10 @@ impl Scene {
         ] = drain();
         assert_eq!([play.1, bounds.1, upload.1, extract.1], [1; 4]);
         if detail {
-            assert_eq!(bones.1, u64::from(self.count));
-            if phase == "pause" {
-                assert_eq!(writes.1, 0);
+            if matches!(phase, "pause" | "warm") {
+                assert_eq!((bones.1, guides.1, writes.1), (0, 0, 0));
+            } else {
+                assert_eq!(bones.1, u64::from(self.count));
             }
             if phase == "cold" {
                 assert!(builds.1 > 0);

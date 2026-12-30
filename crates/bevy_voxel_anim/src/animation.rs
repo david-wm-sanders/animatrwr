@@ -12,14 +12,16 @@ use bevy_rwr_assets::{AnimationClip, Keyframe, VoxelAnimationAsset, VoxelModelAs
 #[cfg(test)]
 pub(crate) mod parallel;
 #[cfg(test)]
+mod paused;
+#[cfg(test)]
 pub(crate) mod profile;
 
 type Actor = (
     Entity,
     &'static mut SkeletonData,
     &'static mut AnimationPlayer,
-    &'static AnimationSet,
-    &'static VoxelModelRef,
+    Ref<'static, AnimationSet>,
+    Ref<'static, VoxelModelRef>,
     &'static mut ClipTransition,
 );
 
@@ -35,22 +37,62 @@ pub(super) struct Playback<'w> {
 pub(super) fn animate_skeletons(
     playback: Playback,
     mut sampler: Local<PoseSampler>,
+    mut previous_loop: Local<bool>,
     mut finished: MessageWriter<AnimationFinished>,
     mut query: Query<Actor>,
 ) {
     #[cfg(test)]
     let _timer = profile::PLAYBACK.start();
-    sampler.configure(playback.settings());
+    let settings = playback.settings();
+    let force_loop = playback.force_loop();
+    // Asset events arrive after Update. Conservatively refresh all paused
+    // actors on collection writes (including event drains) so same-handle
+    // edits take effect immediately, even in worlds without asset events.
+    let refresh = playback.models.is_changed()
+        || playback.animations.is_changed()
+        || sampler.settings != settings
+        || *previous_loop != force_loop
+        || playback.loop_just_enabled();
+    *previous_loop = force_loop;
+    sampler.configure(settings);
     for actor in &mut query {
+        if !refresh && unchanged_pause(&actor) {
+            continue;
+        }
         if let Some(message) = playback.evaluate(&mut sampler, actor) {
             finished.write(message);
         }
     }
 }
 
+// Check before mutating the clock or transition. A paused incoming clip can
+// still have a moving outgoing pose, and a seek can leave playing false.
+fn unchanged_pause(
+    (_, skeleton, player, set, model, transition): &bevy::ecs::query::QueryItem<'_, '_, Actor>,
+) -> bool {
+    !player.playing
+        && !player.is_changed()
+        && transition.outgoing.is_none()
+        && !transition.is_changed()
+        && !set.is_changed()
+        && !model.is_changed()
+        && !skeleton.is_changed()
+        && !skeleton.particle_positions.is_empty()
+}
+
 impl Playback<'_> {
     fn settings(&self) -> RotationSettings {
         self.rotation.as_deref().copied().unwrap_or_default()
+    }
+
+    fn force_loop(&self) -> bool {
+        self.loop_mode.as_ref().is_some_and(|mode| mode.0)
+    }
+
+    fn loop_just_enabled(&self) -> bool {
+        self.loop_mode
+            .as_ref()
+            .is_some_and(|mode| mode.0 && mode.is_changed())
     }
 
     // Each character owns its playback state. The caller decides when to
@@ -67,13 +109,10 @@ impl Playback<'_> {
         if clip.keyframes.is_empty() {
             return None;
         }
-        let force_loop = self.loop_mode.as_ref().is_some_and(|mode| mode.0);
-        let loop_just_enabled = force_loop
-            && self
-                .loop_mode
-                .as_ref()
-                .is_some_and(DetectChanges::is_changed);
-        if loop_just_enabled && let Some(start) = player.finished_clip_restart_time(clip) {
+        let force_loop = self.force_loop();
+        if self.loop_just_enabled()
+            && let Some(start) = player.finished_clip_restart_time(clip)
+        {
             player.time = start;
             player.playing = true;
         }

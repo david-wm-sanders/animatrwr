@@ -130,7 +130,7 @@ pub(crate) fn spawn_paused_arm(world: &mut World) -> Entity {
     root
 }
 
-fn trace(app: &mut App) -> Vec<SkeletonData> {
+fn trace(app: &mut App, force_evaluation: bool) -> Vec<SkeletonData> {
     assert_eq!(app.get_added_plugins::<VoxelPlaybackPlugin>().len(), 1);
     assert_eq!(app.get_added_plugins::<RwrAssetPlugin>().len(), 1);
     let interval = Duration::from_millis(250);
@@ -138,6 +138,13 @@ fn trace(app: &mut App) -> Vec<SkeletonData> {
     let root = spawn_paused_arm(app.world_mut());
     let mut poses = Vec::new();
     let mut step = |app: &mut App, time: f32, finished: bool| {
+        // The reference host always follows the original serial path, even
+        // during a hold. Spawn publishes the first player inside Update.
+        if force_evaluation
+            && let Some(mut player) = app.world_mut().get_mut::<AnimationPlayer>(root)
+        {
+            player.set_changed();
+        }
         app.update();
         let world = app.world();
         let player = world.get::<AnimationPlayer>(root).unwrap();
@@ -231,8 +238,8 @@ fn full_host() -> App {
 fn standalone_matches_rendered_poses_and_completion_in_both_directions() {
     let mut standalone = App::new();
     standalone.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
-    let expected = trace(&mut full_host());
-    let actual = trace(&mut standalone);
+    let expected = trace(&mut full_host(), true);
+    let actual = trace(&mut standalone, false);
     assert_eq!(actual.len(), expected.len());
     for (a, b) in actual.iter().zip(expected) {
         assert_eq!(a.particle_positions, b.particle_positions);
