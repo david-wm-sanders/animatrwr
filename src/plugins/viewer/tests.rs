@@ -331,6 +331,28 @@ fn f6_keeps_the_rotation_selection_between_views() {
 }
 
 #[test]
+fn grid_defers_poses_except_for_stick_overlays_and_single_view() {
+    use bevy_voxel_anim::PoseEvaluationPolicy;
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    press_shortcut(world, KeyCode::KeyX);
+    for sticks in [false, true, false] {
+        world.resource_mut::<super::AnimationViewer>().show_sticks = sticks;
+        world.run_schedule(Update);
+        let expected = if sticks {
+            PoseEvaluationPolicy::Always
+        } else {
+            PoseEvaluationPolicy::WhenVisible
+        };
+        let mut policies = world.query::<&PoseEvaluationPolicy>();
+        assert_eq!(policies.iter(world).count(), 2);
+        assert!(policies.iter(world).all(|p| *p == expected));
+    }
+    press_shortcut(world, KeyCode::KeyX);
+    assert_eq!(count::<PoseEvaluationPolicy>(world), 0);
+}
+
+#[test]
 fn repeated_models_reuse_one_buffer_across_single_and_grid_views() {
     let mut app = viewer_with_catalog();
     let world = app.world_mut();

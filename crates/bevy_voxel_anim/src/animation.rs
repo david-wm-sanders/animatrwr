@@ -9,6 +9,7 @@ use super::{
 use bevy::prelude::*;
 use bevy_rwr_assets::{AnimationClip, Keyframe, VoxelAnimationAsset, VoxelModelAsset};
 
+pub(super) mod culling;
 #[cfg(test)]
 mod deferred;
 #[cfg(test)]

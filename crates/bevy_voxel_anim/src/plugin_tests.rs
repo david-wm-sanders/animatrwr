@@ -220,7 +220,7 @@ fn trace(app: &mut App, force_evaluation: bool) -> Vec<SkeletonData> {
     poses
 }
 
-fn full_host() -> App {
+pub(crate) fn full_host() -> App {
     let mut full = App::new();
     full.add_plugins((
         MinimalPlugins,

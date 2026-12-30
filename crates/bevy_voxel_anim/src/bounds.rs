@@ -37,6 +37,10 @@ impl BoneBounds {
         &self.0
     }
 
+    pub(super) fn shares_geometry(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// World-space voxel centres, bounded per bone. Camera-facing padding is applied later.
     pub fn world_corners(
         &self,
@@ -127,7 +131,7 @@ type RenderChild<'a> = (
 // Only the skinned centres are shared by all children. World scale and
 // billboard widths affect padding after transform propagation.
 #[derive(Component, Default)]
-pub(crate) struct CachedCenters(Aabb);
+pub(crate) struct CachedCenters(pub(super) Aabb);
 
 type Character<'a> = (
     Ref<'a, BoneBounds>,

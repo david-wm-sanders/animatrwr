@@ -12,6 +12,9 @@ use bevy_rwr_assets::{AnimationClip, MAX_BONES, VoxelAnimationAsset, VoxelModelA
 /// playback and renderers without reliable current camera bounds also evaluate
 /// every changed pose. Visibility policies permit reuse of the previous pose
 /// only after the character has been excluded from every relevant camera.
+/// When opting in, finish camera, transform, draw style and playback edits
+/// before [`crate::VoxelAnimSet::Animate`]. Use [`Always`](Self::Always) for
+/// hosts that move cameras or characters later in the same frame.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub enum PoseEvaluationPolicy {
     /// Keep poses current for gameplay, attachments, debug draws and capture.

@@ -32,14 +32,14 @@ const LOOPS: [&str; 8] = [
     "swimming forwards",
 ];
 
-struct Roster {
-    models: Vec<VoxelModelAsset>,
-    library: VoxelAnimationAsset,
+pub(crate) struct Roster {
+    pub(crate) models: Vec<VoxelModelAsset>,
+    pub(crate) library: VoxelAnimationAsset,
     cowboy: usize,
 }
 
 impl Roster {
-    fn load() -> Self {
+    pub(crate) fn load() -> Self {
         let root = PathBuf::from(std::env::var_os("RWR_DIR").unwrap())
             .join("media/packages/vanilla/models");
         let library = parse_animation_asset(

@@ -30,6 +30,13 @@ pub struct VoxelGeometryCache {
 }
 
 impl VoxelGeometryCache {
+    // An active draw keeps its original points even after a model reload.
+    pub(super) fn matches(&self, id: AssetId<VoxelModelAsset>, bounds: &BoneBounds) -> bool {
+        self.entries
+            .get(&id)
+            .is_some_and(|g| g.bounds.shares_geometry(bounds))
+    }
+
     pub(super) fn get_or_create(
         &mut self,
         id: AssetId<VoxelModelAsset>,

@@ -68,23 +68,28 @@ pub(super) fn register_playback(app: &mut App) {
 }
 
 pub(super) fn register_rendering(app: &mut App) {
-    app.add_systems(
-        Update,
-        (
+    app.init_resource::<animation::culling::ClipBounds>()
+        .add_systems(
+            Update,
             (
-                spawn::rendered::configure_limits,
-                cache::invalidate_geometry,
-            )
-                .chain()
-                .in_set(VoxelSpawnSet::Geometry),
-            spawn::rendered::prepare.in_set(VoxelSpawnSet::Prepare),
-            (poses::upload, appearance::update_bone_colors).in_set(VoxelAnimSet::UploadMaterials),
-        ),
-    )
-    .add_systems(
-        PostUpdate,
-        bounds::update_bounds
-            .after(TransformSystems::Propagate)
-            .before(VisibilitySystems::CheckVisibility),
-    );
+                (
+                    spawn::rendered::configure_limits,
+                    cache::invalidate_geometry,
+                )
+                    .chain()
+                    .in_set(VoxelSpawnSet::Geometry),
+                spawn::rendered::prepare.in_set(VoxelSpawnSet::Prepare),
+                animation::culling::select
+                    .in_set(VoxelAnimSet::Animate)
+                    .before(animation::animate_skeletons),
+                (poses::upload, appearance::update_bone_colors)
+                    .in_set(VoxelAnimSet::UploadMaterials),
+            ),
+        )
+        .add_systems(
+            PostUpdate,
+            bounds::update_bounds
+                .after(TransformSystems::Propagate)
+                .before(VisibilitySystems::CheckVisibility),
+        );
 }
