@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [3C.2](#3c2--isolate-the-palette) confirmed that switching cyan to blue turns the grey overlap purple with the existing blend. Review `renders/outline-46-palette/index.html`. Next, [compare depth-weighted dominance](#3c3--compare-depth-weighted-dominance) with both palettes. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
+**Handover** — The user prefers [wide C2](#3c3b--soft-occlusion-around-the-foreground-silhouette) after reviewing `renders/outline-46-footprint/index.html`. Production still uses A. Next, [3C.4](#3c4--interactive-review) checks wide C2 against the occlusion controls on both palettes. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -10,7 +10,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3C.2](#3c2--isolate-the-palette) complete · [3C.3](#3c3--compare-depth-weighted-dominance) next |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3C.3B](#3c3b--soft-occlusion-around-the-foreground-silhouette) complete · [3C.4](#3c4--interactive-review) next |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
@@ -264,15 +264,82 @@ At native size and 3×, the red halo follows the hand over the panda on Approach
 
 #### 3C.3 — Compare depth-weighted dominance
 
-- [ ] Compare the current back-to-front blend, a strongest-contribution winner and **C · depth-weighted dominance** on both palettes. Prefer C for the experiment. Keep the final choice open for visual review.
-- [ ] For C, favour the nearer visible glow smoothly as depth separation increases. Use comparable view-space distances, keep the combined opacity fixed for the colour comparison and preserve single-glow output. A faint foreground tail should not erase a strong rear halo.
-- [ ] Swap depth and insertion order. Inspect equal depths and small depth changes for abrupt colour changes, bright seams or lost separation. Apply weighting only where both glows pass 3C.1 at the same sample.
+- [x] Compare the current back-to-front blend, a strongest-contribution winner and **C · depth-weighted dominance** on both palettes. Prefer C for the experiment. Keep the final choice open for visual review.
+- [x] For C, favour the nearer visible glow smoothly as depth separation increases. Use comparable view-space distances, keep the combined opacity fixed for the colour comparison and preserve single-glow output. A faint foreground tail should not erase a strong rear halo.
+- [x] Swap depth and insertion order. Inspect equal depths and small depth changes for abrupt colour changes, bright seams or lost separation. Apply weighting only where both glows pass 3C.1 at the same sample.
+
+**Experiment at `19bd146`** — The [trial patch](ref/plan_00046_blend.patch) keeps the two selection fields and the 3C.1 ownership checks. In their intersection the fragment shader reads the same read-only 4× scene depth attachment that hardware tests. Combine colours once only if both glows pass at that sample. Otherwise retain the independent hardware-tested draws. Outside the intersection and for single selections the existing path still applies.
+
+| Rule | Colour when both glows survive |
+| --- | --- |
+| A · Current | Draw back to front with premultiplied source-over. The later root wins the last draw at equal depth. |
+| B · Strongest | Choose the larger individual alpha. Average colours on an exact tie. |
+| C · Depth weighted | Weight each straight colour by its own alpha and a smooth depth preference. At equal depth only strength matters. |
+
+All three use combined opacity `a + b − a × b`. For C, recover each filtered seed's distance with `near / reverse_z` for this infinite perspective camera. For a distance difference of 0–50 world units, ramp a bias from 0 to 0.6 with smoothstep. Multiply the nearer strength by `1 + bias` and the farther by `1 − bias`, then normalise. This caps the preference at 4×. A 5% foreground tail against a 60% rear glow therefore supplies at most 25% of the mixed colour. These trial values need visual review.
+
+**Recommendation** — Carry C into review with A as the reference. B gives the strongest separation but leaves a hard seam beside the leg and around the panda's arm. C favours the red cowboy at Crossing and the cyan or blue panda when it moves in front. Red/cyan can still approach grey where both contributions balance. The rear colour is harder to see at Crossing with C, especially with blue.
+
+| Observation | A · Current | B · Strongest | C · Weighted |
+| --- | ---: | ---: | ---: |
+| Crossing (394, 384), red/cyan | `#8B8A8B` | `#15BDBD` | `#A66667` |
+| Same pixel, red/blue | `#8B178B` | `#1517BD` | `#A61767` |
+| Largest adjacent change, Crossing | 18 | 219 | 19 |
+| Panda in front | 20 | 195 | 27 |
+| Level roots | 22 | 192 | 20 |
+
+The [review script](ref/plan_00046_review.cjs) measures the largest red or blue step in 8-bit sRGB between horizontal or vertical neighbours over clear background. Both isolated glows must exceed 90 in their respective channels at both pixels. Crossing had 893 qualifying edges. The largest difference from A in the sum of linear red and blue was 0.00895. This sum checks opacity indirectly because the two tints each sum to one in those channels.
+
+**Continuity** — Moving the cowboy root ±0.1 units around Level kept C's largest step at 20. Equal root depth need not mean equal seed depth. A separate Crossing control held both fields and depth tests fixed and forced the weighting gap to −0.1, 0 and +0.1 units. Each perturbation changed at most one 8-bit level per channel from the tie. Reversing component insertion matched all 48 references across both foreground orders, three rules, two palettes and four API/profile combinations. Root IDs stayed fixed.
+
+**Verification** — The 22-frame pilot and four supervised 88-frame runs recovered. Peak sampled board growth was 488 MiB. All 72 previous palette hashes matched. Vulkan and DX12 matched byte for byte within each profile. High and Ultra have distinct source images. Headless Edge checked 336 reviewer combinations. Manifest SHA-256 `5622D7460F03FD480EF1FB4FA13BADBCC41DC72030BFDA02716EF2F24F0E18C0`. No timing claim. The wall and clipped-edge controls remain in 3C.4.
+
+**Repeat** — From the clean baseline with the [blend fixture](ref/plan_00046_blend.rs) present, run `git apply .agent/plans/ref/plan_00046_blend.patch`. It includes both temporary test hooks. Follow 3C.2's release build and supervisor procedure with `RWR_46_PAIR=1` and `RWR_46_BLEND=1` in place of the palette flag. After capture, reverse only this patch with `git apply -R .agent/plans/ref/plan_00046_blend.patch`. Build the local comparison with `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46m renders/outline-46-blending --blend`.
+
+#### 3C.3B — Soft occlusion around the foreground silhouette
+
+In the Level crop, red fades into cyan just before the panda's edge and returns over the panda itself. The rear halo is strongest beside its own silhouette and disappears on its own ink. Keep that owner protection. Test whether softening the rear halo *before* the edge improves continuity.
+
+- [x] Compare the 3C.3 weighted reference, a separate occlusion footprint and the footprint combined with the existing depth weighting. Derive the mask from silhouette distance independently of RGB. Test both palettes.
+- [x] Inspect the original hand contact, Crossing and the panda in front. Check near ties, reversed insertion, single glows and the extent of suppression against the saved hashes.
+- [x] Review the narrower and wider falloffs for lost separation or dark gaps. Keep stronger depth weighting alone and suppression based on visible glow alpha as future alternatives.
+
+**Trial** — The last jump already knows the distance to the visible silhouette. Store a separate soft mask in a third half-resolution page before filtering the visible glow. Bilinearly reconstruct it at presentation. This prototype increases field storage from 16 to 24 bytes per half-resolution cell without an extra jump or blur dispatch.
+
+Only mix two contributions that both passed owner rejection and opaque depth at the same MSAA sample. The nearer mask attenuates the rear premultiplied colour and alpha together. Recompute combined opacity after attenuation. At equal depth neither mask suppresses the other. Smoothly increase confidence from zero to full over the first five units of view-space separation. A separate strength guard releases the mask below 10% selection strength so an almost invisible actor cannot keep suppressing its neighbour.
+
+| Comparison | Colour weighting after visibility |
+| --- | --- |
+| Reference | Original 3C.3 depth weighting without a mask |
+| C1 · Footprint | Remaining alpha alone after masking |
+| C2 · Footprint + depth | Remaining alpha and the original 3C.3 depth preference |
+
+Both variants share a smooth falloff in units of the foreground actor's configured glow radius. Narrow falls from full coverage at 0.4× to zero at 1.2×. Wide spans 0.8× to 1.5×. Both are limited to samples where the foreground glow contributes.
+
+**Hand check** — In the 800 × 600 Level frame, count rows in x 401–422, y 250–274 that change from red-dominant to blue-dominant and back. Ignore channel differences of eight sRGB levels or less. The same red and blue channels work for both test palettes. Only the diagnostic uses them to identify the two glows.
+
+| Observation | Weighted reference | Narrow C1 | Narrow C2 | Wide C1 | Wide C2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rows with colour reversal out of 25 | 25 | 17 | 17 | 8 | 8 |
+| Largest adjacent step, Level | 20 | 47 | 46 | 47 | 46 |
+| Crossing | 19 | 23 | 20 | 16 | 16 |
+| Panda in front | 27 | 38 | 38 | 36 | 34 |
+
+**Pilot** — The initial Vulkan High pilot under `46n` failed the red-only hash. The first selected image matched Standard exactly even though the camera reported completion. The fixture now waits for visible changes on the first single and paired selections and still requires reference matches. The replacement pilot under `46o` passed all six hashes.
+
+**Visual preference** — Carry wide C2 forward with the 0.8–1.5× footprint and depth weighting. Width did most of the work at the hand. C2 also had slightly smaller maximum colour steps than C1 when the panda was in front. The red rim stays clearer around the glove with either palette. Some cyan still returns below it. Wide C2 almost hides the rear glow at Crossing, and Level has a sharper shoulder transition around (406, 210). Check both in motion before adoption. Consider smoothing the depth confidence there if it flickers.
+
+**Verification at `19bd146` with the trial applied** — Four runs of 130 frames each passed. All 184 matching reference hashes were unchanged. Reversing component insertion reproduced all 80 corresponding pairs. Forced depth gaps of ±0.1 around a tie changed at most one sRGB level. Vulkan and DX12 agreed on all actual scenes per profile. The narrow C2 synthetic +0.1 test differed at (443, 279) in red only, 169 versus 168 on both profiles and palettes. All runs recovered, with peak sampled board growth of 711 MiB. No timing or fade claim.
+
+**Repeat** — Use the [3C.3 procedure](#3c3--compare-depth-weighted-dominance) with the updated patch and `RWR_46_FOOTPRINT=1` alongside the pair and blend flags. The pilot now targets Level. Exclude `warm-*` frames. Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46o renders/outline-46-footprint --footprint`. Choose **Compare widths** for the two C2 falloffs or one width to compare C1 and C2. The new manifest SHA-256 is `138BECEB213A18FB5756FA0AE4D3A7351CCB2FD46F38363E590E2BEB389F49BF`.
+
+Headless Edge checked 1,008 combinations of scene, API, profile, palette, comparison and layout, including full-frame byte checks.
 
 #### 3C.4 — Interactive review
 
 - [ ] Extend the [reviewer](ref/plan_00046_selection.html) with matched Approach, Crossing and Exit crops. Compare the original and corrected hand overlap, then switch palettes and blend rules independently.
 - [ ] Repeat the supervised High and Ultra checks on Vulkan and DX12. Keep the tilted wall, clipped edge, self-protection, removal and Standard controls. Record intentional differences separately from regressions.
-- [ ] Pause for visual review before [3D](#3d--fading). Choose the blend rule and record any palette preference separately. Carry the chosen rule into the partially transparent foreground test.
+- [ ] Pause for visual review before [3D](#3d--fading). Confirm wide C2 against the occlusion controls before testing a partially transparent foreground. Keep both palettes unless the user selects one separately.
 
 ### 3D — Fading
 
@@ -316,5 +383,7 @@ At native size and 3×, the red halo follows the hand over the panda on Approach
 | Stage 3C · Visual feedback | Approved [owner and depth checks](#3c1--foreground-glow-over-a-background-character) and a [depth-weighted dominance trial](#3c3--compare-depth-weighted-dominance). [Review the comparison](#3c4--interactive-review) before fading. |
 | Stage 3C.1 · Foreground glow | [Owner-aware sample checks](#3c1--foreground-glow-over-a-background-character) passed. Keep the palette and blend unchanged for the hand review. |
 | Stage 3C.2 · Palette | [Matched controls](#3c2--isolate-the-palette) isolate the grey overlap. User approved retaining both palettes for the blend comparison. |
+| Stage 3C.3 · Blend | [Depth weighting](#3c3--compare-depth-weighted-dominance) favours the nearer glow smoothly. Review against A before adoption. |
+| Stage 3C.3B · Hand contact | The user preferred [wide C2](#3c3b--soft-occlusion-around-the-foreground-silhouette) in the visual comparison. Retain both palettes for 3C.4. |
 | B · Composition | Pending |
 | C · Adoption | Pending |

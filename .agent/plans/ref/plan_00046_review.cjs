@@ -11,7 +11,9 @@ const previous = mode === '--ownership' ? process.argv[5] : undefined;
 if(mode === '--ownership' && !previous)throw Error('Supply the original Stage 3C capture root');
 const depth = mode === '--depth' || !!previous;
 const palette = mode === '--palette';
-const gpu = mode === '--selection' || kernels || pair || depth || palette;
+const footprint = mode === '--footprint';
+const blend = mode === '--blend' || footprint;
+const gpu = mode === '--selection' || kernels || pair || depth || palette || blend;
 const frames = {}, manifest = ['backend,graphics,frame,width,height,rgba_sha256'];
 const baseline = fs.readFileSync(path.join(__dirname,'plan_00046_hashes.csv'),'utf8').trim().split(/\r?\n/);
 function add(api,graphics,name,file,rgba=fs.readFileSync(file)) {
@@ -102,9 +104,137 @@ function verifyPalette(scene, images) {
   }
 }
 
+// Compare resolved colours. Both palettes have red + blue = 1 in linear RGB.
+// Preserving opacity and the background therefore preserves linear R+B,
+// up to the RGBA16F blend and final sRGB quantisation.
+function verifyBlends(scene, read) {
+  const off=read('off'), red=read('red');
+  const linear=Array.from({length:256},(_,i)=>i<=10?i/3294.6:((i/255+0.055)/1.055)**2.4);
+  const sum=(img,i)=>linear[img[i]]+linear[img[i+2]];
+  const methods=['over','winner','weighted'];
+  const pairs=methods.map(rule=>read('cyan-'+rule));
+  let maxEnergyError=0, changes=[0,0], maxStep=[0,0,0];
+  for(const [k,rule] of methods.entries()){
+    const cyan=pairs[k], blue=read('blue-'+rule);
+    for(let i=0;i<off.length;i+=4){
+      if(cyan[i]!==blue[i] || cyan[i+2]!==blue[i+2] || cyan[i+3]!==blue[i+3] || cyan[i+1]<blue[i+1])
+        throw Error(scene+' palette mismatch '+rule+' '+i/4);
+      if(k && cyan.readUInt32LE(i)!==pairs[0].readUInt32LE(i))changes[k-1]++;
+      maxEnergyError=Math.max(maxEnergyError,Math.abs(sum(cyan,i)-sum(pairs[0],i)));
+    }
+  }
+  const panda=read('cyan');
+  const clear=off.readUInt32LE(0);
+  const overlap=i=>off.readUInt32LE(i)===clear && red[i]>90 && panda[i+2]>90;
+  // Compare neighbouring pixels away from character edges where both
+  // isolated glows are visible. A larger step is a sharper colour change.
+  let edges=0;
+  for(let i=0;i<off.length;i+=4){
+    if(!overlap(i))continue;
+    for(const j of [i+4,i+3200]){
+      if(j>=off.length || (j===i+4&&j%3200===0) || !overlap(j))continue;
+      edges++;
+      for(const [k,img] of pairs.entries()){
+        maxStep[k]=Math.max(maxStep[k],Math.abs(img[i]-img[j]),Math.abs(img[i+2]-img[j+2]));
+      }
+    }
+  }
+  if(maxEnergyError>0.015)throw Error(scene+' unexpected R+B drift '+maxEnergyError);
+  const result={scene,changes,edges,maxStep,maxEnergyError:+maxEnergyError.toFixed(5)};
+  if(scene.endsWith('cross-1')){
+    let delta=0;
+    for(const colour of ['cyan','blue']){
+      const tie=read(colour+'-tie');
+      for(const sign of ['minus','plus']){
+        const perturbed=read(colour+'-'+sign);
+        for(let i=0;i<tie.length;i++)delta=Math.max(delta,Math.abs(tie[i]-perturbed[i]));
+      }
+      const start=(384*800+394)*4;
+      result[colour]=methods.map(rule=>read(colour+'-'+rule).toString('hex',start,start+3));
+    }
+    result.delta=delta;
+    if(delta>1)throw Error(scene+' jump near equal depth '+delta);
+  }
+  console.log(JSON.stringify(result));
+}
+
+// Measure the visible rear-colour band along the Level hand contact.
+// Red and blue identify the two owners in these fixtures only.
+const footprintRules=['weighted','mask','combined','wide','wide-combined'];
+function verifyFootprint(scene,read){
+  const off=read('off'), red=read('red'), cyan=read('cyan');
+  const results={scene}, reference=read('cyan-weighted');
+  for(const rule of footprintRules){
+    const a=read('cyan-'+rule), b=read('blue-'+rule);
+    let changed=0, reversals=0, maxStep=0;
+    for(let i=0;i<a.length;i+=4){
+      if(a[i]!==b[i] || a[i+2]!==b[i+2] || a[i+3]!==b[i+3] || a[i+1]<b[i+1])
+        throw Error(scene+' palette mismatch '+rule+' '+i/4);
+      if(a.readUInt32LE(i)!==reference.readUInt32LE(i))changed++;
+      if(red[i]<=90||cyan[i+2]<=90||off.readUInt32LE(i)!==off.readUInt32LE(0))continue;
+      for(const j of [i+4,i+3200]){
+        if(j>=a.length || (j===i+4&&j%3200===0) || red[j]<=90 || cyan[j+2]<=90 || off.readUInt32LE(j)!==off.readUInt32LE(0))continue;
+        maxStep=Math.max(maxStep,Math.abs(a[i]-a[j]),Math.abs(a[i+2]-a[j+2]));
+      }
+    }
+    if(rule!=='weighted'&&!changed)throw Error(scene+' inactive '+rule);
+    if(scene.endsWith('-level')){
+      // Count rows that turn red to cyan and back, ignoring differences
+      // of eight sRGB levels or less. Keep the crop fixed across methods.
+      for(let y=250;y<=274;y++){
+        let row='';
+        for(let x=401;x<=422;x++){
+          const i=(y*800+x)*4, delta=a[i]-a[i+2];
+          row+=delta>8?'R':delta< -8?'C':'.';
+        }
+        if(/R.*C.*R/.test(row))reversals++;
+      }
+    }
+    results[rule]={changed,maxStep,...(scene.endsWith('-level')?{reversals}:{})};
+  }
+  if(scene.endsWith('cross-1')){
+    let delta=0;
+    for(const rule of ['combined','wide-combined'])for(const colour of ['cyan','blue']){
+      const tie=read(colour+'-'+rule+'-tie');
+      for(const sign of ['minus','plus']){
+        const test=read(colour+'-'+rule+'-'+sign);
+        for(let i=0;i<tie.length;i++)delta=Math.max(delta,Math.abs(test[i]-tie[i]));
+      }
+    }
+    results.tieDelta=delta;
+    if(delta>2)throw Error(scene+' discontinuity '+delta);
+  }
+  console.log(JSON.stringify(results));
+}
+
 for (const api of ['vulkan','dx12']) {
   for (const graphics of ['high','ultra']) {
     const folder = path.join(root, api+'-'+graphics, 'images');
+    if(blend){
+      for(const scene of ['cross-0','cross-1','cross-2','panda','level','near','far']){
+        const images=new Map();
+        const read=state=>{
+          if(!images.has(state)){
+            const name=scene+'-'+state;
+            const file=path.join(folder,name+'.rgba');
+            images.set(state,fs.readFileSync(file));
+            add(api,graphics,name,file,images.get(state));
+          }
+          return images.get(state);
+        };
+        const verify=footprint?verifyFootprint:verifyBlends;
+        verify(api+'-'+graphics+'-'+scene,read);
+        for(const colour of ['cyan','blue']){
+          read(colour);
+          if(scene!=='cross-1'&&scene!=='panda')continue;
+          for(const rule of footprint?footprintRules:['over','winner','weighted']){
+            const state=colour+'-'+rule;
+            if(!read(state).equals(read(state+'-reverse')))throw Error(scene+' insertion order');
+          }
+        }
+      }
+      continue;
+    }
     if(palette){
       for(let step=0;step<3;step++){
         const scene='cross-'+step;
@@ -191,7 +321,7 @@ for (const api of ['vulkan','dx12']) {
 }
 const template = gpu ? 'plan_00046_selection.html' : 'plan_00046_review.html';
 const html = fs.readFileSync(path.join(__dirname,template),'utf8');
-if (gpu && !kernels && !pair && !depth && !palette) {
+if (gpu && !kernels && !pair && !depth && !palette && !blend) {
   for (const row of baseline) {
     if (!manifest.includes(row)) throw Error('Standard mismatch '+row);
   }
