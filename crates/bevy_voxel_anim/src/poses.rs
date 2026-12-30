@@ -45,7 +45,7 @@ impl PoseSlot {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, all(feature = "parallel-playback", not(target_arch = "wasm32"))))]
 pub(crate) mod staging;
 
 impl PoseTable {

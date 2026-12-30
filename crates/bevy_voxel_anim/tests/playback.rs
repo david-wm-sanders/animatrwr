@@ -242,10 +242,28 @@ fn draw_pose(world: &World, entity: Entity) -> &Pose {
         .unwrap()[index]
 }
 
+fn rendered_host(execution: VoxelPlaybackExecution) -> App {
+    let mut app = App::new();
+    app.insert_resource(execution);
+    core_app(app)
+}
+
 #[test]
 fn shared_slots_survive_growth_and_recycle_without_aliasing() {
+    for mode in [
+        VoxelPlaybackExecution::Serial,
+        VoxelPlaybackExecution::Parallel,
+    ] {
+        check_slot_reuse(rendered_host(mode));
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "Prepared roots must have live poses and tagged billboard children"
+)]
+fn check_slot_reuse(mut app: App) {
     use bevy::mesh::MeshTag;
-    let mut app = core_app(App::new());
     app.add_plugins(TransformPlugin);
     let (model, animation) = assets(app.world_mut());
     let spawn = |app: &mut App, time: f32, x: f32| {
@@ -312,7 +330,19 @@ fn shared_slots_survive_growth_and_recycle_without_aliasing() {
 
 #[test]
 fn poses_update_once_and_colour_changes_leave_buffers_untouched() {
-    let mut app = core_app(App::new());
+    for mode in [
+        VoxelPlaybackExecution::Serial,
+        VoxelPlaybackExecution::Parallel,
+    ] {
+        check_pose_changes(rendered_host(mode));
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The test fixture requires a resident clip, player and prepared draw"
+)]
+fn check_pose_changes(mut app: App) {
     app.add_plugins(TransformPlugin);
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         std::time::Duration::from_millis(50),

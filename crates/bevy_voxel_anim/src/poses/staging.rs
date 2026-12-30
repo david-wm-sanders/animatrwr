@@ -1,6 +1,11 @@
-//! Test-only staging trial. Production schedules `poses::upload`.
-use super::*;
+//! Stage pose rows at the upload boundary so edits made after playback are included.
+//! Each parallel job owns a disjoint range of the shared CPU-side buffer.
+use super::{
+    MAX_BONES, Pose, PoseSlot, PoseTable, ShaderBuffer, SkeletonData, VoxelRenderSettings,
+};
+#[cfg(test)]
 use crate::animation::profile;
+use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 
 /// Each bit in a dirty mask represents one pose row.
@@ -8,6 +13,7 @@ pub(crate) const STAGING_ROWS: usize = u64::BITS as usize;
 
 // Borrow each live row at most once, even when ECS order differs from slot order.
 // Holes are legal and never need clearing. Only the caller marks the asset dirty.
+#[cfg(test)]
 pub(crate) fn destination<'a>(
     rows: &mut [Option<&'a mut Pose>],
     slot: &Ref<PoseSlot>,
@@ -20,6 +26,7 @@ pub(crate) fn destination<'a>(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn prepare<'a>(
     table: &PoseTable,
     buffers: &'a mut Assets<ShaderBuffer>,
@@ -29,51 +36,94 @@ pub(crate) fn prepare<'a>(
         .expect("trial requires a populated pose table")
 }
 
-// Keep H.3's unfiltered split pass as the control when no policy is installed.
 #[derive(Resource, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Filter {
-    Guard,
     Mask,
+    #[cfg(test)]
+    Guard,
+    #[cfg(test)]
+    Unfiltered,
 }
 
 #[derive(Default)]
-pub(crate) struct History {
+struct History {
     owners: Vec<Option<Entity>>,
     masks: Vec<u64>,
-    previous: Option<(Option<Filter>, bool)>,
+    previous: Option<(Filter, bool)>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct Sources<'w, 's> {
+pub(crate) struct Staging<'w, 's> {
+    table: Res<'w, PoseTable>,
+    settings: Res<'w, VoxelRenderSettings>,
+    history: Local<'s, History>,
+    buffers: ResMut<'w, Assets<ShaderBuffer>>,
     leases: Query<'w, 's, (Entity, &'static PoseSlot), Changed<PoseSlot>>,
     edits: Query<'w, 's, &'static PoseSlot, Changed<SkeletonData>>,
     characters: Query<'w, 's, (&'static PoseSlot, &'static SkeletonData)>,
-    filter: Option<Res<'w, Filter>>,
-    demand: Option<Res<'w, crate::animation::parallel::Demand>>,
 }
 
-// Detect changes at UploadMaterials, including pose edits made after playback.
-// Always record the new owner before deciding whether to skip this update.
+#[cfg(all(feature = "parallel-playback", not(target_arch = "wasm32")))]
+pub(crate) fn upload(staging: Staging) {
+    stage(staging, Filter::Mask, STAGING_ROWS, true);
+}
+
+// Preserve the dense guard and adjustable batches for the measurement controls.
+#[cfg(test)]
 pub(crate) fn upload_ranges(
     In(chunk): In<usize>,
-    table: Res<PoseTable>,
-    settings: Res<VoxelRenderSettings>,
-    mut history: Local<History>,
-    sources: Sources,
-    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    staging: Staging,
+    filter: Option<Res<Filter>>,
+    demand: Option<Res<crate::animation::parallel::Demand>>,
 ) {
+    stage(
+        staging,
+        filter.as_deref().copied().unwrap_or(Filter::Unfiltered),
+        chunk,
+        demand.is_none_or(|d| d.parallel),
+    );
+}
+
+fn mark(masks: &mut [u64], slot: PoseSlot) {
+    let index = usize::from(slot.0);
+    masks[index / STAGING_ROWS] |= 1 << (index % STAGING_ROWS);
+}
+
+fn stage(staging: Staging, filter: Filter, chunk: usize, parallel: bool) {
+    #[cfg(test)]
     let _timer = profile::UPLOAD.start();
+    let Staging {
+        table,
+        settings,
+        mut history,
+        mut buffers,
+        leases,
+        edits,
+        characters,
+    } = staging;
     let count = table.next as usize;
     let History {
         owners,
         masks,
         previous,
     } = &mut *history;
+    // A slot can be recycled even when the new owner's pose is unchanged.
     owners.resize(count, None);
+    if filter == Filter::Mask {
+        masks.clear();
+        masks.resize(count.div_ceil(STAGING_ROWS), 0);
+    }
+    #[cfg(test)]
     let mut leased = false;
-    for (entity, slot) in &sources.leases {
+    for (entity, slot) in &leases {
+        #[cfg(test)]
+        {
+            leased = true;
+        }
         owners[usize::from(slot.0)] = Some(entity);
-        leased = true;
+        if filter == Filter::Mask {
+            mark(masks, *slot);
+        }
     }
     let Some((mut buffer, initialized)) = table.prepare(&mut buffers) else {
         *previous = None;
@@ -81,51 +131,36 @@ pub(crate) fn upload_ranges(
     };
 
     let bypass = settings.bypass_skinning;
-    let filter = sources.filter.as_deref().copied();
     let refresh = previous.replace((filter, bypass)) != Some((filter, bypass))
         || table.is_added()
         || initialized < count;
-    let masked = !refresh && filter == Some(Filter::Mask);
+    let masked = !refresh && filter == Filter::Mask;
     if masked {
         // At most 8 KiB of masks even for a full 65,536-slot table.
-        assert_eq!(chunk, STAGING_ROWS);
-        masks.clear();
-        masks.resize(count.div_ceil(STAGING_ROWS), 0);
-        let mut mark = |slot: &PoseSlot| {
-            let index = usize::from(slot.0);
-            masks[index / STAGING_ROWS] |= 1 << (index % STAGING_ROWS);
-        };
-        if leased {
-            for (_, slot) in &sources.leases {
-                mark(slot);
-            }
-        }
         if !bypass {
-            for slot in &sources.edits {
-                mark(slot);
+            for slot in &edits {
+                mark(masks, *slot);
             }
         }
         if masks.iter().all(|&bits| bits == 0) {
             return;
         }
-    } else if !refresh
-        && filter == Some(Filter::Guard)
-        && !leased
-        && (bypass || sources.edits.is_empty())
-    {
+    }
+    #[cfg(test)]
+    if !refresh && filter == Filter::Guard && !leased && (bypass || edits.is_empty()) {
         return;
     }
 
     // AssetMut stays on this thread. Only mark it after all jobs have joined,
     // and only when the destination matrix bytes actually changed.
-    let Some(mut rows) = buffer.bypass_change_detection().cast_slice_mut::<Pose>() else {
+    let Some(rows) = buffer.bypass_change_detection().cast_slice_mut::<Pose>() else {
         *previous = None;
         return;
     };
+    let rows = &mut rows[..count];
     let owners = owners.as_slice();
     let write = |index: usize, row: &mut Pose| {
-        let Some((slot, skeleton)) = owners[index].and_then(|e| sources.characters.get(e).ok())
-        else {
+        let Some((slot, skeleton)) = owners[index].and_then(|e| characters.get(e).ok()) else {
             return false;
         };
         if usize::from(slot.0) != index {
@@ -136,14 +171,32 @@ pub(crate) fn upload_ranges(
         } else {
             &skeleton.skin_matrices
         };
+        #[cfg(test)]
         profile::COMPARES.record();
         if row == source {
             return false;
         }
+        #[cfg(test)]
         profile::WRITES.record();
         *row = *source;
         true
     };
+    let changed = if masked {
+        stage_masked(rows, masks, parallel, write)
+    } else {
+        stage_dense(rows, chunk, write)
+    };
+    if changed {
+        let _ = buffer.into_inner();
+    }
+}
+
+// Table growth, recreation and bypass changes can affect every live row.
+fn stage_dense(
+    mut rows: &mut [Pose],
+    chunk: usize,
+    write: impl Fn(usize, &mut Pose) -> bool + Sync,
+) -> bool {
     let fill = |part: usize, rows: &mut [Pose]| {
         let mut dirty = false;
         for (offset, row) in rows.iter_mut().enumerate() {
@@ -151,19 +204,13 @@ pub(crate) fn upload_ranges(
         }
         dirty
     };
-    let changed = if masked {
-        let parallel = sources.demand.is_none_or(|d| d.parallel);
-        stage_masked(rows, masks, parallel, write)
-    } else if chunk == 0 {
-        fill(0, rows)
-    } else {
-        rows.par_chunk_map_mut(ComputeTaskPool::get(), chunk, fill)
-            .into_iter()
-            .any(std::convert::identity)
-    };
-    if changed {
-        let _ = buffer.into_inner();
+    #[cfg(test)]
+    if chunk == 0 {
+        return fill(0, rows);
     }
+    rows.par_chunk_map_mut(ComputeTaskPool::get(), chunk, fill)
+        .into_iter()
+        .any(std::convert::identity)
 }
 
 fn stage_masked(
@@ -222,6 +269,7 @@ fn fused_batches_preserve_holes_recycled_slots_and_unchanged_assets() {
     check_slots(true, None);
 }
 
+#[cfg(test)]
 fn check_slots(fused: bool, filter: Option<Filter>) {
     use crate::{
         animation::parallel::{Workers, contiguous},

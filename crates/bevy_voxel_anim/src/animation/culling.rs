@@ -252,7 +252,8 @@ fn visit(
     // The last uploaded pose might belong to a different clip. It must
     // also be outside before leaving its row unchanged.
     let center = model.rest_pose_center;
-    let previous_extent = (previous.0.center - Vec3A::from(center)).abs() + previous.0.half_extents;
+    let previous_extent =
+        (previous.bounds.center - Vec3A::from(center)).abs() + previous.bounds.half_extents;
     let world = root.compute_affine() * child.compute_affine();
     let Ok(size) = outlines.apply(*appearance).dimensions() else {
         return;

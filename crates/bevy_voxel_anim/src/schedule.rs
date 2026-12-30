@@ -90,6 +90,14 @@ pub(super) fn register_rendering(app: &mut App) {
     // Rendering registers first. Playback reuses the same startup decision.
     VoxelPlaybackStatus::install(app);
     let upload = poses::upload.in_set(VoxelAnimSet::UploadMaterials);
+    #[cfg(all(feature = "parallel-playback", not(target_arch = "wasm32")))]
+    let upload = if app.world().resource::<VoxelPlaybackStatus>().effective
+        == crate::VoxelPlaybackExecution::Parallel
+    {
+        poses::staging::upload.in_set(VoxelAnimSet::UploadMaterials)
+    } else {
+        upload
+    };
     let bounds = bounds::update_bounds
         .after(TransformSystems::Propagate)
         .before(VisibilitySystems::CheckVisibility);

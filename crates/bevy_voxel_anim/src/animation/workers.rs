@@ -30,16 +30,26 @@ impl Worker {
 }
 
 #[cfg(all(feature = "parallel-playback", not(target_arch = "wasm32")))]
+type RenderBounds<'a> = (
+    Ref<'a, crate::BoneBounds>,
+    &'a mut crate::bounds::CachedCenters,
+);
+
+#[cfg(all(feature = "parallel-playback", not(target_arch = "wasm32")))]
 pub(crate) fn animate(
     playback: Playback,
     mut previous: Local<(crate::RotationSettings, bool)>,
     mut locals: Local<Parallel<Worker>>,
     mut pending: Local<EntityHashMap<AnimationFinished>>,
     mut finished: MessageWriter<AnimationFinished>,
-    mut query: Query<PlaybackActor>,
+    render: Option<Res<crate::VoxelRenderSettings>>,
+    mut query: Query<(PlaybackActor, Option<RenderBounds>)>,
 ) {
     use bevy::ecs::batching::BatchingStrategy;
 
+    let bypass = render
+        .as_ref()
+        .is_some_and(|settings| settings.bypass_skinning);
     let settings = playback.settings();
     let refresh = playback.refresh_required(previous.0, &mut previous.1);
     previous.0 = settings;
@@ -57,13 +67,20 @@ pub(crate) fn animate(
                     ..default()
                 })
             },
-            |worker, actor| worker.step(&playback, actor, refresh),
+            |worker, ((actor, policy, state), bounds)| {
+                let (entity, mut pose, player, set, model, transition) = actor;
+                let actor = (entity, pose.reborrow(), player, set, model, transition);
+                worker.step(&playback, (actor, policy, state), refresh);
+                if let Some((boxes, mut cache)) = bounds {
+                    crate::bounds::CachedCenters::refresh(&mut cache, boxes, pose.into(), bypass);
+                }
+            },
         );
     finish(
         &mut locals,
         &mut pending,
         &mut finished,
-        query.iter().map(|((entity, ..), ..)| entity),
+        query.iter().map(|(((entity, ..), ..), _)| entity),
     );
 }
 
