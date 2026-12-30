@@ -1,6 +1,6 @@
 # animatrwr — Voxel renderer follow-ups
 
-**Status** — Stage 2 Bevy comparison measured in Plan 25 · H.5 measured · Review B pending
+**Status** — Stage 2 · H.5 measured · H.6A next · Review B pending
 
 Use this plan to pick up an unanswered question without replaying the renderer's development history. [Plan 18](archive/plan_00018_voxel_rendering.md#review-log) preserves the original comparisons. The [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) describes the current paths. Keep Auto on Low and ECS playback serial until separately reviewed.
 
@@ -9,7 +9,7 @@ Use this plan to pick up an unanswered question without replaying the renderer's
 - **Resume** — [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) owns the ECS crossover. Explicit SIMD is deferred. The separate [Stage 1](#stage-1--qualify-billboard-rendering) investigation remains deferred.
 - **Last verified** — [H.5](plan_00025_compute_rasterisation.md#97h5--when-to-use-workers) based on `1d1757b`. At 768 and 1,024 moving actors workers won all 32 focused pairs. Separate entry and exit thresholds halved switches without a clear frame advantage over fixed workers.
 - **Review** — Review B coincides with Review H. Keep LAB BENCH serial with `WhenVisible` pending approval.
-- **Next action** — Decide whether to offer fixed workers to large hosts. Defer automatic switching, explicit SIMD and Rayon. For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
+- **Next action** — Use [Plan 25 H.6A](plan_00025_compute_rasterisation.md#97h6--production-integration) to review the opt-in API and single-thread fallback before implementation. Defer automatic switching, explicit SIMD and Rayon. For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
 - **Known issue** — Keep DX12 GPU-counted submission out of recommendations pending [diagnosis](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). High uses CPU-counted submission.
 
 Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) for historical filters. See [High and Ultra sign-off](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review), [capture qualification](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) and [fading](plan_00041_smooth_gpu_indirect_and_model_fades.md) for related work.
@@ -19,7 +19,7 @@ Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement i
 | Stage | Question | Status |
 | --- | --- | --- |
 | [1](#stage-1--qualify-billboard-rendering) | Can we explain the DX12 failure and trust fallback and reporting? | Proposed first · Review A |
-| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | [H.5 measured](plan_00025_compute_rasterisation.md#97h5--when-to-use-workers) · Review B pending |
+| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | [H.6A next](plan_00025_compute_rasterisation.md#97h6--production-integration) · Review B pending |
 | [3](#stage-3--reduce-pose-and-upload-work) | Can we avoid or accelerate the remaining CPU work? | Conditional |
 | [4](#stage-4--evaluate-poses-on-the-gpu) | Would GPU sampling pay for the extra data and consumers? | Conditional |
 | [5](#stage-5--check-visibility-and-sample-costs) | Can High do less work without losing coverage? | Deferred · Coordinate with Plan 34 |
@@ -49,7 +49,9 @@ The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c
 - [x] Narrow any crossover with intermediate counts after the worker comparison.
 - [x] Grow and shrink the active population at fixed roster size. Compare separate entry and exit thresholds. Check p95, guide lifetime, completion order, bounds, pose hashes and visible results.
 
-**Review B** — Keep serial playback unless matched full frames justify switching. Stop further pose work if sampling and uploads are already negligible.
+- [ ] Follow [Plan 25 H.6](plan_00025_compute_rasterisation.md#97h6--production-integration) for production integration and verification. Record the decision here and keep the measurements in Plan 25.
+
+**Review B** — Agree how hosts opt in, which Bevy features are required and how unavailable workers fall back to serial. Preserve existing plugin calls and serial defaults. Use the H.6 integration review to decide whether to retain the option.
 
 ## Stage 3 — Reduce pose and upload work
 
