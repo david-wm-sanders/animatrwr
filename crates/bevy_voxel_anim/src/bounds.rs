@@ -232,21 +232,28 @@ pub(crate) struct PosedCenters(pub Aabb);
 #[cfg(test)]
 pub(crate) fn apply_centers(
     mut commands: Commands,
-    mut characters: Query<(&PosedCenters, &Children, Option<&mut CachedCenters>)>,
+    outlines: Option<Res<crate::VoxelOutlineSettings>>,
+    mut previous: Local<crate::VoxelOutlineSettings>,
+    mut characters: Query<(Ref<PosedCenters>, Ref<Children>, Option<&mut CachedCenters>)>,
     mut draws: Query<RenderChild, With<SkinnedBillboard>>,
 ) {
     let _timer = crate::animation::profile::BOUNDS.start();
+    let outlines = outlines.as_deref().copied().unwrap_or_default();
+    let style_changed = *previous != outlines;
+    *previous = outlines;
     for (centers, children, cached) in &mut characters {
-        if let Some(mut cached) = cached {
+        if let Some(mut cached) = cached
+            && (centers.is_changed() || cached.is_added())
+        {
             cached.0 = centers.0;
         }
         update_children(
             &mut commands,
             &mut draws,
-            children,
+            &children,
             centers.0,
-            default(),
-            true,
+            outlines,
+            style_changed || centers.is_changed() || children.is_changed(),
         );
     }
 }

@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00025 · Review 9.7H.2](.agent/plans/plan_00025_compute_rasterisation.md#97h2--compare-bevy-batches-under-both-policies) · Review serial `WhenVisible` for LAB BENCH and batches of 16 for the Rayon comparison. |
+| Rendering | [00025 · Review 9.7H.3](.agent/plans/plan_00025_compute_rasterisation.md#97h3--contiguous-batches-on-bevys-compute-pool) · Review worker bounds and separate matrix staging, including the paused regression. |
 | Rendering | [00043 · Renderer follow-ups](.agent/plans/plan_00043_voxel_renderer_follow_ups.md#handover) · Deferred. DX12 GPU-counted submission remains unresolved. |
 
 Follow the user's current request. Check the handover and review log against the working tree.

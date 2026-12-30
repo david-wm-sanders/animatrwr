@@ -1,15 +1,15 @@
 # animatrwr — Voxel renderer follow-ups
 
-**Status** — Stage 2 Bevy comparison measured in Plan 25 · H.2 review pending · Other research deferred
+**Status** — Stage 2 Bevy comparison measured in Plan 25 · H.3 review pending · Other research deferred
 
 Use this plan to pick up an unanswered question without replaying the renderer's development history. [Plan 18](archive/plan_00018_voxel_rendering.md#review-log) preserves the original comparisons. The [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) describes the current paths. Keep Auto on Low and ECS playback serial until separately reviewed.
 
 ## Handover
 
-- **Resume** — [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) owns the ECS crossover and Rayon/SIMD comparisons. The separate [Stage 1](#stage-1--qualify-billboard-rendering) investigation remains deferred.
-- **Last verified** — [H.2](plan_00025_compute_rasterisation.md#97h2--compare-bevy-batches-under-both-policies) on `9404cf0` with test instrumentation. Playback in batches of 16 helped at 5,000 actors on both APIs. At 274 the frame results varied.
-- **Review** — [H.1E](plan_00025_compute_rasterisation.md#97h1e--verify-and-review-before-h2) approved reuse and opt-in selection. Review keeping LAB BENCH on serial `WhenVisible`. Parallel selection helped the large off-centre case.
-- **Next action** — After H.2 review, compare Rayon with Bevy including gather and writeback costs. For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
+- **Resume** — [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) owns the ECS crossover and SIMD comparisons. The separate [Stage 1](#stage-1--qualify-billboard-rendering) investigation remains deferred.
+- **Last verified** — [H.3](plan_00025_compute_rasterisation.md#97h3--contiguous-batches-on-bevys-compute-pool) on `05c026d` with test instrumentation. Worker bounds and separate parallel staging improved full moving grids at 5,000 actors. Fully paused grids regressed.
+- **Review** — [H.1E](plan_00025_compute_rasterisation.md#97h1e--verify-and-review-before-h2) approved reuse and opt-in selection. Keep LAB BENCH on serial `WhenVisible`. Parallel selection helped the large off-centre case.
+- **Next action** — Review split staging and how to skip clean rows before promoting any path. Defer Rayon. For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
 - **Known issue** — Keep DX12 GPU-counted submission out of recommendations pending [diagnosis](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). High uses CPU-counted submission.
 
 Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) for historical filters. See [High and Ultra sign-off](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review), [capture qualification](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) and [fading](plan_00041_smooth_gpu_indirect_and_model_fades.md) for related work.
@@ -19,7 +19,7 @@ Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement i
 | Stage | Question | Status |
 | --- | --- | --- |
 | [1](#stage-1--qualify-billboard-rendering) | Can we explain the DX12 failure and trust fallback and reporting? | Proposed first · Review A |
-| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | [H.2 measured](plan_00025_compute_rasterisation.md#97h2--compare-bevy-batches-under-both-policies) · Review B pending |
+| [2](#stage-2--find-the-ecs-crossover) | When does parallel pose evaluation improve a whole frame? | [H.3 measured](plan_00025_compute_rasterisation.md#97h3--contiguous-batches-on-bevys-compute-pool) · Review B pending |
 | [3](#stage-3--reduce-pose-and-upload-work) | Can we avoid or accelerate the remaining CPU work? | Conditional |
 | [4](#stage-4--evaluate-poses-on-the-gpu) | Would GPU sampling pay for the extra data and consumers? | Conditional |
 | [5](#stage-5--check-visibility-and-sample-costs) | Can High do less work without losing coverage? | Deferred · Coordinate with Plan 34 |
@@ -38,7 +38,7 @@ The tracks can run independently. Apply Stage 6 to each candidate before adoptio
 
 ## Stage 2 — Find the ECS crossover
 
-Use [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) for the runs and evidence, including the Rayon and SIMD item in Stage 3. Apply Review H here as Review B. Keep the other Stage 3 questions conditional.
+Use [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) for the runs and evidence, including the batching and SIMD items in Stage 3. Apply Review H here as Review B. Keep the other Stage 3 questions conditional.
 
 The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) showed no parallel frame-time win. The 500–5,000 actor standalone fixtures benefited from parallel ranges. Those workloads differ. **512 actors is a test point**, and the switching threshold remains unknown.
 
@@ -55,7 +55,9 @@ The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c
 
 - [ ] After [H.1A](plan_00025_compute_rasterisation.md#97h1a--reuse-unchanged-paused-poses), measure sampling a single clip outside blends on actors that still require evaluation. Preserve seeks, reverse playback, completion events and transitions during pause.
 - [ ] Share evaluations only for equivalent rig, clip, time, blend, loop and rotation inputs. Retain individual clocks and events. Include grouping, invalidation and scatter costs when every pose differs.
-- [ ] Compare Rayon `par_chunks_mut` with Bevy workers at the same thread budget, including ECS extraction and writeback. Avoid oversubscription. Check compiler and glam vectorisation before trying SIMD across compatible characters. Compare scalar, SIMD, workers and both together, including packing, tails, transport branches and cross-fades. Require a portable fallback.
+- [x] Compare contiguous Bevy batches with direct ECS iteration. Include gathering and matrix staging. Defer Rayon `par_chunks_mut` until a separate scheduler comparison is justified.
+- [ ] Before adopting parallel staging, test skipping unchanged rows without missing new leases, recreated buffers, bypass toggles or pose edits between playback and upload.
+- [ ] Check compiler and glam vectorisation before trying SIMD across compatible characters. Compare scalar, SIMD, workers and both together, including packing, tails, transport branches and cross-fades. Require a portable fallback.
 - [ ] Revisit [sparse character uploads](archive/plan_00018_voxel_rendering.md#6c4c-results--04270cd) only if they matter at scale. Compare the retained one-row gap and eight-write cap with gaps alone (128 and 256 rows), adaptive budgets and a single first-to-last dirty span when over budget. Include clustered and widely separated edits. Count clean bytes resent, writes, planning and total frame cost.
 
 ## Stage 4 — Evaluate poses on the GPU

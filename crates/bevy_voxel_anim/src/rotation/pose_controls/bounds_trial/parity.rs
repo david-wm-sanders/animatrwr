@@ -1,5 +1,6 @@
 //! Deterministic, mixed-rig playback against the serial ECS systems.
 use super::*;
+use crate::animation::parallel::contiguous::{self, Contiguous};
 use crate::{LoopMode, RotationMethod, RotationSettings, TransportRange, plugin_tests};
 
 fn prepare(world: &mut World) -> Handle<VoxelAnimationAsset> {
@@ -118,7 +119,13 @@ fn replay(
     chunk: Option<usize>,
 ) -> Vec<(blake3::Hash, usize)> {
     let parallel = policy != "serial";
-    let mut world = scene(roster, count, true, parallel.then_some(16), parallel);
+    let centers = parallel && policy != "gather";
+    let mut world = scene(roster, count, true, parallel.then_some(16), centers);
+    match policy {
+        "gather" => world.insert_resource(Contiguous::Gather),
+        "fused" => world.insert_resource(Contiguous::Fused),
+        _ => {}
+    }
     if policy == "live" {
         world.resource_mut::<Workers>().pool = Some(crate::rotation::GuidePool::new(true));
     }
@@ -129,9 +136,15 @@ fn replay(
             .resource_mut::<Time>()
             .advance_by(Duration::from_secs_f64(1. / 60.));
         controls(&mut world, frame, &library);
-        evaluate(&mut world, parallel);
-        stage(&mut world, chunk);
-        if parallel {
+        if world.contains_resource::<Contiguous>() {
+            world.run_system_cached(contiguous::animate).unwrap();
+        } else {
+            evaluate(&mut world, parallel);
+        }
+        if policy != "fused" {
+            stage(&mut world, chunk);
+        }
+        if centers {
             world.run_system_cached(apply_centers).unwrap();
         } else {
             world.run_system_cached(update_bounds).unwrap();
@@ -150,8 +163,13 @@ fn verify_parallel_playback() {
         let expected = replay(&roster, n, "serial", None);
         let events = expected.iter().map(|row| row.1).sum::<usize>();
         assert!(events >= usize::from(n) / 4);
-        for policy in ["local", "live", "live"] {
-            for chunk in [None, Some(16), Some(64)] {
+        for policy in ["local", "live", "gather", "fused"] {
+            let chunks: &[Option<usize>] = if matches!(policy, "gather" | "fused") {
+                &[None]
+            } else {
+                &[None, Some(16), Some(64)]
+            };
+            for &chunk in chunks {
                 let actual = replay(&roster, n, policy, chunk);
                 for (frame, (a, b)) in actual.iter().zip(&expected).enumerate() {
                     assert_eq!(a, b, "{n} {policy} {chunk:?} frame {frame}");

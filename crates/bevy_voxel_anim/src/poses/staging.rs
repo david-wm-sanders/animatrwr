@@ -3,6 +3,29 @@ use super::*;
 use crate::animation::profile;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 
+// Borrow each live row at most once, even when ECS order differs from slot order.
+// Holes are legal and never need clearing. Only the caller marks the asset dirty.
+pub(crate) fn destination<'a>(
+    rows: &mut [Option<&'a mut Pose>],
+    slot: &Ref<PoseSlot>,
+    initialized: usize,
+) -> (&'a mut Pose, bool) {
+    let index = usize::from(slot.0);
+    (
+        rows[index].take().expect("duplicate pose lease"),
+        index >= initialized || slot.is_changed(),
+    )
+}
+
+pub(crate) fn prepare<'a>(
+    table: &PoseTable,
+    buffers: &'a mut Assets<ShaderBuffer>,
+) -> (bevy::asset::AssetMut<'a, ShaderBuffer>, usize) {
+    table
+        .prepare(buffers)
+        .expect("trial requires a populated pose table")
+}
+
 // Map changed slot leases to entities once. Vacant rows keep their old bytes.
 // Querying by generation and checking the lease makes stale entries harmless.
 pub(crate) fn upload_ranges(
@@ -72,11 +95,31 @@ pub(crate) fn upload_ranges(
 
 #[test]
 fn ranges_preserve_holes_recycled_slots_and_unchanged_assets() {
+    check_slots(false);
+}
+
+#[test]
+fn fused_batches_preserve_holes_recycled_slots_and_unchanged_assets() {
+    check_slots(true);
+}
+
+fn check_slots(fused: bool) {
+    use crate::{
+        animation::parallel::{Workers, contiguous},
+        prelude::*,
+    };
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
         .init_asset::<ShaderBuffer>()
         .init_resource::<PoseTable>()
         .init_resource::<VoxelRenderSettings>();
+    if fused {
+        app.init_resource::<Assets<VoxelModelAsset>>()
+            .init_resource::<Assets<VoxelAnimationAsset>>()
+            .add_message::<AnimationFinished>()
+            .init_resource::<Workers>()
+            .insert_resource(contiguous::Contiguous::Fused);
+    }
     let spawn = |world: &mut World, x: f32| {
         let slot = world.resource_scope(|world, mut table: Mut<PoseTable>| {
             table
@@ -86,12 +129,34 @@ fn ranges_preserve_holes_recycled_slots_and_unchanged_assets() {
         });
         let mut skeleton = SkeletonData::default();
         skeleton.skin_matrices[0] = Mat4::from_translation(Vec3::X * x);
-        world.spawn((slot, skeleton)).id()
+        let mut root = world.spawn((slot, skeleton));
+        if fused {
+            // Pending assets leave the known matrices intact.
+            root.insert((
+                VoxelModelRef(default()),
+                AnimationSet(default()),
+                ClipTransition::default(),
+                AnimationPlayer {
+                    clip_name: "pending".into(),
+                    time: 0.,
+                    playing: false,
+                    speed: 1.,
+                },
+            ));
+        }
+        root.id()
     };
     let check = |app: &mut App, chunk: usize, expected: &[f32], modified: bool| {
-        app.world_mut()
-            .run_system_cached_with(upload_ranges, chunk)
-            .unwrap();
+        if fused {
+            app.world_mut().resource_mut::<Workers>().batch = chunk.max(1);
+            app.world_mut()
+                .run_system_cached(contiguous::animate)
+                .unwrap();
+        } else {
+            app.world_mut()
+                .run_system_cached_with(upload_ranges, chunk)
+                .unwrap();
+        }
         app.update();
         let world = app.world_mut();
         let count = world

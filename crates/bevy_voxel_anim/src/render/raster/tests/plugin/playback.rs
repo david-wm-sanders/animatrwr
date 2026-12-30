@@ -5,7 +5,7 @@ mod parity;
 use super::{activate, demand, qualification, running_cowboy, selected};
 use crate::{
     PoseEvaluationPolicy, PoseSampler, RotationMethod, RotationSettings, VoxelRasterBudget,
-    animation::profile as meter,
+    animation::{parallel::contiguous::Contiguous, profile as meter},
     components::{AnimationPlayer, ClipTransition, SkeletonData},
     render::{
         raster::Views,
@@ -232,7 +232,15 @@ impl Scene {
             reused,
             misses,
         ] = drain();
-        assert_eq!([play.1, bounds.1, upload.1, extract.1], [1; 4]);
+        let mode = app.world().get_resource::<Contiguous>();
+        let fused = matches!(mode, Some(Contiguous::Fused));
+        assert_eq!([play.1, bounds.1, extract.1], [1; 3]);
+        assert_eq!(upload.1, u64::from(!fused));
+        if mode.is_some() {
+            let (gather, _) = meter::GATHER.take();
+            let (commit, _) = meter::COMMIT.take();
+            eprintln!("batch,{gather},{commit}");
+        }
         if detail {
             assert_eq!(bones.1 + deferred.1 + reused.1, u64::from(self.count));
             if matches!(phase, "pause" | "warm") {

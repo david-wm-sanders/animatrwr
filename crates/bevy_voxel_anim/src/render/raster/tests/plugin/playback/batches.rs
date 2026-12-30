@@ -4,7 +4,10 @@ use crate::{
     PoseEvaluationPolicy, VoxelAnimSet, VoxelRasterBudget,
     animation::{
         culling,
-        parallel::{self, StageRows, WorkerBounds, Workers},
+        parallel::{
+            self, StageRows, WorkerBounds, Workers,
+            contiguous::{self, Contiguous},
+        },
     },
     bounds::{self, PosedCenters},
     components::AnimationPlayer,
@@ -31,11 +34,17 @@ pub(super) fn register(app: &mut App) {
             parallel::animate_parallel
                 .in_set(VoxelAnimSet::Animate)
                 .after(culling::select)
-                .run_if(resource_exists::<Workers>),
+                .run_if(resource_exists::<Workers>)
+                .run_if(not(resource_exists::<Contiguous>)),
+            contiguous::animate
+                .in_set(VoxelAnimSet::Animate)
+                .after(culling::select)
+                .run_if(resource_exists::<Contiguous>),
             (|| 64_usize)
                 .pipe(poses::staging::upload_ranges)
                 .in_set(VoxelAnimSet::UploadMaterials)
-                .run_if(resource_exists::<StageRows>),
+                .run_if(resource_exists::<StageRows>)
+                .run_if(not(resource_exists::<Contiguous>)),
         ),
     )
     .add_systems(
@@ -47,30 +56,38 @@ pub(super) fn register(app: &mut App) {
     );
 }
 
-// Each optional suffix changes just one consumer of the local-sampler path.
+// Split and fused both include worker bounds. Only split stages in a second pass.
 pub(super) fn configure(world: &mut World, variant: &str) {
     let (batch, extra) = variant.split_once('+').unwrap_or((variant, ""));
     world.resource_mut::<culling::ClipBounds>().worker_batch = (extra == "select").then_some(16);
     world.remove_resource::<Workers>();
     world.remove_resource::<StageRows>();
-    let fused = world.remove_resource::<WorkerBounds>().is_some();
-    if fused != (extra == "bounds") {
+    world.remove_resource::<Contiguous>();
+    let had_centers = world.remove_resource::<WorkerBounds>().is_some();
+    let centers = matches!(extra, "bounds" | "split" | "fused");
+    if had_centers != centers {
         let roots: Vec<_> = world
             .query_filtered::<Entity, With<AnimationPlayer>>()
             .iter(world)
             .collect();
         for id in roots {
-            if fused {
+            if had_centers {
                 world.entity_mut(id).remove::<PosedCenters>();
             } else {
                 world.entity_mut(id).insert(PosedCenters::default());
             }
         }
     }
+    if centers {
+        world.insert_resource(WorkerBounds);
+    }
+    if matches!(extra, "rows" | "split" | "fused") {
+        world.insert_resource(StageRows);
+    }
     match extra {
-        "bounds" => world.insert_resource(WorkerBounds),
-        "rows" => world.insert_resource(StageRows),
-        "" | "guides" | "select" => {}
+        "gather" => world.insert_resource(Contiguous::Gather),
+        "fused" => world.insert_resource(Contiguous::Fused),
+        "" | "guides" | "select" | "bounds" | "rows" | "split" => {}
         _ => panic!("unknown trial {variant}"),
     }
     if batch != "serial" {
@@ -117,6 +134,8 @@ fn sample_phase(scene: &Scene, app: &mut App, phase: &str, steps: u32) {
             app.update();
         }
         drain();
+        meter::GATHER.take();
+        meter::COMMIT.take();
         for step in 0..if detail { 4 } else { steps } {
             scene.sample(app, phase, step, detail);
         }

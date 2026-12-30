@@ -1,4 +1,5 @@
-//! Plan 25 H.2 reuses the Plan 18 worker prototype and serial playback rules.
+//! Plan 25 worker trials share playback rules and publish events in ECS order.
+pub(crate) mod contiguous;
 use super::*;
 use crate::rotation::GuidePool;
 use crate::{BoneBounds, VoxelRenderSettings, bounds::PosedCenters};
@@ -129,6 +130,55 @@ type WorkerActor<'a> = (
     Option<(Ref<'a, BoneBounds>, &'a mut PosedCenters)>,
 );
 
+struct Frame<'a, 'w> {
+    playback: &'a Playback<'w>,
+    refresh: bool,
+    bypass: bool,
+    bypass_changed: bool,
+}
+
+impl Frame<'_, '_> {
+    fn evaluate(
+        &self,
+        worker: &mut Worker,
+        ((actor, policy, state), bounds): bevy::ecs::query::QueryItem<'_, '_, WorkerActor<'_>>,
+        destination: Option<(&mut crate::poses::Pose, bool)>,
+    ) -> bool {
+        let (entity, mut pose, player, set, model, transition) = actor;
+        worker.rows += 1;
+        let actor = (entity, pose.reborrow(), player, set, model, transition);
+        if let Some(message) =
+            self.playback
+                .step(&mut worker.sampler, (actor, policy, state), self.refresh)
+        {
+            worker.completed.push(message);
+        }
+        let changed = self.bypass_changed || (!self.bypass && pose.is_changed());
+        let matrices = if self.bypass {
+            &[Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES]
+        } else {
+            &pose.skin_matrices
+        };
+        if let Some((boxes, mut centers)) = bounds
+            && (centers.is_added() || boxes.is_changed() || changed)
+        {
+            profile::REBUILDS.record();
+            centers.0 = boxes.posed(matrices);
+        }
+        if let Some((row, refresh)) = destination
+            && (changed || refresh)
+        {
+            profile::COMPARES.record();
+            if row != matrices {
+                *row = *matrices;
+                profile::WRITES.record();
+                return true;
+            }
+        }
+        false
+    }
+}
+
 pub(crate) fn animate_parallel(
     playback: Playback,
     mut previous: Local<(RotationSettings, bool)>,
@@ -151,8 +201,12 @@ pub(crate) fn animate_parallel(
     } else {
         BatchingStrategy::fixed(*batch)
     };
-    let bypass = settings.as_ref().is_some_and(|s| s.bypass_skinning);
-    let bypass_changed = settings.as_ref().is_some_and(DetectChanges::is_changed);
+    let frame = Frame {
+        playback: &playback,
+        refresh,
+        bypass: settings.as_ref().is_some_and(|s| s.bypass_skinning),
+        bypass_changed: settings.as_ref().is_some_and(DetectChanges::is_changed),
+    };
     let settings = playback.settings();
     begin(locals, pool, settings);
     query
@@ -160,33 +214,26 @@ pub(crate) fn animate_parallel(
         .batching_strategy(strategy)
         .for_each_init(
             || locals.borrow_local_mut_or(|| Worker::new(settings, pool.as_ref())),
-            |worker, ((actor, policy, state), bounds)| {
-                let (entity, mut pose, player, set, model, transition) = actor;
-                worker.rows += 1;
-                let actor = (entity, pose.reborrow(), player, set, model, transition);
-                if let Some(message) =
-                    playback.step(&mut worker.sampler, (actor, policy, state), refresh)
-                {
-                    worker.completed.push(message);
-                }
-                if let Some((boxes, mut centers)) = bounds
-                    && (centers.is_added()
-                        || boxes.is_changed()
-                        || bypass_changed
-                        || (!bypass && pose.is_changed()))
-                {
-                    profile::REBUILDS.record();
-                    centers.0 = if bypass {
-                        boxes.posed(&[Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES])
-                    } else {
-                        boxes.posed(&pose.skin_matrices)
-                    };
-                }
+            |worker, actor| {
+                frame.evaluate(worker, actor, None);
             },
         );
 
     publish(locals, pool);
+    finish(
+        locals,
+        pending,
+        &mut finished,
+        query.iter().map(|(((entity, ..), ..), _)| entity),
+    );
+}
 
+fn finish(
+    locals: &mut Parallel<Worker>,
+    pending: &mut EntityHashMap<AnimationFinished>,
+    finished: &mut MessageWriter<AnimationFinished>,
+    order: impl Iterator<Item = Entity>,
+) {
     // A thread's completion order has no relation to ECS iteration order.
     // Only revisit the query on frames where at least one clip ended.
     for worker in locals.iter_mut() {
@@ -195,7 +242,7 @@ pub(crate) fn animate_parallel(
         }
     }
     if !pending.is_empty() {
-        for (((entity, ..), ..), _) in &query {
+        for entity in order {
             if let Some(message) = pending.remove(&entity) {
                 finished.write(message);
                 if pending.is_empty() {
