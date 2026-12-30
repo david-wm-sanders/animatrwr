@@ -12,7 +12,8 @@ if(mode === '--ownership' && !previous)throw Error('Supply the original Stage 3C
 const depth = mode === '--depth' || !!previous;
 const palette = mode === '--palette';
 const footprint = mode === '--footprint';
-const blend = mode === '--blend' || footprint;
+const review = mode === '--review';
+const blend = mode === '--blend' || footprint || review;
 const gpu = mode === '--selection' || kernels || pair || depth || palette || blend;
 const frames = {}, manifest = ['backend,graphics,frame,width,height,rgba_sha256'];
 const baseline = fs.readFileSync(path.join(__dirname,'plan_00046_hashes.csv'),'utf8').trim().split(/\r?\n/);
@@ -207,9 +208,60 @@ function verifyFootprint(scene,read){
   console.log(JSON.stringify(results));
 }
 
+// Stage 3C.4 keeps the original frozen red/cyan shots with their own
+// hashes. All other frames come from this run, including the removals.
+function reviewOcclusion(api,graphics,folder) {
+  if(!process.argv[5])throw Error('Supply the Stage 3C capture root');
+  const original=path.join(process.argv[5],api+'-'+graphics,'images');
+  for(const scene of ['cross-0','cross-1','cross-2','wall-0','wall-1','wall-2','panda','level','edge']){
+    const read=state=>{
+      const name=scene+'-'+state;
+      const file=path.join(folder,name+'.rgba');
+      const bytes=fs.readFileSync(file);
+      add(api,graphics,name,file,bytes);
+      return bytes;
+    };
+    const off=read('off');
+    if(!off.equals(read('restored')))throw Error(scene+' failed removal');
+    const red=read('red');
+    if(scene.startsWith('cross-')){
+      const old=fs.readFileSync(path.join(original,scene+'.rgba'));
+      add(api,graphics,scene+'-original',original,old);
+    }
+    const cyan=read('cyan'),blue=read('blue');
+    const wall=scene.startsWith('wall-');
+    for(const rule of ['over','weighted','wide-combined']){
+      const rc=read('cyan-'+rule),rb=read('blue-'+rule);
+      let green=0, changes=0, left=0, right=0;
+      for(let i=0;i<off.length;i+=4){
+        if(rc[i]!==rb[i] || rc[i+2]!==rb[i+2] || rc[i+3]!==rb[i+3] || rc[i+1]<rb[i+1])
+          throw Error(scene+' unexpected palette change at '+i/4);
+        const base=off.readUInt32LE(i);
+        if(wall&&base===0xff00ff00){
+          green++;
+          for(const frame of [red,cyan,blue,rc,rb]){
+            if(frame.readUInt32LE(i)!==base)throw Error(scene+' tinted wall at '+i/4);
+          }
+        }
+        if(rc.readUInt32LE(i)!==base){
+          changes++;
+          if(i%3200===0)left++;
+          if(i%3200===3196)right++;
+        }
+      }
+      if(!changes || (wall&&!green) || (scene==='edge'&&(!left||right)))throw Error(scene+' invalid coverage');
+      if(rule==='wide-combined')console.log(api,graphics,scene,{green,changes,left,right});
+    }
+  }
+}
+
 for (const api of ['vulkan','dx12']) {
   for (const graphics of ['high','ultra']) {
     const folder = path.join(root, api+'-'+graphics, 'images');
+    if(review){
+      reviewOcclusion(api,graphics,folder);
+      continue;
+    }
     if(blend){
       for(const scene of ['cross-0','cross-1','cross-2','panda','level','near','far']){
         const images=new Map();

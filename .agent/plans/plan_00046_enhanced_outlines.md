@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — The user prefers [wide C2](#3c3b--soft-occlusion-around-the-foreground-silhouette) after reviewing `renders/outline-46-footprint/index.html`. Production still uses A. Next, [3C.4](#3c4--interactive-review) checks wide C2 against the occlusion controls on both palettes. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
+**Handover** — The user approved wide C2 in the [3C.4 visual review](#3c4--interactive-review). Carry both palettes into [3D fading](#3d--fading) and check how a partially transparent foreground affects the rear glow. Production still uses A. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -10,7 +10,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3C.3B](#3c3b--soft-occlusion-around-the-foreground-silhouette) complete · [3C.4](#3c4--interactive-review) next |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3C.4](#3c4--interactive-review) approved · [3D](#3d--fading) next |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
@@ -337,9 +337,20 @@ Headless Edge checked 1,008 combinations of scene, API, profile, palette, compar
 
 #### 3C.4 — Interactive review
 
-- [ ] Extend the [reviewer](ref/plan_00046_selection.html) with matched Approach, Crossing and Exit crops. Compare the original and corrected hand overlap, then switch palettes and blend rules independently.
-- [ ] Repeat the supervised High and Ultra checks on Vulkan and DX12. Keep the tilted wall, clipped edge, self-protection, removal and Standard controls. Record intentional differences separately from regressions.
-- [ ] Pause for visual review before [3D](#3d--fading). Confirm wide C2 against the occlusion controls before testing a partially transparent foreground. Keep both palettes unless the user selects one separately.
+- [x] Extend the [reviewer](ref/plan_00046_selection.html) with matched Approach, Crossing and Exit crops. Compare the original and corrected hand overlap, then switch palettes and blend rules independently.
+- [x] Repeat the supervised High and Ultra checks on Vulkan and DX12. Keep the tilted wall, clipped edge, self-protection, removal and Standard controls. Record intentional differences separately from regressions.
+- [x] Review wide C2 against the occlusion controls before [3D](#3d--fading). Retain both palettes.
+
+**Review** — Open `renders/outline-46-occlusion/index.html` locally. **Hand fix** shows the original missing red rim, the owner and depth correction, then wide C2. Only the original red/cyan pairing has a historical reference. Choose **Blend rules** to compare either palette, then toggle **Tilted wall** on Approach, Crossing and Exit. Check the shoulder at Level, the reversed overlap with Panda in front and the left edge. Press 0 for Standard.
+
+**Results at `bcf744c` with the [occlusion fixture](ref/plan_00046_occlusion.rs)** — Four supervised runs produced 396 frames. All 240 matching prior hashes passed. Vulkan and DX12 agreed byte for byte within each graphics profile. All 36 removals restored Standard exactly and released the selection allocations. All runs recovered with peak sampled board growth of 491 MiB. The reviewer includes 12 verified original captures from `46h`. Headless Edge checked 1,368 combinations, including full-frame bytes and exposed wall edges in magnified crops.
+
+- On Approach, 2,439 samples in the glove region received the foreground red glow over the panda. Wide C2 softens the cyan band below the hand. Reversing the foreground let the panda glow reach the cowboy. Neither glow tinted its own surface or leaked from behind the nearer actor in the separated-depth scenes.
+- Both palettes preserved the solid green wall. The four-sample checks also covered partially blocked pixels. The clipped glow reached the left edge without wrapping to the right. Changing cyan to blue affected only green in the paired images. No motion, fade or performance claim.
+
+**Repeat** — Follow the [3C.3 procedure](#3c3--compare-depth-weighted-dominance) with the updated [trial patch](ref/plan_00046_blend.patch). Build with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Set `RWR_46_PAIR=1` and `RWR_46_REVIEW=1` only for the review mode. Add `RWR_46_PILOT=1` for the 22-frame pilot, then unset it for the full series. Exclude `warm-*`. The first pilot in `46p` compared the pair to itself and stopped safely. Saving the cowboy-only warm-up before enabling the panda fixed the fixture. The new pilot passed all 12 reference hashes.
+
+After reversing the patch, run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46q renders/outline-46-occlusion --review target/gpu-benchmark/46h` with a fresh output directory. Manifest SHA-256 `252A26F8F95E0EA6FF2493AB18CF683CBB08599C5A81053A83C6C86021EEED4A`.
 
 ### 3D — Fading
 
@@ -385,5 +396,6 @@ Headless Edge checked 1,008 combinations of scene, API, profile, palette, compar
 | Stage 3C.2 · Palette | [Matched controls](#3c2--isolate-the-palette) isolate the grey overlap. User approved retaining both palettes for the blend comparison. |
 | Stage 3C.3 · Blend | [Depth weighting](#3c3--compare-depth-weighted-dominance) favours the nearer glow smoothly. Review against A before adoption. |
 | Stage 3C.3B · Hand contact | The user preferred [wide C2](#3c3b--soft-occlusion-around-the-foreground-silhouette) in the visual comparison. Retain both palettes for 3C.4. |
+| Stage 3C.4 · Opaque occlusion | [All four runs passed](#3c4--interactive-review). The user approved wide C2 after visual review. Retain both palettes for fading. |
 | B · Composition | Pending |
 | C · Adoption | Pending |

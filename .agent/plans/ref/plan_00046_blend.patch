@@ -1,27 +1,32 @@
 diff --git a/.agent/plans/ref/plan_00046_capture.rs b/.agent/plans/ref/plan_00046_capture.rs
-index e462869..1c780cd 100644
+index e462869..38e1f99 100644
 --- a/.agent/plans/ref/plan_00046_capture.rs
 +++ b/.agent/plans/ref/plan_00046_capture.rs
-@@ -89,3 +89,7 @@ fn outline_selection_reference() {
+@@ -89,3 +89,11 @@ fn outline_selection_reference() {
          }
 -        selection_pair(&mut app, cam, cowboy, panda);
-+        if env::var_os("RWR_46_BLEND").is_some() {
++        if env::var_os("RWR_46_REVIEW").is_some() {
++            selection_review(&mut app, cam, cowboy, panda);
++        } else if env::var_os("RWR_46_DEPTH").is_some() {
++            selection_depth(&mut app, cam, cowboy, panda);
++        } else if env::var_os("RWR_46_BLEND").is_some() {
 +            selection_blends(&mut app, cam, cowboy, panda);
 +        } else {
 +            selection_pair(&mut app, cam, cowboy, panda);
 +        }
          gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
 diff --git a/crates/bevy_voxel_anim/src/lib.rs b/crates/bevy_voxel_anim/src/lib.rs
-index 194f652..3a7405e 100644
+index 194f652..448e4dd 100644
 --- a/crates/bevy_voxel_anim/src/lib.rs
 +++ b/crates/bevy_voxel_anim/src/lib.rs
-@@ -85,2 +85,4 @@ pub use render::diagnostics;
+@@ -85,2 +85,5 @@ pub use render::diagnostics;
  pub use render::glow::VoxelSelectionGlow;
++pub use render::glow::sample46;
 +/// Plan 46 supervised blend fixture. Set before settling each frozen frame.
 +pub static GLOW_TRIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
  pub use render::indirect::standard::VoxelStandardCamera;
 diff --git a/crates/bevy_voxel_anim/src/render/glow.rs b/crates/bevy_voxel_anim/src/render/glow.rs
-index 3a75e01..ea4bb9d 100644
+index 3a75e01..46bcbf1 100644
 --- a/crates/bevy_voxel_anim/src/render/glow.rs
 +++ b/crates/bevy_voxel_anim/src/render/glow.rs
 @@ -246,3 +246,4 @@ impl Actor {
@@ -59,11 +64,20 @@ index 3a75e01..ea4bb9d 100644
                      (7, storage_buffer_read_only::<UVec2>(false)),
 +                    (8, texture_depth_2d_multisampled()),
                  ),
-@@ -476,2 +482,3 @@ impl Pass {
+@@ -449,3 +455,8 @@ impl Field {
+ }
+
++/// Plan 46 per-sample readback, armed by the offscreen fixture only.
++pub mod sample46 {
++    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.agent/plans/ref/plan_00046_samples.rs"));
++}
++
+ impl Pass {
+@@ -476,2 +487,3 @@ impl Pass {
                      (7, second.pages.as_entire_binding()),
 +                    (8, &depth.attachment.texture.default_view),
                  )),
-@@ -488,3 +495,7 @@ impl Pass {
+@@ -488,3 +500,7 @@ impl Pass {
              color_attachments: &[Some(target.get_color_attachment())],
 -            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
 +            depth_stencil_attachment: Some({
@@ -72,6 +86,11 @@ index 3a75e01..ea4bb9d 100644
 +                attachment
 +            }),
              ..default()
+@@ -500,2 +516,4 @@ impl Pass {
+         }
++        drop(pass);
++        sample46::record(self, ctx, device, depth, ink, &group);
+     }
 diff --git a/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl b/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl
 index ac5e7e0..1b16553 100644
 --- a/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl
@@ -175,12 +194,14 @@ index ac5e7e0..1b16553 100644
 +    @if(PAIR) let result = ordered(p, input.layer, surface, lane);
      @if(!PAIR) let result = contribution(p, cfg, false, surface);
 diff --git a/src/plugins/viewer/tests/offscreen/colour/raster.rs b/src/plugins/viewer/tests/offscreen/colour/raster.rs
-index 53c2762..8ba67cd 100644
+index 53c2762..ed68cb1 100644
 --- a/src/plugins/viewer/tests/offscreen/colour/raster.rs
 +++ b/src/plugins/viewer/tests/offscreen/colour/raster.rs
-@@ -3,3 +3,5 @@
+@@ -3,3 +3,7 @@
  mod sweep;
 +include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_capture.rs"));
 +include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_blend.rs"));
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_depth.rs"));
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_occlusion.rs"));
 
  use super::*;

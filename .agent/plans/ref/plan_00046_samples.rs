@@ -52,7 +52,12 @@ pub(super) fn record(
                     store: StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            depth_stencil_attachment: Some({
+                // The pair fragment shader also samples this attachment.
+                let mut attachment = depth.get_attachment(StoreOp::Store);
+                attachment.depth_ops = None;
+                attachment
+            }),
             ..default()
         });
         pass.set_render_pipeline(&glow.present);
@@ -83,7 +88,8 @@ fn extract(@builtin(global_invocation_id) p: vec3<u32>) {
         let hit = ink[at];
         var owner = select(0u, 1u+(hit.x>>30u), hit.y != 0u);
         if owner != 0u && (hit.x & 0x3fffffffu) != bitcast<u32>(z) { owner = 4u; }
-        out[(p.y*800u+p.x)*4u+i] = vec4<u32>(bitcast<vec3<u32>>(vec3<f32>(c.rg,z)), owner);
+        // Both cyan and blue place the panda's full contribution in blue.
+        out[(p.y*800u+p.x)*4u+i] = vec4<u32>(bitcast<vec3<u32>>(vec3<f32>(c.rb,z)), owner);
     }
 }
 "#

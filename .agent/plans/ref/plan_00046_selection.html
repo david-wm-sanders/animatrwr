@@ -35,6 +35,7 @@ const pair='vulkan-high-cowboy-both' in frames;
 const palette='vulkan-high-cross-0-red-blue' in frames;
 const blend='vulkan-high-cross-1-cyan-weighted' in frames;
 const footprint='vulkan-high-level-cyan-combined' in frames;
+const review='vulkan-high-edge-cyan-wide-combined' in frames;
 const depth=blend||palette||'vulkan-high-cross-0' in frames;
 const ownership='vulkan-high-previous-0' in frames;
 const labels=depth?['No wall','Wall · Standard','Wall · Both glows']:pair?['Cowboy','Panda','Both']:kernels?['5 taps','7 taps','9 taps']:['Standard','Unblurred','Soft glow'];
@@ -70,13 +71,30 @@ if(depth){
       falloff.add(new Option('Wide · 0.8–1.5×','wide'));
       $('bg').after(' ',falloff);
     }
-    for(const [value,title] of [['panda','Panda in front'],['far','−0.1'],['level','Level'],['near','+0.1']]){
+    if(review){
+      document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.4';
+      document.title=document.querySelector('h1').textContent='Selection glow · Occlusion review';
+      const compare=document.createElement('select');
+      compare.id='compare';
+      compare.setAttribute('aria-label','Comparison');
+      for(const [key,title] of [['history','Hand fix · red + cyan'],['rules','Blend rules'],['singles','Isolated glows'],['removal','Remove glows']]){
+        compare.add(new Option(title,key));
+      }
+      $('bg').before(compare,' ');
+      const wall=document.createElement('label');
+      wall.innerHTML='<input type="checkbox" id="wall"> Tilted wall';
+      $('layout').after(wall);
+    }
+    const scenes=review?[['level','Level'],['panda','Panda in front'],['edge','Clipped edge']]:
+      [['panda','Panda in front'],['far','−0.1'],['level','Level'],['near','+0.1']];
+    for(const [value,title] of scenes){
       const button=document.createElement('button');
       button.textContent=title;
       button.value=value;
       $('layout').before(button);
     }
     $('shortcuts').textContent='Press 1, 2 or 3 for full views, 0 for Standard or C for crops. Level aligns the roots. The ±0.1 views move the cowboy in depth.';
+    if(review)$('shortcuts').textContent='Press 1, 2 or 3 for full frames, 0 for Standard or C for crops. The hand fix uses the original red/cyan captures. Choose Blend rules to change palette.';
   }
   if(palette){
     document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.2';
@@ -116,8 +134,8 @@ if(kernels||pair||depth){
     if(choice!==undefined){$('layout').value=choice;render()}
   });
 }
-let scene=footprint?'level':palette||blend?'1':depth?'0':'cowboy', ticket=0;
-if(footprint)$('layout').value='zoom';
+let scene=review?'0':footprint?'level':palette||blend?'1':depth?'0':'cowboy', ticket=0;
+if(footprint||review)$('layout').value='zoom';
 const canvases=labels.map((title,i)=>{
   const item=document.createElement('figure');
   item.innerHTML='<canvas width="400" height="500"></canvas><figcaption>'+title+'<b>'+badges[i]+'</b></figcaption>';
@@ -129,6 +147,33 @@ async function load(key){
   const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   return new ImageData(new Uint8ClampedArray(raw),800,600);
 }
+function reviewFrames(prefix){
+  const path=['0','1','2'].includes(scene);
+  const wall=$('wall'),compare=$('compare');
+  wall.disabled=!path;
+  if(!path)wall.checked=false;
+  compare.options[0].disabled=!path||wall.checked;
+  if(compare.value==='history'&&compare.options[0].disabled)compare.value='rules';
+  $('bg').disabled=compare.value==='history';
+  if($('bg').disabled)$('bg').value='cyan';
+  const colour=$('bg').value;
+  const base=prefix+(path?(wall.checked?'wall-':'cross-')+scene:scene)+'-';
+  const selected=[colour+'-wide-combined','Wide + depth','C2'];
+  const current=[colour+'-over','Owner + depth','SOURCE OVER'];
+  const columns={
+    history:[['original','Before owner fix','STAGE 3C'],current,selected],
+    rules:[current,[colour+'-weighted','Depth weighted','NO MASK'],selected],
+    singles:[['red','Cowboy alone','RED'],[colour,'Panda alone',colour.toUpperCase()],selected],
+    removal:[['off','Standard','BEFORE'],selected,['restored','Standard','AFTER']]
+  }[compare.value];
+  columns.forEach(([,title,badge],i)=>{
+    const caption=canvases[i].nextElementSibling;
+    caption.firstChild.textContent=title;
+    caption.lastChild.textContent=badge;
+    $('layout').options[i+1].text='Full · '+title+' · '+badge;
+  });
+  return [...columns.map(([name])=>base+name),base+'off'];
+}
 async function render(){
   const now=++ticket;
   for(const button of document.querySelectorAll('button'))button.setAttribute('aria-pressed',button.value===scene);
@@ -137,7 +182,9 @@ async function render(){
   const prefix=[$('api').value,$('gfx').value,''].join('-');
   const steps=ownership?['previous-'+scene,'cross-'+scene,'wall-'+scene+'-both','wall-'+scene+'-off']:['cross-'+scene,'wall-'+scene+'-off','wall-'+scene+'-both'];
   const names=depth?steps.map(s=>prefix+s):variants.map(s=>key+s);
-  if(blend){
+  if(review){
+    names.splice(0,names.length,...reviewFrames(prefix));
+  }else if(blend){
     const base=prefix+(['0','1','2'].includes(scene)?'cross-':'')+scene+'-';
     names.length=0;
     const rules=footprint ? {
@@ -183,6 +230,11 @@ async function render(){
   const src=document.querySelector('#detail canvas').getContext('2d');
   let x=400,y=300;
   if((palette||blend)&&detail==='zoom')[x,y]=[[425,260],[394,384],[385,267]][scene]??[400,260];
+  if(review&&detail==='zoom'){
+    // The tilted wall hides the hand. Follow the exposed rim in each pose.
+    if($('wall').checked)[x,y]=[[501,245],[490,228],[496,176]][scene];
+    if(scene==='edge')y=157;
+  }
   if(grid){
     const original=new Uint32Array(images[kernels?3:0].data.buffer), glow=new Uint32Array(images[kernels?0:2].data.buffer);
     let n=0,sx=0,sy=0;
@@ -207,7 +259,7 @@ async function render(){
       }
       return;
     }
-    const cx=scene==='edge'?(close?82:200):close&&scene==='pair'?448:x;
+    const cx=scene==='edge'?(close?Math.round(200/zoom):200):close&&scene==='pair'?448:x;
     const cy=close&&!pair&&!depth?(scene==='cowboy'?165:205):y;
     ctx.drawImage(src.canvas,Math.round(cx-200/zoom),Math.round(cy-250/zoom),400/zoom,500/zoom,0,0,400,500);
   });
@@ -217,7 +269,9 @@ async function render(){
   if(palette||blend){
     $('caption').textContent+='  /  Cowboy 12 px · Panda 8 px';
     if(footprint&&scene==='level'&&crop)$('caption').textContent+='  /  Follow the gap between the orange glove and the black sleeve.';
-    if(scene==='1'&&crop){
+    if(review&&crop){
+      $('caption').textContent+='  /  '+(scene==='edge'?'Watch the left boundary.':$('wall').checked?'Check the green edge for leaked glow.':scene==='0'?'Follow the orange glove across the panda.':'Compare the foreground silhouette.');
+    }else if(scene==='1'&&crop){
       const offset=(384*800+394)*4;
       const rgb=img=>'#'+Array.from(img.data.subarray(offset,offset+3),v=>v.toString(16).padStart(2,'0')).join('').toUpperCase();
       $('caption').textContent+='  /  Leg overlap (394, 384)  '+images.slice(0,3).map(rgb).join(' · ');
@@ -226,5 +280,6 @@ async function render(){
 }
 for(const button of document.querySelectorAll('button'))button.onclick=()=>{scene=button.value;render()};
 for(const select of document.querySelectorAll('select'))select.onchange=render;
+if(review)$('wall').onchange=render;
 render();
 </script></html>

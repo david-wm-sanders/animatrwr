@@ -197,30 +197,34 @@ fn selection_depth(app: &mut App, cam: Entity, cowboy: Entity, panda: Entity) {
         app.world_mut().entity_mut(cowboy).insert(red);
         app.world_mut().entity_mut(panda).insert(cyan);
         let blocked = glow_samples(app, cam, &format!("wall-{i}-both"));
-        let mut hidden = 0;
-        let mut split = 0;
-        let mut exposed = 0;
-        let wall_z = blocked[centre].depth;
-        assert!(wall_z > 0. && clear.iter().all(|s| s.depth < wall_z * 0.99));
-        for (before, after) in clear.chunks_exact(4).zip(blocked.chunks_exact(4)) {
-            let mut mask = 0;
-            for (s, t) in before.iter().zip(after) {
-                if t.depth >= wall_z * 0.99 {
-                    mask += 1;
-                    assert_eq!((t.red, t.cyan), (0., 0.));
-                    if s.red + s.cyan > 0. {
-                        hidden += 1;
-                    }
-                } else if t.red + t.cyan > 0. {
-                    exposed += 1;
-                }
-            }
-            if (1..4).contains(&mask) && after.iter().any(|s| s.red + s.cyan > 0.) {
-                split += 1;
-            }
-        }
-        eprintln!("3C wall {i} rejected={hidden} split={split} exposed={exposed} z={wall_z}");
-        assert!(hidden > 0 && split > 0 && exposed > 0);
+        check_wall(&i.to_string(), &clear, &blocked, centre);
         app.world_mut().despawn(wall);
     }
+}
+
+fn check_wall(i: &str, clear: &[GlowSample], blocked: &[GlowSample], centre: usize) {
+    let mut hidden = 0;
+    let mut split = 0;
+    let mut exposed = 0;
+    let wall_z = blocked[centre].depth;
+    assert!(wall_z > 0. && clear.iter().all(|s| s.depth < wall_z * 0.99));
+    for (before, after) in clear.chunks_exact(4).zip(blocked.chunks_exact(4)) {
+        let mut mask = 0;
+        for (s, t) in before.iter().zip(after) {
+            if t.depth >= wall_z * 0.99 {
+                mask += 1;
+                assert_eq!((t.red, t.cyan), (0., 0.));
+                if s.red + s.cyan > 0. {
+                    hidden += 1;
+                }
+            } else if t.red + t.cyan > 0. {
+                exposed += 1;
+            }
+        }
+        if (1..4).contains(&mask) && after.iter().any(|s| s.red + s.cyan > 0.) {
+            split += 1;
+        }
+    }
+    eprintln!("3C wall {i} rejected={hidden} split={split} exposed={exposed} z={wall_z}");
+    assert!(hidden > 0 && split > 0 && exposed > 0);
 }
