@@ -63,8 +63,10 @@ pub(super) fn configure(world: &mut World, variant: &str) {
     world.remove_resource::<Workers>();
     world.remove_resource::<StageRows>();
     world.remove_resource::<Contiguous>();
+    world.remove_resource::<poses::staging::Filter>();
     let had_centers = world.remove_resource::<WorkerBounds>().is_some();
-    let centers = matches!(extra, "bounds" | "split" | "fused");
+    let split = matches!(extra, "split" | "guard" | "mask");
+    let centers = split || matches!(extra, "bounds" | "fused");
     if had_centers != centers {
         let roots: Vec<_> = world
             .query_filtered::<Entity, With<AnimationPlayer>>()
@@ -81,12 +83,14 @@ pub(super) fn configure(world: &mut World, variant: &str) {
     if centers {
         world.insert_resource(WorkerBounds);
     }
-    if matches!(extra, "rows" | "split" | "fused") {
+    if split || matches!(extra, "rows" | "fused") {
         world.insert_resource(StageRows);
     }
     match extra {
         "gather" => world.insert_resource(Contiguous::Gather),
         "fused" => world.insert_resource(Contiguous::Fused),
+        "guard" => world.insert_resource(poses::staging::Filter::Guard),
+        "mask" => world.insert_resource(poses::staging::Filter::Mask),
         "" | "guides" | "select" | "bounds" | "rows" | "split" => {}
         _ => panic!("unknown trial {variant}"),
     }
@@ -124,7 +128,7 @@ fn sample_phase(scene: &Scene, app: &mut App, phase: &str, steps: u32) {
     }
     assert!(matches!(
         phase,
-        "sync" | "independent" | "pause" | "mixed" | "blend" | "partial" | "fringe"
+        "sync" | "independent" | "pause" | "mixed" | "blend" | "partial" | "fringe" | "sparse"
     ));
     // Replay the first four measured steps with counters in a separate pass.
     for detail in [false, true] {

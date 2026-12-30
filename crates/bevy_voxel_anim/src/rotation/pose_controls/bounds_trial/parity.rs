@@ -124,6 +124,8 @@ fn replay(
     match policy {
         "gather" => world.insert_resource(Contiguous::Gather),
         "fused" => world.insert_resource(Contiguous::Fused),
+        "guard" => world.insert_resource(poses::staging::Filter::Guard),
+        "mask" => world.insert_resource(poses::staging::Filter::Mask),
         _ => {}
     }
     if policy == "live" {
@@ -163,11 +165,11 @@ fn verify_parallel_playback() {
         let expected = replay(&roster, n, "serial", None);
         let events = expected.iter().map(|row| row.1).sum::<usize>();
         assert!(events >= usize::from(n) / 4);
-        for policy in ["local", "live", "gather", "fused"] {
-            let chunks: &[Option<usize>] = if matches!(policy, "gather" | "fused") {
-                &[None]
-            } else {
-                &[None, Some(16), Some(64)]
+        for policy in ["local", "live", "gather", "fused", "guard", "mask"] {
+            let chunks: &[Option<usize>] = match policy {
+                "gather" | "fused" => &[None],
+                "guard" | "mask" => &[Some(64)],
+                _ => &[None, Some(16), Some(64)],
             };
             for &chunk in chunks {
                 let actual = replay(&roster, n, policy, chunk);

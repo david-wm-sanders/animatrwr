@@ -26,61 +26,130 @@ pub(crate) fn prepare<'a>(
         .expect("trial requires a populated pose table")
 }
 
-// Map changed slot leases to entities once. Vacant rows keep their old bytes.
-// Querying by generation and checking the lease makes stale entries harmless.
+// Keep H.3's unfiltered split pass as the control when no policy is installed.
+#[derive(Resource, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Filter {
+    Guard,
+    Mask,
+}
+
+#[derive(Default)]
+pub(crate) struct History {
+    owners: Vec<Option<Entity>>,
+    masks: Vec<u64>,
+    previous: Option<(Option<Filter>, bool)>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Sources<'w, 's> {
+    leases: Query<'w, 's, (Entity, &'static PoseSlot), Changed<PoseSlot>>,
+    edits: Query<'w, 's, &'static PoseSlot, Changed<SkeletonData>>,
+    characters: Query<'w, 's, (&'static PoseSlot, &'static SkeletonData)>,
+    filter: Option<Res<'w, Filter>>,
+}
+
+// Detect changes at UploadMaterials, including pose edits made after playback.
+// Always record the new owner before deciding whether to skip this update.
 pub(crate) fn upload_ranges(
     In(chunk): In<usize>,
     table: Res<PoseTable>,
     settings: Res<VoxelRenderSettings>,
-    mut owners: Local<Vec<Option<Entity>>>,
-    leases: Query<(Entity, &PoseSlot), Changed<PoseSlot>>,
-    characters: Query<(&PoseSlot, &SkeletonData)>,
+    mut history: Local<History>,
+    sources: Sources,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     let _timer = profile::UPLOAD.start();
-    owners.resize(table.next as usize, None);
-    for (entity, slot) in &leases {
+    let count = table.next as usize;
+    let History {
+        owners,
+        masks,
+        previous,
+    } = &mut *history;
+    owners.resize(count, None);
+    let mut leased = false;
+    for (entity, slot) in &sources.leases {
         owners[usize::from(slot.0)] = Some(entity);
+        leased = true;
     }
-    let Some((mut buffer, _)) = table.prepare(&mut buffers) else {
+    let Some((mut buffer, initialized)) = table.prepare(&mut buffers) else {
+        *previous = None;
         return;
     };
 
-    // Only the main thread owns AssetMut. Workers borrow disjoint slices
-    // and report actual changes so a paused table emits no modification.
+    let bypass = settings.bypass_skinning;
+    let filter = sources.filter.as_deref().copied();
+    let refresh = previous.replace((filter, bypass)) != Some((filter, bypass))
+        || table.is_added()
+        || initialized < count;
+    let masked = !refresh && filter == Some(Filter::Mask);
+    if masked {
+        // At most 8 KiB of masks even for a full 65,536-slot table.
+        assert_eq!(chunk, 64);
+        masks.clear();
+        masks.resize(count.div_ceil(64), 0);
+        let mut mark = |slot: &PoseSlot| {
+            let index = usize::from(slot.0);
+            masks[index / 64] |= 1 << (index % 64);
+        };
+        if leased {
+            for (_, slot) in &sources.leases {
+                mark(slot);
+            }
+        }
+        if !bypass {
+            for slot in &sources.edits {
+                mark(slot);
+            }
+        }
+        if masks.iter().all(|&bits| bits == 0) {
+            return;
+        }
+    } else if !refresh
+        && filter == Some(Filter::Guard)
+        && !leased
+        && (bypass || sources.edits.is_empty())
+    {
+        return;
+    }
+
+    // AssetMut stays on this thread. Only mark it after all jobs have joined,
+    // and only when the destination matrix bytes actually changed.
     let Some(mut rows) = buffer.bypass_change_detection().cast_slice_mut::<Pose>() else {
+        *previous = None;
         return;
     };
     let owners = owners.as_slice();
-    let bypass = settings.bypass_skinning;
+    let write = |index: usize, row: &mut Pose| {
+        let Some((slot, skeleton)) = owners[index].and_then(|e| sources.characters.get(e).ok())
+        else {
+            return false;
+        };
+        if usize::from(slot.0) != index {
+            return false;
+        }
+        let source = if bypass {
+            &[Mat4::IDENTITY; MAX_BONES]
+        } else {
+            &skeleton.skin_matrices
+        };
+        profile::COMPARES.record();
+        if row == source {
+            return false;
+        }
+        profile::WRITES.record();
+        *row = *source;
+        true
+    };
     let fill = |part: usize, rows: &mut [Pose]| {
-        let start = part * chunk;
         let mut dirty = false;
         for (offset, row) in rows.iter_mut().enumerate() {
-            let index = start + offset;
-            let Some((slot, skeleton)) = owners[index].and_then(|e| characters.get(e).ok()) else {
-                continue;
-            };
-            if usize::from(slot.0) != index {
-                continue;
-            }
-            let source = if bypass {
-                &[Mat4::IDENTITY; MAX_BONES]
-            } else {
-                &skeleton.skin_matrices
-            };
-            profile::COMPARES.record();
-            if row != source {
-                profile::WRITES.record();
-                *row = *source;
-                dirty = true;
-            }
+            dirty |= write(part * chunk + offset, row);
         }
         dirty
     };
-
-    // A zero chunk runs the same lookup serially to isolate scheduling cost.
-    let changed = if chunk == 0 {
+    let changed = if masked {
+        stage_masked(rows, masks, write)
+    } else if chunk == 0 {
         fill(0, rows)
     } else {
         rows.par_chunk_map_mut(ComputeTaskPool::get(), chunk, fill)
@@ -88,22 +157,55 @@ pub(crate) fn upload_ranges(
             .any(std::convert::identity)
     };
     if changed {
-        // Mark the asset once after all writes. Growth is already tracked.
         let _ = buffer.into_inner();
     }
 }
 
+fn stage_masked(
+    rows: &mut [Pose],
+    masks: &[u64],
+    write: impl Fn(usize, &mut Pose) -> bool + Sync,
+) -> bool {
+    let write = &write;
+    ComputeTaskPool::get()
+        .scope(|scope| {
+            for (part, (batch, &bits)) in rows.chunks_mut(64).zip(masks.iter()).enumerate() {
+                if bits != 0 {
+                    scope.spawn(async move {
+                        let mut remaining = bits;
+                        let mut dirty = false;
+                        while remaining != 0 {
+                            let offset = remaining.trailing_zeros() as usize;
+                            remaining &= remaining - 1;
+                            dirty |= write(part * 64 + offset, &mut batch[offset]);
+                        }
+                        dirty
+                    });
+                }
+            }
+        })
+        .into_iter()
+        .any(std::convert::identity)
+}
+
 #[test]
 fn ranges_preserve_holes_recycled_slots_and_unchanged_assets() {
-    check_slots(false);
+    check_slots(false, None);
+}
+
+#[test]
+fn filtered_staging_preserves_holes_recycled_slots_and_unchanged_assets() {
+    for mode in [Filter::Guard, Filter::Mask] {
+        check_slots(false, Some(mode));
+    }
 }
 
 #[test]
 fn fused_batches_preserve_holes_recycled_slots_and_unchanged_assets() {
-    check_slots(true);
+    check_slots(true, None);
 }
 
-fn check_slots(fused: bool) {
+fn check_slots(fused: bool, filter: Option<Filter>) {
     use crate::{
         animation::parallel::{Workers, contiguous},
         prelude::*,
@@ -113,6 +215,9 @@ fn check_slots(fused: bool) {
         .init_asset::<ShaderBuffer>()
         .init_resource::<PoseTable>()
         .init_resource::<VoxelRenderSettings>();
+    if let Some(mode) = filter {
+        app.insert_resource(mode);
+    }
     if fused {
         app.init_resource::<Assets<VoxelModelAsset>>()
             .init_resource::<Assets<VoxelAnimationAsset>>()
@@ -154,7 +259,7 @@ fn check_slots(fused: bool) {
                 .unwrap();
         } else {
             app.world_mut()
-                .run_system_cached_with(upload_ranges, chunk)
+                .run_system_cached_with(upload_ranges, if filter.is_some() { 64 } else { chunk })
                 .unwrap();
         }
         app.update();
@@ -201,4 +306,84 @@ fn check_slots(fused: bool) {
     }
     spawn(app.world_mut(), 5.);
     check(&mut app, 2, &[5.], true);
+}
+
+#[test]
+fn filtered_staging_catches_late_edits_reassignment_and_recreated_buffers() {
+    use crate::VoxelAnimSet;
+    ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+    for filter in [Filter::Guard, Filter::Mask] {
+        let mut app = App::new();
+        let mut table = PoseTable::default();
+        let mut buffers = Assets::<ShaderBuffer>::default();
+        let mut roots = Vec::new();
+        for _ in 0..130 {
+            let (slot, _) = table.allocate(&mut buffers).unwrap();
+            roots.push(app.world_mut().spawn((slot, SkeletonData::default())).id());
+        }
+        let handle = table.buffer.clone().unwrap();
+        app.insert_resource(table)
+            .insert_resource(buffers)
+            .insert_resource(filter)
+            .init_resource::<VoxelRenderSettings>()
+            .configure_sets(
+                Update,
+                (VoxelAnimSet::Animate, VoxelAnimSet::UploadMaterials).chain(),
+            )
+            .add_systems(
+                Update,
+                (|| 64_usize)
+                    .pipe(upload_ranges)
+                    .in_set(VoxelAnimSet::UploadMaterials),
+            );
+        app.update();
+        // A host can still change the last row of one chunk and the first of
+        // another after animation. Include the tail of an incomplete chunk.
+        let targets = [roots[63], roots[64], roots[129]];
+        app.add_systems(
+            Update,
+            (move |mut actors: Query<&mut SkeletonData>| {
+                for entity in targets {
+                    actors.get_mut(entity).unwrap().skin_matrices[0] =
+                        Mat4::from_translation(Vec3::X);
+                }
+            })
+            .after(VoxelAnimSet::Animate)
+            .before(VoxelAnimSet::UploadMaterials)
+            .run_if(run_once),
+        );
+        let check = |app: &mut App, changed: &[usize]| {
+            app.update();
+            let rows = app
+                .world()
+                .resource::<Assets<ShaderBuffer>>()
+                .get(&handle)
+                .unwrap()
+                .cast_slice::<Pose>()
+                .unwrap();
+            assert_eq!(rows.len(), 130);
+            for (i, row) in rows.iter().enumerate() {
+                let x = if changed.contains(&i) { 1. } else { 0. };
+                assert_eq!(row[0], Mat4::from_translation(Vec3::X * x));
+            }
+        };
+        check(&mut app, &[63, 64, 129]);
+        app.world_mut()
+            .resource_mut::<Assets<ShaderBuffer>>()
+            .insert(handle.id(), ShaderBuffer::from(Vec::<Pose>::new()))
+            .unwrap();
+        check(&mut app, &[63, 64, 129]);
+        app.world_mut().despawn(roots[64]);
+        let replacement = app
+            .world_mut()
+            .resource_scope(|world, mut table: Mut<PoseTable>| {
+                table
+                    .allocate(&mut world.resource_mut::<Assets<ShaderBuffer>>())
+                    .unwrap()
+                    .0
+            });
+        assert_eq!(replacement.0, 64);
+        app.world_mut().entity_mut(roots[3]).insert(replacement);
+        check(&mut app, &[63, 129]);
+    }
 }

@@ -146,7 +146,12 @@ impl Scene {
             } else {
                 0.75 + f32::from(i % 11) * 0.05
             };
-            player.playing = phase != "pause" && (phase != "mixed" || i.is_multiple_of(2));
+            player.playing = match phase {
+                "pause" => false,
+                "mixed" => i.is_multiple_of(2),
+                "sparse" => i.is_multiple_of(256),
+                _ => true,
+            };
             if phase == "blend" {
                 player.play_clip(&mut transition, "walking", 1.);
             } else if phase == "cold" {
@@ -247,11 +252,21 @@ impl Scene {
                 assert_eq!((bones.1, guides.1, writes.1), (0, 0, 0));
             } else if phase == "mixed" {
                 assert_eq!(bones.1, u64::from(self.count / 2));
+            } else if phase == "sparse" {
+                assert_eq!(bones.1, u64::from(self.count.div_ceil(256)));
             } else {
                 assert_eq!(bones.1 + deferred.1, u64::from(self.count));
             }
             if phase == "cold" {
                 assert!(builds.1 > 0);
+            }
+        }
+        if detail && let Some(filter) = app.world().get_resource::<crate::poses::staging::Filter>()
+        {
+            if phase == "pause" {
+                assert_eq!(compares.1, 0);
+            } else if *filter == crate::poses::staging::Filter::Mask {
+                assert_eq!(compares.1, bones.1);
             }
         }
         // Stable roster with contiguous slots. One write dirties the full
