@@ -2,7 +2,7 @@
 //! frame could conceal a broken overflow path. Drained costs are diagnostics.
 use super::{activate, demand, lifetime, running_cowboy, spawn_actor};
 use crate::{
-    VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterCamera,
+    VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterBudget, VoxelRasterCamera,
     components::PendingVoxelCharacter,
     point_pool::tests::read_range_on,
     render::{
@@ -21,7 +21,7 @@ use gpu_benchmark::supervision;
 
 // Wall time includes CPU preparation and a GPU wait, with no buffer hashes
 // or capacity changes inside the series. Never feed these to LAB BENCH.
-fn cost(app: &mut App, camera: Entity, case: &str) {
+pub(super) fn cost(app: &mut App, camera: Entity, case: &str) {
     let mut times = [std::time::Duration::ZERO; 9];
     for time in &mut times {
         let start = std::time::Instant::now();
@@ -149,6 +149,7 @@ fn independent_views(app: &mut App, cam: Entity, far: &[Snapshot], fade: &[Snaps
     let restored = frame(app, other, "restored");
     compare(&restored, far);
     assert_eq!(restored[0].ids, 262_144);
+    assert_ne!(restored[0].pool, second[0].pool);
 }
 
 fn compare(actual: &[Snapshot], expected: &[Snapshot]) {
@@ -187,6 +188,36 @@ fn scene(app: &mut App, camera: Entity, distance: f32, fade: bool) {
     } else {
         cam.remove::<VoxelCameraFade>();
     }
+}
+
+// Keep the first overflowing pool through outstanding, lost and late
+// callbacks, then refuse its growth while the camera has no spare budget.
+fn defer_growth(app: &mut App, cam: Entity, zoom: &[Snapshot], pool: &Snapshot) {
+    let check = |app: &mut App, label| {
+        let held = frame(app, cam, label);
+        compare(&held, zoom);
+        assert_eq!(held[0].pool, pool.pool);
+        assert!(held[0].demand > held[0].ids);
+    };
+    let defer = |app: &App| {
+        super::resident::pass(app.sub_app(RenderApp).world(), render_id(app, cam))
+            .feedback
+            .as_ref()
+            .unwrap()
+            .defer_sample()
+    };
+    let lost = defer(app);
+    check(app, "pending");
+    lost(false);
+    check(app, "dropped");
+    let late = defer(app);
+    check(app, "delayed");
+    late(true);
+    let budget = app.world().resource::<VoxelRasterBudget>().0;
+    let used = crate::render::raster::audit::inspect(app, "held").estimate;
+    app.world_mut().resource_mut::<VoxelRasterBudget>().0 = used;
+    check(app, "denied");
+    app.world_mut().resource_mut::<VoxelRasterBudget>().0 = budget;
 }
 
 #[test]
@@ -242,6 +273,9 @@ fn recovery() {
     scene(&mut app, cam, 48., false);
     let first = frame(&mut app, cam, "auto-zoom");
     compare(&first, &zoom);
+    if !pilot {
+        defer_growth(&mut app, cam, &zoom, &first[0]);
+    }
     let next = frame(&mut app, cam, "auto-next");
     compare(&next, &zoom);
     if !pilot {
@@ -349,8 +383,10 @@ fn crowd() {
         app.update();
         activate(app, cam);
         let mut pool = None;
-        [100., 48., 35., 26., 16., 100.].map(|distance| {
-            scene(app, cam, distance, false);
+        [100., 48., 35., 26., 16., 100., 75., 100.].map(|distance: f32| {
+            // Only the foreground actor enters the 65–90 fade band.
+            let fade = (65.0..90.0).contains(&distance);
+            scene(app, cam, distance, fade);
             let result = frame(
                 app,
                 cam,
@@ -360,6 +396,7 @@ fn crowd() {
                     "fixed-crowd"
                 },
             );
+            assert_eq!(result.len(), 1 + usize::from(fade));
             let pass = &result[0];
             if pool.replace(pass.pool).is_some_and(|id| id != pass.pool) {
                 eprintln!("resize,crowd,{distance},{}", pass.ids);

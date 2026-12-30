@@ -375,8 +375,103 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 3] {
     })
 }
 
-// Keep one fixed-capacity layout for the life of the process. An optional
-// viewport excursion replaces scratch without changing the final camera.
+// Replace scratch without changing the final camera or target.
+fn resize_and_restore(
+    app: &mut App,
+    cam: Entity,
+    original: &recovery::Snapshot,
+) -> recovery::Snapshot {
+    let viewport = app.world().get::<Camera>(cam).unwrap().viewport.clone();
+    for v in [
+        Some(crate::render::test_support::camera::viewport(0, 0, 160, 90)),
+        viewport,
+    ] {
+        let old = current(app, cam).buffers[&Slot::Raw].id();
+        supervision::admit(app, "resize").unwrap();
+        app.world_mut().get_mut::<Camera>(cam).unwrap().viewport = v;
+        app.update();
+        activate(app, cam);
+        assert_ne!(current(app, cam).buffers[&Slot::Raw].id(), old);
+    }
+    let restored = recovery::frame(app, cam, "restored").remove(0);
+    assert_eq!(original.samples, restored.samples);
+    restored
+}
+
+// On a miss fine points write winners directly. Check the actual scatter
+// cursors to distinguish retained regional lists from a global collapse.
+fn check_scatter(app: &App, cam: Entity) -> &'static str {
+    let pass = current(app, cam);
+    let layout = pass.reservation.layout;
+    let fine = layout.tiles.element_product() as usize;
+    let headers = read(app, pass, Slot::Headers);
+    let counts: &[[u32; 2]] = bytemuck::cast_slice(&headers);
+    let cursors = read(app, pass, Slot::Cursors);
+    let written: &[u32] = bytemuck::cast_slice(&cursors);
+    assert!(written[..fine].iter().all(|&v| v == 0));
+    let large = counts[fine..].iter().map(|h| h[1]).sum::<u32>();
+    if large > layout.ids {
+        let (&global, local) = written.split_last().unwrap();
+        assert!(local.iter().all(|&v| v == 0));
+        assert!((1..=layout.points).contains(&global));
+        "global"
+    } else {
+        assert!(written[fine..written.len() - 1].iter().any(|&n| n > 0));
+        assert!(
+            written[fine..]
+                .iter()
+                .eq(counts[fine..].iter().map(|h| &h[1]))
+        );
+        "regional"
+    }
+}
+
+#[test]
+#[ignore = "Supervised adaptive Regional 64 replay against production hashes"]
+fn adaptive() {
+    let name = std::env::var("RWR_SCENE").unwrap();
+    let (mut app, cam) = demand::host();
+    supervision::admit(&mut app, "adaptive").unwrap();
+    scene(&mut app, cam, &name);
+    recovery::force(&mut app, None);
+    activate(&mut app, cam);
+    let sample = recovery::frame(&mut app, cam, "adaptive").remove(0);
+    let pass = current(&app, cam);
+    let layout = pass.reservation.layout;
+    let feedback = pass.feedback.as_ref().unwrap();
+    assert!(feedback.selector.is_none() && layout.regional_bins > 0);
+    assert_eq!(feedback.fade, name == "fade");
+    assert_eq!(feedback.completed(), Some(sample.demand));
+    assert!(layout.ids >= sample.demand);
+    audit(&app, cam, REGION64, sample.demand);
+    eprintln!(
+        "adaptive,{name},{},{},{}",
+        sample.samples, sample.demand, layout.ids
+    );
+    if matches!(name.as_str(), "full" | "fade") {
+        resize_and_restore(&mut app, cam, &sample);
+    }
+    if matches!(name.as_str(), "zoom" | "fade" | "giant" | "ties") {
+        recovery::cost(&mut app, cam, "fit");
+        for cap in [sample.demand - 1, layout.points] {
+            assert!((layout.points..sample.demand).contains(&cap));
+            recovery::force(&mut app, Some(cap));
+            let miss = recovery::frame(&mut app, cam, "forced").remove(0);
+            assert_eq!(current(&app, cam).reservation.layout.ids, cap);
+            assert_eq!((miss.samples, miss.demand), (sample.samples, sample.demand));
+            let path = check_scatter(&app, cam);
+            eprintln!("scatter,{name},{cap},{path}");
+            recovery::cost(&mut app, cam, path);
+        }
+        recovery::force(&mut app, None);
+        assert_eq!(
+            recovery::frame(&mut app, cam, "resume")[0].samples,
+            sample.samples
+        );
+    }
+    super::lifetime::settled(&mut app, 1);
+}
+
 #[test]
 #[ignore = "Supervised production Ultra check against the isolated flat control"]
 fn production() {
@@ -395,21 +490,7 @@ fn production() {
     activate(&mut app, cam);
     let mut sample = recovery::frame(&mut app, cam, "start").remove(0);
     if resize {
-        let old = current(&app, cam).buffers[&Slot::Raw].id();
-        let viewport = app.world().get::<Camera>(cam).unwrap().viewport.clone();
-        for v in [
-            Some(crate::render::test_support::camera::viewport(0, 0, 160, 90)),
-            viewport,
-        ] {
-            supervision::admit(&mut app, "resize").unwrap();
-            app.world_mut().get_mut::<Camera>(cam).unwrap().viewport = v;
-            app.update();
-            activate(&mut app, cam);
-            assert_ne!(current(&app, cam).buffers[&Slot::Raw].id(), old);
-        }
-        let restored = recovery::frame(&mut app, cam, "restored").remove(0);
-        assert_eq!(sample.samples, restored.samples);
-        sample = restored;
+        sample = resize_and_restore(&mut app, cam, &sample);
     }
     let pass = current(&app, cam);
     let layout = pass.reservation.layout;

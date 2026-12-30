@@ -149,6 +149,19 @@ pub(super) struct Feedback {
 }
 
 impl Feedback {
+    // Only after draining the test device. Hold the completed sample as if
+    // its map callback were pending, then deliver it or simulate a lost map.
+    #[cfg(test)]
+    pub fn defer_sample(&self) -> impl FnOnce(bool) + use<> {
+        let mailbox = self.sample.clone();
+        let demand = mailbox.swap(PENDING, Ordering::AcqRel);
+        assert!(demand < PENDING);
+        move |deliver| {
+            let value = if deliver { demand } else { IDLE };
+            assert_eq!(mailbox.swap(value, Ordering::AcqRel), PENDING);
+        }
+    }
+
     #[cfg(any(test, feature = "visibility-probe"))]
     pub fn completed(&self) -> Option<u32> {
         let demand = self.sample.load(Ordering::Acquire);
