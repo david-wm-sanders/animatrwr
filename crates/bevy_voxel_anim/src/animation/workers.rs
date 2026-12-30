@@ -47,6 +47,9 @@ pub(crate) fn animate(
 ) {
     use bevy::ecs::batching::BatchingStrategy;
 
+    #[cfg(test)]
+    let _timer = super::profile::PLAYBACK.start();
+
     let bypass = render
         .as_ref()
         .is_some_and(|settings| settings.bypass_skinning);

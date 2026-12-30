@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — [9.7H.1 serial profiling](#97h1-results) complete on `feature/ultra-benchmark`. [H.1A](#97h1a--reuse-unchanged-paused-poses), [H.1B](#97h1b--reuse-bounds-and-pose-rows) and [H.1C](#97h1c--separate-playback-from-pose-evaluation) verified. [H.1D](#97h1d--cull-animation-with-conservative-bounds) CPU replay passed. [H.1E](#97h1e--verify-and-review-before-h2) approved. [H.2](#97h2--compare-bevy-batches-under-both-policies) measured both policies on `9404cf0` with test instrumentation. [H.3](#97h3--contiguous-batches-on-bevys-compute-pool) measured contiguous jobs on `05c026d`. Split staging accepted for further testing. [H.3E](#97h3e--skip-unchanged-staging-rows) approved dirty-row masks for further trials. Dense Vulkan rechecked. [H.5](#97h5--when-to-use-workers) measured in `f903535`. [H.6A](#97h6a--host-contract) investigated on `c3ee13c`. Review H approved. Bevy threading is now the app default. [H.6B](#97h6b--integrate-playback) verified on CPU. [H.6C](#97h6c--integrate-rendered-bounds-and-uploads) verified on CPU. [H.6D](#97h6d--verify-the-public-path) verified public playback and camera parity. Next H.6E for supervised timings. SIMD deferred. Keep LAB BENCH on serial `WhenVisible`. Rayon deferred. [Review G](#97g4--production-verification) retained adaptive Regional 64 at nine or more storage bindings and fixed capacity at eight with a 3 GiB budget. The unusually fast flat contour measurement remains unexplained. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
+**Handover** — [9.7H.1 serial profiling](#97h1-results) complete on `feature/ultra-benchmark`. [H.1A](#97h1a--reuse-unchanged-paused-poses), [H.1B](#97h1b--reuse-bounds-and-pose-rows) and [H.1C](#97h1c--separate-playback-from-pose-evaluation) verified. [H.1D](#97h1d--cull-animation-with-conservative-bounds) CPU replay passed. [H.1E](#97h1e--verify-and-review-before-h2) approved. [H.2](#97h2--compare-bevy-batches-under-both-policies) measured both policies on `9404cf0` with test instrumentation. [H.3](#97h3--contiguous-batches-on-bevys-compute-pool) measured contiguous jobs on `05c026d`. Split staging accepted for further testing. [H.3E](#97h3e--skip-unchanged-staging-rows) approved dirty-row masks for further trials. Dense Vulkan rechecked. [H.5](#97h5--when-to-use-workers) measured in `f903535`. [H.6A](#97h6a--host-contract) investigated on `c3ee13c`. Review H approved. Bevy threading is now the app default. [H.6B](#97h6b--integrate-playback) verified on CPU. [H.6C](#97h6c--integrate-rendered-bounds-and-uploads) verified on CPU. [H.6D](#97h6d--verify-the-public-path) verified public playback and camera parity. [H.6E](#97h6e--qualify-and-review) measured on `2cab6af` plus test instrumentation. Opt-in workers approved. Next, isolate Bevy threading costs on the same revision before final sign-off. Small-roster serial frame time regressed across the threading change. SIMD deferred. Keep LAB BENCH on serial `WhenVisible`. Rayon deferred. [Review G](#97g4--production-verification) retained adaptive Regional 64 at nine or more storage bindings and fixed capacity at eight with a 3 GiB budget. The unusually fast flat contour measurement remains unexplained. Checkpoint E remains open. Photographrwr prefers Standard. [Plan 46](plan_00046_enhanced_outlines.md) tracks Enhanced separately. Ultra ships in the ordinary build. Historical feature flags below belong to older revisions.
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -68,7 +68,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 9.7 | [Scale the integrated renderer](#97--scale-the-integrated-renderer) | [A · 2D dispatch verified](#97a-results) · [B · Capacity approved](#97b-results) · [C · Direct recovery](#97c-results) · [D · Qualification verified](#97d-results) · [E · Regional trial verified](#97e-results) · [F · Selector reviewed](#97f-results) · [Regional 64](#regional-64-promotion) |
 | 9.7G | [Combine Regional 64 with adaptive capacity](#97g--combine-regional-64-with-adaptive-capacity) | [G.1 · Pilots passed](#97g1-results) · [G.2 · Gameplay verified](#97g2-results) · [G.3 · Scale verified](#97g3-results) · [G.4 · Approved and verified](#97g4--production-verification) |
 | 9.7H | [Revisit parallel CPU pose evaluation](#97h--revisit-parallel-cpu-pose-evaluation) | [Baseline](#97h1-results) complete · [H.1A](#97h1a--reuse-unchanged-paused-poses) verified · [H.1B](#97h1b--reuse-bounds-and-pose-rows) verified · [H.1C](#97h1c--separate-playback-from-pose-evaluation) verified · [H.1D](#97h1d--cull-animation-with-conservative-bounds) CPU trial complete · [H.1E review](#97h1e--verify-and-review-before-h2) approved · [H.2](#97h2--compare-bevy-batches-under-both-policies) measured · [H.3](#97h3--contiguous-batches-on-bevys-compute-pool) accepted · [H.3E](#97h3e--skip-unchanged-staging-rows) approved · [H.5 measured](#97h5--when-to-use-workers) · SIMD deferred |
-| 9.7H.6 | [Production integration](#97h6--production-integration) | [A approved](#97h6a--host-contract) · [B verified](#97h6b--integrate-playback) · [C verified](#97h6c--integrate-rendered-bounds-and-uploads) · [D verified](#97h6d--verify-the-public-path) · E next |
+| 9.7H.6 | [Production integration](#97h6--production-integration) | [A approved](#97h6a--host-contract) · [B verified](#97h6b--integrate-playback) · [C verified](#97h6c--integrate-rendered-bounds-and-uploads) · [D verified](#97h6d--verify-the-public-path) · [E measured](#97h6e--qualify-and-review) · Opt-in retained · Threading follow-up next |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
@@ -5380,7 +5380,7 @@ Give hosts with sustained large moving populations an explicit way to use Bevy w
 - [x] **[B · Integrate playback](#97h6b--integrate-playback).** Share the serial rules with [16-actor workers](../../crates/bevy_voxel_anim/src/animation/workers.rs). Register exactly one executor in [`Animate`](../../crates/bevy_voxel_anim/src/schedule.rs) after visibility selection where present. Join before publishing completions in ECS query order. Preserve paused invalidation, deferred sampling and re-entry, all visibility policies, transitions and guide invalidation on idle workers. Standalone playback must work without cameras, render children or pose slots. Keep counters and experimental variants test-only.
 - [x] **[C · Integrate rendered bounds and uploads](#97h6c--integrate-rendered-bounds-and-uploads).** Compute model-space centres alongside sampling. Keep child padding after transform propagation and before visibility checks. Stage changed poses in independent [64-row masks](../../crates/bevy_voxel_anim/src/poses/staging.rs) at `UploadMaterials`. Verify that a host edit between `Animate` and upload reaches both matrices and [bounds](../../crates/bevy_voxel_anim/src/bounds.rs) that frame. Cover slot reuse, clean rows, buffer recreation, bypass, new children and edited transforms. Retain the dense guard as a comparison.
 - [x] **[D · Verify the public path](#97h6d--verify-the-public-path).** Extend [standalone and rendered tests](../../crates/bevy_voxel_anim/tests/playback.rs) and the [mixed-rig replay](../../crates/bevy_voxel_anim/src/rotation/pose_controls/bounds_trial/parity.rs). Check serial defaults, opt-in, single-worker fallback, reverse, seek, pause, fades, asset replacement and ordered events. Use the public plugins in the fixture. Compare H.5’s two-camera hashes on both APIs outside timing. Document setup in Rustdoc and the [playback example](../../crates/bevy_voxel_anim/examples/playback.rs). Run formatting, locked workspace checks, crate tests, examples, docs and strict Clippy with default, threaded and visibility-probe builds.
-- [ ] **E · Qualify and review.** Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md). At 50 and 274 actors compare serial playback against `f903535` with Bevy threading off, then measure the new threaded build with serial playback. Keep the renderer schedule and Bevy features matched when comparing pose executors. Compare serial and opt-in playback at 512, 768, 1,024 and 5,000 with matched H.5 settings. Include both policies, dense motion, partial visibility, mixed, paused and sparse cases. Record median, p95, A/A variation, worker count and memory recovery for Vulkan and DX12. Separate hardware-specific results from portability claims.
+- [x] **[E · Qualify and review](#97h6e--qualify-and-review).** Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md). At 50 and 274 actors compare serial playback against `f903535` with Bevy threading off, then measure the new threaded build with serial playback. Keep the renderer schedule and Bevy features matched when comparing pose executors. Compare serial and opt-in playback at 512, 768, 1,024 and 5,000 with matched H.5 settings. Include both policies, dense motion, partial visibility, mixed, paused and sparse cases. Record median, p95, A/A variation, worker count and memory recovery for Vulkan and DX12. Separate hardware-specific results from portability claims.
 
 **Integration review.** Retain the option only if serial defaults stay within measured variation, parity holds and large moving scenes show repeatable whole-frame gains. Otherwise keep the serial implementation and record the blocker. Review results together before closing Stage 9 or starting Stage 10.
 
@@ -5479,6 +5479,85 @@ Build `cargo test --release --locked -p bevy_voxel_anim --features parallel-play
 
 The mixed-rig, historical and camera replays ran separately. No interactive viewer, wasm or performance qualification in D. Keep app playback serial pending H.6E.
 
+###### 9.7H.6E — Qualify and review
+
+- [x] Verify the serial release baseline and startup-selected [H.6E fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/playback/batches.rs).
+- [x] Compare `f903535` without Bevy threading against the current threaded build with serial playback at 50 and 274 actors.
+- [x] Compare serial and parallel playback in the same threaded executable at 512, 768, 1,024 and 5,000 actors on Vulkan and DX12.
+- [x] Isolate the small-roster regression with the saved threaded H.5 executable and the same serial timing harness on both revisions.
+- [x] Check variation, p95, visibility, workload equivalence and memory recovery.
+- [x] Review whether to retain the opt-in executor and how to investigate app threading costs.
+
+**Builds.** Base `2cab6af` plus the H.6E timing fixture and a test-only [worker timer](../../crates/bevy_voxel_anim/src/animation/workers.rs). Build `cargo test --release --locked -p bevy_voxel_anim --lib --no-run --features parallel-playback` once for both public modes (SHA-256 prefix `42839543EFE3E20B`). Use an isolated `git archive` of `f903535` without the feature for the earlier unthreaded baseline (`A1166F53E233A275`). Its test-only `batches::compare` runs two serial repetitions with the trial registration and configuration calls omitted. No changes to its production systems.
+
+**Protocol.** Use the [supervisor](../../tools/gpu-benchmark/supervise.py) with H.5’s 4,864 MiB peak, 1,536 MiB resize, 2,048 MiB reserve and 300 s deadline. Set `RWR_VIEW_PROFILE=ultra`, `RWR_VIEW_HDR=1`, `RWR_VIEW_WIDTH=1920`, `RWR_POSE_WORKERS=12`, `RWR_POSE_BATCH=16`, `RWR_POSE_STEPS=24`, installed vanilla `RWR_DIR`, `WGPU_DX12_COMPILER=dxc` and `RWR_POSE_PHASES=independent,sync,mixed,pause,sparse,fringe`. Set `RWR_POSE_CASE` to each population. Run the release tests with `--ignored --nocapture --test-threads=1 --exact` and `render::raster::tests::plugin::playback::batches::` followed by `compare`, `public_serial` or `public_parallel`. Check startup resolution, completed updates and recovery. Logs under `target/gpu-benchmark/97h6e/`.
+
+Each size and API uses six fresh processes in AA, AB, BA order. Each process runs both policies twice, reversing policy order on repeat. Each phase has 12 warmups, 24 serially drained frame measurements and a separate four-update counter replay after another 12 warmups. Pair corresponding repetitions. Four paired differences come from two process pairs. A/A is the larger absolute paired difference of the two control repeats.
+
+**Small rosters.** With serial poses on both sides, changing from the old unthreaded build to the new threaded build increased median frame time beyond A/A variation in 47 of 48 comparisons. Only 4–22 µs of the 458–872 µs paired increase below came from the combined selection, playback, bounds and staging spans. This measures the whole build change. It cannot isolate worker execution.
+
+Independent clocks and `WhenVisible`. Times in ms show the median of four run medians and the worst nearest-rank p95 in parentheses. Δ and percent are medians of paired changes. Negative values favour B.
+
+| Actors | API | Unthreaded serial | Threaded serial | A/A | Δ | Change |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 | Vulkan | 1.90 (2.71) | 2.63 (3.33) | 0.32 | +0.62 | +33.0% |
+| 50 | DX12 | 2.22 (3.08) | 2.94 (3.60) | 0.24 | +0.74 | +36.5% |
+| 274 | Vulkan | 2.50 (3.45) | 3.19 (3.69) | 0.07 | +0.46 | +16.5% |
+| 274 | DX12 | 2.67 (3.63) | 3.61 (4.38) | 0.14 | +0.87 | +34.5% |
+
+Across both policies and all six phases, the median extra time from frame start through render preparation was 0.41–0.48 ms across the four size/API combinations. The median change in the final GPU wait was −0.06 to −0.02 ms. Preparation includes scheduling, extraction and other work outside the pose systems. These spans do not identify a specific Bevy system.
+
+**Public executor comparison.** Same threaded executable, 12 compute workers. Independent clocks and `WhenVisible`. Each policy uses two repeats in each process. Wins count faster parallel medians across the four paired repetitions.
+
+| Actors | API | Serial ms (p95) | Parallel ms (p95) | A/A ms | Δ ms | Change | Wins |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | Vulkan | 3.83 (4.88) | 3.45 (4.18) | 0.17 | −0.33 | −8.6% | 4 |
+| 512 | DX12 | 3.92 (4.71) | 3.71 (4.34) | 0.30 | −0.19 | −4.8% | 4 |
+| 768 | Vulkan | 4.25 (4.93) | 3.78 (4.74) | 0.54 | −0.48 | −11.3% | 4 |
+| 768 | DX12 | 4.36 (5.16) | 3.98 (4.72) | 0.48 | −0.40 | −9.1% | 4 |
+| 1,024 | Vulkan | 4.25 (5.06) | 3.49 (4.36) | 0.04 | −0.83 | −19.6% | 4 |
+| 1,024 | DX12 | 5.34 (5.89) | 4.62 (5.39) | 0.56 | −0.71 | −13.3% | 4 |
+| 5,000 | Vulkan | 13.99 (15.61) | 10.09 (10.96) | 0.27 | −3.80 | −27.2% | 4 |
+| 5,000 | DX12 | 14.24 (15.65) | 10.42 (11.51) | 0.25 | −3.85 | −26.9% | 4 |
+
+At 512 actors the DX12 improvement was smaller than A/A. At 768 both APIs were inside A/A. At 1,024 and 5,000 both exceeded it. Use 1,024 as a useful point to start profiling on this machine. The results do not establish a portable switching threshold.
+
+**Demand at 5,000 actors.** The 10,515,204-point roster repeats the 274 vanilla models. Median paired frame changes in ms with A/A in parentheses. The off-centre camera drew a median 1,102 actors. Conservative visibility required 1,624 poses while all clocks advanced.
+
+| Motion | Evaluations with `WhenVisible` | Vulkan `WhenVisible` | DX12 `WhenVisible` | Vulkan `Always` | DX12 `Always` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent | 5,000 | −3.80 (0.27) | −3.85 (0.25) | −3.62 (0.25) | −3.62 (0.14) |
+| Synchronised | 5,000 | −3.35 (0.24) | −3.72 (0.17) | −3.65 (0.31) | −3.68 (0.10) |
+| Half moving | 2,500 | −1.81 (0.33) | −2.01 (0.26) | −1.92 (0.18) | −1.90 (0.22) |
+| Off-centre | 1,624 | −0.93 (0.25) | −1.12 (0.44) | −3.39 (0.18) | −3.33 (0.21) |
+| Every 256th moving | 20 | +0.06 (0.26) | −0.07 (0.48) | +0.03 (0.16) | −0.09 (0.30) |
+| Paused | 0 | −0.06 (0.49) | +0.20 (0.55) | +0.02 (0.19) | −0.07 (0.41) |
+
+Both policies won all four paired repetitions of each dense, synchronised, half-moving and off-centre case at 5,000 on both APIs. Sparse and paused changes were within A/A. At this size the worst p95 across both policies and all phases fell from 15.61 to 11.29 ms on Vulkan and 15.65 to 11.51 ms on DX12. Both executors stayed below 16.67 ms in these headless trials.
+
+**Main series.** All 72 processes passed admission, both boundaries and process recovery on the RTX 5070 Ti. Peak board use was 3,664 MiB Vulkan and 3,549 MiB DX12, at most 2,115 and 2,006 MiB above idle respectively. All 1,248 updates between boundaries completed per process. Visible counts matched step by step. Separate counter replays matched evaluations, writes, advancing clocks, deferrals and reuse. Raw logs and `summary.csv` stay local. No windowed performance or other hardware claims.
+
+**Matched threaded control.** The saved [H.5 executable](#97h5--when-to-use-workers) matched its recorded SHA-256 (`A4D1CA3D2DDEF47B…`). Run `batches::compare` with `RWR_POSE_VARIANTS=serial,serial` on both that executable and the new threaded one. Both use the historical trial schedule with serial playback, 12 compute workers and the same AA, AB, BA process order. This checks the cost of integrating the plugin under matched Bevy threading. The harness differs from the public series. Compare the two revisions within this control.
+
+| Actors | API | H.5 ms (p95) | H.6E ms (p95) | A/A ms | Δ ms | Faster repeats |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 | Vulkan | 2.49 (3.69) | 2.51 (3.42) | 0.060 | −0.010 | 2/4 |
+| 50 | DX12 | 2.97 (3.55) | 2.92 (3.58) | 0.309 | −0.032 | 2/4 |
+| 274 | Vulkan | 2.85 (4.03) | 2.96 (3.64) | 0.118 | +0.081 | 1/4 |
+| 274 | DX12 | 3.62 (4.35) | 3.48 (4.16) | 0.051 | −0.173 | 3/4 |
+
+The table uses independent clocks with `WhenVisible`. Across the 48 small-roster cases the median paired change went from +0.540 ms in the cross-build series to −0.010 ms under matched threading. Of those 48 controls, 39 were within A/A, six faster beyond A/A and three slower beyond A/A. All three losses were at 50 actors and lost three of four repetitions.
+
+- Independent `Always` cost +0.088 ms against 0.064 ms A/A on Vulkan and +0.126 ms against 0.112 ms on DX12. DX12 p95 rose from 4.58 to 4.99 ms.
+- Off-centre `WhenVisible` on DX12 cost +0.195 ms against 0.177 ms A/A. The p95 fell from 4.42 to 4.20 ms.
+- Combined pose spans changed by less than 3 µs in these cases. No 274-actor control regressed beyond A/A. All 24 control processes under `97h6e/control/` matched workload counters and recovered. Peak board use reached 2,286 MiB Vulkan and 2,488 MiB DX12, up to 753 and 951 MiB above idle.
+
+**Verification.** Passed `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` with default features, `parallel-playback` and all features. `cargo test --locked -p bevy_voxel_anim --lib` passed 289 with 137 ignored by default and 292 with 140 ignored under `--all-features`. The supervised release runs exercised the ignored timing fixtures separately. No interactive run or production behaviour change in this step.
+
+**Integration decision.** The large-roster and parity goals passed. The small-roster serial criterion did not pass across the build change. Matched controls suggest most of that cost accompanies Bevy threading. They do not prove a particular cause. Keep serial playback in animatrwr and `WhenVisible` in LAB BENCH. The user approved retaining the worker option for hosts with sustained motion. Keep Bevy threading enabled in the app build for now. Automatic switching, Rayon and explicit SIMD remain deferred.
+
+- [ ] Before final sign-off, compare serial playback on the same revision with and without Bevy threading at 50 and 274 actors. Repeat the three cases above and confirm the effect in the viewer before deciding whether to change the app build default.
+
 ## Stage 10 — Evaluate a reusable renderer
 
 **Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings). [Permanent build availability](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) shipped before [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route). Review these results before considering new formats, extraction or Auto selection.
@@ -5536,7 +5615,7 @@ The mixed-rig, historical and camera replays ran separately. No interactive view
 | 9.7H.3 · Contiguous workers | [Gathering, staging and full frames](#97h3--contiguous-batches-on-bevys-compute-pool) at `3665bb3` | Accepted split staging as the large moving workload reference. Investigate skipping clean rows in [H.3E](#97h3e--skip-unchanged-staging-rows). Keep LAB BENCH serial. |
 | 9.7H.3E · Clean staging | [Guard and row mask comparisons](#97h3e--skip-unchanged-staging-rows) based on `3665bb3` | Approved. Carry the mask into large mixed workloads. Retain the guard for the dense control and repeat Vulkan `Always` before adoption. Keep production serial. |
 | 9.7H.5 · Worker crossover | [Serial, fixed and switching trials](#97h5--when-to-use-workers) based on `1d1757b` | H.4 SIMD deferred by agreement. Batch sizes approved at 16 actors and 64 staging rows. Opt-in production workers remain a separate decision. |
-| 9.7H.6 · Production integration | [H.6A](#97h6--production-integration) follows `f903535` | [Host contract](#97h6a--host-contract) investigated on `c3ee13c`. Review H approved. Enabled Bevy threading in the app by default. [H.6B](#97h6b--integrate-playback) added opt-in playback with serial fallback. [H.6C](#97h6c--integrate-rendered-bounds-and-uploads) verified worker bounds and masked staging on CPU. [H.6D](#97h6d--verify-the-public-path) matched both public plugins and H.5 camera hashes on both APIs from `9166f5c`. H.6E timing and review next. |
+| 9.7H.6 · Production integration | [H.6A](#97h6--production-integration) follows `f903535` | [Host contract](#97h6a--host-contract) investigated on `c3ee13c`. Review H approved. Enabled Bevy threading in the app by default. [H.6B](#97h6b--integrate-playback) added opt-in playback with serial fallback. [H.6C](#97h6c--integrate-rendered-bounds-and-uploads) verified worker bounds and masked staging on CPU. [H.6D](#97h6d--verify-the-public-path) matched both public plugins and H.5 camera hashes on both APIs from `9166f5c`. [H.6E](#97h6e--qualify-and-review) measured with 96 supervised processes. Opt-in workers approved. Keep app playback serial. Isolate the small-roster threading cost before final sign-off. |
 | E · Integration and reuse | | |
 
 ## Future possibilities

@@ -215,17 +215,45 @@ fn sample_phase(scene: &Scene, app: &mut App, phase: &str, steps: u32) {
 #[ignore = "Supervised threaded Ultra H.2 playback matrix with installed vanilla assets"]
 fn compare() {
     let variants = variants();
+    let (mut app, camera) = demand::host();
+    register(&mut app);
+    measure(app, camera, &variants, true);
+}
+
+// Public executors are fixed at startup. Pair fresh processes externally and
+// repeat each workload in reverse policy order to limit ordering effects.
+#[test]
+#[ignore = "Supervised Ultra H.6E public serial playback"]
+fn public_serial() {
+    public_playback(crate::VoxelPlaybackExecution::Serial, "serial");
+}
+
+#[cfg(feature = "parallel-playback")]
+#[test]
+#[ignore = "Supervised Ultra H.6E public parallel playback"]
+fn public_parallel() {
+    public_playback(crate::VoxelPlaybackExecution::Parallel, "parallel");
+}
+
+fn public_playback(execution: crate::VoxelPlaybackExecution, label: &str) {
+    assert_eq!(parallel::trial(), Some(parallel::PLAYBACK_BATCH_SIZE));
+    let (app, camera) = demand::host_with_playback(execution);
+    let status = app.world().resource::<crate::VoxelPlaybackStatus>();
+    assert_eq!(status.effective, execution);
+    assert_eq!(status.fallback, None);
+    measure(app, camera, &[label.to_owned(), label.to_owned()], false);
+}
+
+fn measure(mut app: App, camera: Entity, variants: &[String], trial: bool) {
     let count = std::env::var("RWR_POSE_CASE").unwrap().parse().unwrap();
     let phases = std::env::var("RWR_POSE_PHASES").unwrap();
     let steps = std::env::var("RWR_POSE_STEPS").unwrap().parse().unwrap();
     assert!((1..=48).contains(&steps));
-    let (mut app, camera) = demand::host();
     app.insert_resource(VoxelRasterBudget(3 << 30));
     app.sub_app_mut(RenderApp)
         .world_mut()
         .resource_mut::<Views>()
         .capacity_override = None;
-    register(&mut app);
     install(&mut app);
     supervision::admit(&mut app, "actors").unwrap();
     let scene = roster(&mut app, camera, count);
@@ -248,7 +276,9 @@ fn compare() {
     supervision::boundary(&mut app, "before").unwrap();
     meter::ENABLED.store(true, Relaxed);
     for (i, variant) in variants.iter().enumerate() {
-        configure(app.world_mut(), variant);
+        if trial {
+            configure(app.world_mut(), variant);
+        }
         let mut policies = [
             PoseEvaluationPolicy::Always,
             PoseEvaluationPolicy::WhenVisible,
