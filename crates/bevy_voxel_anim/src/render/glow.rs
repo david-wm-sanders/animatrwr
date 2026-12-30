@@ -1,6 +1,7 @@
 //! Optional selection halo shared by the two Standard producers.
 use bevy::{
     camera::primitives::Aabb,
+    ecs::entity::EntityHashMap,
     prelude::*,
     render::{
         Extract,
@@ -24,8 +25,8 @@ use bevy::{
 };
 use std::sync::OnceLock;
 
-/// Opt into a steady halo on one opaque actor root. Multiple selections
-/// disable this first prototype. Captures keep their original outlines.
+/// Opt into a steady halo on an opaque actor root. Each view admits up to
+/// two eligible roots in entity order. Captures keep their original outlines.
 #[derive(Component, Clone, Copy)]
 pub struct VoxelSelectionGlow {
     /// Radius in physical pixels, limited to 16. Zero disables the effect.
@@ -47,7 +48,7 @@ impl Default for VoxelSelectionGlow {
 }
 
 struct Actor {
-    draw: Entity,
+    root: Entity,
     style: VoxelSelectionGlow,
     world: Mat4,
     bounds: Option<Aabb>,
@@ -55,7 +56,7 @@ struct Actor {
 
 #[derive(Resource, Default)]
 pub(super) struct Selection {
-    actor: Option<Actor>,
+    actors: EntityHashMap<Actor>,
     pipelines: [OnceLock<Pipelines>; 2],
 }
 
@@ -66,28 +67,58 @@ type SelectedDraw = (
 );
 
 pub(super) fn extract(
-    roots: Extract<Query<(&VoxelSelectionGlow, &Children)>>,
+    roots: Extract<Query<(Entity, &VoxelSelectionGlow, &Children)>>,
     draws: Extract<Query<SelectedDraw, With<super::BillboardDraw>>>,
     mut selection: ResMut<Selection>,
 ) {
-    selection.actor = None;
-    let Ok((&style, children)) = roots.single() else {
-        return;
-    };
-    if !style.radius.is_finite()
-        || style.radius <= 0.
-        || style.colour.alpha <= 0.
-        || !style.colour.to_vec4().is_finite()
-    {
-        return;
+    selection.actors.clear();
+    for (root, &style, children) in &roots {
+        if !style.radius.is_finite()
+            || style.radius <= 0.
+            || style.colour.alpha <= 0.
+            || !style.colour.to_vec4().is_finite()
+        {
+            continue;
+        }
+        if let Some((draw, transform, bounds)) = children.iter().find_map(|e| draws.get(e).ok()) {
+            selection.actors.insert(
+                draw,
+                Actor {
+                    root,
+                    style,
+                    world: transform.to_matrix(),
+                    bounds: bounds.copied(),
+                },
+            );
+        }
     }
-    if let Some((draw, transform, bounds)) = children.iter().find_map(|e| draws.get(e).ok()) {
-        selection.actor = Some(Actor {
-            draw,
-            style,
-            world: transform.to_matrix(),
-            bounds: bounds.copied(),
-        });
+}
+
+#[derive(Clone, Copy)]
+struct Owner {
+    root: Entity,
+    draw: Entity,
+    slot: u32,
+}
+
+/// Choose after per-view culling and fade routing. Hardware slots and raster
+/// draw ranks can change from frame to frame and must never decide priority.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Owners([Option<Owner>; 2]);
+
+impl Owners {
+    fn insert(&mut self, mut candidate: Owner) {
+        for entry in &mut self.0 {
+            match entry {
+                None => {
+                    *entry = Some(candidate);
+                    return;
+                }
+                Some(owner) if owner.root == candidate.root => return,
+                Some(owner) if candidate.root < owner.root => std::mem::swap(owner, &mut candidate),
+                Some(_) => {}
+            }
+        }
     }
 }
 
@@ -128,49 +159,91 @@ pub(super) enum Source<'a> {
 }
 
 pub(super) struct Pass {
-    rect: URect,
-    params: Buffer,
-    field: Buffer,
-    compute: Vec<ComputePipeline>,
+    first: Field,
+    second: Option<Field>,
     present: RenderPipeline,
 }
 
+struct Field {
+    rect: URect,
+    params: Buffer,
+    pages: Buffer,
+    compute: Vec<ComputePipeline>,
+}
+
 impl Selection {
-    pub(super) fn matches(&self, entity: Entity) -> bool {
-        self.actor.as_ref().is_some_and(|a| a.draw == entity)
+    pub(super) fn consider(&self, owners: &mut Owners, draw: Entity, slot: u32) {
+        if let Some(actor) = self.actors.get(&draw) {
+            owners.insert(Owner {
+                root: actor.root,
+                draw,
+                slot,
+            });
+        }
     }
 
     pub(super) fn prepare(
         &self,
         previous: Option<Pass>,
         view: &ExtractedView,
-        owner: Option<u32>,
+        owners: Owners,
         hardware: bool,
         (device, queue, server, cache): (&RenderDevice, &RenderQueue, &AssetServer, &PipelineCache),
     ) -> Option<Pass> {
-        let actor = self.actor.as_ref()?;
-        let slot = owner?;
-        let style = actor.style;
+        let [Some(first), second] = owners.0 else {
+            return None;
+        };
+        let pipelines = self.pipelines[usize::from(hardware)]
+            .get_or_init(|| Pipelines::new(cache, server, hardware));
+        let (old_first, old_second) = previous.map_or((None, None), |p| (Some(p.first), p.second));
+        let prepare = |owner: Owner, old| {
+            let actor = self.actors.get(&owner.draw)?;
+            actor.prepare_field(old, view, owner.slot, pipelines, (device, queue, cache))
+        };
+        let first = prepare(first, old_first);
+        let second = second.and_then(|s| prepare(s, old_second));
+        let (first, second) = match (first, second) {
+            (Some(a), b) => (a, b),
+            (None, b) => (b?, None),
+        };
+        let present = cache
+            .get_render_pipeline(pipelines.present[usize::from(second.is_some())])?
+            .clone();
+        Some(Pass {
+            first,
+            second,
+            present,
+        })
+    }
+}
+
+impl Actor {
+    fn prepare_field(
+        &self,
+        previous: Option<Field>,
+        view: &ExtractedView,
+        slot: u32,
+        pipelines: &Pipelines,
+        (device, queue, cache): (&RenderDevice, &RenderQueue, &PipelineCache),
+    ) -> Option<Field> {
+        let style = self.style;
         let radius = style.radius.min(16.);
-        let clip = view.clip_from_view * view.world_from_view.to_matrix().inverse() * actor.world;
+        let clip = view.clip_from_view * view.world_from_view.to_matrix().inverse() * self.world;
         let size = view.viewport.zw();
-        let rect = region(size, clip, actor.bounds, radius)?;
+        let rect = region(size, clip, self.bounds, radius)?;
         let extent = (rect.size() + 1) / 2;
         let bytes = u64::from(extent.x) * u64::from(extent.y) * 16;
         if bytes > device.limits().max_storage_buffer_binding_size {
             return None;
         }
-        let pipelines = self.pipelines[usize::from(hardware)]
-            .get_or_init(|| Pipelines::new(cache, server, hardware));
-        let present = cache.get_render_pipeline(pipelines.present)?.clone();
         let steps = if style.blur { 7 } else { 5 };
         let compute = pipelines.compute[..steps]
             .iter()
             .map(|id| cache.get_compute_pipeline(*id).cloned())
             .collect::<Option<Vec<_>>>()?;
         let mut pass = previous
-            .filter(|p| p.field.size() >= bytes)
-            .unwrap_or_else(|| Pass {
+            .filter(|p| p.pages.size() >= bytes)
+            .unwrap_or_else(|| Field {
                 rect,
                 params: device.create_buffer(&BufferDescriptor {
                     label: Some("Selection parameters"),
@@ -178,14 +251,13 @@ impl Selection {
                     usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
-                field: device.create_buffer(&BufferDescriptor {
+                pages: device.create_buffer(&BufferDescriptor {
                     label: Some("Half-resolution selection pages"),
                     size: bytes,
                     usage: BufferUsages::STORAGE,
                     mapped_at_creation: false,
                 }),
                 compute: Vec::new(),
-                present: present.clone(),
             });
         let c = style.colour;
         let a = c.alpha.clamp(0., 1.);
@@ -204,8 +276,8 @@ impl Selection {
             a.to_bits(),
             view.viewport.x,
             view.viewport.y,
-            0,
-            0,
+            rect.max.x,
+            rect.max.y,
         ];
         queue.write_buffer(&pass.params, 0, bytemuck::cast_slice(&words));
         pass.rect = URect {
@@ -213,14 +285,13 @@ impl Selection {
             max: rect.max + view.viewport.xy(),
         };
         pass.compute = compute;
-        pass.present = present;
         Some(pass)
     }
 }
 
 struct Pipelines {
     compute: [CachedComputePipelineId; 7],
-    present: CachedRenderPipelineId,
+    present: [CachedRenderPipelineId; 2],
 }
 
 impl Pipelines {
@@ -271,15 +342,34 @@ impl Pipelines {
                 ..default()
             })
         });
-        let entries = BindGroupLayoutEntries::with_indices(
+        let present = [false, true].map(|pair| Self::present(cache, shader.clone(), pair));
+        Self { compute, present }
+    }
+
+    fn present(
+        cache: &PipelineCache,
+        shader: Handle<Shader>,
+        pair: bool,
+    ) -> CachedRenderPipelineId {
+        let mut entries = BindGroupLayoutEntries::with_indices(
             ShaderStages::FRAGMENT,
             (
                 (0, uniform_buffer::<[UVec4; 4]>(false)),
                 (1, storage_buffer_read_only::<UVec2>(false)),
                 (5, storage_buffer_read_only::<UVec2>(false)),
             ),
-        );
-        let present = cache.queue_render_pipeline(RenderPipelineDescriptor {
+        )
+        .to_vec();
+        if pair {
+            entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
+                ShaderStages::FRAGMENT,
+                (
+                    (6, uniform_buffer::<[UVec4; 4]>(false)),
+                    (7, storage_buffer_read_only::<UVec2>(false)),
+                ),
+            ));
+        }
+        cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("Selection halo".into()),
             layout: vec![BindGroupLayoutDescriptor::new("Selection halo", &entries)],
             vertex: VertexState {
@@ -290,6 +380,7 @@ impl Pipelines {
             fragment: Some(FragmentState {
                 shader,
                 entry_point: Some("halo".into()),
+                shader_defs: if pair { vec!["PAIR".into()] } else { vec![] },
                 targets: vec![Some(ColorTargetState {
                     format: TextureFormat::Rgba16Float,
                     blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
@@ -309,18 +400,15 @@ impl Pipelines {
                 ..default()
             },
             ..default()
-        });
-        Self { compute, present }
+        })
     }
 }
 
-impl Pass {
-    pub(super) fn record(
+impl Field {
+    fn compute(
         &self,
         ctx: &mut RenderContext,
         device: &RenderDevice,
-        target: &ViewTarget,
-        depth: &ViewDepthStencilTexture,
         ink: &Buffer,
         source: Source,
     ) {
@@ -337,7 +425,7 @@ impl Pass {
             &BindGroupEntries::sequential((
                 self.params.as_entire_binding(),
                 ink.as_entire_binding(),
-                self.field.as_entire_binding(),
+                self.pages.as_entire_binding(),
                 owner,
                 z,
             )),
@@ -356,25 +444,59 @@ impl Pass {
                 pass.dispatch_workgroups(size.x.div_ceil(16), size.y.div_ceil(16), 1);
             }
         }
-        let group = device.create_bind_group(
-            "Selection halo",
-            &self.present.get_bind_group_layout(0).into(),
-            &BindGroupEntries::with_indices((
-                (0, self.params.as_entire_binding()),
-                (1, ink.as_entire_binding()),
-                (5, self.field.as_entire_binding()),
-            )),
-        );
+    }
+}
+
+impl Pass {
+    pub(super) fn record(
+        &self,
+        ctx: &mut RenderContext,
+        device: &RenderDevice,
+        target: &ViewTarget,
+        depth: &ViewDepthStencilTexture,
+        ink: &Buffer,
+        source: Source,
+    ) {
+        self.first.compute(ctx, device, ink, source);
+        let layout = self.present.get_bind_group_layout(0).into();
+        let a = (0, self.first.params.as_entire_binding());
+        let image = (1, ink.as_entire_binding());
+        let field = (5, self.first.pages.as_entire_binding());
+        let group = if let Some(second) = &self.second {
+            second.compute(ctx, device, ink, source);
+            device.create_bind_group(
+                "Selection pair",
+                &layout,
+                &BindGroupEntries::with_indices((
+                    a,
+                    image,
+                    field,
+                    (6, second.params.as_entire_binding()),
+                    (7, second.pages.as_entire_binding()),
+                )),
+            )
+        } else {
+            device.create_bind_group(
+                "Selection halo",
+                &layout,
+                &BindGroupEntries::with_indices((a, image, field)),
+            )
+        };
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Selection halo"),
             color_attachments: &[Some(target.get_color_attachment())],
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });
-        pass.set_scissor_rect(self.rect.min.x, self.rect.min.y, size.x, size.y);
         pass.set_render_pipeline(&self.present);
         pass.set_bind_group(0, &group, &[]);
-        pass.draw(0..3, 0..1);
+        // Only the intersection gets two draws. There the shader emits the
+        // rear contribution first, then the front, each with its own depth.
+        for (index, field) in (0_u32..).zip(std::iter::once(&self.first).chain(&self.second)) {
+            let rect = field.rect;
+            pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+            pass.draw(0..3, index..index + 1);
+        }
     }
 }
 
@@ -392,6 +514,40 @@ mod tests {
                 assert_eq!(kernel_bindings(&module, step), [0, 2]);
             }
             assert_eq!(kernel_bindings(&module, "halo"), [0, 1, 5]);
+        }
+        let pair = validate(
+            include_str!("../shaders/raster/selection.wesl"),
+            Some("PAIR"),
+        )
+        .unwrap();
+        assert_eq!(kernel_bindings(&pair, "halo"), [0, 1, 5, 6, 7]);
+    }
+
+    #[test]
+    fn two_owners_are_stable_across_draw_order_and_slot_changes() {
+        let mut roots = [
+            Entity::from_bits(1),
+            Entity::from_bits(2),
+            Entity::from_bits(3),
+        ];
+        roots.sort_unstable();
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 0, 1]] {
+            let mut owners = Owners::default();
+            for (index, slot) in order.into_iter().zip(17..) {
+                let root = roots[index];
+                owners.insert(Owner {
+                    root,
+                    draw: root,
+                    slot,
+                });
+            }
+            let [Some(first), Some(second)] = owners.0 else {
+                panic!("missing owner")
+            };
+            assert_eq!([first.root, second.root], [roots[0], roots[1]]);
+            for owner in [first, second] {
+                assert_eq!(roots[order[(owner.slot - 17) as usize]], owner.root);
+            }
         }
     }
 

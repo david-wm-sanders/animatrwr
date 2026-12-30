@@ -75,6 +75,22 @@ fn outline_selection_reference() {
     }
     assert_eq!(actors.len(), count);
     let near = Transform::from_xyz(0., 27.5, 102.);
+    if env::var_os("RWR_46_PAIR").is_some() {
+        app.world_mut().entity_mut(cam).insert(near);
+        app.world_mut().resource_mut::<ClearColor>().0 = Color::srgb_u8(33, 35, 44);
+        let cowboy = actors.iter().find(|a| a.1 == pink).unwrap().0;
+        let panda = actors.iter().find(|a| a.1 == bear).unwrap().0;
+        for (entity, _, _) in actors {
+            if entity != cowboy && entity != panda {
+                app.world_mut()
+                    .entity_mut(entity)
+                    .insert(Visibility::Hidden);
+            }
+        }
+        selection_pair(&mut app, cam, cowboy, panda);
+        gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+        return;
+    }
     eprintln!(
         "reference projection {:?} near {near:?} grid {full:?} actors {count}",
         w.get::<Projection>(cam)
@@ -197,4 +213,56 @@ fn outline_selection_reference() {
         }
     }
     gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+// Keep both bodies in the frame for each single-owner control. Orthogonal
+// colours let the verifier recover both coverages from the isolated glows.
+fn selection_pair(app: &mut App, cam: Entity, cowboy: Entity, panda: Entity) {
+    use bevy_voxel_anim::VoxelSelectionGlow;
+    let red = VoxelSelectionGlow {
+        colour: LinearRgba::new(1., 0., 0., 0.75),
+        radius: 12.,
+        ..default()
+    };
+    let cyan = VoxelSelectionGlow {
+        colour: LinearRgba::new(0., 1., 1., 0.75),
+        radius: 8.,
+        ..default()
+    };
+    for (scene, (x, z), (u, w)) in [
+        ("cowboy", (-9., 0.), (11., -50.)),
+        ("panda", (-11., -50.), (9., 0.)),
+        ("apart", (-28., 0.), (28., 0.)),
+        ("edge", (-52., 0.), (-46., -50.)),
+    ] {
+        app.world_mut()
+            .entity_mut(cowboy)
+            .insert(Transform::from_xyz(x, 0., z));
+        app.world_mut()
+            .entity_mut(panda)
+            .insert(Transform::from_xyz(u, 0., w));
+        let standard = frame(app, cam, &format!("{scene}-off"), 2);
+        app.world_mut().entity_mut(cowboy).insert(red);
+        let a = frame(app, cam, &format!("{scene}-red"), 2);
+        app.world_mut().entity_mut(panda).insert(cyan);
+        let pair = frame(app, cam, &format!("{scene}-both"), 2);
+        app.world_mut()
+            .entity_mut(cowboy)
+            .remove::<VoxelSelectionGlow>();
+        let b = frame(app, cam, &format!("{scene}-cyan"), 2);
+        assert!(standard != a && standard != b && a != pair && b != pair);
+        app.world_mut().entity_mut(cowboy).insert(red);
+        assert!(pair == frame(app, cam, &format!("{scene}-reverse"), 2));
+        app.world_mut()
+            .entity_mut(panda)
+            .remove::<VoxelSelectionGlow>();
+        assert!(a == frame(app, cam, &format!("{scene}-again"), 2));
+        app.world_mut()
+            .entity_mut(cowboy)
+            .remove::<VoxelSelectionGlow>();
+        assert!(standard == frame(app, cam, &format!("{scene}-restored"), 2));
+        if env::var_os("RWR_46_PILOT").is_some() {
+            break;
+        }
+    }
 }

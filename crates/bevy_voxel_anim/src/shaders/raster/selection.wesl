@@ -8,6 +8,7 @@ struct Settings {
     radius: f32,
     tint: vec4<f32>, // linear, premultiplied by strength
     viewport: vec2<u32>,
+    limit: vec2<u32>, // exclusive full-resolution end, including odd scissor sizes
 }
 @group(0) @binding(0) var<uniform> cfg: Settings;
 @group(0) @binding(1) var<storage, read> ink: array<vec2<u32>>;
@@ -111,31 +112,60 @@ fn horizontal(@builtin(global_invocation_id) id: vec3<u32>) { blur(id.xy, vec2<i
 fn vertical(@builtin(global_invocation_id) id: vec3<u32>) { blur(id.xy, vec2<i32>(0,1), 1u); }
 
 @group(0) @binding(5) var<storage, read> filtered: array<vec2<u32>>;
+@if(PAIR) @group(0) @binding(6) var<uniform> other: Settings;
+@if(PAIR) @group(0) @binding(7) var<storage, read> second_field: array<vec2<u32>>;
+struct Triangle {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) @interpolate(flat) layer: u32,
+}
 @vertex
-fn triangle(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-    return vec4<f32>(vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+fn triangle(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Triangle {
+    let xy = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    return Triangle(vec4<f32>(xy, 0., 1.), layer);
 }
 struct Halo {
     @location(0) colour: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 }
-@fragment
-fn halo(@builtin(position) pos: vec4<f32>, @builtin(sample_index) lane: u32) -> Halo {
-    let p = vec2<u32>(pos.xy) - cfg.viewport;
-    if ink[address(p, lane)].y != 0u { discard; }
-    let uv = (vec2<f32>(p - cfg.origin) + 0.5) * 0.5 - 0.5;
+fn contribution(p: vec2<u32>, style: Settings, second: bool) -> Halo {
+    let uv = (vec2<f32>(p - style.origin) + 0.5) * 0.5 - 0.5;
     let f = fract(uv);
     var a = 0.;
     var z = 0u;
     for (var i = 0u; i < 4u; i++) {
         let d = vec2<u32>(i & 1u, i >> 1u);
-        let q = vec2<u32>(clamp(floor(uv) + vec2<f32>(d), vec2<f32>(0.), vec2<f32>(cfg.extent)-1.));
-        let v = filtered[index_of(q, 0u)];
+        let q = vec2<u32>(clamp(floor(uv) + vec2<f32>(d), vec2<f32>(0.), vec2<f32>(style.extent)-1.));
+        let index = q.y * style.extent.x + q.x;
+        var v: vec2<u32>;
+        @if(PAIR) if second { v = second_field[index]; } else { v = filtered[index]; }
+        @if(!PAIR) v = filtered[index];
         let weight = select(1.-f, f, d != vec2<u32>(0u));
         let amount = bitcast<f32>(v.x) * weight.x * weight.y;
         a += amount;
         if amount > 0. { z = max(z, v.y); }
     }
-    if a <= 0. { discard; }
-    return Halo(cfg.tint * a, bitcast<f32>(z));
+    return Halo(style.tint * a, bitcast<f32>(z));
+}
+
+// Each draw is clipped to its own field. In the intersection the two
+// draws trade places per pixel so hardware depth still tests both layers.
+@if(PAIR)
+fn ordered(p: vec2<u32>, layer: u32) -> Halo {
+    if any(p < other.origin) || any(p >= other.limit) { return contribution(p, cfg, false); }
+    if any(p < cfg.origin) || any(p >= cfg.limit) { return contribution(p, other, true); }
+    let a = contribution(p, cfg, false);
+    let b = contribution(p, other, true);
+    // Reverse Z. At equal depth the later root draws last.
+    if (a.depth > b.depth) == (layer == 0u) { return b; }
+    return a;
+}
+
+@fragment
+fn halo(input: Triangle, @builtin(sample_index) lane: u32) -> Halo {
+    let p = vec2<u32>(input.pos.xy) - cfg.viewport;
+    if ink[address(p, lane)].y != 0u { discard; }
+    @if(PAIR) let result = ordered(p, input.layer);
+    @if(!PAIR) let result = contribution(p, cfg, false);
+    if result.colour.a <= 0. { discard; }
+    return result;
 }

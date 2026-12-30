@@ -238,7 +238,7 @@ struct Inputs<'w, 's> {
 }
 #[derive(Default)]
 struct Partition {
-    selection: Option<u32>,
+    selection: super::glow::Owners,
     rows: Vec<Character>,
     counts: Vec<u32>,
     private: Option<(Character, u32, f32)>,
@@ -265,7 +265,7 @@ impl Inputs<'_, '_> {
             .collect();
         let mut hidden = 0;
         let mut private = None;
-        let mut selection = None;
+        let mut selection = default();
         let mut rows = Vec::with_capacity(members.len());
         let mut counts = Vec::with_capacity(members.len());
         for (entity, _) in members {
@@ -296,9 +296,8 @@ impl Inputs<'_, '_> {
                     }
                 }
                 _ => {
-                    if self.selection.matches(entity) {
-                        selection = u32::try_from(rows.len()).ok();
-                    }
+                    let slot = u32::try_from(rows.len()).map_err(|_| Issue::Extent)?;
+                    self.selection.consider(&mut selection, entity, slot);
                     counts.push(count);
                     rows.push(row);
                 }
@@ -525,13 +524,23 @@ impl Views {
             used += 1;
         }
         layers.passes.truncate(used);
-        layers.select_glow(inputs, view, selection.filter(|_| capture.is_none()));
+        layers.select_glow(inputs, view, selection, capture.is_some());
         Ok(())
     }
 }
 
 impl Layers {
-    fn select_glow(&mut self, inputs: &Inputs, view: &ExtractedView, selection: Option<u32>) {
+    fn select_glow(
+        &mut self,
+        inputs: &Inputs,
+        view: &ExtractedView,
+        selection: super::glow::Owners,
+        capture: bool,
+    ) {
+        if capture {
+            self.glow = None;
+            return;
+        }
         self.glow = inputs.selection.prepare(
             self.glow.take(),
             view,

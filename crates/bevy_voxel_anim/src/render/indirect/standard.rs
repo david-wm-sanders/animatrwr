@@ -77,7 +77,7 @@ struct Draw {
 }
 
 struct Frame {
-    selection: Option<u32>,
+    selection: crate::render::glow::Owners,
     direct: bool,
     opaque: Vec<Draw>,
     private: Vec<(Draw, Buffer)>,
@@ -189,7 +189,7 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
         camera.glow = input.selection.prepare(
             camera.glow.take(),
             extracted,
-            camera.frame.as_ref().and_then(|f| f.selection),
+            camera.frame.as_ref().map_or_default(|f| f.selection),
             true,
             (&input.device, &input.queue, &input.server, &input.cache),
         );
@@ -292,7 +292,7 @@ impl Standard {
         // incomplete phase cannot take ownership of the camera.
         let mut by_main = bevy::platform::collections::HashMap::<_, Draw>::default();
         let mut styles = vec![];
-        let mut selection = None;
+        let mut selection = default();
         let mut private = Vec::new();
         let mut hidden = 0;
         for &(entity, main) in &draws.entities_cpu_culling {
@@ -323,8 +323,8 @@ impl Standard {
             if let Some((order, alpha)) = fade {
                 private.push((order, draw, alpha?));
             } else {
-                if capture.is_none() && input.selection.matches(entity) {
-                    selection = Some(slot);
+                if capture.is_none() {
+                    input.selection.consider(&mut selection, entity, slot);
                 }
                 by_main.insert(main, draw);
             }

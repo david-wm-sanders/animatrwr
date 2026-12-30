@@ -6,20 +6,94 @@ const {createHash} = require('node:crypto');
 const {gzipSync} = require('node:zlib');
 const [root, out, mode] = process.argv.slice(2);
 const kernels = mode === '--blur';
-const gpu = mode === '--selection' || kernels;
+const pair = mode === '--pair';
+const gpu = mode === '--selection' || kernels || pair;
 const frames = {}, manifest = ['backend,graphics,frame,width,height,rgba_sha256'];
 const baseline = fs.readFileSync(path.join(__dirname,'plan_00046_hashes.csv'),'utf8').trim().split(/\r?\n/);
-function add(api,graphics,name,file) {
-  const rgba = fs.readFileSync(file);
+function add(api,graphics,name,file,rgba=fs.readFileSync(file)) {
   if (rgba.length !== 800*600*4) throw Error(file);
   const hash = createHash('sha256').update(rgba).digest('hex');
   manifest.push([api,graphics,name,800,600,hash].join(','));
   frames[[api,graphics,name].join('-')] = gzipSync(rgba,{level:9}).toString('base64');
   return hash;
 }
+
+// Compare the pair against two independent single-glow captures. Only
+// unobstructed background samples support recovery of full coverage from
+// resolved sRGB. Partially covered edges need the sample tests in 3C.
+function verifyPair(scene, {off,red,cyan,both}) {
+  const linear = Array.from({length:256},(_,i)=>{
+    const x=i/255;
+    return x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4;
+  });
+  const encode=x=>Math.round(255*(x<=0.0031308?12.92*x:1.055*x**(1/2.4)-0.055));
+  const background=off.readUInt32LE(0);
+  const disjoint=scene==='apart'||scene==='edge';
+  let leftEdge=0, mixedMax=0;
+  let overlap=0, wrongOrder=0, maxError=0, isolated=0;
+  for(let i=0;i<off.length;i+=4){
+    const base=off.readUInt32LE(i);
+    const a=red.readUInt32LE(i)!==base, b=cyan.readUInt32LE(i)!==base;
+    if(!a&&!b){
+      if(both.readUInt32LE(i)!==base)throw Error(scene+' stray glow at '+i/4);
+      continue;
+    }
+    if(i%(800*4)===0 && both.readUInt32LE(i)!==base)leftEdge++;
+    if(disjoint && a && b)throw Error(scene+' unexpected overlap at '+i/4);
+    if(!a||!b){
+      const single=a?red:cyan;
+      if(disjoint && both.readUInt32LE(i)!==single.readUInt32LE(i))throw Error(scene+' disjoint mismatch at '+i/4);
+      for(let c=i;c<i+3;c++){
+        const delta=Math.abs(both[c]-single[c]);
+        if(base===background){
+          if(delta>1)throw Error(scene+' isolated mismatch at '+i/4);
+        }else{
+          // A second contribution can disappear in the resolved single.
+          // Report these separately for the per-sample comparison in 3C.
+          mixedMax=Math.max(mixedMax,delta);
+          if(delta>1)console.warn(scene+' edge '+(i/4%800)+','+Math.floor(i/3200)+' delta '+delta);
+        }
+      }
+      isolated++;
+      continue;
+    }
+    if(base!==background)continue;
+    overlap++;
+    const alpha=(image,c)=>(linear[image[i+c]]-linear[off[c]])/(1-linear[off[c]]);
+    const r=alpha(red,0), g=alpha(cyan,1);
+    // Red and cyan are orthogonal in linear RGB. Use the known
+    // camera arrangement to choose the front actor independently.
+    let reverseError=0;
+    for(let c=i;c<i+3;c++){
+      const overRed=linear[red[c]]+(1-r)*(linear[cyan[c]]-linear[off[c]]);
+      const overCyan=linear[cyan[c]]+(1-g)*(linear[red[c]]-linear[off[c]]);
+      const redFront=scene!=='panda';
+      maxError=Math.max(maxError,Math.abs(both[c]-encode(redFront?overRed:overCyan)));
+      reverseError=Math.max(reverseError,Math.abs(both[c]-encode(redFront?overCyan:overRed)));
+    }
+    if(reverseError>2)wrongOrder++;
+  }
+  console.log({scene,isolated,overlap,maxError,wrongOrder,mixedMax,leftEdge});
+  if(!isolated || maxError>2 || (!disjoint && !wrongOrder))throw Error(scene+' composition');
+  if(scene==='edge' && !leftEdge)throw Error('Missing clipped glow');
+}
+
 for (const api of ['vulkan','dx12']) {
   for (const graphics of ['high','ultra']) {
     const folder = path.join(root, api+'-'+graphics, 'images');
+    if(pair){
+      for(const scene of ['cowboy','panda','apart','edge']){
+        const shots={};
+        for(const state of ['off','red','cyan','both']){
+          const name=scene+'-'+state;
+          const file=path.join(folder,name+'.rgba');
+          shots[state]=fs.readFileSync(file);
+          add(api,graphics,name,file,shots[state]);
+        }
+        verifyPair(scene,shots);
+      }
+      continue;
+    }
     for (const scene of ['cowboy','panda','front','rear','pair','grid','others']) {
       for (const bg of ['dark','light']) {
         const base = scene+'-'+bg;
@@ -49,7 +123,7 @@ for (const api of ['vulkan','dx12']) {
 }
 const template = gpu ? 'plan_00046_selection.html' : 'plan_00046_review.html';
 const html = fs.readFileSync(path.join(__dirname,template),'utf8');
-if (gpu && !kernels) {
+if (gpu && !kernels && !pair) {
   for (const row of baseline) {
     if (!manifest.includes(row)) throw Error('Standard mismatch '+row);
   }

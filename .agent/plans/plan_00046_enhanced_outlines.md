@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [Stage 3A](#3a--compare-blur-widths) approved on base `e50f653`. Carry seven taps into [3B](#3b3e--composition-and-motion) for two simultaneous selections. Keep the 12 px near and 6 px grid presets for matched tests. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
+**Handover** — [Stage 3B](#3b--two-simultaneous-glow-owners) verified on base `f468f7f` and visually accepted. Next, check the panda edge and a foreground wall per sample in [3C](#3c--depth-and-occlusion). Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -10,7 +10,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3A](#3a--compare-blur-widths) approved · 3B next |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3B](#3b--two-simultaneous-glow-owners) complete · [3C](#3c--depth-and-occlusion) next |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
@@ -146,10 +146,44 @@ node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46c renders/out
 
 **Integration check** — With `RWR_46_TAPS=7` and the normal 10 px filter margin, the pilot and four full cases under `target/gpu-benchmark/46d` passed on both APIs. All 32 selected frames matched the approved seven-tap hashes and all 32 removals restored Standard with zero live selection allocations. Peak sampled board growth was 536 MiB. The release library suite passed 291 tests with 137 ignored. Formatting and strict Clippy passed. The glow remains opt-in.
 
-### 3B–3E — Composition and motion
+### 3B — Two simultaneous glow owners
 
-- [ ] Test adjacent colours, a crossing pair, a foreground wall, screen edges and near-camera fading at 4× MSAA. Compare two candidate owners with an independent reference. Document where a third owner can change the result.
+- [x] Admit up to two opaque selections per view after visibility and fade routing. Use stable root order across the two producers. Keep each radius, colour and filtered coverage separate.
+- [x] Scissor both draws to the individual work rectangles. Order the two contributions per pixel where they overlap, preserving each contribution's hardware depth test and the four Standard ink samples.
+- [x] Compare against independent captures of each glow with the same geometry. Reverse foreground depth and insertion order. Check separated actors, a clipped edge, removal and third-owner admission.
+- [x] Confirm single-owner captures still match 3A on High and Ultra.
+
+**Ownership** — Both producers map their visible opaque draws back to the same actor roots. High supplies the hardware slot and Ultra supplies the current raster draw index. Each view keeps the first two distinct eligible roots in entity order. Two independent [fields](../../crates/bevy_voxel_anim/src/render/glow.rs) cost one pair of half-resolution pages per selected actor. They avoid propagating a single nearest colour through the blur. A narrow nearby effect cannot displace a wider one during the distance search.
+
+Only pixels inside both rectangles need both glows. The [shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) presents the farther filtered depth first, then the nearer one, using premultiplied blending without writing depth. Equal depths put the later root on top. Each draw retains its own scissor. Standard body and ink samples remain protected.
+
+**Limit** — Two is a per-view cap for this experiment. A third eligible actor can lose its halo even in a separate part of the view. A fully occluded actor can also occupy a slot. For example, if the first two roots are behind a wall, a third visible selection gets no glow. An effect falling out of the eligible set can then change the admitted pair. Review per-region admission or explicit selection priorities before supporting crowds of effects.
+
+**Reference** — Freeze both bodies in every shot. Select the cowboy in red at 12 px and the panda in cyan at 8 px, both at 75% strength. Use the separate captures to recover the two coverages in linear light on clear background pixels. Compare the expected back-to-front result with the GPU pair in both depth orders. Count pixels where the reverse order exceeds the two-code-value tolerance to ensure the scene distinguishes the two. A resolved image cannot establish per-sample correctness at mixed MSAA edges.
+
+**Results** — Vulkan and DX12 matched byte for byte across all 56 pairs of 800 × 600 captures on High and Ultra. Reversing component insertion, returning to one owner and removing both restored the corresponding captures exactly. The separated and clipped scenes matched the individual contributions exactly, including 74 affected pixels on the left edge. All 32 single-owner and 32 Standard controls matched the 3A hashes. The third-owner check is a Rust admission test.
+
+| Foreground | Clear pixels with both glows | Largest RGB error in 8-bit levels | Pixels failing if reversed |
+| --- | ---: | ---: | ---: |
+| Cowboy | 1,352 | 1 | 710 |
+| Panda | 1,190 | 1 | 342 |
+
+**Repeat** — On the 3B working tree based on `f468f7f`, use the [Stage 1 inclusion and supervisor](#reproduce-the-review) with the unmodified seven-tap kernel. Set `RWR_46_PAIR=1` and run `outline_selection_reference` for each profile and API in `target/gpu-benchmark/46e/<backend>-<profile>`. Use the pilot first. Clear the pair flag and set `RWR_46_TAPS=7` for the 3A controls under `46f`. Both pilots and all eight full runs recovered. Peak sampled board growth ranged from 439 to 478 MiB. Release library tests passed (292 passed, 137 ignored), as did formatting and strict crate Clippy.
+
+Build a fresh reviewer with `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46e renders/outline-46-pair --pair`. The generated manifest SHA-256 was `4D1BEB97FA6BC81960F365AA2DF438E7EE4A8F124899F022824C141F69953433`. Headless Edge displayed the comparison. Use **1**, **2** and **3** for red, cyan and both, **0** for Standard and **C** for crops.
+
+### 3C — Depth and occlusion
+
+- [ ] Test a crossing pair, a foreground wall and screen edges at 4× MSAA.
+- [ ] Inspect pixel (389, 282) in the panda-front case on each sample. On both APIs and profiles, cyan alone resolved to Standard there. Red alone gave RGB (174, 80, 6) and both gave (174, 81, 8). This was the only such pixel differing by more than one level. The resolved image cannot distinguish rounding from occlusion error.
 - [ ] Check occlusion at each sample and prevent glow bleeding through opaque surfaces. Preserve independent translucent surfaces and the [renderer’s transparency requirements](../../crates/bevy_voxel_anim/docs/render-architecture.md).
+
+### 3D — Fading
+
+- [ ] Check near-camera fading and attenuation through a partially transparent foreground actor.
+
+### 3E — Motion
+
 - [ ] Evaluate animated width and colour without modifying geometry. Inspect slow movement for shimmer, stale tiles, abrupt owner changes and halos left behind after despawn.
 
 **Checkpoint B** — Agree on ownership, depth rejection and blending. Retire a prototype if it changes unaffected ink or cannot respect occlusion.
@@ -181,5 +215,6 @@ node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46c renders/out
 | A · Visual target | [Stage 1 evidence](#stage-1-evidence) at `e037987` · Approved a steady opt-in glow on High and Ultra, 12 px near and 6 px distant at 75% strength, with foreground attenuation. |
 | Stage 2 · Visual review | The user preferred distance plus blur in the interactive comparison at `e50f653`. Keep it as the baseline while testing a slightly stronger blur. |
 | Stage 3A · Blur width | Seven taps approved for High and Ultra. Keep current radii pending a separate review of the distant glow. |
+| Stage 3B · Two owners | Visual comparison accepted for now. Both depth orders verified on clear background. Investigate the [edge discrepancy](#3c--depth-and-occlusion) before drawing conclusions about per-sample occlusion. |
 | B · Composition | Pending |
 | C · Adoption | Pending |
