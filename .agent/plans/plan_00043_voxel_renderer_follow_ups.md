@@ -8,8 +8,8 @@ Use this plan to pick up an unanswered question without replaying the renderer's
 
 - **Resume** — [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) owns the ECS crossover and Rayon/SIMD comparisons. The separate [Stage 1](#stage-1--qualify-billboard-rendering) investigation remains deferred.
 - **Last verified** — [H.1 serial profiles](plan_00025_compute_rasterisation.md#97h1-results) on `e8a2148` with test instrumentation. All five populations passed on both APIs.
-- **Review** — Check in before H.2. The crossover is still unknown.
-- **Next action** — Compare the serial and batch queries with the same worker budget. For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
+- **Review** — [H.1E](plan_00025_compute_rasterisation.md#97h1e--verify-and-review-before-h2) decides which serial optimisations to keep before H.2. The crossover is still unknown.
+- **Next action** — Start [H.1A](plan_00025_compute_rasterisation.md#97h1a--reuse-unchanged-paused-poses). For Stage 1 separately, verify the [moving-grid test](../../tests/voxel_submission.rs) completes the [supervisor handshake](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) first.
 - **Known issue** — Keep DX12 GPU-counted submission out of recommendations pending [diagnosis](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). High uses CPU-counted submission.
 
 Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement inventory](ref/plan_00042_renderer_inventory.md#stage-4b-retirements) for historical filters. See [High and Ultra sign-off](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review), [capture qualification](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) and [fading](plan_00041_smooth_gpu_indirect_and_model_fades.md) for related work.
@@ -43,6 +43,7 @@ Use [Plan 25 §9.7H](plan_00025_compute_rasterisation.md#97h--revisit-parallel-c
 The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c-recommendation) showed no parallel frame-time win. The 500–5,000 actor standalone fixtures benefited from parallel ranges. Those workloads differ. **512 actors is a test point**, and the switching threshold remains unknown.
 
 - [x] Measure serial ECS frames at 274, 512 and 1,024 evaluated actors, including off-camera actors. Compare synchronised and independent clocks, mixed rigs, pause, clip changes and cold transport guides. [H.1](plan_00025_compute_rasterisation.md#97h1-results) also measured 50 and 5,000 actors.
+- [ ] Follow [H.1A–E](plan_00025_compute_rasterisation.md#97h1a--reuse-unchanged-paused-poses) for paused poses, bounds, staging and visibility-aware evaluation. Keep clocks and events current for off-camera actors. Use the approved serial baseline and count actual pose evaluations when comparing workers.
 - [ ] Narrow any crossover with intermediate counts after the worker comparison.
 - [ ] Compare serial playback with Bevy workers in 16-actor batches, worker-computed bounds and same-frame guide sharing. Hold worker count, renderer and uploader fixed. Measure 64-row staging separately. Reuse the [retained pose checks](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) for parity. The retired `profile_pose_scale` harness is available at `renderer-research-8a0f4b2` if needed.
 - [ ] If a crossover repeats beyond A/A variation, grow and shrink the population. Compare separate entry and exit thresholds. Check p95, guide lifetime, completion order, bounds, pose hashes and visible results.
@@ -51,7 +52,7 @@ The [274-actor grid](archive/plan_00018_voxel_rendering.md#lab-bench-and-stage-c
 
 ## Stage 3 — Reduce pose and upload work
 
-- [ ] Compare skipping unchanged poses with sampling a single clip outside blends. Invalidate on initial use, reload, clip, time, looping, transition and rotation changes. Preserve seeks, reverse playback, completion events and transitions during pause.
+- [ ] After [H.1A](plan_00025_compute_rasterisation.md#97h1a--reuse-unchanged-paused-poses), measure sampling a single clip outside blends on actors that still require evaluation. Preserve seeks, reverse playback, completion events and transitions during pause.
 - [ ] Share evaluations only for equivalent rig, clip, time, blend, loop and rotation inputs. Retain individual clocks and events. Include grouping, invalidation and scatter costs when every pose differs.
 - [ ] Compare Rayon `par_chunks_mut` with Bevy workers at the same thread budget, including ECS extraction and writeback. Avoid oversubscription. Check compiler and glam vectorisation before trying SIMD across compatible characters. Compare scalar, SIMD, workers and both together, including packing, tails, transport branches and cross-fades. Require a portable fallback.
 - [ ] Revisit [sparse character uploads](archive/plan_00018_voxel_rendering.md#6c4c-results--04270cd) only if they matter at scale. Compare the retained one-row gap and eight-write cap with gaps alone (128 and 256 rows), adaptive budgets and a single first-to-last dirty span when over budget. Include clustered and widely separated edits. Count clean bytes resent, writes, planning and total frame cost.
