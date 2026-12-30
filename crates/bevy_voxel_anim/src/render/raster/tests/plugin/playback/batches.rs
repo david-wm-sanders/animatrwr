@@ -23,7 +23,7 @@ pub(super) fn variants() -> Vec<String> {
     let Ok(variants) = std::env::var("RWR_POSE_VARIANTS") else {
         return vec!["serial".into()];
     };
-    assert_eq!(parallel::trial(), Some(16));
+    assert_eq!(parallel::trial(), Some(parallel::PLAYBACK_BATCH_SIZE));
     variants.split(',').map(str::to_owned).collect()
 }
 
@@ -40,7 +40,7 @@ pub(super) fn register(app: &mut App) {
                 .in_set(VoxelAnimSet::Animate)
                 .after(culling::select)
                 .run_if(resource_exists::<Contiguous>),
-            (|| 64_usize)
+            (|| poses::staging::STAGING_ROWS)
                 .pipe(poses::staging::upload_ranges)
                 .in_set(VoxelAnimSet::UploadMaterials)
                 .run_if(resource_exists::<StageRows>)
@@ -65,6 +65,17 @@ pub(super) fn configure(world: &mut World, variant: &str) {
     world.remove_resource::<Contiguous>();
     world.remove_resource::<poses::staging::Filter>();
     let had_centers = world.remove_resource::<WorkerBounds>().is_some();
+    world.remove_resource::<parallel::Demand>();
+    let extra = if let Some(range) = extra.strip_prefix("demand") {
+        let (enter, leave) = range.split_once('-').unwrap();
+        world.insert_resource(parallel::Demand::new(
+            enter.parse().unwrap(),
+            leave.parse().unwrap(),
+        ));
+        "mask"
+    } else {
+        extra
+    };
     let split = matches!(extra, "split" | "guard" | "mask");
     let centers = split || matches!(extra, "bounds" | "fused");
     if had_centers != centers {
@@ -108,6 +119,51 @@ pub(super) fn configure(world: &mut World, variant: &str) {
     }
 }
 
+// Steady roster, rising and falling demand. A newly paused actor needs
+// one last evaluation. Record the actual number rather than assuming it.
+fn ramp(scene: &Scene, app: &mut App) {
+    const COUNTS: [usize; 16] = [
+        0, 256, 384, 448, 512, 480, 544, 640, 768, 1024, 768, 640, 512, 448, 320, 0,
+    ];
+    assert_eq!(scene.count, 1024);
+    for detail in [false, true] {
+        meter::DETAIL.store(detail, Relaxed);
+        scene.reset(app, "pause");
+        for _ in 0..12 {
+            app.update();
+        }
+        drain();
+        for (i, n) in COUNTS.into_iter().enumerate() {
+            let world = app.world_mut();
+            for (j, mut player) in world
+                .query::<&mut AnimationPlayer>()
+                .iter_mut(world)
+                .enumerate()
+            {
+                if player.playing != (j < n) {
+                    player.playing = j < n;
+                }
+            }
+            for frame in 0..4 {
+                let step = u32::try_from(i * 4 + frame).unwrap();
+                scene.sample(app, "ramp", step, detail);
+                if let Some(demand) = app.world().get_resource::<parallel::Demand>() {
+                    let expected = if frame == 0 && i > 0 {
+                        n.max(COUNTS[i - 1])
+                    } else {
+                        n
+                    };
+                    assert_eq!(demand.changed, expected);
+                    eprintln!(
+                        "demand,{step},{detail},{n},{},{}",
+                        demand.changed, demand.parallel
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn sample_phase(scene: &Scene, app: &mut App, phase: &str, steps: u32) {
     let scale = f32::from((scene.count - 1).isqrt() + 1) / 17.;
     let distance = match phase {
@@ -121,6 +177,10 @@ fn sample_phase(scene: &Scene, app: &mut App, phase: &str, steps: u32) {
             .get_mut::<Transform>(scene.camera)
             .unwrap()
             .translation += Vec3::new(430., 0., -430.) * scale;
+    }
+    if phase == "ramp" {
+        ramp(scene, app);
+        return;
     }
     if phase == "switch" {
         scene.switches(app);

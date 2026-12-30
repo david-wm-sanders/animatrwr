@@ -252,6 +252,8 @@ impl Scene {
                 assert_eq!((bones.1, guides.1, writes.1), (0, 0, 0));
             } else if phase == "mixed" {
                 assert_eq!(bones.1, u64::from(self.count / 2));
+            } else if phase == "ramp" {
+                assert!(writes.1 <= bones.1);
             } else if phase == "sparse" {
                 assert_eq!(bones.1, u64::from(self.count.div_ceil(256)));
             } else {

@@ -3,6 +3,9 @@ use super::*;
 use crate::animation::profile;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 
+/// Each bit in a dirty mask represents one pose row.
+pub(crate) const STAGING_ROWS: usize = u64::BITS as usize;
+
 // Borrow each live row at most once, even when ECS order differs from slot order.
 // Holes are legal and never need clearing. Only the caller marks the asset dirty.
 pub(crate) fn destination<'a>(
@@ -46,6 +49,7 @@ pub(crate) struct Sources<'w, 's> {
     edits: Query<'w, 's, &'static PoseSlot, Changed<SkeletonData>>,
     characters: Query<'w, 's, (&'static PoseSlot, &'static SkeletonData)>,
     filter: Option<Res<'w, Filter>>,
+    demand: Option<Res<'w, crate::animation::parallel::Demand>>,
 }
 
 // Detect changes at UploadMaterials, including pose edits made after playback.
@@ -84,12 +88,12 @@ pub(crate) fn upload_ranges(
     let masked = !refresh && filter == Some(Filter::Mask);
     if masked {
         // At most 8 KiB of masks even for a full 65,536-slot table.
-        assert_eq!(chunk, 64);
+        assert_eq!(chunk, STAGING_ROWS);
         masks.clear();
-        masks.resize(count.div_ceil(64), 0);
+        masks.resize(count.div_ceil(STAGING_ROWS), 0);
         let mut mark = |slot: &PoseSlot| {
             let index = usize::from(slot.0);
-            masks[index / 64] |= 1 << (index % 64);
+            masks[index / STAGING_ROWS] |= 1 << (index % STAGING_ROWS);
         };
         if leased {
             for (_, slot) in &sources.leases {
@@ -148,7 +152,8 @@ pub(crate) fn upload_ranges(
         dirty
     };
     let changed = if masked {
-        stage_masked(rows, masks, write)
+        let parallel = sources.demand.is_none_or(|d| d.parallel);
+        stage_masked(rows, masks, parallel, write)
     } else if chunk == 0 {
         fill(0, rows)
     } else {
@@ -164,24 +169,36 @@ pub(crate) fn upload_ranges(
 fn stage_masked(
     rows: &mut [Pose],
     masks: &[u64],
+    parallel: bool,
     write: impl Fn(usize, &mut Pose) -> bool + Sync,
 ) -> bool {
-    let write = &write;
+    let fill = |(part, (batch, mut bits)): (usize, (&mut [Pose], u64))| {
+        let mut dirty = false;
+        while bits != 0 {
+            let offset = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            dirty |= write(part * STAGING_ROWS + offset, &mut batch[offset]);
+        }
+        dirty
+    };
+    let jobs = rows
+        .chunks_mut(STAGING_ROWS)
+        .zip(masks.iter().copied())
+        .enumerate()
+        .filter(|(_, (_, bits))| *bits != 0);
+    if !parallel {
+        // Complete every write, even after the first change.
+        let mut dirty = false;
+        for job in jobs {
+            dirty |= fill(job);
+        }
+        return dirty;
+    }
+    let fill = &fill;
     ComputeTaskPool::get()
         .scope(|scope| {
-            for (part, (batch, &bits)) in rows.chunks_mut(64).zip(masks.iter()).enumerate() {
-                if bits != 0 {
-                    scope.spawn(async move {
-                        let mut remaining = bits;
-                        let mut dirty = false;
-                        while remaining != 0 {
-                            let offset = remaining.trailing_zeros() as usize;
-                            remaining &= remaining - 1;
-                            dirty |= write(part * 64 + offset, &mut batch[offset]);
-                        }
-                        dirty
-                    });
-                }
+            for job in jobs {
+                scope.spawn(async move { fill(job) });
             }
         })
         .into_iter()
@@ -258,8 +275,9 @@ fn check_slots(fused: bool, filter: Option<Filter>) {
                 .run_system_cached(contiguous::animate)
                 .unwrap();
         } else {
+            let rows = filter.map_or(chunk, |_| STAGING_ROWS);
             app.world_mut()
-                .run_system_cached_with(upload_ranges, if filter.is_some() { 64 } else { chunk })
+                .run_system_cached_with(upload_ranges, rows)
                 .unwrap();
         }
         app.update();
@@ -332,7 +350,7 @@ fn filtered_staging_catches_late_edits_reassignment_and_recreated_buffers() {
             )
             .add_systems(
                 Update,
-                (|| 64_usize)
+                (|| STAGING_ROWS)
                     .pipe(upload_ranges)
                     .in_set(VoxelAnimSet::UploadMaterials),
             );

@@ -9,6 +9,9 @@ use bevy::{
 };
 use std::sync::Arc;
 
+/// Actors per playback job. The staging mask has its own row count.
+pub(crate) const PLAYBACK_BATCH_SIZE: usize = 16;
+
 #[derive(Resource)]
 pub(crate) struct WorkerBounds;
 
@@ -20,14 +23,26 @@ struct Worker {
     sampler: PoseSampler,
     completed: Vec<AnimationFinished>,
     rows: usize,
+    changed: usize,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub(crate) struct Workers {
     pub(crate) batch: usize,
     pub(crate) pool: Option<Arc<GuidePool>>,
     locals: Parallel<Worker>,
     pending: EntityHashMap<AnimationFinished>,
+}
+
+impl Default for Workers {
+    fn default() -> Self {
+        Self {
+            batch: PLAYBACK_BATCH_SIZE,
+            pool: None,
+            locals: default(),
+            pending: default(),
+        }
+    }
 }
 
 impl Workers {
@@ -85,6 +100,7 @@ fn begin(
     }
     for worker in locals.iter_mut() {
         worker.rows = 0;
+        worker.changed = 0;
         worker.sampler.configure(settings);
         worker.sampler.pool.clone_from(pool);
     }
@@ -153,7 +169,9 @@ impl Frame<'_, '_> {
         {
             worker.completed.push(message);
         }
-        let changed = self.bypass_changed || (!self.bypass && pose.is_changed());
+        let edited = pose.is_changed();
+        worker.changed += usize::from(edited);
+        let changed = self.bypass_changed || (!self.bypass && edited);
         let matrices = if self.bypass {
             &[Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES]
         } else {
@@ -179,6 +197,49 @@ impl Frame<'_, '_> {
     }
 }
 
+// H.5 trial. Use the last completed update to avoid an extra ECS scan.
+// A pose edited before playback also counts as work. A wrong prediction
+// only changes the executor, never which characters advance or resample.
+#[derive(Resource)]
+pub(crate) struct Demand {
+    enter: usize,
+    leave: usize,
+    pub(crate) parallel: bool,
+    pub(crate) changed: usize,
+}
+
+impl Demand {
+    pub(crate) fn new(enter: usize, leave: usize) -> Self {
+        assert!(enter >= leave && leave > 0);
+        Self {
+            enter,
+            leave,
+            parallel: false,
+            changed: 0,
+        }
+    }
+
+    fn choose(&mut self) -> bool {
+        let threshold = if self.parallel {
+            self.leave
+        } else {
+            self.enter
+        };
+        self.parallel = self.changed >= threshold;
+        self.parallel
+    }
+}
+
+#[test]
+fn demand_hysteresis_uses_previous_updates() {
+    let mut selector = Demand::new(512, 384);
+    let modes = [0, 511, 512, 511, 384, 383, 384, 512].map(|n| {
+        selector.changed = n;
+        selector.choose()
+    });
+    assert_eq!(modes, [false, false, true, true, true, false, false, true]);
+}
+
 pub(crate) fn animate_parallel(
     playback: Playback,
     mut previous: Local<(RotationSettings, bool)>,
@@ -186,6 +247,7 @@ pub(crate) fn animate_parallel(
     mut finished: MessageWriter<AnimationFinished>,
     settings: Option<Res<VoxelRenderSettings>>,
     mut query: Query<WorkerActor>,
+    mut demand: Option<ResMut<Demand>>,
 ) {
     let _timer = profile::PLAYBACK.start();
     let refresh = playback.refresh_required(previous.0, &mut previous.1);
@@ -209,15 +271,25 @@ pub(crate) fn animate_parallel(
     };
     let settings = playback.settings();
     begin(locals, pool, settings);
-    query
-        .par_iter_mut()
-        .batching_strategy(strategy)
-        .for_each_init(
-            || locals.borrow_local_mut_or(|| Worker::new(settings, pool.as_ref())),
-            |worker, actor| {
+    // Keep one system and its change ticks, guide caches and completion
+    // ordering live across switches. Only change how we traverse this query.
+    let local = || locals.borrow_local_mut_or(|| Worker::new(settings, pool.as_ref()));
+    if demand.as_deref_mut().is_none_or(Demand::choose) {
+        query
+            .par_iter_mut()
+            .batching_strategy(strategy)
+            .for_each_init(local, |worker, actor| {
                 frame.evaluate(worker, actor, None);
-            },
-        );
+            });
+    } else {
+        let mut worker = local();
+        for actor in &mut query {
+            frame.evaluate(&mut worker, actor, None);
+        }
+    }
+    if let Some(mut demand) = demand {
+        demand.changed = locals.iter_mut().map(|w| w.changed).sum();
+    }
 
     publish(locals, pool);
     finish(

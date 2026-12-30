@@ -34,8 +34,6 @@ fn worker_pose_batches_match_serial_across_guide_modes() {
     let mut local = Workers::default();
     let mut shared = Workers::default();
     // 500 independent clocks leave four rows in the final batch.
-    local.batch = 16;
-    shared.batch = 16;
     shared.pool = Some(GuidePool::new(true));
     for step in 0..PHASE_COUNT {
         let seconds = phase_seconds(&clip, step);

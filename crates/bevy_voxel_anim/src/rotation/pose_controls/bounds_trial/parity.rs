@@ -1,6 +1,9 @@
 //! Deterministic, mixed-rig playback against the serial ECS systems.
 use super::*;
-use crate::animation::parallel::contiguous::{self, Contiguous};
+use crate::animation::parallel::{
+    Demand, PLAYBACK_BATCH_SIZE,
+    contiguous::{self, Contiguous},
+};
 use crate::{LoopMode, RotationMethod, RotationSettings, TransportRange, plugin_tests};
 
 fn prepare(world: &mut World) -> Handle<VoxelAnimationAsset> {
@@ -120,12 +123,22 @@ fn replay(
 ) -> Vec<(blake3::Hash, usize)> {
     let parallel = policy != "serial";
     let centers = parallel && policy != "gather";
-    let mut world = scene(roster, count, true, parallel.then_some(16), centers);
+    let mut world = scene(
+        roster,
+        count,
+        true,
+        parallel.then_some(PLAYBACK_BATCH_SIZE),
+        centers,
+    );
     match policy {
         "gather" => world.insert_resource(Contiguous::Gather),
         "fused" => world.insert_resource(Contiguous::Fused),
         "guard" => world.insert_resource(poses::staging::Filter::Guard),
         "mask" => world.insert_resource(poses::staging::Filter::Mask),
+        "demand" => {
+            world.insert_resource(poses::staging::Filter::Mask);
+            world.insert_resource(Demand::new(512, 384));
+        }
         _ => {}
     }
     if policy == "live" {
@@ -133,6 +146,8 @@ fn replay(
     }
     let library = prepare(&mut world);
     let mut frames = Vec::new();
+    let mut switches = 0;
+    let mut last = false;
     for frame in 0..40 {
         world
             .resource_mut::<Time>()
@@ -151,7 +166,22 @@ fn replay(
         } else {
             world.run_system_cached(update_bounds).unwrap();
         }
+        if let Some(demand) = world.get_resource::<Demand>() {
+            switches += usize::from(last != demand.parallel);
+            last = demand.parallel;
+            if frame == 16 {
+                // Even inactive workers must drop local transport guides.
+                assert_eq!(world.resource_mut::<Workers>().stats().2, 0);
+            }
+        }
         frames.push(digest(&mut world, usize::from(count)));
+    }
+    if policy == "demand" {
+        if count < 512 {
+            assert_eq!(switches, 0);
+        } else {
+            assert!(switches >= 3, "expected entry, pause and re-entry");
+        }
     }
     frames
 }
@@ -159,17 +189,19 @@ fn replay(
 #[test]
 #[ignore = "Plan 18 threaded CPU playback verification with installed vanilla assets"]
 fn verify_parallel_playback() {
-    assert_eq!(trial(), Some(16));
+    assert_eq!(trial(), Some(PLAYBACK_BATCH_SIZE));
     let roster = Roster::load();
     for n in [274, 1000, 5000] {
         let expected = replay(&roster, n, "serial", None);
         let events = expected.iter().map(|row| row.1).sum::<usize>();
         assert!(events >= usize::from(n) / 4);
-        for policy in ["local", "live", "gather", "fused", "guard", "mask"] {
+        for policy in [
+            "local", "live", "gather", "fused", "guard", "mask", "demand",
+        ] {
             let chunks: &[Option<usize>] = match policy {
                 "gather" | "fused" => &[None],
-                "guard" | "mask" => &[Some(64)],
-                _ => &[None, Some(16), Some(64)],
+                "guard" | "mask" | "demand" => &[Some(poses::staging::STAGING_ROWS)],
+                _ => &[None, Some(16), Some(poses::staging::STAGING_ROWS)],
             };
             for &chunk in chunks {
                 let actual = replay(&roster, n, policy, chunk);
