@@ -93,7 +93,7 @@ def restore_captures(args, workspace):
 
 def preview_refresh(args, workspace):
     refresh = DebugRefresh(workspace)
-    summary = refresh.review()
+    summary = refresh.review(pdb_first=args.pdb_first)
     print(
         "Replace",
         refresh.debug,
@@ -108,6 +108,11 @@ def preview_refresh(args, workspace):
         "Free space for the rebuild:",
         size(shutil.disk_usage(workspace.target).free),
     )
+    if summary["symbols"]:
+        print(
+            "Before rebuild:", len(summary["symbols"]), "PDBs, up to",
+            size(summary["symbol_bytes"]), "excluded from recovery. Review report symbols."
+        )
     print(
         "Keep release and experiments. Rebuild default, dynamic and repeat dynamic offline."
     )
@@ -178,6 +183,10 @@ def build_parser():
         help="Preview replacing only target/debug and warming the viewer",
     )
     review_refresh.set_defaults(handler=preview_refresh)
+    review_refresh.add_argument(
+        "--pdb-first", action="store_true",
+        help="Review unaliased workspace symbols for removal before rebuilding",
+    )
     review_refresh.add_argument("--save", type=Path, required=True)
     apply_refresh = actions.add_parser(
         "apply-refresh",

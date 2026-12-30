@@ -15,11 +15,72 @@ from unittest.mock import Mock, patch
 from cargo_cleanup import digest, workspace
 from cargo_cleanup.cargo.refresh import DebugRefresh
 from cargo_cleanup.experiments import captures
+from cargo_cleanup.review import remove
 
 from .fixtures import SCRIPT, retired_program, variant
 
 
 class RefreshTests(unittest.TestCase):
+    def test_grouped_symbols_and_locked_dll(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        target = Path(tmp.name).resolve() / "target"
+        refresh = DebugRefresh(workspace.Workspace(target, {"animatrwr": ["animatrwr"]}, {}))
+        old = time.time() - 86400
+        symbols = []
+        for number in range(5):
+            unit = refresh.debug / f"build/animatrwr/{number:016x}"
+            (unit / "out").mkdir(parents=True)
+            (unit / "fingerprint").mkdir()
+            if number != 1:
+                (unit / "fingerprint/bin-animatrwr.json").touch()
+            pdb = unit / "out/animatrwr.pdb"
+            symbols.append(pdb.relative_to(refresh.debug))
+            pdb.write_bytes(b"old")
+            os.utime(pdb, (old, old))
+            exe = pdb.with_suffix(".exe")
+            if number != 2:
+                exe.touch()
+                if number != 3:
+                    os.utime(exe, (old, old))
+        os.link(pdb, refresh.debug / "animatrwr.pdb")
+        dll = unit / "out/macro.dll"
+        dll.write_bytes(b"loaded")
+        unlink = Path.unlink
+
+        def locked(path):
+            if path.name == dll.name:
+                error = PermissionError("loaded")
+                error.winerror = 5
+                raise error
+            unlink(path)
+
+        def build(commands):
+            self.assertFalse((refresh.backup / symbols[0]).exists())
+            self.assertTrue(all((refresh.backup / p).exists() for p in symbols[1:]))
+            refresh.debug.mkdir()
+            viewer = "animatrwr.exe" if os.name == "nt" else "animatrwr"
+            (refresh.debug / viewer).write_bytes(b"new")
+            artifact = {"kind": ["bin"], "files": [viewer], "fresh": True}
+            return [
+                {"args": args, "artifacts": [artifact], "duration_seconds": 1}
+                for args in commands
+            ]
+
+        with (
+            patch.object(workspace.Workspace, "guard"),
+            patch.object(workspace.Workspace, "run_builds", side_effect=build),
+            patch.object(Path, "unlink", locked),
+        ):
+            self.assertEqual(refresh.review()["symbols"], [])
+            review = refresh.review(pdb_first=True)
+            self.assertEqual(review["symbols"], [symbols[0].as_posix()])
+            self.assertEqual(review["symbol_bytes"], 3)
+            refresh.apply(review, remove=remove)
+        self.assertFalse(refresh.backup.exists())
+        residue, = target.glob(".locked-debug-*")
+        self.assertEqual([p.name for p in residue.rglob("*") if p.is_file()], ["macro.dll"])
+
     def test_disposable_refresh(self):
         tmp = tempfile.TemporaryDirectory(prefix="refresh fixture ")
         self.addCleanup(tmp.cleanup)

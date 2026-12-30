@@ -38,13 +38,16 @@ def save(path, data, target):
     print("Saved", path)
 
 
-def remove(target, entries, selected, *, experiment=False, refresh=False, audit=None):
+def remove(target, entries, selected, *, experiment=False, refresh=False, symbols=False, audit=None):
     """Operate only on the scanner's fresh listing, children before parents."""
     removed_links = Counter()
+    blocked = set()
     before = shutil.disk_usage(target).free
     removed = 0
     try:
         for rel in sorted(selected, key=lambda p: p.count("/"), reverse=True):
+            if rel in blocked:
+                continue
             path = target / rel
             parent = target
             for part in ("", *Path(rel).parts[:-1]):
@@ -78,7 +81,19 @@ def remove(target, entries, selected, *, experiment=False, refresh=False, audit=
                 )
                 if audit:
                     audit.before(rel)
-                path.unlink()
+                try:
+                    path.unlink()
+                except PermissionError as error:
+                    # A loaded Windows proc macro can survive the profile rename.
+                    if getattr(error, "winerror", None) not in (5, 32, 33) or not (
+                        (refresh and path.suffix.lower() == ".dll")
+                        or (symbols and path.suffix.lower() == ".pdb")
+                    ):
+                        raise
+                    print("Still in use or access denied, keeping", path)
+                    blocked.add(rel)
+                    blocked.update(p.as_posix() for p in Path(rel).parents if p.parts)
+                    continue
                 if audit:
                     audit.log(removed=rel)
                 removed_links[now.identity] += 1
@@ -90,7 +105,7 @@ def remove(target, entries, selected, *, experiment=False, refresh=False, audit=
         )
     remaining, skipped = scan(target)
     require(
-        not skipped and set(remaining) == set(entries).difference(selected),
+        not skipped and set(remaining) == set(entries).difference(set(selected) - blocked),
         "Unexpected paths after removal. Inspect before building",
     )
     for path, item in remaining.items():
@@ -110,12 +125,15 @@ def remove(target, entries, selected, *, experiment=False, refresh=False, audit=
         )
     print(
         "Retained files checked.",
-        "Recheck plan references and surviving evidence."
+        "Continue with the offline rebuild."
+        if symbols
+        else "Recheck plan references and surviving evidence."
         if experiment
         else "Dynamic viewer already verified."
         if refresh
         else "Verify the dynamic build before other Cargo commands.",
     )
+    return remaining
 
 
 @dataclass

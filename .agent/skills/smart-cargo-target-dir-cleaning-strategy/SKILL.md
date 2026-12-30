@@ -90,6 +90,8 @@ Check removals, free-space change and survivors. On interruption, reconcile part
 
 Use the [debug refresh procedure](references/debug-refresh.md) only for substantial space recovery when the user accepts replacing all of `target/debug/` and a one-time rebuild. Never run an unscoped `cargo clean`.
 
+On Windows, prefer `review-refresh --pdb-first` when space is tight. Review the exact `symbols` list and report how much can be freed **before** rebuilding. Those PDBs will be missing from recovery if the build fails. Omit the flag for a complete rollback copy. Report any locked DLLs left behind.
+
 ## Test the tool
 
 Run `python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-strategy -v` with builds idle. Tests use disposable workspaces.

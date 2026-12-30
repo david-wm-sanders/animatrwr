@@ -16,7 +16,7 @@ OPTIONS = {
     "probe": "limit save retired include-debug-aliases age-window verify-builds features",
     "review": "select corroborate save",
     "apply": "confirm",
-    "review-refresh": "save",
+    "review-refresh": "pdb-first save",
     "apply-refresh": "confirm",
     "experiments": "limit save keep baseline",
     "review-experiments": "select save",
