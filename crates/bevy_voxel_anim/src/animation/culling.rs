@@ -34,6 +34,8 @@ pub(crate) struct ClipBounds {
     stats: Stats,
     #[cfg(test)]
     margins: Option<[f32; 2]>,
+    #[cfg(test)]
+    pub(crate) worker_batch: Option<usize>,
 }
 
 #[cfg(test)]
@@ -159,72 +161,113 @@ pub(crate) fn select(
     if views.is_empty() {
         return;
     }
-    for (
-        entity,
-        policy,
-        mut state,
-        root,
-        children,
-        bounds,
-        previous,
-        rig,
-        set,
-        player,
-        transition,
-    ) in &mut actors
-    {
-        if *policy == PoseEvaluationPolicy::Always || children.len() != 1 {
-            continue;
+    #[cfg(test)]
+    if let Some(batch) = cache.worker_batch {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // No shared map writes on the worker path. A cold key triggers
+        // the ordinary serial fill this frame, before playback consumes it.
+        let miss = AtomicBool::new(false);
+        actors
+            .par_iter_mut()
+            .batching_strategy(bevy::ecs::batching::BatchingStrategy::fixed(batch))
+            .for_each(|actor| {
+                visit(
+                    actor,
+                    &playback,
+                    &geometry,
+                    outlines,
+                    &views,
+                    &draws,
+                    |key, _, _| {
+                        cache.radii.get(&key).copied().unwrap_or_else(|| {
+                            miss.store(true, Ordering::Relaxed);
+                            None
+                        })
+                    },
+                );
+            });
+        if !miss.into_inner() {
+            return;
         }
-        let Ok((billboard, child, appearance, layers, false)) = draws.get(children[0]) else {
-            continue;
-        };
-        if billboard.skeleton != entity
-            || billboard.model != rig.0
-            || !geometry.matches(rig.0.id(), bounds)
-        {
-            continue;
-        }
-        let (Some(model), Some(library)) =
-            (playback.models.get(&rig.0), playback.animations.get(&set.0))
-        else {
-            continue;
-        };
-        let mut radius_for = |name: &str| {
-            let &index = library.name_to_index.get(name)?;
-            cache.radius(
-                (rig.0.id(), set.0.id(), index),
-                model,
-                library.clips.get(index)?,
-            )
-        };
-        let Some(mut radius) = radius_for(&player.clip_name) else {
-            continue;
-        };
-        if let Some(outgoing) = &transition.outgoing {
-            let Some(old) = radius_for(&outgoing.clip_name) else {
-                continue;
-            };
-            radius = radius.max(old);
-        }
+    }
+    for actor in &mut actors {
+        visit(
+            actor,
+            &playback,
+            &geometry,
+            outlines,
+            &views,
+            &draws,
+            |key, model, clip| cache.radius(key, model, clip),
+        );
+    }
+}
 
-        // The last uploaded pose might belong to a different clip. It must
-        // also be outside before leaving its row unchanged.
-        let center = model.rest_pose_center;
-        let stale = (previous.0.center - Vec3A::from(center)).abs() + previous.0.half_extents;
-        let world = root.compute_affine() * child.compute_affine();
-        let Ok(size) = outlines.apply(*appearance).dimensions() else {
-            continue;
+fn visit(
+    actor: bevy::ecs::query::QueryItem<'_, '_, Character>,
+    playback: &Playback,
+    geometry: &VoxelGeometryCache,
+    outlines: VoxelOutlineSettings,
+    views: &[views::View],
+    draws: &Query<Draw>,
+    mut lookup: impl FnMut(Key, &VoxelModelAsset, &AnimationClip) -> Option<f32>,
+) {
+    let (entity, policy, mut state, root, children, bounds, previous, rig, set, player, transition) =
+        actor;
+    if *policy == PoseEvaluationPolicy::Always || children.len() != 1 {
+        return;
+    }
+    let Ok((billboard, child, appearance, layers, false)) = draws.get(children[0]) else {
+        return;
+    };
+    if billboard.skeleton != entity
+        || billboard.model != rig.0
+        || !geometry.matches(rig.0.id(), bounds)
+    {
+        return;
+    }
+    let (Some(model), Some(library)) =
+        (playback.models.get(&rig.0), playback.animations.get(&set.0))
+    else {
+        return;
+    };
+    let mut radius_for = |name: &str| {
+        let &index = library.name_to_index.get(name)?;
+        lookup(
+            (rig.0.id(), set.0.id(), index),
+            model,
+            library.clips.get(index)?,
+        )
+    };
+    let Some(mut radius) = radius_for(&player.clip_name) else {
+        return;
+    };
+    if let Some(outgoing) = &transition.outgoing {
+        let Some(old) = radius_for(&outgoing.clip_name) else {
+            return;
         };
-        let Some(sphere) =
-            views::Sphere::new(world, center, radius, stale.length(), size.max_width())
-        else {
-            continue;
-        };
-        if let Some(distance) =
-            views::outside(&views, layers.unwrap_or_default(), sphere, state.pending)
-        {
-            state.outside_distance = Some(distance);
-        }
+        radius = radius.max(old);
+    }
+
+    // The last uploaded pose might belong to a different clip. It must
+    // also be outside before leaving its row unchanged.
+    let center = model.rest_pose_center;
+    let previous_extent = (previous.0.center - Vec3A::from(center)).abs() + previous.0.half_extents;
+    let world = root.compute_affine() * child.compute_affine();
+    let Ok(size) = outlines.apply(*appearance).dimensions() else {
+        return;
+    };
+    let Some(sphere) = views::Sphere::new(
+        world,
+        center,
+        radius,
+        previous_extent.length(),
+        size.max_width(),
+    ) else {
+        return;
+    };
+    if let Some(distance) = views::outside(views, layers.unwrap_or_default(), sphere, state.pending)
+    {
+        state.outside_distance = Some(distance);
     }
 }

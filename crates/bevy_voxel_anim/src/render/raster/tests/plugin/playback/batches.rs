@@ -1,0 +1,190 @@
+//! Supervised H.2. One threaded binary, one camera and one roster for all arms.
+use super::{Scene, activate, demand, drain, install, meter, roster};
+use crate::{
+    PoseEvaluationPolicy, VoxelAnimSet, VoxelRasterBudget,
+    animation::{
+        culling,
+        parallel::{self, StageRows, WorkerBounds, Workers},
+    },
+    bounds::{self, PosedCenters},
+    components::AnimationPlayer,
+    poses,
+    render::raster::Views,
+    rotation::GuidePool,
+};
+use bevy::{camera::visibility::VisibilitySystems, prelude::*, render::RenderApp};
+use gpu_benchmark::supervision;
+use std::sync::atomic::Ordering::Relaxed;
+
+pub(super) fn variants() -> Vec<String> {
+    let Ok(variants) = std::env::var("RWR_POSE_VARIANTS") else {
+        return vec!["serial".into()];
+    };
+    assert_eq!(parallel::trial(), Some(16));
+    variants.split(',').map(str::to_owned).collect()
+}
+
+pub(super) fn register(app: &mut App) {
+    app.add_systems(
+        Update,
+        (
+            parallel::animate_parallel
+                .in_set(VoxelAnimSet::Animate)
+                .after(culling::select)
+                .run_if(resource_exists::<Workers>),
+            (|| 64_usize)
+                .pipe(poses::staging::upload_ranges)
+                .in_set(VoxelAnimSet::UploadMaterials)
+                .run_if(resource_exists::<StageRows>),
+        ),
+    )
+    .add_systems(
+        PostUpdate,
+        bounds::apply_centers
+            .after(TransformSystems::Propagate)
+            .before(VisibilitySystems::CheckVisibility)
+            .run_if(resource_exists::<WorkerBounds>),
+    );
+}
+
+// Each optional suffix changes just one consumer of the local-sampler path.
+pub(super) fn configure(world: &mut World, variant: &str) {
+    let (batch, extra) = variant.split_once('+').unwrap_or((variant, ""));
+    world.resource_mut::<culling::ClipBounds>().worker_batch = (extra == "select").then_some(16);
+    world.remove_resource::<Workers>();
+    world.remove_resource::<StageRows>();
+    let fused = world.remove_resource::<WorkerBounds>().is_some();
+    if fused != (extra == "bounds") {
+        let roots: Vec<_> = world
+            .query_filtered::<Entity, With<AnimationPlayer>>()
+            .iter(world)
+            .collect();
+        for id in roots {
+            if fused {
+                world.entity_mut(id).remove::<PosedCenters>();
+            } else {
+                world.entity_mut(id).insert(PosedCenters::default());
+            }
+        }
+    }
+    match extra {
+        "bounds" => world.insert_resource(WorkerBounds),
+        "rows" => world.insert_resource(StageRows),
+        "" | "guides" | "select" => {}
+        _ => panic!("unknown trial {variant}"),
+    }
+    if batch != "serial" {
+        world.init_resource::<Workers>();
+        let mut workers = world.resource_mut::<Workers>();
+        workers.batch = if batch == "auto" {
+            0
+        } else {
+            batch.parse().unwrap()
+        };
+        if extra == "guides" {
+            workers.pool = Some(GuidePool::new(true));
+        }
+    }
+}
+
+fn sample_phase(scene: &Scene, app: &mut App, phase: &str, steps: u32) {
+    let scale = f32::from((scene.count - 1).isqrt() + 1) / 17.;
+    let distance = match phase {
+        "partial" => 0.3,
+        "fringe" => 0.18,
+        _ => 1.,
+    };
+    demand::grid_camera(app, scene.camera, distance * scale);
+    if phase == "fringe" {
+        app.world_mut()
+            .get_mut::<Transform>(scene.camera)
+            .unwrap()
+            .translation += Vec3::new(430., 0., -430.) * scale;
+    }
+    if phase == "switch" {
+        scene.switches(app);
+        return;
+    }
+    assert!(matches!(
+        phase,
+        "sync" | "independent" | "pause" | "mixed" | "blend" | "partial" | "fringe"
+    ));
+    // Replay the first four measured steps with counters in a separate pass.
+    for detail in [false, true] {
+        meter::DETAIL.store(detail, Relaxed);
+        scene.reset(app, phase);
+        for _ in 0..12 {
+            app.update();
+        }
+        drain();
+        for step in 0..if detail { 4 } else { steps } {
+            scene.sample(app, phase, step, detail);
+        }
+        if let Some(mut workers) = app.world_mut().get_resource_mut::<Workers>() {
+            let (active, rows, _, _) = workers.stats();
+            assert_eq!(rows, usize::from(scene.count));
+            eprintln!("active,{phase},{detail},{active}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "Supervised threaded Ultra H.2 playback matrix with installed vanilla assets"]
+fn compare() {
+    let variants = variants();
+    let count = std::env::var("RWR_POSE_CASE").unwrap().parse().unwrap();
+    let phases = std::env::var("RWR_POSE_PHASES").unwrap();
+    let steps = std::env::var("RWR_POSE_STEPS").unwrap().parse().unwrap();
+    assert!((1..=48).contains(&steps));
+    let (mut app, camera) = demand::host();
+    app.insert_resource(VoxelRasterBudget(3 << 30));
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .resource_mut::<Views>()
+        .capacity_override = None;
+    register(&mut app);
+    install(&mut app);
+    supervision::admit(&mut app, "actors").unwrap();
+    let scene = roster(&mut app, camera, count);
+    activate(&mut app, camera);
+    let world = app.world_mut();
+    let roots = world
+        .query_filtered::<Entity, With<AnimationPlayer>>()
+        .iter(world)
+        .collect::<Vec<_>>();
+    world.insert_batch(
+        roots
+            .into_iter()
+            .map(|root| (root, PoseEvaluationPolicy::Always)),
+    );
+    eprintln!(
+        "workers,{}",
+        bevy::tasks::ComputeTaskPool::get().thread_num()
+    );
+    supervision::admit_timing(&mut app, "workers").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    meter::ENABLED.store(true, Relaxed);
+    for (i, variant) in variants.iter().enumerate() {
+        configure(app.world_mut(), variant);
+        let mut policies = [
+            PoseEvaluationPolicy::Always,
+            PoseEvaluationPolicy::WhenVisible,
+        ];
+        if i % 2 != 0 {
+            policies.reverse();
+        }
+        for policy in policies {
+            eprintln!("run,{i},{variant},{policy:?}");
+            let world = app.world_mut();
+            for mut current in world.query::<&mut PoseEvaluationPolicy>().iter_mut(world) {
+                *current = policy;
+            }
+            for phase in phases.split(',') {
+                sample_phase(&scene, &mut app, phase, steps);
+            }
+        }
+    }
+    meter::DETAIL.store(false, Relaxed);
+    meter::ENABLED.store(false, Relaxed);
+    supervision::boundary(&mut app, "after").unwrap();
+}

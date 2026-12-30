@@ -62,6 +62,22 @@ fn pending(app: &App, root: Entity) -> bool {
 }
 
 #[test]
+fn worker_selection_fills_a_cold_clip_before_advancing_its_clock() {
+    let (mut app, cam, root) = actor();
+    let mut cache = app.world_mut().resource_mut::<ClipBounds>();
+    cache.worker_batch = Some(16);
+    cache.radii.clear();
+    app.update();
+    assert!(pending(&app, root));
+    assert_eq!(app.world().resource::<ClipBounds>().radii.len(), 1);
+    app.world_mut()
+        .entity_mut(cam)
+        .insert(Transform::from_xyz(0., 2., 10.));
+    app.update();
+    assert!(!pending(&app, root));
+}
+
+#[test]
 fn outline_padding_admits_a_point_outside_the_unexpanded_view() {
     use bevy::{camera::visibility::RenderLayers, ecs::system::SystemState, math::Affine3A};
 

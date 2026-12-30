@@ -1,5 +1,6 @@
-//! CPU-only staging trial. The renderer continues to schedule `poses::upload`.
+//! Test-only staging trial. Production schedules `poses::upload`.
 use super::*;
+use crate::animation::profile;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 
 // Map changed slot leases to entities once. Vacant rows keep their old bytes.
@@ -13,6 +14,7 @@ pub(crate) fn upload_ranges(
     characters: Query<(&PoseSlot, &SkeletonData)>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
+    let _timer = profile::UPLOAD.start();
     owners.resize(table.next as usize, None);
     for (entity, slot) in &leases {
         owners[usize::from(slot.0)] = Some(entity);
@@ -44,7 +46,9 @@ pub(crate) fn upload_ranges(
             } else {
                 &skeleton.skin_matrices
             };
+            profile::COMPARES.record();
             if row != source {
+                profile::WRITES.record();
                 *row = *source;
                 dirty = true;
             }

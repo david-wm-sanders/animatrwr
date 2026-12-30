@@ -84,18 +84,35 @@ pub(super) fn animate_skeletons(
     #[cfg(test)]
     let _timer = profile::PLAYBACK.start();
     let settings = playback.settings();
-    let force_loop = playback.force_loop();
+    let refresh = playback.refresh_required(sampler.settings, &mut previous_loop);
+    sampler.configure(settings);
+    for actor in &mut query {
+        if let Some(message) = playback.step(&mut sampler, actor, refresh) {
+            finished.write(message);
+        }
+    }
+}
+
+impl Playback<'_> {
     // Asset events arrive after Update. Conservatively refresh all paused
     // actors on collection writes (including event drains) so same-handle
     // edits take effect immediately, even in worlds without asset events.
-    let refresh = playback.models.is_changed()
-        || playback.animations.is_changed()
-        || sampler.settings != settings
-        || *previous_loop != force_loop
-        || playback.loop_just_enabled();
-    *previous_loop = force_loop;
-    sampler.configure(settings);
-    for (actor, policy, mut state) in &mut query {
+    fn refresh_required(&self, previous: RotationSettings, previous_loop: &mut bool) -> bool {
+        let changed = *previous_loop != self.force_loop();
+        *previous_loop = self.force_loop();
+        self.models.is_changed()
+            || self.animations.is_changed()
+            || previous != self.settings()
+            || changed
+            || self.loop_just_enabled()
+    }
+
+    fn step(
+        &self,
+        sampler: &mut PoseSampler,
+        (actor, policy, mut state): bevy::ecs::query::QueryItem<'_, '_, PlaybackActor>,
+        refresh: bool,
+    ) -> Option<AnimationFinished> {
         let defer = policy.is_some_and(|policy| !policy.is_changed() && state.can_defer(*policy))
             && !actor.1.particle_positions.is_empty();
         if state.outside_distance.is_some() {
@@ -104,7 +121,7 @@ pub(super) fn animate_skeletons(
         if !refresh && (!state.pending || defer) && unchanged_pause(&actor) {
             #[cfg(test)]
             profile::REUSED.record();
-            continue;
+            return None;
         }
         #[cfg(test)]
         {
@@ -115,14 +132,12 @@ pub(super) fn animate_skeletons(
                 profile::DEFERRED.record();
             }
         }
-        let (message, updated) = playback.evaluate((!defer).then_some(&mut sampler), actor);
+        let (message, updated) = self.evaluate((!defer).then_some(sampler), actor);
         let pending = !updated;
         if state.pending != pending {
             state.pending = pending;
         }
-        if let Some(message) = message {
-            finished.write(message);
-        }
+        message
     }
 }
 

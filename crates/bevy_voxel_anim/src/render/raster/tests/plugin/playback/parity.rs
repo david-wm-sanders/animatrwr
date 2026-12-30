@@ -134,7 +134,9 @@ fn trace(
 #[test]
 #[ignore = "Supervised Ultra first-frame parity with two disjoint views"]
 fn reentry() {
+    let variants = super::batches::variants();
     let (mut app, first) = demand::host();
+    super::batches::register(&mut app);
     install(&mut app);
     let second = Shot::new(&mut app).cam;
     app.world_mut().get_mut::<Camera>(second).unwrap().order = 1;
@@ -157,9 +159,21 @@ fn reentry() {
     supervision::admit_timing(&mut app, "reentry").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
     let reference = trace(&mut app, cameras, root, PoseEvaluationPolicy::Always);
-    let candidate = trace(&mut app, cameras, root, PoseEvaluationPolicy::WhenVisible);
-    for (i, (a, b)) in reference.iter().zip(&candidate).enumerate() {
-        assert_eq!(a, b, "frame {i}");
+    for variant in variants {
+        super::batches::configure(app.world_mut(), &variant);
+        for policy in [
+            PoseEvaluationPolicy::Always,
+            PoseEvaluationPolicy::WhenVisible,
+        ] {
+            let candidate = trace(&mut app, cameras, root, policy);
+            assert_eq!(reference.len(), candidate.len());
+            for (i, (a, b)) in reference.iter().zip(&candidate).enumerate() {
+                assert_eq!(a, b, "{variant} {policy:?} frame {i}");
+            }
+            eprintln!("matched,{variant},{policy:?}");
+        }
+    }
+    for (i, a) in reference.iter().enumerate() {
         eprintln!("parity,{i},{},{}", a.images[0], a.images[1]);
     }
     supervision::boundary(&mut app, "after").unwrap();

@@ -232,10 +232,14 @@ pub(crate) struct PosedCenters(pub Aabb);
 #[cfg(test)]
 pub(crate) fn apply_centers(
     mut commands: Commands,
-    characters: Query<(&PosedCenters, &Children)>,
+    mut characters: Query<(&PosedCenters, &Children, Option<&mut CachedCenters>)>,
     mut draws: Query<RenderChild, With<SkinnedBillboard>>,
 ) {
-    for (centers, children) in &characters {
+    let _timer = crate::animation::profile::BOUNDS.start();
+    for (centers, children, cached) in &mut characters {
+        if let Some(mut cached) = cached {
+            cached.0 = centers.0;
+        }
         update_children(
             &mut commands,
             &mut draws,

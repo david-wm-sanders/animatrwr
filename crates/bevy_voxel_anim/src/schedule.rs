@@ -31,6 +31,9 @@ pub enum VoxelSpawnSet {
 }
 
 pub(super) fn register_playback(app: &mut App) {
+    let playback = animation::animate_skeletons.in_set(VoxelAnimSet::Animate);
+    #[cfg(test)]
+    let playback = playback.run_if(not(resource_exists::<animation::parallel::Workers>));
     // Keep the extension points ordered even when a host adds no systems to them.
     // Chaining also makes deferred spawns visible to the next dependent set.
     app.configure_sets(
@@ -54,10 +57,7 @@ pub(super) fn register_playback(app: &mut App) {
             .chain()
             .in_set(VoxelAnimSet::Spawn),
     )
-    .add_systems(
-        Update,
-        animation::animate_skeletons.in_set(VoxelAnimSet::Animate),
-    );
+    .add_systems(Update, playback);
 
     if !app.is_plugin_added::<VoxelRenderPlugin>() {
         app.add_systems(
@@ -68,6 +68,14 @@ pub(super) fn register_playback(app: &mut App) {
 }
 
 pub(super) fn register_rendering(app: &mut App) {
+    let upload = poses::upload.in_set(VoxelAnimSet::UploadMaterials);
+    let bounds = bounds::update_bounds
+        .after(TransformSystems::Propagate)
+        .before(VisibilitySystems::CheckVisibility);
+    #[cfg(test)]
+    let upload = upload.run_if(not(resource_exists::<animation::parallel::StageRows>));
+    #[cfg(test)]
+    let bounds = bounds.run_if(not(resource_exists::<animation::parallel::WorkerBounds>));
     app.init_resource::<animation::culling::ClipBounds>()
         .add_systems(
             Update,
@@ -82,14 +90,9 @@ pub(super) fn register_rendering(app: &mut App) {
                 animation::culling::select
                     .in_set(VoxelAnimSet::Animate)
                     .before(animation::animate_skeletons),
-                (poses::upload, appearance::update_bone_colors)
-                    .in_set(VoxelAnimSet::UploadMaterials),
+                upload,
+                appearance::update_bone_colors.in_set(VoxelAnimSet::UploadMaterials),
             ),
         )
-        .add_systems(
-            PostUpdate,
-            bounds::update_bounds
-                .after(TransformSystems::Propagate)
-                .before(VisibilitySystems::CheckVisibility),
-        );
+        .add_systems(PostUpdate, bounds);
 }

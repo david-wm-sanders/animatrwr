@@ -1,4 +1,4 @@
-//! Plan 18 prototype. Production still schedules the serial system.
+//! Plan 25 H.2 reuses the Plan 18 worker prototype and serial playback rules.
 use super::*;
 use crate::rotation::GuidePool;
 use crate::{BoneBounds, VoxelRenderSettings, bounds::PosedCenters};
@@ -7,6 +7,12 @@ use bevy::{
     utils::Parallel,
 };
 use std::sync::Arc;
+
+#[derive(Resource)]
+pub(crate) struct WorkerBounds;
+
+#[derive(Resource)]
+pub(crate) struct StageRows;
 
 #[derive(Default)]
 struct Worker {
@@ -118,13 +124,22 @@ impl Workers {
     }
 }
 
+type WorkerActor<'a> = (
+    PlaybackActor,
+    Option<(Ref<'a, BoneBounds>, &'a mut PosedCenters)>,
+);
+
 pub(crate) fn animate_parallel(
     playback: Playback,
+    mut previous: Local<(RotationSettings, bool)>,
     mut workers: ResMut<Workers>,
     mut finished: MessageWriter<AnimationFinished>,
     settings: Option<Res<VoxelRenderSettings>>,
-    mut query: Query<(Actor, Option<(&BoneBounds, &mut PosedCenters)>)>,
+    mut query: Query<WorkerActor>,
 ) {
+    let _timer = profile::PLAYBACK.start();
+    let refresh = playback.refresh_required(previous.0, &mut previous.1);
+    previous.0 = playback.settings();
     let Workers {
         batch,
         pool,
@@ -136,7 +151,8 @@ pub(crate) fn animate_parallel(
     } else {
         BatchingStrategy::fixed(*batch)
     };
-    let bypass = settings.is_some_and(|s| s.bypass_skinning);
+    let bypass = settings.as_ref().is_some_and(|s| s.bypass_skinning);
+    let bypass_changed = settings.as_ref().is_some_and(DetectChanges::is_changed);
     let settings = playback.settings();
     begin(locals, pool, settings);
     query
@@ -144,13 +160,22 @@ pub(crate) fn animate_parallel(
         .batching_strategy(strategy)
         .for_each_init(
             || locals.borrow_local_mut_or(|| Worker::new(settings, pool.as_ref())),
-            |worker, ((entity, mut pose, player, set, model, transition), bounds)| {
+            |worker, ((actor, policy, state), bounds)| {
+                let (entity, mut pose, player, set, model, transition) = actor;
                 worker.rows += 1;
                 let actor = (entity, pose.reborrow(), player, set, model, transition);
-                if let (Some(message), _) = playback.evaluate(Some(&mut worker.sampler), actor) {
+                if let Some(message) =
+                    playback.step(&mut worker.sampler, (actor, policy, state), refresh)
+                {
                     worker.completed.push(message);
                 }
-                if let Some((boxes, mut centers)) = bounds {
+                if let Some((boxes, mut centers)) = bounds
+                    && (centers.is_added()
+                        || boxes.is_changed()
+                        || bypass_changed
+                        || (!bypass && pose.is_changed()))
+                {
+                    profile::REBUILDS.record();
                     centers.0 = if bypass {
                         boxes.posed(&[Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES])
                     } else {
@@ -170,7 +195,7 @@ pub(crate) fn animate_parallel(
         }
     }
     if !pending.is_empty() {
-        for ((entity, ..), _) in &query {
+        for (((entity, ..), ..), _) in &query {
             if let Some(message) = pending.remove(&entity) {
                 finished.write(message);
                 if pending.is_empty() {

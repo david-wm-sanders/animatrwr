@@ -1,5 +1,6 @@
 //! Plan 25 H.1. One serial Ultra host per supervised run. Rewind the
 //! players before repeating the workload with per-actor instrumentation.
+mod batches;
 mod parity;
 use super::{activate, demand, qualification, running_cowboy, selected};
 use crate::{
