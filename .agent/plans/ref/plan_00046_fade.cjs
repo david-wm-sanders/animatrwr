@@ -25,6 +25,23 @@ function transmission(mask,now,gone,channel,alpha){
   return {n,ratio:n?observed/signal:null,worst};
 }
 
+// On clear or rear-only pixels the foreground halo should scale linearly.
+// Measure its strongest channel where no foreground MSAA sample is occupied.
+function foreground(mask,now,solid,front){
+  const channel=front==='red'?0:2;
+  let n=0,signal=0,observed=0;
+  for(let i=0;i<mask.length;i++){
+    if(mask[i]!==0)continue;
+    const j=i*4+channel;
+    const delta=linear[solid[front][j]]-linear[solid.off[j]];
+    if(delta<0.08)continue;
+    signal+=delta;
+    observed+=linear[now[front][j]]-linear[now.off[j]];
+    n++;
+  }
+  return {n,ratio:observed/signal};
+}
+
 module.exports=function fade(folder,save,pilot=false){
   const states=['off','red','cyan','blue','pair-cyan','pair-blue'];
   const opacity=[1,0.99275,0.84375,0.5,0.15625,0.00725,0];
@@ -58,8 +75,10 @@ module.exports=function fade(folder,save,pilot=false){
         if(!moving&&!result.n)throw Error('Missing transmission control '+key);
         if(result.n && (Math.abs(result.ratio-(1-opacity[i]))>0.01 || result.worst>0.015))
           throw Error('Unexpected transmission '+key+' '+JSON.stringify(result));
-        const dropped=now.off.equals(now[front]) && now[rear].equals(now[pair]);
-        console.log([key,tint,dropped,result.n,result.ratio,result.n?result.worst:null].join(','));
+        const f=foreground(mask,now,before,front);
+        if(!f.n || Math.abs(f.ratio-opacity[i])>0.015 || now[rear].equals(now[pair]))
+          throw Error('Missing or incorrect foreground glow '+key+' '+JSON.stringify(f));
+        console.log([key,tint,opacity[i],f.n,f.ratio,result.n,result.ratio,result.n?result.worst:null].join(','));
       }
     }
   }

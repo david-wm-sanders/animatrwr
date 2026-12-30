@@ -294,10 +294,19 @@ impl Inputs<'_, '_> {
                     if private.replace((row, count, alpha)).is_some() {
                         return Err(Issue::Subject);
                     }
+                    self.selection.consider(
+                        &mut selection,
+                        entity,
+                        super::glow::Surface::Fading(alpha),
+                    );
                 }
                 _ => {
                     let slot = u32::try_from(rows.len()).map_err(|_| Issue::Extent)?;
-                    self.selection.consider(&mut selection, entity, slot);
+                    self.selection.consider(
+                        &mut selection,
+                        entity,
+                        super::glow::Surface::Opaque(slot),
+                    );
                     counts.push(count);
                     rows.push(row);
                 }

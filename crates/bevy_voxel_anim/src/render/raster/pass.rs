@@ -314,6 +314,24 @@ pub(super) fn compose(
     };
     for (index, camera) in layers.passes.iter().enumerate() {
         camera.rasterise(&device, depth, &mut ctx);
+        // A lone private surface is pass zero. Use the partition, not the index alone.
+        let private = index >= layers.passes.len() - layers.partial;
+        let halos = |ctx: &mut RenderContext| {
+            if let Some(glow) = &layers.glow {
+                let source = crate::render::glow::Source::Raster(&camera.buffers[&Slot::Raw]);
+                glow.record(
+                    ctx,
+                    &device,
+                    target,
+                    depth,
+                    (&camera.buffers[&Slot::Output], source),
+                    private,
+                );
+            }
+        };
+        if private {
+            halos(&mut ctx);
+        }
         let pipeline = &camera.ready.present;
         let group = camera.bind(
             &device,
@@ -333,17 +351,8 @@ pub(super) fn compose(
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);
-        if index == 0
-            && let Some(glow) = &layers.glow
-        {
-            glow.record(
-                &mut ctx,
-                &device,
-                target,
-                depth,
-                &camera.buffers[&Slot::Output],
-                crate::render::glow::Source::Raster(&camera.buffers[&Slot::Raw]),
-            );
+        if !private {
+            halos(&mut ctx);
         }
         camera
             .composed

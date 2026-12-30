@@ -9,6 +9,8 @@ struct Settings {
     tint: vec4<f32>, // linear, premultiplied by strength
     viewport: vec2<u32>,
     limit: vec2<u32>, // exclusive full-resolution end, including odd scissor sizes
+    fade: f32, // positive only for the selected private surface
+    save_ink: u32, // opaque partner of a selected fading actor
 }
 @group(0) @binding(0) var<uniform> cfg: Settings;
 @group(0) @binding(1) var<storage, read> ink: array<vec2<u32>>;
@@ -31,6 +33,7 @@ fn index_of(p: vec2<u32>, page: u32) -> u32 {
 fn seed(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= cfg.extent) { return; }
     var z = 0u;
+    var owned = 0u;
     for (var i = 0u; i < 4u; i++) {
         let p = cfg.origin + id.xy * 2u + vec2<u32>(i & 1u, i >> 1u);
         if any(p >= cfg.size) { continue; }
@@ -38,7 +41,10 @@ fn seed(@builtin(global_invocation_id) id: vec3<u32>) {
             let at = address(p, s);
             let surface = ink[at];
             let depth = surface.x & ~TAG_MASK;
-            if surface.y == 0u || depth <= z || (surface.x & TAG_MASK) != cfg.tag { continue; }
+            // The private pass contains a single actor and has no opaque slot.
+            if surface.y == 0u || (cfg.fade == 0. && (surface.x & TAG_MASK) != cfg.tag) { continue; }
+            owned |= 1u << (4u*i + s);
+            if depth <= z { continue; }
             // An exterior ring has no matching raw body at its depth,
             // even when it has displaced another character's body.
             @if(HARDWARE) {
@@ -52,6 +58,9 @@ fn seed(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     field[index_of(id.xy, 0u)] = vec2<u32>(id.x | (id.y << 16u), z);
+    // High reuses its Standard attachments for the private pass. Save all
+    // 2 x 2 x 4 ownership bits (including exterior ink) before that happens.
+    if cfg.save_ink != 0u { field[index_of(id.xy, 2u)].y = owned; }
 }
 
 // The two pages alternate between dispatches. Zero reverse depth is
@@ -128,9 +137,25 @@ struct Halo {
     @location(0) colour: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 }
-fn contribution(p: vec2<u32>, style: Settings, second: bool, surface: vec2<u32>) -> Halo {
+fn contribution(p: vec2<u32>, style: Settings, second: bool, surface: vec2<u32>, lane: u32) -> Halo {
     // Never tint the selected actor's own body or its final contour.
-    if (surface.x & TAG_MASK) == style.tag { return Halo(); }
+    var opaque = surface;
+    if style.fade > 0. {
+        if surface.y != 0u { return Halo(); }
+    }
+    @if(PAIR) if style.save_ink != 0u {
+        let local = p - style.origin;
+        let cell = local / 2u;
+        let at = (2u * style.extent.y + cell.y) * style.extent.x + cell.x;
+        var mask: u32;
+        if second { mask = second_field[at].y; } else { mask = filtered[at].y; }
+        let bit = ((local.y & 1u) * 2u + (local.x & 1u)) * 4u + lane;
+        if (mask & (1u << bit)) != 0u { return Halo(); }
+        // The bound ink buffer now holds private samples. Hardware still
+        // tests opaque depth. The private surface attenuates us once later.
+        opaque = vec2<u32>(0u);
+    }
+    if (opaque.x & TAG_MASK) == style.tag { return Halo(); }
     let uv = (vec2<f32>(p - style.origin) + 0.5) * 0.5 - 0.5;
     let f = fract(uv);
     var a = 0.;
@@ -149,29 +174,33 @@ fn contribution(p: vec2<u32>, style: Settings, second: bool, surface: vec2<u32>)
     }
     // Only a strictly nearer halo may paint over another actor. Hardware
     // still tests the returned depth against the opaque scene per sample.
-    if a <= 0. || (surface.y != 0u && (surface.x & ~TAG_MASK) >= z) { return Halo(); }
+    if a <= 0. || (opaque.y != 0u && (opaque.x & ~TAG_MASK) >= z) { return Halo(); }
     return Halo(style.tint * a, bitcast<f32>(z));
+}
+
+fn attenuate(h: Halo, style: Settings) -> Halo {
+    return Halo(h.colour * select(1., style.fade, style.fade > 0.), h.depth);
 }
 
 // Each draw is clipped to its own field. In the intersection the two
 // draws trade places per pixel so hardware depth still tests both layers.
 @if(PAIR)
-fn ordered(p: vec2<u32>, layer: u32, surface: vec2<u32>) -> Halo {
-    if any(p < other.origin) || any(p >= other.limit) { return contribution(p, cfg, false, surface); }
-    if any(p < cfg.origin) || any(p >= cfg.limit) { return contribution(p, other, true, surface); }
-    let a = contribution(p, cfg, false, surface);
-    let b = contribution(p, other, true, surface);
+fn ordered(p: vec2<u32>, layer: u32, surface: vec2<u32>, lane: u32) -> Halo {
+    if any(p < other.origin) || any(p >= other.limit) { return attenuate(contribution(p, cfg, false, surface, lane), cfg); }
+    if any(p < cfg.origin) || any(p >= cfg.limit) { return attenuate(contribution(p, other, true, surface, lane), other); }
+    let a = contribution(p, cfg, false, surface, lane);
+    let b = contribution(p, other, true, surface, lane);
     // Reverse Z. At equal depth the later root draws last.
-    if (a.depth > b.depth) == (layer == 0u) { return b; }
-    return a;
+    if (a.depth > b.depth) == (layer == 0u) { return attenuate(b, other); }
+    return attenuate(a, cfg);
 }
 
 @fragment
 fn halo(input: Triangle, @builtin(sample_index) lane: u32) -> Halo {
     let p = vec2<u32>(input.pos.xy) - cfg.viewport;
     let surface = ink[address(p, lane)];
-    @if(PAIR) let result = ordered(p, input.layer, surface);
-    @if(!PAIR) let result = contribution(p, cfg, false, surface);
+    @if(PAIR) let result = ordered(p, input.layer, surface, lane);
+    @if(!PAIR) let result = attenuate(contribution(p, cfg, false, surface, lane), cfg);
     if result.colour.a <= 0. { discard; }
     return result;
 }

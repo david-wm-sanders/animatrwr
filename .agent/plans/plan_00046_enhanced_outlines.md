@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [3D.1](#3d1--keep-selection-glows-during-camera-fades) is next. High and Ultra must keep partially faded characters eligible for selection glows. Preserve the [verified rear transmission](#3d--fading) and compare the first fade step against `renders/outline-46-fade/index.html`. Wide C2 remains experimental. Production still uses A. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
+**Handover** — [3D.1](#3d1--keep-selection-glows-during-camera-fades) keeps fading selections on High and Ultra. Review `renders/outline-46-fade-owners/index.html` at 99.3%, 50% and 0% before [3E](#3e--motion). The ordinary renderer uses source-over. Wide C2 remains experimental. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -10,7 +10,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3D](#3d--fading) measured · [3D.1](#3d1--keep-selection-glows-during-camera-fades) next |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3D.1](#3d1--keep-selection-glows-during-camera-fades) verified · Awaiting visual review |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
@@ -379,13 +379,36 @@ All 88 measurable cases were within 0.40 percentage points of `1 − opacity`. M
 
 **Approved behaviour** — A selected character keeps its glow as it moves into and out of the camera fade range on High and Ultra. The glow fades with the character. At zero opacity the character contributes no colour, glow or suppression of other glows. Its selection component stays on the root so the effect returns automatically.
 
-- [ ] **Keep the owner.** Apply the same two-owner priority across opaque and partially visible actors in each view. Carry the selected root, style and camera opacity through the private surface path. Keep fading actors out of opaque depth and visibility compaction. Check a solo fade with no opaque actors as well as the pair.
-- [ ] **Preserve the silhouette.** On [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), preserve the required opaque glow data before reusing the hardware attachments. On [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs), identify the private pass explicitly. Seed the fading glow from its own visible surface and outline. Keep owner tags distinct across passes even when local slots coincide.
-- [ ] **Blend once.** Scale premultiplied glow colour and alpha together by camera opacity. Release wide C2's suppression of the rear halo as the nearer actor fades. Where the private surface already attenuates the rear glow, avoid applying that factor again. Preserve self-protection and opaque wall rejection at each MSAA sample. Check shared halo space outside the body as well as covered pixels.
-- [ ] **Verify both directions.** Extend the [fade fixture](ref/plan_00046_fade.rs) and [comparison](ref/plan_00046_fade.cjs) to fail on loss of a measurable foreground glow. Repeat both palettes, reversed ownership and the default camera sweep on Vulkan and DX12. Compare isolated foreground glow against Standard in linear light. At 99.275% opacity it should remain close to full strength, at 50% about half, and at zero absent. Check the return to opaque for stale fields or changed priority.
-- [ ] **Review before 3E.** Match the approved opaque wide C2 and hidden rear-only hashes. Repeat the 3D rear-transmission measurements and keep the separate Standard edge discrepancy visible. Show the previous GPU result, revised GPU result and labelled smooth reference together. Record any additional scratch storage and confirm that disabling selection releases it.
+- [x] **Keep the owner.** Apply the same two-owner priority across opaque and partially visible actors in each view. Carry the selected root, style and camera opacity through the private surface path. Keep fading actors out of opaque depth and visibility compaction. Check a solo fade with no opaque actors as well as the pair.
+- [x] **Preserve the silhouette.** On [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), preserve the required opaque glow data before reusing the hardware attachments. On [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs), identify the private pass explicitly. Seed the fading glow from visible body samples and protect its full silhouette, including outline ink. Keep owner tags distinct across passes even when local slots coincide.
+- [x] **Blend once.** Scale premultiplied glow colour and alpha together by camera opacity. Release wide C2's suppression of the rear halo as the nearer actor fades. Where the private surface already attenuates the rear glow, avoid applying that factor again. Preserve self-protection and opaque wall rejection at each MSAA sample. Check shared halo space outside the body as well as covered pixels.
+- [x] **Verify both directions.** Extend the [fade fixture](ref/plan_00046_fade.rs) and [comparison](ref/plan_00046_fade.cjs) to fail on loss of a measurable foreground glow. Repeat both palettes, reversed ownership and the default camera sweep on Vulkan and DX12. Compare isolated foreground glow against Standard in linear light. At 99.275% opacity it should remain close to full strength, at 50% about half, and at zero absent. Check the return to opaque for stale fields or changed priority.
+- [x] **Prepare the comparison.** Match the approved opaque wide C2 and hidden rear-only hashes. Repeat the 3D rear-transmission measurements and keep the separate Standard edge discrepancy visible. Show the previous GPU result, revised GPU result and labelled smooth reference together. Record any additional scratch storage and confirm that disabling selection releases it.
+- [ ] **Review before 3E.** Confirm the revised fade at the first step and halfway through camera travel. Compare the hat, glove and rear silhouette in both depth orders.
 
 **Acceptance** — No abrupt halo loss or return at the fade boundaries. The rear glow still passes through fully covered pixels in proportion to foreground transparency. Unselected scenes keep their Standard appearance. The offline preview guides visual review and is not a pixel-exact shader reference.
+
+**Implementation at `b9066d1` plus working changes** — [Selection](../../crates/bevy_voxel_anim/src/render/glow.rs) assigns root priority before routing the fields. The private pass contains one character, so its winning samples identify that character directly. The opaque partner saves 16 ownership bits per half-resolution cell (four pixels × four samples), including contour ink. The two passes share no slot index. Four focused tests passed, including opaque slot zero in either priority order.
+
+The [ordinary shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) attenuates premultiplied colour and alpha before source-over. The [C2 trial](ref/plan_00046_blend.patch) mixes the isolated remaining glow with the full depth-weighted pair by camera opacity where both halos meet. On the fading body only the other halo can contribute. The private surface then attenuates it once.
+
+**Results** — The 78-frame pilot and four supervised 198-frame runs under `target/gpu-benchmark/46s` recovered. Of 744 prior captures, all 544 controls matched, including opaque, hidden, Standard and rear-only images. All 200 captures with a partially visible selected foreground changed as intended. The additional 48 controls covered return through the fade, ordinary source-over, the tilted wall and a solo fade. All three return steps matched the corresponding inbound frames byte for byte.
+
+| Cowboy opacity | Isolated glow on High | Rear transmission on High |
+| ---: | ---: | ---: |
+| 99.275% | 99.277% | 0.804% |
+| 50% | 50.022% | 50.170% |
+| 0.725% | 0.739% | 99.232% |
+
+The foreground measurement uses the same 0.08 minimum linear signal as 3D, restricted to pixels with no foreground coverage. All 120 foreground ratios were within 0.07 percentage points of the requested opacity. All 88 measurable rear ratios stayed within 0.40 percentage points of expected transmission. At 99.275% the paired red/cyan Approach changed 229 pixels on Vulkan High and 208 on Ultra by more than eight levels from opaque, down from 16,898 and 16,881. The separate Standard edge discrepancy remains. Vulkan and DX12 agreed on 390 of 396 pairs. The other six retained the same two one-level red differences as 3D.
+
+**Storage** — Ordinary source-over adds one 8-byte record per half-resolution cell of the opaque partner in a mixed pair. The full-view upper bound at 800 × 600 is 960 kB extra, plus 16 bytes per active uniform. An existing allocation can be reused until deselection. C2 already reserves that page for the footprint and uses its spare word for ownership. Observed C2 selection allocations peaked at 4.63 MB on Vulkan and 4.79 MB on DX12. Removing both selections released them. Peak sampled board growth was 722 MiB including the pilot. No performance claim.
+
+**Repeat** — Follow 3D's supervisor procedure with the refreshed patch and fixture. Use the saved 3D reviewer at `renders/outline-46-fade` for the original frames. Build the standalone comparison with `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46s renders/outline-46-fade-owners --fade renders/outline-46-fade`. Manifest SHA-256 `9E23D7F554FEE3174ABAB474A6683846D43A786DF62CD4EE95580337C8647921`. Edge checked 672 reviewer states. The middle column is the revised GPU output, the right column is still the smooth reference.
+
+**Unpatched checks** — Reversing the trial patch restored the checksums of all five production files. Rebuild the release test executable and run [the fade regression](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) with `raster_selection_fade --ignored --nocapture --test-threads=1` under the same supervisor for both APIs and profiles. All four runs passed and recovered under `target/gpu-benchmark/46s/ordinary-*`. All 744 original frames embedded in the comparison matched their 3D hashes.
+
+`cargo fmt --all --check` and strict Clippy for `bevy_voxel_anim --lib --tests` passed. The renderer's release library suite passed 293 tests with 137 ignored. Broader strict Clippy still reports existing warnings in untouched `rwr_catalog` and `animatrwr` files, including `map_unwrap_or`, empty assertions, midpoint calculations and unfulfilled lint expectations.
 
 ### 3E — Motion
 
@@ -429,5 +452,6 @@ All 88 measurable cases were within 0.40 percentage points of `1 − opacity`. M
 | Stage 3C.3B · Hand contact | The user preferred [wide C2](#3c3b--soft-occlusion-around-the-foreground-silhouette) in the visual comparison. Retain both palettes for 3C.4. |
 | Stage 3C.4 · Opaque occlusion | [All four runs passed](#3c4--interactive-review). The user approved wide C2 after visual review. Retain both palettes for fading. |
 | Stage 3D · Fading | [Rear transmission verified](#3d--fading). The user approved [3D.1](#3d1--keep-selection-glows-during-camera-fades) to keep fading actors eligible for selection glows on High and Ultra. |
+| Stage 3D.1 · Selection during fades | [GPU comparison](#3d1--keep-selection-glows-during-camera-fades) and ordinary renderer checks passed on both profiles and APIs. Awaiting visual review. |
 | B · Composition | Pending |
 | C · Adoption | Pending |

@@ -627,6 +627,67 @@ fn raster_fade_visibility() {
 }
 
 #[test]
+#[ignore = "supervised High and Ultra selection through camera fade"]
+fn raster_selection_fade() {
+    use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelSelectionGlow};
+    let (mut app, cam, front, back) = pair();
+    let world = app.world_mut();
+    // Vary only the fade range so the same pixels show the effect at each step.
+    world.entity_mut(cam).insert((
+        Transform::from_xyz(0., 27.5, 102.),
+        VoxelCameraFade,
+        VoxelCameraFadeRange::new(94., 109.).unwrap(),
+    ));
+    for (actor, x, z) in [(front, -9., 0.), (back, 9., -50.)] {
+        world
+            .entity_mut(actor)
+            .insert((Visibility::Inherited, Transform::from_xyz(x, 0., z)));
+        let mut player = world.get_mut::<AnimationPlayer>(actor).unwrap();
+        player.playing = false;
+        player.clip_name = "running".into();
+        player.time = 0.2;
+    }
+    let plain = frame(&mut app, cam, "plain", 2);
+    let status = app.world().resource::<VoxelRenderStatus>();
+    if let Some(r) = status.raster(cam) {
+        assert_eq!(r.partial, 1);
+    } else {
+        assert_eq!(status.view(cam).unwrap().compute, 1);
+    }
+    app.world_mut()
+        .entity_mut(back)
+        .insert(VoxelSelectionGlow::default());
+    // The single-owner and paired pipelines compile lazily.
+    let changed = |app: &mut App, label: &str, previous: &[u8]| {
+        (0..12)
+            .map(|i| frame(app, cam, &format!("{label}-{i}"), 2))
+            .find(|pixels| pixels != previous)
+            .unwrap_or_else(|| panic!("missing glow on {label}"))
+    };
+    let rear = changed(&mut app, "rear", &plain);
+    app.world_mut()
+        .entity_mut(front)
+        .insert(VoxelSelectionGlow {
+            colour: LinearRgba::new(1., 0., 0., 0.75),
+            ..default()
+        });
+    let both = changed(&mut app, "both", &rear);
+    app.world_mut().entity_mut(back).insert(Visibility::Hidden);
+    let solo = frame(&mut app, cam, "solo", 1);
+    app.world_mut()
+        .entity_mut(back)
+        .insert(Visibility::Inherited);
+    assert!(frame(&mut app, cam, "restored", 2) == both);
+    app.world_mut()
+        .entity_mut(front)
+        .remove::<VoxelSelectionGlow>();
+    assert!(frame(&mut app, cam, "rear-again", 2) == rear);
+    app.world_mut().entity_mut(back).insert(Visibility::Hidden);
+    assert!(frame(&mut app, cam, "solo-plain", 1) != solo);
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
 #[ignore = "supervised camera-proximity comparison on the vanilla pair"]
 fn raster_fade() {
     let (mut app, cam, front, back) = pair();

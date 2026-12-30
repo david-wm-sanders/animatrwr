@@ -37,6 +37,7 @@ const blend='vulkan-high-cross-1-cyan-weighted' in frames;
 const footprint='vulkan-high-level-cyan-combined' in frames;
 const review='vulkan-high-edge-cyan-wide-combined' in frames;
 const fade='vulkan-high-approach-0-off' in frames;
+const compareFade='old-vulkan-high-approach-3-red' in frames;
 const depth=fade||blend||palette||'vulkan-high-cross-0' in frames;
 const ownership='vulkan-high-previous-0' in frames;
 const labels=depth?['No wall','Wall · Standard','Wall · Both glows']:pair?['Cowboy','Panda','Both']:kernels?['5 taps','7 taps','9 taps']:['Standard','Unblurred','Soft glow'];
@@ -114,7 +115,7 @@ if(depth){
   }
 }
 if(fade){
-  document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3D';
+  document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3D.1';
   document.title=document.querySelector('h1').textContent='Selection glow · Camera fade';
   document.querySelectorAll('nav button').forEach((b,i)=>{
     b.value=['approach','reverse','near'][i];
@@ -129,12 +130,12 @@ if(fade){
   for(const name of ['Both selected','Rear only','Front only','Standard'])actor.add(new Option(name));
   $('bg').before(actor,' ');
   const slider=document.createElement('label');
-  slider.innerHTML='Opacity <input type="range" id="step" min="0" max="6" value="5" style="vertical-align:middle;accent-color:#8be5d5"> <output id="alpha" for="step"></output>';
+  slider.innerHTML='Opacity <input type="range" id="step" min="0" max="6" value="3" style="vertical-align:middle;accent-color:#8be5d5"> <output id="alpha" for="step"></output>';
   $('layout').after(slider);
   $('step').oninput=render;
-  labels.splice(0,3,'Fully opaque','Current fade','Smooth reference');
-  badges.splice(0,3,'GPU','GPU','LINEAR PREVIEW');
-  $('shortcuts').textContent='Compare 100% and 99.3% to see the foreground glow drop. Select Rear only to check transmission. Press 1–3 for full frames, 0 for Standard or C for crops.';
+  labels.splice(0,3,compareFade?'Previous fade':'Fully opaque','Revised fade','Smooth reference');
+  badges.splice(0,3,compareFade?'3D · GPU':'GPU','3D.1 · GPU','LINEAR PREVIEW');
+  $('shortcuts').textContent='Compare 100% and 99.3% around the hat and glove. Select Rear only to check transmission. Press 1–3 for full frames, 0 for Standard or C for crops.';
   document.querySelector('main > p:last-child').textContent='800 × 600 · 4× MSAA. The preview blends matched opaque and hidden GPU captures in linear colour. It illustrates a possible transition and is not a live shader.';
 }
 if(pair){
@@ -207,11 +208,13 @@ function fadeFrames(prefix){
   const variant=['pair-'+tint,reverse?'red':tint,reverse?tint:'red','off'][$('actor').selectedIndex];
   const solid=moving?(i===0||i===6?key:key+'-solid'):prefix+scene+'-0';
   const gone=moving?(i===0||i===6?key:key+'-gone'):prefix+scene+'-6';
-  const title=moving&&i===6?'Fully hidden':'Fully opaque';
+  const title=compareFade?'Previous fade':moving&&i===6?'Fully hidden':'Fully opaque';
   $('layout').options[1].text='Full · '+title;
   canvases[0].nextElementSibling.firstChild.textContent=title;
   $('alpha').value=Number((alpha*100).toFixed(1))+'%';
-  return {alpha,names:[solid+'-'+variant,key+'-'+variant,gone+'-'+variant,key+'-off'],
+  const current=key+'-'+variant;
+  const previous='old-'+current in frames?'old-'+current:current;
+  return {alpha,names:[compareFade?previous:solid+'-'+variant,current,gone+'-'+variant,key+'-off',solid+'-'+variant],
     caption:moving?'Default fade · '+[30.25,29.25,26.25,22.5,18.75,15.75,14.75][i]+' units from the bind axis':'Fixed camera · changing only the fade range'};
 }
 // Reference only. Interpolate resolved opaque screenshots in linear light.
@@ -281,7 +284,7 @@ async function render(){
   }
   const images=await Promise.all(names.map(load));
   if(now!==ticket)return;
-  if(sweep)images[2]=fadePreview(images[0],images[2],sweep.alpha);
+  if(sweep)images[2]=fadePreview(images[4],images[2],sweep.alpha);
   const detail=$('layout').value;
   const crop=detail==='all'||detail==='zoom';
   $('detail').hidden=crop;

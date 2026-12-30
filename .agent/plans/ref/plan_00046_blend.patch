@@ -28,45 +28,31 @@ index 194f652..448e4dd 100644
 +pub static GLOW_TRIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
  pub use render::indirect::standard::VoxelStandardCamera;
 diff --git a/crates/bevy_voxel_anim/src/render/glow.rs b/crates/bevy_voxel_anim/src/render/glow.rs
-index 3a75e01..46bcbf1 100644
 --- a/crates/bevy_voxel_anim/src/render/glow.rs
 +++ b/crates/bevy_voxel_anim/src/render/glow.rs
-@@ -246,3 +246,4 @@ impl Actor {
+@@ -277,5 +277,5 @@
+         let rect = region(size, clip, self.bounds, radius)?;
          let extent = (rect.size() + 1) / 2;
--        let bytes = u64::from(extent.x) * u64::from(extent.y) * 16;
-+        // Trial only. Keep the unblurred footprint through both blur passes.
-+        let bytes = u64::from(extent.x) * u64::from(extent.y) * 24;
+-        let stride = if settings.save_ink { 24 } else { 16 };
++        let stride = 24;
+         let bytes = u64::from(extent.x) * u64::from(extent.y) * stride;
          if bytes > device.limits().max_storage_buffer_binding_size {
-@@ -261,3 +262,3 @@ impl Actor {
-                     label: Some("Selection parameters"),
--                    size: 64,
-+                    size: 80,
-                     usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-@@ -292,2 +293,6 @@ impl Actor {
-             rect.max.y,
+@@ -327,6 +327,6 @@
+             settings.opacity.unwrap_or_default().to_bits(),
+             u32::from(settings.save_ink),
+-            0,
+-            0,
 +            view.clip_from_view.w_axis.z.to_bits(),
 +            crate::GLOW_TRIAL.load(std::sync::atomic::Ordering::Relaxed),
-+            0,
-+            0,
          ];
-@@ -319,3 +324,3 @@ impl Pipelines {
-             (
--                uniform_buffer::<[UVec4; 4]>(false),
-+                uniform_buffer::<[UVec4; 5]>(false),
-                 storage_buffer_read_only::<UVec2>(false),
-@@ -361,3 +366,3 @@ impl Pipelines {
-             (
--                (0, uniform_buffer::<[UVec4; 4]>(false)),
-+                (0, uniform_buffer::<[UVec4; 5]>(false)),
-                 (1, storage_buffer_read_only::<UVec2>(false)),
-@@ -371,4 +376,5 @@ impl Pipelines {
-                 (
--                    (6, uniform_buffer::<[UVec4; 4]>(false)),
-+                    (6, uniform_buffer::<[UVec4; 5]>(false)),
+         queue.write_buffer(&pass.params, 0, bytemuck::cast_slice(&words));
+@@ -411,4 +411,5 @@
+                     (6, uniform_buffer::<[UVec4; 5]>(false)),
                      (7, storage_buffer_read_only::<UVec2>(false)),
 +                    (8, texture_depth_2d_multisampled()),
                  ),
-@@ -449,3 +455,8 @@ impl Field {
+             ));
+@@ -488,4 +489,9 @@
  }
 
 +/// Plan 46 per-sample readback, armed by the offscreen fixture only.
@@ -75,11 +61,15 @@ index 3a75e01..46bcbf1 100644
 +}
 +
  impl Pass {
-@@ -476,2 +487,3 @@ impl Pass {
+     /// Save the opaque field before High reuses its attachments. Finish the
+@@ -521,4 +527,5 @@
+                     (6, second.params.as_entire_binding()),
                      (7, second.pages.as_entire_binding()),
 +                    (8, &depth.attachment.texture.default_view),
                  )),
-@@ -488,3 +500,7 @@ impl Pass {
+             )
+@@ -533,5 +540,9 @@
+             label: Some("Selection halo"),
              color_attachments: &[Some(target.get_color_attachment())],
 -            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
 +            depth_stencil_attachment: Some({
@@ -88,21 +78,26 @@ index 3a75e01..46bcbf1 100644
 +                attachment
 +            }),
              ..default()
-@@ -500,2 +516,4 @@ impl Pass {
+         });
+@@ -545,4 +556,6 @@
+             pass.draw(0..3, index..index + 1);
          }
 +        drop(pass);
 +        sample46::record(self, ctx, device, depth, ink, &group);
      }
+ }
 diff --git a/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl b/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl
-index ac5e7e0..1b16553 100644
 --- a/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl
 +++ b/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl
-@@ -11,2 +11,4 @@ struct Settings {
-     limit: vec2<u32>, // exclusive full-resolution end, including odd scissor sizes
+@@ -12,4 +12,6 @@
+     fade: f32, // positive only for the selected private surface
+     save_ink: u32, // opaque partner of a selected fading actor
 +    near_plane: f32,
 +    trial: u32,
  }
-@@ -78,2 +80,10 @@ fn jump(p: vec2<u32>, stride: i32, src: u32) {
+ @group(0) @binding(0) var<uniform> cfg: Settings;
+@@ -86,4 +88,12 @@
+     if stride == 1 {
          let t = 4.0 * least / (cfg.radius * cfg.radius);
 +        if cfg.trial >= 6u {
 +            // Save a separate, colour-independent mask before the blur replaces
@@ -110,14 +105,17 @@ index ac5e7e0..1b16553 100644
 +            let wide = (cfg.trial & 15u) >= 8u;
 +            let falloff = select(vec2<f32>(0.4, 1.2), vec2<f32>(0.8, 1.5), wide);
 +            let mask = 1. - smoothstep(falloff.x, falloff.y, sqrt(t));
-+            field[index_of(p, 2u)] = vec2<u32>(bitcast<u32>(mask), 0u);
++            field[index_of(p, 2u)].x = bitcast<u32>(mask);
 +        }
          best.x = bitcast<u32>(select(0., exp(-3.2 * t), t <= 1.));
-@@ -117,2 +127,3 @@ fn vertical(@builtin(global_invocation_id) id: vec3<u32>) { blur(id.xy, vec2<i32
+     }
+@@ -125,4 +135,5 @@
+ @if(PAIR) @group(0) @binding(6) var<uniform> other: Settings;
  @if(PAIR) @group(0) @binding(7) var<storage, read> second_field: array<vec2<u32>>;
 +@if(PAIR) @group(0) @binding(8) var scene: texture_depth_multisampled_2d;
  struct Triangle {
-@@ -154,3 +165,24 @@ fn contribution(p: vec2<u32>, style: Settings, second: bool, surface: vec2<u32>)
+     @builtin(position) pos: vec4<f32>,
+@@ -183,4 +194,25 @@
  }
 
 +// Only the nearer owner's footprint can attenuate the rear halo. Reconstruct
@@ -142,13 +140,10 @@ index ac5e7e0..1b16553 100644
 +}
 +
  // Each draw is clipped to its own field. In the intersection the two
-@@ -158,3 +190,3 @@ fn contribution(p: vec2<u32>, style: Settings, second: bool, surface: vec2<u32>)
- @if(PAIR)
--fn ordered(p: vec2<u32>, layer: u32, surface: vec2<u32>) -> Halo {
-+fn ordered(p: vec2<u32>, layer: u32, surface: vec2<u32>, lane: u32) -> Halo {
-     if any(p < other.origin) || any(p >= other.limit) { return contribution(p, cfg, false, surface); }
-@@ -163,2 +195,42 @@ fn ordered(p: vec2<u32>, layer: u32, surface: vec2<u32>) -> Halo {
-     let b = contribution(p, other, true, surface);
+ // draws trade places per pixel so hardware depth still tests both layers.
+@@ -191,4 +223,50 @@
+     let a = contribution(p, cfg, false, surface, lane);
+     let b = contribution(p, other, true, surface, lane);
 +    if cfg.trial != 0u && a.colour.a > 0. && b.colour.a > 0. {
 +        // Keep the original two draws if either halo fails opaque depth.
 +        let z = textureLoad(scene, vec2<i32>(p + cfg.viewport), i32(lane));
@@ -186,15 +181,17 @@ index ac5e7e0..1b16553 100644
 +            }
 +            let alpha = ca.a + cb.a - ca.a * cb.a;
 +            let mix_colour = ca * weights.x + cb * weights.y;
-+            return Halo(vec4<f32>(mix_colour.rgb * (alpha / mix_colour.a), alpha), max(a.depth, b.depth));
++            // Interpolate premultiplied contributions, including suppression.
++            // Body samples already take the isolated rear path before the
++            // private surface blends, so they never get a second fade here.
++            var joined = vec4<f32>(mix_colour.rgb * (alpha / mix_colour.a), alpha);
++            if cfg.fade > 0. { joined = mix(b.colour, joined, cfg.fade); }
++            if other.fade > 0. { joined = mix(a.colour, joined, other.fade); }
++            return Halo(joined, max(a.depth, b.depth));
 +        }
 +    }
      // Reverse Z. At equal depth the later root draws last.
-@@ -172,3 +244,3 @@ fn halo(input: Triangle, @builtin(sample_index) lane: u32) -> Halo {
-     let surface = ink[address(p, lane)];
--    @if(PAIR) let result = ordered(p, input.layer, surface);
-+    @if(PAIR) let result = ordered(p, input.layer, surface, lane);
-     @if(!PAIR) let result = contribution(p, cfg, false, surface);
+     if (a.depth > b.depth) == (layer == 0u) { return attenuate(b, other); }
 diff --git a/src/plugins/viewer/tests/offscreen/colour/raster.rs b/src/plugins/viewer/tests/offscreen/colour/raster.rs
 index 53c2762..ed68cb1 100644
 --- a/src/plugins/viewer/tests/offscreen/colour/raster.rs

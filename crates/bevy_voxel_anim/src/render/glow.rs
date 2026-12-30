@@ -25,8 +25,8 @@ use bevy::{
 };
 use std::sync::OnceLock;
 
-/// Opt into a steady halo on an opaque actor root. Each view admits up to
-/// two eligible roots in entity order. Captures keep their original outlines.
+/// Opt into a halo on an actor root. It follows the camera fade. Each view
+/// admits up to two eligible roots in entity order. Captures keep their original outlines.
 #[derive(Component, Clone, Copy)]
 pub struct VoxelSelectionGlow {
     /// Radius in physical pixels, limited to 16. Zero disables the effect.
@@ -95,10 +95,17 @@ pub(super) fn extract(
 }
 
 #[derive(Clone, Copy)]
+pub(super) enum Surface {
+    Opaque(u32),
+    // The private pass has exactly one owner, independent of opaque slots.
+    Fading(f32),
+}
+
+#[derive(Clone, Copy)]
 struct Owner {
     root: Entity,
     draw: Entity,
-    slot: u32,
+    surface: Surface,
 }
 
 /// Choose after per-view culling and fade routing. Hardware slots and raster
@@ -113,8 +120,12 @@ impl Owners {
 
     pub(super) fn mark(self, paints: &mut [[u32; 5]]) {
         for (owner, tag) in self.0.into_iter().zip(Self::TAGS) {
-            if let Some(owner) = owner {
-                paints[owner.slot as usize][4] |= tag;
+            if let Some(Owner {
+                surface: Surface::Opaque(slot),
+                ..
+            }) = owner
+            {
+                paints[slot as usize][4] |= tag;
             }
         }
     }
@@ -177,6 +188,7 @@ pub(super) struct Pass {
 }
 
 struct Field {
+    private: bool,
     rect: URect,
     params: Buffer,
     pages: Buffer,
@@ -184,12 +196,12 @@ struct Field {
 }
 
 impl Selection {
-    pub(super) fn consider(&self, owners: &mut Owners, draw: Entity, slot: u32) {
+    pub(super) fn consider(&self, owners: &mut Owners, draw: Entity, surface: Surface) {
         if let Some(actor) = self.actors.get(&draw) {
             owners.insert(Owner {
                 root: actor.root,
                 draw,
-                slot,
+                surface,
             });
         }
     }
@@ -208,9 +220,23 @@ impl Selection {
         let pipelines = self.pipelines[usize::from(hardware)]
             .get_or_init(|| Pipelines::new(cache, server, hardware));
         let (old_first, old_second) = previous.map_or((None, None), |p| (Some(p.first), p.second));
+        let mixed = owners
+            .0
+            .iter()
+            .flatten()
+            .any(|o| matches!(o.surface, Surface::Fading(_)));
         let prepare = |owner: Owner, tag, old| {
             let actor = self.actors.get(&owner.draw)?;
-            actor.prepare_field(old, view, tag, pipelines, (device, queue, cache))
+            let opacity = match owner.surface {
+                Surface::Opaque(_) => None,
+                Surface::Fading(alpha) => Some(alpha),
+            };
+            let settings = FieldSettings {
+                tag,
+                opacity,
+                save_ink: mixed && opacity.is_none(),
+            };
+            actor.prepare_field(old, view, settings, pipelines, (device, queue, cache))
         };
         let first = prepare(first, Owners::TAGS[0], old_first);
         let second = second.and_then(|s| prepare(s, Owners::TAGS[1], old_second));
@@ -229,12 +255,18 @@ impl Selection {
     }
 }
 
+struct FieldSettings {
+    tag: u32,
+    opacity: Option<f32>,
+    save_ink: bool,
+}
+
 impl Actor {
     fn prepare_field(
         &self,
         previous: Option<Field>,
         view: &ExtractedView,
-        tag: u32,
+        settings: FieldSettings,
         pipelines: &Pipelines,
         (device, queue, cache): (&RenderDevice, &RenderQueue, &PipelineCache),
     ) -> Option<Field> {
@@ -244,7 +276,8 @@ impl Actor {
         let size = view.viewport.zw();
         let rect = region(size, clip, self.bounds, radius)?;
         let extent = (rect.size() + 1) / 2;
-        let bytes = u64::from(extent.x) * u64::from(extent.y) * 16;
+        let stride = if settings.save_ink { 24 } else { 16 };
+        let bytes = u64::from(extent.x) * u64::from(extent.y) * stride;
         if bytes > device.limits().max_storage_buffer_binding_size {
             return None;
         }
@@ -256,10 +289,11 @@ impl Actor {
         let mut pass = previous
             .filter(|p| p.pages.size() >= bytes)
             .unwrap_or_else(|| Field {
+                private: false,
                 rect,
                 params: device.create_buffer(&BufferDescriptor {
                     label: Some("Selection parameters"),
-                    size: 64,
+                    size: 80,
                     usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
@@ -280,7 +314,7 @@ impl Actor {
             extent.y,
             size.x,
             size.y,
-            tag,
+            settings.tag,
             radius.to_bits(),
             (c.red * a).to_bits(),
             (c.green * a).to_bits(),
@@ -290,12 +324,17 @@ impl Actor {
             view.viewport.y,
             rect.max.x,
             rect.max.y,
+            settings.opacity.unwrap_or_default().to_bits(),
+            u32::from(settings.save_ink),
+            0,
+            0,
         ];
         queue.write_buffer(&pass.params, 0, bytemuck::cast_slice(&words));
         pass.rect = URect {
             min: rect.min + view.viewport.xy(),
             max: rect.max + view.viewport.xy(),
         };
+        pass.private = settings.opacity.is_some();
         pass.compute = compute;
         Some(pass)
     }
@@ -317,7 +356,7 @@ impl Pipelines {
         let entries = BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
-                uniform_buffer::<[UVec4; 4]>(false),
+                uniform_buffer::<[UVec4; 5]>(false),
                 storage_buffer_read_only::<UVec2>(false),
                 storage_buffer::<UVec2>(false),
                 depth,
@@ -359,7 +398,7 @@ impl Pipelines {
         let mut entries = BindGroupLayoutEntries::with_indices(
             ShaderStages::FRAGMENT,
             (
-                (0, uniform_buffer::<[UVec4; 4]>(false)),
+                (0, uniform_buffer::<[UVec4; 5]>(false)),
                 (1, storage_buffer_read_only::<UVec2>(false)),
                 (5, storage_buffer_read_only::<UVec2>(false)),
             ),
@@ -369,7 +408,7 @@ impl Pipelines {
             entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
                 ShaderStages::FRAGMENT,
                 (
-                    (6, uniform_buffer::<[UVec4; 4]>(false)),
+                    (6, uniform_buffer::<[UVec4; 5]>(false)),
                     (7, storage_buffer_read_only::<UVec2>(false)),
                 ),
             ));
@@ -449,22 +488,29 @@ impl Field {
 }
 
 impl Pass {
+    /// Save the opaque field before High reuses its attachments. Finish the
+    /// pair only once the private contours exist, before blending that surface.
     pub(super) fn record(
         &self,
         ctx: &mut RenderContext,
         device: &RenderDevice,
         target: &ViewTarget,
         depth: &ViewDepthStencilTexture,
-        ink: &Buffer,
-        source: Source,
+        (ink, source): (&Buffer, Source),
+        private: bool,
     ) {
-        self.first.compute(ctx, device, ink, source);
+        let mut fields = std::iter::once(&self.first).chain(&self.second);
+        for field in fields.clone().filter(|field| field.private == private) {
+            field.compute(ctx, device, ink, source);
+        }
+        if fields.any(|field| field.private) != private {
+            return;
+        }
         let layout = self.present.get_bind_group_layout(0).into();
         let a = (0, self.first.params.as_entire_binding());
         let image = (1, ink.as_entire_binding());
         let field = (5, self.first.pages.as_entire_binding());
         let group = if let Some(second) = &self.second {
-            second.compute(ctx, device, ink, source);
             device.create_bind_group(
                 "Selection pair",
                 &layout,
@@ -539,7 +585,7 @@ mod tests {
                 owners.insert(Owner {
                     root,
                     draw: root,
-                    slot,
+                    surface: Surface::Opaque(slot),
                 });
             }
             let [Some(first), Some(second)] = owners.0 else {
@@ -548,12 +594,46 @@ mod tests {
             assert_eq!([first.root, second.root], [roots[0], roots[1]]);
             let mut paints = [[0; 5]; 20];
             owners.mark(&mut paints);
-            assert_eq!(paints[first.slot as usize][4], 1 << 30);
-            assert_eq!(paints[second.slot as usize][4], 2 << 30);
             assert_eq!(paints.iter().filter(|p| p[4] != 0).count(), 2);
-            for owner in [first, second] {
-                assert_eq!(roots[order[(owner.slot - 17) as usize]], owner.root);
+            for (owner, tag) in [first, second].into_iter().zip(Owners::TAGS) {
+                let Surface::Opaque(slot) = owner.surface else {
+                    panic!("expected opaque")
+                };
+                assert_eq!(paints[slot as usize][4], tag);
+                assert_eq!(roots[order[(slot - 17) as usize]], owner.root);
             }
+        }
+    }
+
+    #[test]
+    fn private_owner_keeps_priority_without_tagging_opaque_slot_zero() {
+        let mut roots = [
+            Entity::from_bits(1),
+            Entity::from_bits(2),
+            Entity::from_bits(3),
+        ];
+        roots.sort_unstable();
+        for private in 0..2 {
+            let mut owners = Owners::default();
+            for i in [2, 1, 0] {
+                let surface = if i == private {
+                    Surface::Fading(0.5)
+                } else {
+                    Surface::Opaque(0)
+                };
+                owners.insert(Owner {
+                    root: roots[i],
+                    draw: roots[i],
+                    surface,
+                });
+            }
+            let mut paints = [[0; 5]];
+            owners.mark(&mut paints);
+            assert_eq!(paints[0][4], Owners::TAGS[1 - private]);
+            assert!(matches!(
+                owners.0[private].unwrap().surface,
+                Surface::Fading(_)
+            ));
         }
     }
 

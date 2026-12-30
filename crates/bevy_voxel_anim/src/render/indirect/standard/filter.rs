@@ -195,14 +195,12 @@ impl Scratch {
             ..default()
         })
     }
-    pub fn present(
+    pub fn filter(
         &self,
         ctx: &mut RenderContext,
         device: &RenderDevice,
-        target: &ViewTarget,
         depth: &ViewDepthStencilTexture,
         ready: &Ready,
-        fade: Option<&Buffer>,
     ) {
         let filter = &ready.filter;
         let group = device.create_bind_group(
@@ -229,6 +227,16 @@ impl Scratch {
             pass.set_bind_group(0, &*group, &[]);
             pass.dispatch_workgroups(self.size.x.div_ceil(16), self.size.y.div_ceil(16), 4);
         }
+    }
+    pub fn present(
+        &self,
+        ctx: &mut RenderContext,
+        device: &RenderDevice,
+        target: &ViewTarget,
+        depth: &ViewDepthStencilTexture,
+        ready: &Ready,
+        fade: Option<&Buffer>,
+    ) {
         let pipeline = if fade.is_some() {
             &ready.fade
         } else {

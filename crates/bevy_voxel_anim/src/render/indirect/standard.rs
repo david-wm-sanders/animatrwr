@@ -3,8 +3,8 @@
 mod filter;
 use super::{DrawGroups, DrawState, hybrid::Hybrid};
 use crate::render::{
-    BillboardDraw, characters::CharacterTable, shared_index_buffer::SharedIndexBuffer,
-    status::Audit, surface::Surfaces,
+    BillboardDraw, characters::CharacterTable, glow::Surface,
+    shared_index_buffer::SharedIndexBuffer, status::Audit, surface::Surfaces,
 };
 use bevy::{
     core_pipeline::{
@@ -320,13 +320,16 @@ impl Standard {
                 styles.resize(slot as usize + 1, style);
             }
             styles[slot as usize] = style;
-            if let Some((order, alpha)) = fade {
-                private.push((order, draw, alpha?));
+            let surface = if let Some((order, alpha)) = fade {
+                let alpha = alpha?;
+                private.push((order, draw, alpha));
+                Surface::Fading(alpha)
             } else {
-                if capture.is_none() {
-                    input.selection.consider(&mut selection, entity, slot);
-                }
                 by_main.insert(main, draw);
+                Surface::Opaque(slot)
+            };
+            if capture.is_none() {
+                input.selection.consider(&mut selection, entity, surface);
             }
         }
         if private.len() > 1
@@ -393,6 +396,19 @@ fn compose(
         return;
     };
     let counts = audit.view(id);
+    let halos = |ctx: &mut RenderContext, private| {
+        if let Some(glow) = &state.glow {
+            let source = crate::render::glow::Source::Hardware(&scratch.depth);
+            glow.record(
+                ctx,
+                &device,
+                target,
+                depth,
+                (&scratch.output, source),
+                private,
+            );
+        }
+    };
     if !frame.opaque.is_empty() {
         let mut pass = scratch.begin(&mut ctx);
         if let Some(ready) = groups.compact.as_ref().filter(|_| !frame.direct) {
@@ -419,22 +435,16 @@ fn compose(
             }
         }
         drop(pass);
+        scratch.filter(&mut ctx, &device, depth, &frame.filter);
         scratch.present(&mut ctx, &device, target, depth, &frame.filter, None);
-        if let Some(glow) = &state.glow {
-            glow.record(
-                &mut ctx,
-                &device,
-                target,
-                depth,
-                &scratch.output,
-                crate::render::glow::Source::Hardware(&scratch.depth),
-            );
-        }
+        halos(&mut ctx, false);
     }
     for (draw, alpha) in &frame.private {
         let mut pass = scratch.begin(&mut ctx);
         draw.direct(&mut pass, mesh, &frame.ordinary);
         drop(pass);
+        scratch.filter(&mut ctx, &device, depth, &frame.filter);
+        halos(&mut ctx, true);
         scratch.present(&mut ctx, &device, target, depth, &frame.filter, Some(alpha));
         if let Some(c) = counts {
             c.record(crate::VoxelPath::ComputeDirect, 1);

@@ -14,6 +14,10 @@ const palette = mode === '--palette';
 const footprint = mode === '--footprint';
 const review = mode === '--review';
 const fade = mode === '--fade';
+// The prior reviewer embeds the complete, independently measured Stage 3D frames.
+// Reuse those bytes offline. No additional GPU work or dependency on the old build.
+const prior = fade && process.argv[5] ? JSON.parse(fs.readFileSync(path.join(process.argv[5],'index.html'),'utf8')
+  .split('const frames=')[1].split(';')[0]) : null;
 const blend = mode === '--blend' || footprint || review;
 const gpu = mode === '--selection' || kernels || pair || depth || palette || blend || fade;
 const frames = {}, manifest = ['backend,graphics,frame,width,height,rgba_sha256'];
@@ -260,8 +264,19 @@ for (const api of ['vulkan','dx12']) {
   for (const graphics of ['high','ultra']) {
     const folder = path.join(root, api+'-'+graphics, 'images');
     if(fade){
-      console.log(api,graphics,'pose,palette,selection_dropped,covered_pixels,transmission,max_linear_error');
-      require('./plan_00046_fade.cjs')(folder,(...args)=>add(api,graphics,...args));
+      console.log(api,graphics,'pose,palette,opacity,foreground_pixels,foreground_ratio,covered_pixels,transmission,max_linear_error');
+      require('./plan_00046_fade.cjs')(folder,(name,file,bytes)=>{
+        add(api,graphics,name,file,bytes);
+        if(prior){
+          const key=[api,graphics,name].join('-');
+          if(!prior[key])throw Error('Missing comparison '+key);
+          if(!require('node:zlib').gunzipSync(Buffer.from(prior[key],'base64')).equals(bytes))
+            frames['old-'+key]=prior[key];
+        }
+      });
+      for(const control of ['return-0','return-3','return-6','ordinary-0','ordinary-3','ordinary-6',
+        'solo-off','solo-half','solo-full','solo-standard','wall-off','wall-on'])
+        add(api,graphics,control,path.join(folder,control+'.rgba'));
       continue;
     }
     if(review){
