@@ -141,6 +141,7 @@ impl Cloud {
             &[row],
             &[u32::try_from(self.model.points.len()).unwrap()],
             default(),
+            None,
         );
 
         // Expand the projected bounds for Standard contours. A near-plane

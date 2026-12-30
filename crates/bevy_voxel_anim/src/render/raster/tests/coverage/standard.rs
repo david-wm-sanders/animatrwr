@@ -21,6 +21,8 @@ fn key(x: usize, y: usize) -> usize {
 const INK: u32 = 0xff00_00ff;
 const FRONT: u32 = 0.8f32.to_bits();
 const REAR: u32 = 0.01f32.to_bits();
+const SELECTED_FRONT: u32 = FRONT | (1 << 30);
+const SELECTED_REAR: u32 = REAR | (2 << 30);
 
 #[test]
 #[ignore = "requires a compute-capable graphics adapter"]
@@ -65,6 +67,10 @@ fn standard_coverage_preserves_unclaimed_colour_and_depth() {
             u32::MAX,
         ]));
         let mut brushes = [[1f32.to_bits(), 0.1f32.to_bits(), INK, 1f32.to_bits(), 0]; 4];
+        // The front contour must take ownership of only the lanes it
+        // covers. The other lanes keep the rear selection and exact depth.
+        brushes[0][4] = 1 << 30;
+        brushes[1][4] = 2 << 30;
         brushes[2][3] = 0.4f32.to_bits();
         let paint = storage(bytemuck::cast_slice(&brushes));
         let saved = storage(&[0; 8192]);
@@ -100,14 +106,15 @@ fn standard_coverage_preserves_unclaimed_colour_and_depth() {
             let mut covered = 0;
             for lane in 0..4 {
                 let sample = |x, y| out[key(x, y) + lane];
-                assert_eq!(sample(5, 5), [FRONT, INK]);
+                assert_eq!(sample(5, 5), [SELECTED_FRONT, INK]);
+                assert_eq!(sample(6, 5), [SELECTED_FRONT, u32::MAX]);
                 assert_eq!(sample(6, 3), [0, 0]);
-                if sample(4, 5) == [FRONT, INK] {
+                if sample(4, 5) == [SELECTED_FRONT, INK] {
                     covered += 1;
-                    assert_eq!(sample(8, 5), [FRONT, INK]);
+                    assert_eq!(sample(8, 5), [SELECTED_FRONT, INK]);
                 } else {
                     assert_eq!(sample(4, 5), [0, 0]);
-                    assert_eq!(sample(8, 5), [REAR, u32::MAX]);
+                    assert_eq!(sample(8, 5), [SELECTED_REAR, u32::MAX]);
                 }
                 assert_eq!(sample(3, 13), [REAR, 0xffcc_cccc]);
                 assert_eq!(sample(12, 13)[0], REAR);

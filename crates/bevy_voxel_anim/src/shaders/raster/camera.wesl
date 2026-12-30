@@ -39,5 +39,6 @@ fn surface(@builtin(position) pos: vec4<f32>, @builtin(sample_index) lane: u32) 
         let alpha = colour.a * opacity;
         return Surface(vec4<f32>(colour.rgb * alpha, alpha), bitcast<f32>(hit.x));
     }
-    @if(!FADE) return Surface(unpack4x8unorm(hit.y), bitcast<f32>(hit.x));
+    // Only the opaque pass can carry selection tags from contours.
+    @if(!FADE) return Surface(unpack4x8unorm(hit.y), bitcast<f32>(hit.x & 0x3fffffffu));
 }

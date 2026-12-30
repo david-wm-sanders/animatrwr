@@ -7,7 +7,10 @@ const {gzipSync} = require('node:zlib');
 const [root, out, mode] = process.argv.slice(2);
 const kernels = mode === '--blur';
 const pair = mode === '--pair';
-const gpu = mode === '--selection' || kernels || pair;
+const previous = mode === '--ownership' ? process.argv[5] : undefined;
+if(mode === '--ownership' && !previous)throw Error('Supply the original Stage 3C capture root');
+const depth = mode === '--depth' || !!previous;
+const gpu = mode === '--selection' || kernels || pair || depth;
 const frames = {}, manifest = ['backend,graphics,frame,width,height,rgba_sha256'];
 const baseline = fs.readFileSync(path.join(__dirname,'plan_00046_hashes.csv'),'utf8').trim().split(/\r?\n/);
 function add(api,graphics,name,file,rgba=fs.readFileSync(file)) {
@@ -81,6 +84,36 @@ function verifyPair(scene, {off,red,cyan,both}) {
 for (const api of ['vulkan','dx12']) {
   for (const graphics of ['high','ultra']) {
     const folder = path.join(root, api+'-'+graphics, 'images');
+    if(depth){
+      for(let step=0;step<3;step++){
+        const names=['cross-'+step,'wall-'+step+'-off','wall-'+step+'-both'];
+        const [clear,off,both]=names.map(name=>{
+          const file=path.join(folder,name+'.rgba');
+          const pixels=fs.readFileSync(file);
+          add(api,graphics,name,file,pixels);
+          return pixels;
+        });
+        let wall=0, visible=0;
+        for(let i=0;i<off.length;i+=4){
+          if(off[i]===0 && off[i+1]===255 && off[i+2]===0){
+            wall++;
+            if(off.readUInt32LE(i)!==both.readUInt32LE(i))throw Error('Glow on solid wall at '+i/4);
+          }
+          if(off.readUInt32LE(i)!==both.readUInt32LE(i))visible++;
+        }
+        if(!wall||!visible||clear.equals(both))throw Error('Missing wall or glow');
+        if(previous){
+          const dir=path.join(previous,api+'-'+graphics,'images');
+          const file=path.join(dir,names[0]+'.rgba');
+          if(!off.equals(fs.readFileSync(path.join(dir,names[1]+'.rgba'))))throw Error('Standard changed');
+          const old=fs.readFileSync(file);
+          if(old.equals(clear))throw Error('Missing overlap change');
+          add(api,graphics,'previous-'+step,file,old);
+        }
+        console.log({api,graphics,step,wall,visible});
+      }
+      continue;
+    }
     if(pair){
       for(const scene of ['cowboy','panda','apart','edge']){
         const shots={};
@@ -123,7 +156,7 @@ for (const api of ['vulkan','dx12']) {
 }
 const template = gpu ? 'plan_00046_selection.html' : 'plan_00046_review.html';
 const html = fs.readFileSync(path.join(__dirname,template),'utf8');
-if (gpu && !kernels && !pair) {
+if (gpu && !kernels && !pair && !depth) {
   for (const row of baseline) {
     if (!manifest.includes(row)) throw Error('Standard mismatch '+row);
   }

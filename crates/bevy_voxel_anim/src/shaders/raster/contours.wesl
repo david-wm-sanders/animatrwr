@@ -264,6 +264,8 @@ fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32, lan
 fn foreground_ink(centre: i32, wall: f32, base: Painted, lane: u32) -> Painted {
     let body = owners[centre];
     let owner = select(ink_owner, body, body != 0u);
+    // Publish the final owner even when no neighbouring ring wins.
+    ink_owner = owner;
     if owner == 0u || arrayLength(&paint) == 1u { return base; }
 
     var front = 0u;
@@ -284,6 +286,7 @@ fn foreground_ink(centre: i32, wall: f32, base: Painted, lane: u32) -> Painted {
         }
     }
     if front == 0u { return base; }
+    ink_owner = front;
     let ink = linear_rgba8(paint[front-1u].ink);
     return Painted(vec4<f32>(ink.rgb, 1.), depth);
 }
@@ -393,6 +396,12 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
             }
         }
         let packed = pack4x8unorm(colour);
-        saved[dest] = vec2<u32>(bitcast<u32>(z), select(0u, packed, packed >= 0x1000000u));
+        // [0,1] reverse-Z floats leave bits 30 and 31 free. Carry the
+        // selection tag of the final body or ink without changing RGBA.
+        var depth_word = bitcast<u32>(z);
+        @if(VIEW_BATCH) if ink_owner != 0u && z > 0. {
+            depth_word |= paint[ink_owner-1u].saved_and_palette & 0xc0000000u;
+        }
+        saved[dest] = vec2<u32>(depth_word, select(0u, packed, packed >= 0x1000000u));
     }
 }

@@ -11,11 +11,11 @@ use bevy::{
             CachedRenderPipelineId, ColorTargetState, CompareFunction, ComputePassDescriptor,
             ComputePipeline, ComputePipelineDescriptor, DepthStencilState, FragmentState,
             MultisampleState, PipelineCache, RenderPassDescriptor, RenderPipeline,
-            RenderPipelineDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType,
-            TextureView, VertexState,
+            RenderPipelineDescriptor, ShaderStages, StoreOp, TextureFormat, TextureView,
+            VertexState,
             binding_types::{
-                storage_buffer, storage_buffer_read_only, texture_2d_multisampled,
-                texture_depth_2d_multisampled, uniform_buffer,
+                storage_buffer, storage_buffer_read_only, texture_depth_2d_multisampled,
+                uniform_buffer,
             },
         },
         renderer::{RenderContext, RenderDevice, RenderQueue},
@@ -107,6 +107,18 @@ struct Owner {
 pub(super) struct Owners([Option<Owner>; 2]);
 
 impl Owners {
+    // Match the two high bits of the Standard depth word. Assign these
+    // before clipping fields so a surviving second owner keeps its tag.
+    const TAGS: [u32; 2] = [1 << 30, 2 << 30];
+
+    pub(super) fn mark(self, paints: &mut [[u32; 5]]) {
+        for (owner, tag) in self.0.into_iter().zip(Self::TAGS) {
+            if let Some(owner) = owner {
+                paints[owner.slot as usize][4] |= tag;
+            }
+        }
+    }
+
     fn insert(&mut self, mut candidate: Owner) {
         for entry in &mut self.0 {
             match entry {
@@ -154,8 +166,8 @@ fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<
 
 #[derive(Clone, Copy)]
 pub(super) enum Source<'a> {
-    Hardware(&'a TextureView, &'a TextureView),
-    Raster(&'a Buffer, &'a Buffer),
+    Hardware(&'a TextureView),
+    Raster(&'a Buffer),
 }
 
 pub(super) struct Pass {
@@ -196,12 +208,12 @@ impl Selection {
         let pipelines = self.pipelines[usize::from(hardware)]
             .get_or_init(|| Pipelines::new(cache, server, hardware));
         let (old_first, old_second) = previous.map_or((None, None), |p| (Some(p.first), p.second));
-        let prepare = |owner: Owner, old| {
+        let prepare = |owner: Owner, tag, old| {
             let actor = self.actors.get(&owner.draw)?;
-            actor.prepare_field(old, view, owner.slot, pipelines, (device, queue, cache))
+            actor.prepare_field(old, view, tag, pipelines, (device, queue, cache))
         };
-        let first = prepare(first, old_first);
-        let second = second.and_then(|s| prepare(s, old_second));
+        let first = prepare(first, Owners::TAGS[0], old_first);
+        let second = second.and_then(|s| prepare(s, Owners::TAGS[1], old_second));
         let (first, second) = match (first, second) {
             (Some(a), b) => (a, b),
             (None, b) => (b?, None),
@@ -222,7 +234,7 @@ impl Actor {
         &self,
         previous: Option<Field>,
         view: &ExtractedView,
-        slot: u32,
+        tag: u32,
         pipelines: &Pipelines,
         (device, queue, cache): (&RenderDevice, &RenderQueue, &PipelineCache),
     ) -> Option<Field> {
@@ -268,7 +280,7 @@ impl Actor {
             extent.y,
             size.x,
             size.y,
-            slot + 1,
+            tag,
             radius.to_bits(),
             (c.red * a).to_bits(),
             (c.green * a).to_bits(),
@@ -297,16 +309,10 @@ struct Pipelines {
 impl Pipelines {
     fn new(cache: &PipelineCache, server: &AssetServer, hardware: bool) -> Self {
         let shader = server.load("embedded://bevy_voxel_anim/shaders/raster/selection.wesl");
-        let (owner, depth) = if hardware {
-            (
-                texture_2d_multisampled(TextureSampleType::Uint),
-                texture_depth_2d_multisampled(),
-            )
+        let depth = if hardware {
+            texture_depth_2d_multisampled()
         } else {
-            (
-                storage_buffer_read_only::<UVec2>(false),
-                storage_buffer_read_only::<UVec2>(false),
-            )
+            storage_buffer_read_only::<UVec2>(false)
         };
         let entries = BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
@@ -314,7 +320,6 @@ impl Pipelines {
                 uniform_buffer::<[UVec4; 4]>(false),
                 storage_buffer_read_only::<UVec2>(false),
                 storage_buffer::<UVec2>(false),
-                owner,
                 depth,
             ),
         );
@@ -412,12 +417,9 @@ impl Field {
         ink: &Buffer,
         source: Source,
     ) {
-        let (owner, z) = match source {
-            Source::Hardware(a, b) => (
-                BindingResource::TextureView(a),
-                BindingResource::TextureView(b),
-            ),
-            Source::Raster(a, b) => (a.as_entire_binding(), b.as_entire_binding()),
+        let z = match source {
+            Source::Hardware(depth) => BindingResource::TextureView(depth),
+            Source::Raster(hits) => hits.as_entire_binding(),
         };
         let group = device.create_bind_group(
             "Selection field",
@@ -426,7 +428,6 @@ impl Field {
                 self.params.as_entire_binding(),
                 ink.as_entire_binding(),
                 self.pages.as_entire_binding(),
-                owner,
                 z,
             )),
         );
@@ -509,7 +510,7 @@ mod tests {
     fn selection_reads_standard_and_only_writes_its_own_pages() {
         for flags in [None, Some("HARDWARE")] {
             let module = validate(include_str!("../shaders/raster/selection.wesl"), flags).unwrap();
-            assert_eq!(kernel_bindings(&module, "seed"), [0, 1, 2, 3, 4]);
+            assert_eq!(kernel_bindings(&module, "seed"), [0, 1, 2, 3]);
             for step in ["jump8", "jump4", "jump2", "jump1", "horizontal", "vertical"] {
                 assert_eq!(kernel_bindings(&module, step), [0, 2]);
             }
@@ -545,6 +546,11 @@ mod tests {
                 panic!("missing owner")
             };
             assert_eq!([first.root, second.root], [roots[0], roots[1]]);
+            let mut paints = [[0; 5]; 20];
+            owners.mark(&mut paints);
+            assert_eq!(paints[first.slot as usize][4], 1 << 30);
+            assert_eq!(paints[second.slot as usize][4], 2 << 30);
+            assert_eq!(paints.iter().filter(|p| p[4] != 0).count(), 2);
             for owner in [first, second] {
                 assert_eq!(roots[order[(owner.slot - 17) as usize]], owner.root);
             }

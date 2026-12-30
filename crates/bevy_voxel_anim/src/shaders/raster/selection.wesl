@@ -4,7 +4,7 @@ struct Settings {
     origin: vec2<u32>,
     extent: vec2<u32>, // half-resolution work rectangle
     size: vec2<u32>,
-    actor: u32, // one-based hardware slot or compute draw
+    tag: u32, // selection bits in the Standard depth word
     radius: f32,
     tint: vec4<f32>, // linear, premultiplied by strength
     viewport: vec2<u32>,
@@ -13,10 +13,9 @@ struct Settings {
 @group(0) @binding(0) var<uniform> cfg: Settings;
 @group(0) @binding(1) var<storage, read> ink: array<vec2<u32>>;
 @group(0) @binding(2) var<storage, read_write> field: array<vec2<u32>>;
-@if(HARDWARE) @group(0) @binding(3) var owners: texture_multisampled_2d<u32>;
-@if(HARDWARE) @group(0) @binding(4) var depths: texture_depth_multisampled_2d;
+@if(HARDWARE) @group(0) @binding(3) var depths: texture_depth_multisampled_2d;
 @if(!HARDWARE) @group(0) @binding(3) var<storage, read> hits: array<vec2<u32>>;
-@if(!HARDWARE) @group(0) @binding(4) var<storage, read> sources: array<vec2<u32>>;
+const TAG_MASK: u32 = 0xc0000000u;
 
 fn address(p: vec2<u32>, lane: u32) -> u32 {
     let tile = (p.y / 8u) * ((cfg.size.x + 7u) / 8u) + p.x / 8u;
@@ -38,17 +37,17 @@ fn seed(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var s = 0u; s < 4u; s++) {
             let at = address(p, s);
             let surface = ink[at];
-            if surface.y == 0u || surface.x <= z { continue; }
+            let depth = surface.x & ~TAG_MASK;
+            if surface.y == 0u || depth <= z || (surface.x & TAG_MASK) != cfg.tag { continue; }
+            // An exterior ring has no matching raw body at its depth,
+            // even when it has displaced another character's body.
             @if(HARDWARE) {
-                let owner = textureLoad(owners, vec2<i32>(p), i32(s)).x >> 16u;
-                let depth = textureLoad(depths, vec2<i32>(p), i32(s));
-                if owner == cfg.actor && bitcast<u32>(depth) == surface.x { z = surface.x; }
+                let raw = textureLoad(depths, vec2<i32>(p), i32(s));
+                if bitcast<u32>(raw) == depth { z = depth; }
             }
             @if(!HARDWARE) {
                 let hit = hits[at];
-                if hit.y != 0u && hit.x == surface.x && sources[(hit.y-1u)>>1u].x + 1u == cfg.actor {
-                    z = surface.x;
-                }
+                if hit.y != 0u && hit.x == depth { z = depth; }
             }
         }
     }
@@ -95,14 +94,16 @@ fn jump1(@builtin(global_invocation_id) id: vec3<u32>) { jump(id.xy, 1, 1u); }
 fn blur(p: vec2<u32>, axis: vec2<i32>, src: u32) {
     if any(p >= cfg.extent) { return; }
     var sum = 0.;
-    var z = 0u;
+    // Reverse Z. A near tap must not pull a farther tap through a wall.
+    // Use the farthest contributing seed for the combined coverage.
+    var z = bitcast<u32>(1.);
     for (var i = -3; i <= 3; i++) {
         let q = vec2<u32>(clamp(vec2<i32>(p) + axis*i, vec2<i32>(0), vec2<i32>(cfg.extent)-1));
         let v = field[index_of(q, src)];
         let weight = array<f32,7>(1.,6.,15.,20.,15.,6.,1.)[i+3];
         let a = bitcast<f32>(v.x);
         sum += a * weight;
-        if a > 0. { z = max(z,v.y); }
+        if a > 0. { z = min(z,v.y); }
     }
     field[index_of(p, 1u-src)] = vec2<u32>(bitcast<u32>(sum/64.), z);
 }
@@ -127,11 +128,13 @@ struct Halo {
     @location(0) colour: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 }
-fn contribution(p: vec2<u32>, style: Settings, second: bool) -> Halo {
+fn contribution(p: vec2<u32>, style: Settings, second: bool, surface: vec2<u32>) -> Halo {
+    // Never tint the selected actor's own body or its final contour.
+    if (surface.x & TAG_MASK) == style.tag { return Halo(); }
     let uv = (vec2<f32>(p - style.origin) + 0.5) * 0.5 - 0.5;
     let f = fract(uv);
     var a = 0.;
-    var z = 0u;
+    var z = bitcast<u32>(1.);
     for (var i = 0u; i < 4u; i++) {
         let d = vec2<u32>(i & 1u, i >> 1u);
         let q = vec2<u32>(clamp(floor(uv) + vec2<f32>(d), vec2<f32>(0.), vec2<f32>(style.extent)-1.));
@@ -142,19 +145,22 @@ fn contribution(p: vec2<u32>, style: Settings, second: bool) -> Halo {
         let weight = select(1.-f, f, d != vec2<u32>(0u));
         let amount = bitcast<f32>(v.x) * weight.x * weight.y;
         a += amount;
-        if amount > 0. { z = max(z, v.y); }
+        if amount > 0. { z = min(z, v.y); }
     }
+    // Only a strictly nearer halo may paint over another actor. Hardware
+    // still tests the returned depth against the opaque scene per sample.
+    if a <= 0. || (surface.y != 0u && (surface.x & ~TAG_MASK) >= z) { return Halo(); }
     return Halo(style.tint * a, bitcast<f32>(z));
 }
 
 // Each draw is clipped to its own field. In the intersection the two
 // draws trade places per pixel so hardware depth still tests both layers.
 @if(PAIR)
-fn ordered(p: vec2<u32>, layer: u32) -> Halo {
-    if any(p < other.origin) || any(p >= other.limit) { return contribution(p, cfg, false); }
-    if any(p < cfg.origin) || any(p >= cfg.limit) { return contribution(p, other, true); }
-    let a = contribution(p, cfg, false);
-    let b = contribution(p, other, true);
+fn ordered(p: vec2<u32>, layer: u32, surface: vec2<u32>) -> Halo {
+    if any(p < other.origin) || any(p >= other.limit) { return contribution(p, cfg, false, surface); }
+    if any(p < cfg.origin) || any(p >= cfg.limit) { return contribution(p, other, true, surface); }
+    let a = contribution(p, cfg, false, surface);
+    let b = contribution(p, other, true, surface);
     // Reverse Z. At equal depth the later root draws last.
     if (a.depth > b.depth) == (layer == 0u) { return b; }
     return a;
@@ -163,9 +169,9 @@ fn ordered(p: vec2<u32>, layer: u32) -> Halo {
 @fragment
 fn halo(input: Triangle, @builtin(sample_index) lane: u32) -> Halo {
     let p = vec2<u32>(input.pos.xy) - cfg.viewport;
-    if ink[address(p, lane)].y != 0u { discard; }
-    @if(PAIR) let result = ordered(p, input.layer);
-    @if(!PAIR) let result = contribution(p, cfg, false);
+    let surface = ink[address(p, lane)];
+    @if(PAIR) let result = ordered(p, input.layer, surface);
+    @if(!PAIR) let result = contribution(p, cfg, false, surface);
     if result.colour.a <= 0. { discard; }
     return result;
 }

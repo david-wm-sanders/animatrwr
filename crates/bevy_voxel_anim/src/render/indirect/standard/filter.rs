@@ -114,7 +114,7 @@ pub(super) struct Scratch {
     pub size: UVec2,
     extent: Buffer,
     rect: Buffer,
-    pub(super) owner: TextureView,
+    owner: TextureView,
     colour: TextureView,
     pub(super) depth: TextureView,
     paint: Buffer,

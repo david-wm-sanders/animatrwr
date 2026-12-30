@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [Stage 3B](#3b--two-simultaneous-glow-owners) verified on base `f468f7f` and visually accepted. Next, check the panda edge and a foreground wall per sample in [3C](#3c--depth-and-occlusion). Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
+**Handover** — [3C.1](#3c1--foreground-glow-over-a-background-character) restored the hand glow over the panda on High and Ultra. Review `renders/outline-46-ownership/index.html`. Next, [compare palettes](#3c2--isolate-the-palette) with the existing blend before evaluating depth weighting. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -10,7 +10,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3B](#3b--two-simultaneous-glow-owners) complete · [3C](#3c--depth-and-occlusion) next |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3C.1](#3c1--foreground-glow-over-a-background-character) complete · [3C.2](#3c2--isolate-the-palette) next |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
@@ -174,9 +174,93 @@ Build a fresh reviewer with `node .agent/plans/ref/plan_00046_review.cjs target/
 
 ### 3C — Depth and occlusion
 
-- [ ] Test a crossing pair, a foreground wall and screen edges at 4× MSAA.
-- [ ] Inspect pixel (389, 282) in the panda-front case on each sample. On both APIs and profiles, cyan alone resolved to Standard there. Red alone gave RGB (174, 80, 6) and both gave (174, 81, 8). This was the only such pixel differing by more than one level. The resolved image cannot distinguish rounding from occlusion error.
-- [ ] Check occlusion at each sample and prevent glow bleeding through opaque surfaces. Preserve independent translucent surfaces and the [renderer’s transparency requirements](../../crates/bevy_voxel_anim/docs/render-architecture.md).
+- [x] Test a crossing pair, a foreground wall and screen edges at 4× MSAA.
+- [x] Inspect pixel (389, 282) in the panda-front case on each sample. Cyan alone resolved to Standard there. Red alone gave RGB (174, 80, 6) and both gave (174, 81, 8).
+- [x] Check occlusion at each sample and prevent glow bleeding through opaque surfaces. Leave the independent translucent surfaces and [transparency requirements](../../crates/bevy_voxel_anim/docs/render-architecture.md) intact for 3D.
+
+**Method** — Freeze the Stage 3B pair at 800 × 600. Bevy's 4× colour attachment only permits rendering. After each ordinary capture, [replay the halo draws](ref/plan_00046_samples.rs) on transparent RGBA16F with the original pipeline, bindings, scissors and live depth. Extract the red and cyan contributions, scene depth and Standard ink at all 1,920,000 samples. This isolates the halo before resolve and leaves the main colour attachment alone. Compare the ordinary screenshots separately.
+
+**Panda edge** — On both APIs and profiles, three samples contained ink and received neither glow. Only sample 2 was open. Its red contribution was 0.692871 alone and 0.691895 behind cyan. Cyan contributed 0.001558 both alone and over red. This explains the apparent discrepancy. The three covered samples have zero blue. The open sample starts with sRGB blue 44. Blending in linear light, averaging the four samples and encoding back to sRGB predicts the observed blue values.
+
+| Underneath cyan | Without cyan | With cyan | Rounded blue |
+| --- | ---: | ---: | --- |
+| Background | 18.54 | 19.34 | 19 → 19 |
+| Red glow | 6.37 | 7.65 | 6 → 8 |
+
+**Opaque geometry** — Across 7,885 overlapping samples in the panda-front scene, the largest absolute error against independent red and cyan contributions in linear light was 0.000376. All Standard ink samples blocked the glow. The left-edge crop touched the left boundary without wrapping to the right. All 16 repeated 3B controls matched their hashes.
+
+The green wall used Bevy's opaque mesh pass. Each of its 111,090 fully green pixels stayed unchanged in every comparison. No covered sample received glow, including in pixels straddling the wall. The middle column counts samples lit without the wall that fall behind it. The last column counts pixels where at least one covered sample stayed clear of glow and another sample still received glow.
+
+| Crossing position | Previously lit samples behind wall, High / Ultra | Split pixels with glow |
+| --- | ---: | ---: |
+| Approach | 65,617 / 65,609 | 154 |
+| Crossing | 74,208 / 74,208 | 28 |
+| Exit | 66,971 / 66,971 | 64 |
+
+Vulkan and DX12 matched byte for byte across all 26 frame pairs within profiles. The pilot and four full runs under `target/gpu-benchmark/46h` recovered, with sampled board growth of 359–612 MiB. The three positions are frozen poses. Moving edges and translucent foregrounds still need 3D and 3E. No production change was needed.
+
+**Reproduction** — Use the [Stage 1 procedure](#reproduce-the-review) on the 3C revision with these temporary additions. Remove the hooks after building.
+
+1. Beside the capture include, include [plan_00046_depth.rs](ref/plan_00046_depth.rs) the same way. In the capture fixture, call `selection_depth` in place of `selection_pair` with the same arguments.
+2. In [glow.rs](../../crates/bevy_voxel_anim/src/render/glow.rs), add the following module. At the end of `Pass::record`, immediately after the draw loop, call `drop(pass);` then `sample46::record(self, ctx, device, depth, ink, &group);`. Add `pub use render::glow::sample46;` beside the glow export in [lib.rs](../../crates/bevy_voxel_anim/src/lib.rs).
+
+```rust
+/// Temporary Plan 46 sample replay.
+pub mod sample46 {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.agent/plans/ref/plan_00046_samples.rs"));
+}
+```
+
+3. Set `RWR_46_PAIR=1` and use a fresh output root. The pilot checks the three panda captures. Each full run also checks a clipped edge and three frozen crossing positions with and without a tilted opaque wall. Exclude `warm-*` from the 13 captures. The first attempt under `46g` stopped when the first wall reference lacked the mesh. Voxel readiness precedes mesh readiness in that case. The fixture now waits for an opaque green centre pixel before taking the reference.
+
+4. Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46h renders/outline-46-depth --depth`. Open `renders/outline-46-depth/index.html`. Headless Edge checked 60 combinations of backend, profile, crossing position and view, including full-frame byte comparisons. The manifest SHA-256 was `A633A6DF545C881123679DE0969FC2965BD365B7F6C956F4A481DA50F595412A`.
+
+#### 3C.1 — Foreground glow over a background character
+
+In **Approach** (`cross-0`), the cowboy’s left hand retains its black contour but loses its red halo over the panda. [Standard contours](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) are composed before [the halo pass](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl). The halo currently discards every occupied Standard sample before depth testing can distinguish the two actors.
+
+- [x] Replace blanket rejection with an owner and depth check for each glow at each MSAA sample. Keep the hardware depth test against opaque geometry. Preserve the existing seven-tap blur and blending for this comparison.
+- [x] Trace the winning body or contour owner through High and Ultra. Preserve the final owner where a foreground contour replaces a different actor’s body. Account for storage and guard against a near blur tap borrowing depth across an occluder.
+- [x] Update the [sample checks](ref/plan_00046_depth.rs) to require a positive red contribution over eligible panda samples by the hand. Reverse the depth order and test both selected and unselected background actors.
+
+| Sample beneath a glow | Expected result |
+| --- | --- |
+| Source actor’s body or contour | Protect it, including when the limb and halo seed differ in depth |
+| Another actor’s nearer or equal-depth body or contour | Block the glow |
+| Another actor’s farther body or contour | Allow the foreground halo to blend over it |
+| Nearer opaque wall | Block the glow on covered samples only |
+| Clear background | Preserve the existing halo |
+
+**Implementation** — High marks the two selected hardware slots and Ultra marks the two selected draw rows in the existing paint table. [Contours](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) copy the final winner’s tag, including a nearer outline replacing another actor’s body. An unselected actor has tag zero. Reversed depth in [0, 1] uses at most the low 30 bits of a positive float. The tag fits into the top two bits and [opaque presentation](../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl) removes it before converting back to float. The sample remains 8 bytes, colour and alpha stay intact and no new buffer is needed.
+
+Seed only where the tagged depth matches a raw body hit. This removes the separate owner lookup from both seed kernels. During blur and bilinear reconstruction use the farthest contributing seed for depth testing. A faint near tap can no longer pull a farther contribution through a wall. This conservative rule can trim a mixed-depth halo where only part of the filter footprint lies in front. The fragment shader still tests each glow independently against the final sample before blending.
+
+**Verification on base `dada635`** — The red halo reached 12,403 panda samples in Approach, including 2,439 in the hand crop (x 412–439, y 242–279). Reversing the actors let cyan reach 2,733 cowboy samples. Neither glow tinted its own surface or the nearer actor. The largest linear channel error against the independently selected controls was 0.000376. All six wall images and the clipped edge matched the 3C baseline byte for byte on each profile and API.
+
+All 30 Vulkan/DX12 frame pairs matched, as did the 32 pairs in the seven-tap controls. All 32 Standard removal checks and the 24 non-grid single-glow checks matched 3A. Only the grid glow changed, by 60–77 pixels depending on profile and background. All changes fell on occupied pixels near the selection (x 384–415, y 301–315). The ten supervised runs including pilots recovered with sampled board growth of 439–480 MiB. These checks cover separated depths and a foreground wall. They do not measure performance or establish the best depth rule at close intersections.
+
+**Repeat** — Use the 3C procedure with the updated fixtures. The additional cowboy-only and panda-only selections bring the full run to 15 captures under `target/gpu-benchmark/46i`. Repeat 3A seven-tap controls under `46j`. Supply the original `46h` images for the previous column. If those are missing, use the embedded frames in the original depth reviewer or rebuild the fixture against `dada635` with the two new `check_pair` calls omitted. The older renderer has no owner tags. Verify the original depth manifest before comparing.
+
+Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46i renders/outline-46-ownership --ownership target/gpu-benchmark/46h`. Headless Edge checked 72 reviewer combinations. The manifest SHA-256 was `7076F377AA83C6586CAEAD06D7878894AEE5AAC09D1B1C0B2A3636CFEDD166C3`.
+
+**Regression checks** — `cargo fmt --all --check` and `cargo clippy --offline --locked -p bevy_voxel_anim --tests -- -D warnings` passed. `cargo test --release --offline --locked -p bevy_voxel_anim --lib` passed 292 tests with 137 ignored. Ran [standard_coverage_preserves_unclaimed_colour_and_depth](../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/standard.rs) separately under the supervisor on both APIs (`46k`). All five fractional widths preserved the winning tag, colour and depth on each lane.
+
+#### 3C.2 — Isolate the palette
+
+- [ ] In **Crossing** (`cross-1`), compare red/cyan and red/blue with the same linear premultiplied blending, pose, radii and strength. Red and cyan are complementary. Their overlap near the legs reaches neutral grey (`#8B8A8B` at x 394, y 384). Use red/blue to judge a purple overlap independently of the blend rule.
+- [ ] Keep red/cyan as a stress case. Use separate captures of each glow as controls and inspect the hand, legs and contact edges at native size and magnified.
+
+#### 3C.3 — Compare depth-weighted dominance
+
+- [ ] Compare the current back-to-front blend, a strongest-contribution winner and **C · depth-weighted dominance** on both palettes. Prefer C for the experiment. Keep the final choice open for visual review.
+- [ ] For C, favour the nearer visible glow smoothly as depth separation increases. Use comparable view-space distances, keep the combined opacity fixed for the colour comparison and preserve single-glow output. A faint foreground tail should not erase a strong rear halo.
+- [ ] Swap depth and insertion order. Inspect equal depths and small depth changes for abrupt colour changes, bright seams or lost separation. Apply weighting only where both glows pass 3C.1 at the same sample.
+
+#### 3C.4 — Interactive review
+
+- [ ] Extend the [reviewer](ref/plan_00046_selection.html) with matched Approach, Crossing and Exit crops. Compare the original and corrected hand overlap, then switch palettes and blend rules independently.
+- [ ] Repeat the supervised High and Ultra checks on Vulkan and DX12. Keep the tilted wall, clipped edge, self-protection, removal and Standard controls. Record intentional differences separately from regressions.
+- [ ] Pause for visual review before [3D](#3d--fading). Choose the blend rule and record any palette preference separately. Carry the chosen rule into the partially transparent foreground test.
 
 ### 3D — Fading
 
@@ -216,5 +300,8 @@ Build a fresh reviewer with `node .agent/plans/ref/plan_00046_review.cjs target/
 | Stage 2 · Visual review | The user preferred distance plus blur in the interactive comparison at `e50f653`. Keep it as the baseline while testing a slightly stronger blur. |
 | Stage 3A · Blur width | Seven taps approved for High and Ultra. Keep current radii pending a separate review of the distant glow. |
 | Stage 3B · Two owners | Visual comparison accepted for now. Both depth orders verified on clear background. Investigate the [edge discrepancy](#3c--depth-and-occlusion) before drawing conclusions about per-sample occlusion. |
+| Stage 3C · Occlusion | [Four-sample replay](#3c--depth-and-occlusion) explained the panda edge by rounding and confirmed wall rejection. Keep those controls. |
+| Stage 3C · Visual feedback | Approved [owner and depth checks](#3c1--foreground-glow-over-a-background-character) and a [depth-weighted dominance trial](#3c3--compare-depth-weighted-dominance). [Review the comparison](#3c4--interactive-review) before fading. |
+| Stage 3C.1 · Foreground glow | [Owner-aware sample checks](#3c1--foreground-glow-over-a-background-character) passed. Keep the palette and blend unchanged for the hand review. |
 | B · Composition | Pending |
 | C · Adoption | Pending |

@@ -454,23 +454,20 @@ impl Views {
             .get(&buffers.poses)
             .ok_or(Issue::Pending)?
             .buffer;
-        let Partition {
-            selection,
-            rows,
-            counts,
-            private,
-            hidden,
-        } = inputs.partition(id, visible, buffers, poses.size())?;
+        let batch = inputs.partition(id, visible, buffers, poses.size())?;
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
         let layers = self.states.entry(id).or_default();
-        if adaptive && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {
+        if adaptive && batch.rows.is_empty() && batch.private.is_some() && layers.passes.len() == 2
+        {
             layers.passes.swap(0, 1);
         }
-        layers.hidden = hidden;
-        layers.partial = usize::from(private.is_some());
-        let opaque = (!rows.is_empty()).then_some((rows, counts, None));
-        let fading = private.map(|(row, count, alpha)| (vec![row], vec![count], Some(alpha)));
+        layers.hidden = batch.hidden;
+        layers.partial = usize::from(batch.private.is_some());
+        let opaque = (!batch.rows.is_empty()).then_some((batch.rows, batch.counts, None));
+        let fading = batch
+            .private
+            .map(|(row, count, alpha)| (vec![row], vec![count], Some(alpha)));
         let mut used = 0;
         for (i, (rows, counts, alpha)) in opaque.into_iter().chain(fading).enumerate() {
             let fade = alpha.is_some();
@@ -520,11 +517,12 @@ impl Views {
             }
             let outlines = capture.and_then(|c| c.outlines).unwrap_or(*inputs.outlines);
             pass.prepare_opacity(&inputs.queue, alpha);
-            pass.update(&inputs.queue, view, &rows, &counts, outlines);
+            let owners = (!fade && capture.is_none()).then_some(batch.selection);
+            pass.update(&inputs.queue, view, &rows, &counts, outlines, owners);
             used += 1;
         }
         layers.passes.truncate(used);
-        layers.select_glow(inputs, view, selection, capture.is_some());
+        layers.select_glow(inputs, view, batch.selection, capture.is_some());
         Ok(())
     }
 }

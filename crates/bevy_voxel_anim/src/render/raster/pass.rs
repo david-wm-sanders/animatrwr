@@ -152,6 +152,7 @@ impl CameraPass {
         rows: &[Character],
         counts: &[u32],
         outlines: crate::VoxelOutlineSettings,
+        selection: Option<crate::render::glow::Owners>,
     ) {
         self.rect = view.viewport;
         let layout = self.reservation.layout;
@@ -210,6 +211,9 @@ impl CameraPass {
         write(Slot::Draw, bytemuck::bytes_of(&table[0]));
         write(Slot::Table, bytemuck::cast_slice(&table));
         write(Slot::Ranges, bytemuck::cast_slice(&ranges));
+        if let Some(owners) = selection {
+            owners.mark(&mut paints);
+        }
         write(Slot::Paint, bytemuck::cast_slice(&paints));
         write(Slot::Region, bytemuck::bytes_of(&region));
         write(Slot::Jobs, bytemuck::cast_slice(&jobs));
@@ -338,10 +342,7 @@ pub(super) fn compose(
                 target,
                 depth,
                 &camera.buffers[&Slot::Output],
-                crate::render::glow::Source::Raster(
-                    &camera.buffers[&Slot::Raw],
-                    &camera.buffers[&Slot::Sources],
-                ),
+                crate::render::glow::Source::Raster(&camera.buffers[&Slot::Raw]),
             );
         }
         camera

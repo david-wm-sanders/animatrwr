@@ -354,6 +354,7 @@ impl Standard {
             .into_iter()
             .map(|(_, d, alpha)| (d, filter::opacity(&input.device, alpha)))
             .collect();
+        selection.mark(&mut styles);
         Self::scratch(scratch, size, &input.device).upload(&input.device, &input.queue, &styles);
         Some(Frame {
             selection,
@@ -426,7 +427,7 @@ fn compose(
                 target,
                 depth,
                 &scratch.output,
-                crate::render::glow::Source::Hardware(&scratch.owner, &scratch.depth),
+                crate::render::glow::Source::Hardware(&scratch.depth),
             );
         }
     }
