@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en-GB"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Outline study · animatrwr</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101218;color:#eeeef2;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1320px;margin:auto;padding:26px 25px}header,.bar,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:22px}
+h1{margin:0;font-size:26px;letter-spacing:-.8px}small,b{font:600 12px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.07em}
+small{color:#7bddcc}p{color:#aeb5c8;margin:5px 0}button,select{font:inherit;color:inherit;background:#252a36;border:1px solid #383e4e;cursor:pointer;border-radius:7px;padding:7px 12px}
+button:hover,select:hover{background:#34394b}button[aria-pressed=true]{background:#a0eddc;color:#102623;border-color:#a0eddc}
+.bar{justify-content:space-between;padding:14px 0;border-block:1px solid #333849}.row{gap:6px}
+#tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:19px 0}
+figure{border:1px solid #373c49;border-radius:10px;background:#1a1d26;overflow:hidden;margin:0}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated}
+figcaption{padding:11px 14px;display:flex;align-items:center;justify-content:space-between;gap:5px}b{color:#b6bfd1}
+strong{font-weight:600}span{color:#adb5c6}input{accent-color:#86dece;vertical-align:middle}output{display:inline-block;width:56px;color:#a0eddc}
+#tune{gap:18px;margin-bottom:13px}#detail{display:none;margin:16px auto;max-width:802px}body.full #detail{display:block}body.full #tiles{display:none}
+[hidden]{display:none!important}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ffc96f;outline-offset:2px}
+@media(max-width:980px){#tiles{grid-template-columns:1fr 1fr}}@media(max-width:560px){main{padding:14px}figcaption{display:block}b{display:block}#tiles{gap:5px}}
+</style>
+<main>
+<header><div><small>ANIMATRWR &nbsp;/&nbsp; PLAN 46 &nbsp; · &nbsp; A</small><h1>Selection and damage</h1></div>
+<div class="row"><select id="api" aria-label="Backend"><option value="vulkan">Vulkan</option><option value="dx12">DX12</option></select>
+<select id="gfx" aria-label="Profile"><option value="high">High</option><option value="ultra">Ultra</option></select>
+<button id="light" aria-pressed="false">Light background</button></div></header>
+<div class="bar"><div id="scenes" class="row"><button value="cowboy">Cowboy</button><button value="panda">Panda</button><button value="pair">Overlap</button><button value="grid">LAB BENCH</button></div>
+<div class="row"><label id="fade" hidden>Front opacity <input id="opacity" type="range" min="0" max="100" step="5" value="100"><output id="amount">100%</output></label>
+<button id="back" hidden aria-pressed="false">Select rear</button>
+<button id="full" aria-pressed="false">Full frame</button>
+<select id="pick" hidden aria-label="Full frame effect"><option value="0">Standard</option><option value="1">Solid</option><option value="2" selected>Soft glow</option><option value="3">Damage</option></select></div></div>
+<section id="tiles"></section>
+<figure id="detail"><canvas width="800" height="600"></canvas></figure>
+<div class="row" id="tune"><label>Glow radius <input type="range" min="2" max="24" value="12" id="radius"> <output id="size"></output></label>
+<label>Intensity <input type="range" min="10" max="100" step="5" value="75" id="intensity"> <output id="alpha"></output></label>
+<label>Colour <input type="color" id="hue" value="#32dffa"></label>
+<button id="play">Play hit</button><button id="reset">Reset</button></div>
+<p id="caption" aria-live="polite">Loading captured frames…</p>
+<p>Standard uses the original 4× MSAA render. The browser simulates effects and front opacity from resolved images. Only the hit animates. Full frame shows the surrounding scene.</p>
+</main>
+<script>
+const frames=/*FRAMES*/{};
+const $=id=>document.getElementById(id);
+const W=800,H=600,N=W*H;
+const labels=['Standard','Solid halo','Soft glow','Damage pulse'];
+const tiles=labels.map((title,i)=>{
+ const f=document.createElement('figure');
+ f.innerHTML='<canvas width="308" height="442"></canvas><figcaption><strong>'+title+'</strong><b></b></figcaption>';
+ $('tiles').append(f);return f.querySelector('canvas');
+});
+let scene='cowboy', rear=false, bright=false, full=false, generation=0, view, hit=1, timer=0;
+const cache=new Map();
+async function get(name){
+ const key=[$('api').value,$('gfx').value,name,bright?'light':'dark'].join('-');
+ if(!cache.has(key)){
+  const compressed=Uint8Array.from(atob(frames[key]),c=>c.charCodeAt(0));
+  const data=await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  if(data.byteLength!==4*N)throw Error('Invalid RGBA frame');
+  cache.set(key,new Uint32Array(data));
+ }
+ return cache.get(key);
+}
+// Nearest occupied cell, using jumps through the half-resolution mask.
+// The hard band uses full-resolution seeds. Keep captured ink immutable.
+function distance(mask,step){
+ const w=W/step,h=H/step,n=w*h;
+ let a=new Int32Array(n).fill(-1),b=a.slice();
+ for(let i=0;i<N;i++)if(mask[i]){
+  const cell=Math.floor(i/W/step)*w+Math.floor(i%W/step);a[cell]=cell;
+ }
+ const square=(x,y,p)=>(x-p%w)**2+(y-Math.floor(p/w))**2;
+ for(let jump=32/step;jump>=1;jump>>=1){
+  for(let i=0;i<n;i++){
+   const x=i%w,y=Math.floor(i/w);
+   let best=a[i],d=best<0?Infinity:square(x,y,best);
+   if(d>0)for(let yy=y-jump;yy<=y+jump;yy+=jump){
+    if(yy<0||yy>=h)continue;
+    for(let xx=x-jump;xx<=x+jump;xx+=jump){
+     if(xx<0||xx>=w)continue;
+     const p=a[yy*w+xx];if(p<0)continue;
+     const next=square(x,y,p);if(next<d){best=p;d=next}
+    }
+   }
+   b[i]=best;
+  }
+  [a,b]=[b,a];
+ }
+ return Float32Array.from(a,(p,i)=>p<0?Infinity:step*Math.sqrt(square(i%w,Math.floor(i/w),p)));
+}
+function blur(field,r){
+ const w=W/2;
+ let a=field.map(d=>d<r?Math.exp(-3.2*(d/r)**2):0),b=new Float32Array(a.length);
+ for(const stride of [1,w]){
+  for(let i=2*w;i<a.length-2*w;i++)b[i]=(a[i-2*stride]+4*a[i-stride]+6*a[i]+4*a[i+stride]+a[i+2*stride])/16;
+  [a,b]=[b,a];
+ }
+ return i=>{
+  const x=(i%W-.5)/2,y=(Math.floor(i/W)-.5)/2;
+  const u=x%1,v=y%1,j=Math.floor(y)*w+Math.floor(x);
+  return ((1-u)*a[j]+u*a[j+1])*(1-v)+((1-u)*a[j+w]+u*a[j+w+1])*v;
+ };
+}
+const linear=Array.from({length:256},(_,i)=>i<=10?i/3294.6:((i/255+.055)/1.055)**2.4);
+const srgb=x=>255*(x<.0031308?12.92*x:1.055*x**(1/2.4)-.055);
+function draw(k){
+ const {base,hard,indices,soft,cx,cy,covered,behind}=view, data=new Uint8ClampedArray(base.buffer.slice(0));
+ const opacity=scene==='pair'?$('opacity').value/100:1;
+ const c=(k===3?'#ff442b':$('hue').value).slice(1).match(/../g).map(s=>linear[parseInt(s,16)]);
+ const band=scene==='grid'?1.5:3;
+ const weight=i=>view.mask[i]||hard[i]>34?0:
+   k===1?Math.max(0,Math.min(1,band+1-hard[i])):
+   k===2?soft(i)*$('intensity').value/100:
+   hit*Math.max(0,Math.min(1,1.5+hit*band*1.5-hard[i]));
+ if(k)for(const i of indices){
+  const a=weight(i)*(scene==='pair'&&!rear?opacity:1);
+  if(a>0)for(let j=0;j<3;j++)data[4*i+j]=srgb(linear[data[4*i+j]]*(1-a)+c[j]*a);
+ }
+ // Interpolate the captured opaque pair and rear-only view in linear light.
+ // For a selected rear actor, only its glow behind the cowboy is attenuated.
+ if(opacity<1)for(const i of covered){
+  const a=rear&&k?weight(i):0;
+  for(let j=0;j<3;j++){
+   const index=4*i+j;
+   const under=linear[behind[index]]*(1-a)+c[j]*a;
+   data[index]=srgb(opacity*linear[data[index]]+(1-opacity)*under);
+  }
+ }
+ const image=new ImageData(data,W,H);
+ if(full){
+  document.querySelector('#detail canvas').getContext('2d').putImageData(image,0,0);return;
+ }
+ const canvas=tiles[k],ctx=canvas.getContext('2d');
+ if(scene==='grid'){
+  const small=document.createElement('canvas');small.width=W;small.height=H;
+  small.getContext('2d').putImageData(image,0,0);ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(small,cx-38,cy-55,77,111,0,0,308,444);
+ }else ctx.putImageData(image,154-cx,221-cy);
+ canvas.nextElementSibling.lastElementChild.textContent=[opacity<1?'FADE STUDY':'REFERENCE',band+' px',$('radius').value+' px','420 ms'][k];
+}
+function render(){
+ if(!view)return;
+ $('size').value=$('radius').value+' px';$('alpha').value=$('intensity').value+'%';
+ $('amount').value=$('opacity').value+'%';
+ view.soft=blur(view.half,+$('radius').value);
+ if(full)draw(+$('pick').value);else for(let k=0;k<4;k++)draw(k);
+}
+async function load(){
+ const ticket=++generation;cancelAnimationFrame(timer);hit=1;
+ const [base,front,back,without]=await Promise.all([get(scene),get('front'),get('rear'),get('others')]);
+ if(ticket!==generation)return;
+ const mask=new Uint8Array(N),indices=[],covered=[];
+ for(let i=0;i<N;i++){
+  mask[i]=scene==='pair'?(rear?back[i]!==back[0]:front[i]!==front[0]):scene==='grid'?base[i]!==without[i]:base[i]!==base[0];
+ }
+ const hard=distance(mask,1),half=distance(mask,2);
+ for(let i=0;i<N;i++){
+  if(scene==='pair'&&(front[i]!==front[0]||base[i]!==back[i])){covered.push(i);continue}
+  if(mask[i]||hard[i]>34)continue;
+  if(scene==='grid'&&base[i]!==base[0])continue;
+  indices.push(i);
+ }
+ const [cx,cy]=scene==='grid'?[399,319]:scene==='pair'?[400,298]:[418,298];
+ view={base,indices,hard,half,cx,cy,covered,behind:new Uint8Array(back.buffer),mask};
+ $('caption').textContent=(scene==='grid'?(full?'274 actors':'4× crop of 274 actors'):'800 × 600 source')+'  /  running · 0.20 s  /  '+(scene==='panda'||scene==='pair'&&rear?'Panda':'Pink cowboy')+' selected'+(scene==='pair'?' · foreground coverage from the isolated cowboy':'');
+ render();document.body.dataset.ready=ticket;
+}
+function toggle(id,value){$(id).setAttribute('aria-pressed',value)}
+function reset(){
+ $('radius').value=scene==='grid'?6:12;$('intensity').value=75;$('hue').value='#32dffa';$('opacity').value=100;
+ cancelAnimationFrame(timer);hit=1;render();
+}
+function select(next){
+ scene=next;rear=false;toggle('back',false);$('back').hidden=$('fade').hidden=scene!=='pair';
+ for(const b of $('scenes').children)b.setAttribute('aria-pressed',b.value===scene);
+ view=null;reset();load();
+}
+$('scenes').onclick=e=>{if(e.target.value)select(e.target.value)};
+$('api').onchange=$('gfx').onchange=load;
+$('light').onclick=()=>{toggle('light',bright=!bright);load()};
+$('back').onclick=()=>{toggle('back',rear=!rear);load()};
+$('full').onclick=()=>{
+ toggle('full',full=!full);document.body.classList.toggle('full',full);$('pick').hidden=!full;load();
+};
+$('pick').onchange=render;
+for(const id of ['radius','intensity','hue','opacity'])$(id).oninput=render;
+$('reset').onclick=reset;
+$('play').onclick=()=>{
+ if(!view)return;
+ if(full)$('pick').value='3';
+ cancelAnimationFrame(timer);const start=performance.now();
+ function pulse(now){
+  const t=Math.min(1,(now-start)/420);
+  hit=t<.18?Math.sin(t/.18*Math.PI/2):Math.cos((t-.18)/.82*Math.PI/2)**2;
+  draw(3);if(t<1)timer=requestAnimationFrame(pulse);
+ }
+ timer=requestAnimationFrame(pulse);
+};
+const params=new URLSearchParams(location.search);
+$('gfx').value=params.get('profile')==='ultra'?'ultra':'high';
+$('api').value=params.get('api')==='dx12'?'dx12':'vulkan';
+toggle('light',bright=params.has('light'));
+select(['pair','grid','panda'].includes(params.get('scene'))?params.get('scene'):'cowboy');
+if(scene==='pair'&&params.has('rear'))$('back').click();
+</script></html>
