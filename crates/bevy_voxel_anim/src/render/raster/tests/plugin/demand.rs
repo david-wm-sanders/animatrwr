@@ -109,8 +109,12 @@ fn grid_sample(app: &mut App, camera: Entity, case: &str, frame: u16, buffer: &m
 }
 
 pub(super) fn host() -> (App, Entity) {
+    host_with_playback(default())
+}
+
+pub(super) fn host_with_playback(execution: crate::VoxelPlaybackExecution) -> (App, Entity) {
     // The compute fallback also installs extraction of private fade requests.
-    let mut app = lifetime::host(VoxelPath::ComputeDirect);
+    let mut app = lifetime::host_with_playback(VoxelPath::ComputeDirect, execution);
     // Historical comparisons start with fixed capacity until recovery::force.
     app.sub_app_mut(RenderApp)
         .world_mut()

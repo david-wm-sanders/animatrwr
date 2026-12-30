@@ -25,8 +25,15 @@ fn fingerprint(world: &mut World, digest: &mut blake3::Hasher, count: usize) {
         draws += 1;
     }
     assert_eq!(draws, count);
+    // Public hosts also allocate point buffers. The isolated trial only has poses.
+    let poses = world.query::<&crate::BillboardBuffers>().iter(world).next();
     let buffers = world.resource::<Assets<ShaderBuffer>>();
-    let (_, buffer) = buffers.iter().next().unwrap();
+    let buffer = if let Some(draw) = poses {
+        buffers.get(&draw.poses).unwrap()
+    } else {
+        assert_eq!(buffers.len(), 1);
+        buffers.iter().next().unwrap().1
+    };
     let rows = buffer.cast_slice::<poses::Pose>().unwrap();
     assert_eq!(rows.len(), count);
     digest.update(bytemuck::cast_slice(rows));

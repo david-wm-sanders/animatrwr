@@ -27,6 +27,33 @@
 //! | Inspect a draw | Read [`SkinnedUniforms`] after [`VoxelAnimSet::UploadMaterials`]. World bounds update after transform propagation in `PostUpdate`. [`VoxelDraws::snapshot`] returns a [`VoxelSnapshot`] or [`SnapshotError`]. |
 //! | Check rendering | [`VoxelRenderStatus`] reports the previous render frame. Order extraction readers after [`VoxelStatusPublished`]. [`diagnostics`] includes live counts. The `visibility-probe` feature adds offline instrumentation. |
 //!
+//! # Opt into parallel playback
+//!
+//! Enable the crate feature `parallel-playback` for hosts with many moving characters.
+//! The host owns Bevy's compute pool. Install the host plugins first, then request
+//! playback once before adding either voxel plugin.
+//!
+//! ```
+//! use bevy::prelude::*;
+//! use bevy_voxel_anim::prelude::*;
+//!
+//! let mut app = App::new();
+//! app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+//!     .insert_resource(VoxelPlaybackExecution::Parallel)
+//!     .add_plugins(VoxelPlaybackPlugin);
+//! let status = app.world().resource::<VoxelPlaybackStatus>();
+//! assert_eq!(status.requested, VoxelPlaybackExecution::Parallel);
+//! if status.fallback.is_some() {
+//!     assert_eq!(status.effective, VoxelPlaybackExecution::Serial);
+//! }
+//! ```
+//!
+//! For a rendered host use `DefaultPlugins` and [`VoxelAnimPlugin`] in the same order.
+//! A missing feature, unsupported target or fewer than two available workers leaves
+//! playback serial. Changing the request after registration has no effect. Character
+//! visibility policy is independent of this choice. Read completed poses and ordered
+//! messages after [`VoxelAnimSet::Animate`] in either mode.
+//!
 //! # Renderer ownership
 //!
 //! Each rendered character owns one row in a shared skin matrix buffer. Its render child

@@ -44,10 +44,26 @@ fn animation_plugin_reuses_explicit_asset_registration() {
 
 #[test]
 fn standalone_reader_sees_the_final_pose_once_in_the_spawn_update() {
+    for execution in [
+        VoxelPlaybackExecution::Serial,
+        VoxelPlaybackExecution::Parallel,
+    ] {
+        check_standalone_spawn(execution);
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The fixture has one known clip and each completion has a pose"
+)]
+fn check_standalone_spawn(execution: VoxelPlaybackExecution) {
     #[derive(Resource, Default)]
     struct Completions(Vec<Vec3>);
 
     let mut app = App::new();
+    if execution == VoxelPlaybackExecution::Parallel {
+        app.insert_resource(execution);
+    }
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin))
         .init_resource::<Completions>();
     let (model, clips) = assets(app.world_mut());
@@ -98,13 +114,33 @@ fn standalone_reader_sees_the_final_pose_once_in_the_spawn_update() {
             [Vec3::new(2., 2., 0.)]
         );
     }
+    assert_eq!(
+        app.world().resource::<VoxelPlaybackStatus>().requested,
+        execution
+    );
 }
 
 #[test]
 fn configured_character_reaches_debug_draw_and_visibility_in_one_update() {
+    for execution in [
+        VoxelPlaybackExecution::Serial,
+        VoxelPlaybackExecution::Parallel,
+    ] {
+        check_rendered_spawn(execution);
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The fixture publishes exactly one character and draw"
+)]
+fn check_rendered_spawn(execution: VoxelPlaybackExecution) {
     use bevy::camera::visibility::VisibilitySystems;
 
     let mut app = host_with_rwr_assets();
+    if execution == VoxelPlaybackExecution::Parallel {
+        app.insert_resource(execution);
+    }
     let (model, clips) = assets(app.world_mut());
     let rotation = RotationSettings {
         method: RotationMethod::ShortestArc,
@@ -153,6 +189,10 @@ fn configured_character_reaches_debug_draw_and_visibility_in_one_update() {
 
     app.update();
     assert_eq!(*app.world().resource::<RotationSettings>(), rotation);
+    assert_eq!(
+        app.world().resource::<VoxelPlaybackStatus>().requested,
+        execution
+    );
 }
 
 #[test]

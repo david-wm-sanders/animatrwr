@@ -1,7 +1,7 @@
 //! Read both cameras after exactly one update per scripted input.
 use super::{super::recovery, activate, demand, install};
 use crate::{
-    PoseEvaluationPolicy,
+    PoseEvaluationPolicy, VoxelPlaybackExecution, VoxelPlaybackStatus,
     animation::PoseState,
     components::{AnimationFinished, AnimationPlayer, ClipTransition, SkeletonData},
     plugin_tests::spawn_paused_arm,
@@ -137,6 +137,34 @@ fn reentry() {
     let variants = super::batches::variants();
     let (mut app, first) = demand::host();
     super::batches::register(&mut app);
+    compare(app, first, &variants);
+}
+
+#[test]
+#[ignore = "Supervised Ultra public serial playback with two disjoint views"]
+fn public_serial() {
+    public_reentry(VoxelPlaybackExecution::Serial);
+}
+
+#[cfg(feature = "parallel-playback")]
+#[test]
+#[ignore = "Supervised Ultra public parallel playback with two disjoint views"]
+fn public_parallel() {
+    public_reentry(VoxelPlaybackExecution::Parallel);
+}
+
+fn public_reentry(execution: VoxelPlaybackExecution) {
+    use crate::animation::parallel::{PLAYBACK_BATCH_SIZE, trial};
+    assert_eq!(trial(), Some(PLAYBACK_BATCH_SIZE));
+    let (app, first) = demand::host_with_playback(execution);
+    let status = app.world().resource::<VoxelPlaybackStatus>();
+    assert_eq!(status.effective, execution);
+    assert_eq!(status.fallback, None);
+    // No trial systems or resource swaps in the public plugin runs.
+    compare(app, first, &[]);
+}
+
+fn compare(mut app: App, first: Entity, variants: &[String]) {
     install(&mut app);
     let second = Shot::new(&mut app).cam;
     app.world_mut().get_mut::<Camera>(second).unwrap().order = 1;
@@ -159,8 +187,12 @@ fn reentry() {
     supervision::admit_timing(&mut app, "reentry").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
     let reference = trace(&mut app, cameras, root, PoseEvaluationPolicy::Always);
+    if variants.is_empty() {
+        let candidate = trace(&mut app, cameras, root, PoseEvaluationPolicy::WhenVisible);
+        assert_eq!(reference, candidate);
+    }
     for variant in variants {
-        super::batches::configure(app.world_mut(), &variant);
+        super::batches::configure(app.world_mut(), variant);
         for policy in [
             PoseEvaluationPolicy::Always,
             PoseEvaluationPolicy::WhenVisible,

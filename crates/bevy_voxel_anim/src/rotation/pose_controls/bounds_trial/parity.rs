@@ -81,14 +81,20 @@ fn controls(world: &mut World, frame: usize, library: &Handle<VoxelAnimationAsse
     }
 }
 
-fn digest(world: &mut World, count: usize) -> (blake3::Hash, usize) {
+fn digest(
+    world: &mut World,
+    count: usize,
+    actor_id: impl Fn(Entity) -> u64,
+) -> (blake3::Hash, usize) {
     let mut h = blake3::Hasher::new();
-    fingerprint(world, &mut h, count);
+    if world.contains_resource::<poses::PoseTable>() {
+        fingerprint(world, &mut h, count);
+    }
     for (entity, pose, p, t) in world
         .query::<(Entity, &SkeletonData, &AnimationPlayer, &ClipTransition)>()
         .iter(world)
     {
-        h.update(&entity.to_bits().to_le_bytes());
+        h.update(&actor_id(entity).to_le_bytes());
         h.update(bytemuck::cast_slice(&pose.particle_positions));
         h.update(bytemuck::cast_slice(&pose.bone_matrices));
         h.update(bytemuck::cast_slice(&pose.skin_matrices));
@@ -109,7 +115,7 @@ fn digest(world: &mut World, count: usize) -> (blake3::Hash, usize) {
     let mut messages = world.resource_mut::<Messages<AnimationFinished>>();
     let events = messages.len();
     for m in messages.drain() {
-        h.update(&m.entity.to_bits().to_le_bytes());
+        h.update(&actor_id(m.entity).to_le_bytes());
         h.update(m.clip_name.as_bytes());
     }
     (h.finalize(), events)
@@ -174,7 +180,7 @@ fn replay(
                 assert_eq!(world.resource_mut::<Workers>().stats().2, 0);
             }
         }
-        frames.push(digest(&mut world, usize::from(count)));
+        frames.push(digest(&mut world, usize::from(count), Entity::to_bits));
     }
     if policy == "demand" {
         if count < 512 {
@@ -211,5 +217,130 @@ fn verify_parallel_playback() {
             }
         }
         eprintln!("parity,{n},{events},{}", expected.last().unwrap().0);
+    }
+}
+
+#[cfg(all(feature = "parallel-playback", not(target_arch = "wasm32")))]
+mod public {
+    use super::*;
+    use bevy::{ecs::entity::EntityHashMap, time::TimeUpdateStrategy};
+
+    fn spawn(
+        world: &mut World,
+        roster: &Roster,
+        count: u16,
+    ) -> (Handle<VoxelAnimationAsset>, EntityHashMap<u64>) {
+        let mut models = world.resource_mut::<Assets<VoxelModelAsset>>();
+        let rigs: Vec<_> = roster
+            .models
+            .iter()
+            .map(|m| models.add(m.clone()))
+            .collect();
+        let arm = models.add(plugin_tests::arm());
+        let mut clips = world.resource_mut::<Assets<VoxelAnimationAsset>>();
+        let library = clips.add(roster.library.clone());
+        let mut once = plugin_tests::clips();
+        once.clips[0].looped = false;
+        let swing = clips.add(once);
+        // Bevy also allocates entities for resources. Compare by roster index
+        // across independent apps, retaining the order of actors and events.
+        let mut ids = EntityHashMap::default();
+        let mut commands = world.commands();
+        for i in 0..count {
+            let (model, animations, player) = if i % 4 == 1 {
+                (
+                    &arm,
+                    &swing,
+                    AnimationPlayer {
+                        clip_name: "swing".into(),
+                        time: 1.99,
+                        speed: 1.,
+                        playing: true,
+                    },
+                )
+            } else {
+                (
+                    &rigs[usize::from(i) % rigs.len()],
+                    &library,
+                    roster.player(i, count, true),
+                )
+            };
+            let actor = spawn_voxel_character_with_playback(
+                &mut commands,
+                model.clone(),
+                animations.clone(),
+                Transform::IDENTITY,
+                player,
+            );
+            ids.insert(actor, u64::from(i));
+        }
+        (library, ids)
+    }
+
+    fn run(
+        roster: &Roster,
+        count: u16,
+        rendered: bool,
+        execution: VoxelPlaybackExecution,
+    ) -> Vec<(blake3::Hash, usize)> {
+        let mut app = App::new();
+        if execution == VoxelPlaybackExecution::Parallel {
+            app.insert_resource(execution);
+        }
+        if rendered {
+            app = plugin_tests::full_host_with(app);
+        } else {
+            app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
+        }
+        let status = app.world().resource::<VoxelPlaybackStatus>();
+        assert_eq!(status.effective, execution);
+        assert_eq!(status.fallback, None);
+        assert_eq!(
+            app.world().contains_resource::<poses::PoseTable>(),
+            rendered
+        );
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1. / 60.,
+        )));
+        app.update();
+        let (library, ids) = spawn(app.world_mut(), roster, count);
+        app.world_mut().flush();
+        let mut frames = Vec::new();
+        for frame in 0..40 {
+            controls(app.world_mut(), frame, &library);
+            app.update();
+            let world = app.world_mut();
+            assert_eq!(
+                world.query::<&SkeletonData>().iter(world).count(),
+                usize::from(count)
+            );
+            frames.push(digest(world, usize::from(count), |entity| ids[&entity]));
+        }
+        // The actors are paused when the walking key changes under the same handle.
+        assert_eq!(frames[28], frames[29]);
+        assert_ne!(frames[29], frames[30]);
+        frames
+    }
+
+    #[test]
+    #[ignore = "Public playback parity with installed vanilla assets and a fresh worker pool"]
+    fn mixed_rigs() {
+        assert_eq!(trial(), Some(PLAYBACK_BATCH_SIZE));
+        let roster = Roster::load();
+        for count in [274, 1000, 5000] {
+            for rendered in [false, true] {
+                let expected = run(&roster, count, rendered, VoxelPlaybackExecution::Serial);
+                let actual = run(&roster, count, rendered, VoxelPlaybackExecution::Parallel);
+                let events = expected.iter().map(|row| row.1).sum::<usize>();
+                assert_eq!(events, (1..count).step_by(4).count());
+                for (frame, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                    assert_eq!(a, b, "{count} rendered={rendered} frame {frame}");
+                }
+                eprintln!(
+                    "public,{count},{rendered},{events},{}",
+                    expected.last().unwrap().0
+                );
+            }
+        }
     }
 }
