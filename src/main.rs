@@ -236,8 +236,12 @@ fn install_viewer(app: &mut App, mode: ViewerMode) {
             .world()
             .get_resource::<ViewerPreferences>()
             .is_some_and(|p| p.vsync);
+        let plugins = match mode {
+            ViewerMode::Benchmark { .. } => animatrwr::plugins::synchronous_render_plugins(),
+            ViewerMode::Interactive { .. } => DefaultPlugins.build(),
+        };
         app.add_plugins((
-            DefaultPlugins.set(WindowPlugin {
+            plugins.set(WindowPlugin {
                 primary_window: Some(viewer_window(mode, vsync)),
                 ..default()
             }),

@@ -466,6 +466,8 @@ Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/
 
 For asset loading alone, add `RwrAssetPlugin` after Bevy's asset support. Both animation setups install it automatically if absent. See [character scheduling](docs/workspace-migration.md#schedule-character-systems) for the update order and extension points.
 
+The application enables Bevy’s `multi_threaded` feature by default. Interactive viewing uses Bevy’s pipelined renderer. Timed benchmarks and Photographrwr keep each update paired with its render frame. Pose evaluation stays serial. Use `cargo dev --no-default-features -- view` to compare with the previous build without Bevy workers. Building `bevy_voxel_anim` on its own still leaves threading to the host.
+
 From the repository root, `cargo dev` runs the viewer with dynamic linking and `cargo rel` runs the release build. Pass application arguments after `--`. Run `cargo doc --workspace --no-deps --open` to browse the crate documentation and `cargo test --workspace` for tests and Rustdoc examples across all packages.
 
 Try the bundled examples without an RWR installation or graphics adapter.

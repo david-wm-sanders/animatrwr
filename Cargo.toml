@@ -44,6 +44,9 @@ version = "0.5.4"
 edition = "2024"
 
 [features]
+# Enable Bevy workers for the application. Pose playback stays serial by default.
+default = ["multi_threaded"]
+multi_threaded = ["bevy/multi_threaded"]
 # Portable Windows x64 MSVC releases bundle DXC. Development builds need no ATL.
 static-dxc = ["bevy/statically-linked-dxc"]
 # Offline ownership replay and instrumented camera sweeps only.
