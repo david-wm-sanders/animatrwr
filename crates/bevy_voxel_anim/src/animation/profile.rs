@@ -17,6 +17,8 @@ pub(crate) static ADAPT: Meter = Meter::new();
 pub(crate) static EXTRACT: Meter = Meter::new();
 pub(crate) static WRITES: Meter = Meter::new();
 pub(crate) static BUILDS: Meter = Meter::new();
+pub(crate) static REBUILDS: Meter = Meter::new();
+pub(crate) static COMPARES: Meter = Meter::new();
 
 pub(crate) struct Meter {
     nanos: AtomicU64,

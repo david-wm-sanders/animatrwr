@@ -52,20 +52,18 @@ impl PoseTable {
     fn prepare<'a>(
         &self,
         buffers: &'a mut Assets<ShaderBuffer>,
-    ) -> Option<bevy::asset::AssetMut<'a, ShaderBuffer>> {
+    ) -> Option<(bevy::asset::AssetMut<'a, ShaderBuffer>, usize)> {
         let mut buffer = buffers.get_mut(self.buffer.as_ref()?)?;
         let count = self.next as usize;
-        if buffer
-            .cast_slice::<Pose>()
-            .is_none_or(|poses| poses.len() < count)
-        {
+        let initialized = buffer.cast_slice::<Pose>().map_or(0, <[Pose]>::len);
+        if initialized < count {
             // Geometric growth must also fit non-power-of-two binding limits.
             let capacity = self.next.next_power_of_two().min(self.limit);
             buffer.resize(u64::from(self.next) * POSE_BYTES);
             buffer.resize_buffer(u64::from(capacity) * POSE_BYTES);
         }
 
-        Some(buffer)
+        Some((buffer, initialized))
     }
 
     pub(super) fn configure_renderer(&mut self, buffer_bytes: u64, binding_bytes: u64) {
@@ -114,27 +112,42 @@ fn release(mut world: DeferredWorld, context: HookContext) {
 pub(super) fn upload(
     table: Res<PoseTable>,
     settings: Res<VoxelRenderSettings>,
-    characters: Query<(&PoseSlot, &SkeletonData)>,
+    mut previous_bypass: Local<bool>,
+    characters: Query<(Ref<PoseSlot>, Ref<SkeletonData>)>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     #[cfg(test)]
     let _timer = crate::animation::profile::UPLOAD.start();
-    let Some(mut buffer) = table.prepare(&mut buffers) else {
+    let Some((mut buffer, initialized)) = table.prepare(&mut buffers) else {
         return;
     };
+    let bypass = settings.bypass_skinning;
+    let refresh = *previous_bypass != bypass || table.is_added();
+    *previous_bypass = bypass;
 
     // AssetMut reports a modification on mutable dereference. Compare first
     // so that a fully paused scene produces no upload.
     for (slot, skeleton) in &characters {
-        let bones = if settings.bypass_skinning {
+        // A new lease can reuse a populated row. A recreated buffer can
+        // instead have existing leases but no initialised rows.
+        let index = usize::from(slot.0);
+        if !refresh
+            && index < initialized
+            && !slot.is_changed()
+            && (bypass || !skeleton.is_changed())
+        {
+            continue;
+        }
+        let bones = if bypass {
             &[Mat4::IDENTITY; MAX_BONES]
         } else {
             &skeleton.skin_matrices
         };
-        let index = usize::from(slot.0);
         let Some(poses) = buffer.cast_slice::<Pose>() else {
             return;
         };
+        #[cfg(test)]
+        crate::animation::profile::COMPARES.record();
         if &poses[index] != bones
             && let Some(poses) = buffer.cast_slice_mut::<Pose>()
         {
@@ -150,6 +163,72 @@ mod tests {
     use super::*;
     use crate::prelude::*;
     use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
+
+    #[test]
+    fn rows_follow_skeleton_edits_bypass_recycling_and_buffer_recreation() {
+        let mut app = App::new();
+        let mut table = PoseTable::default();
+        let mut buffers = Assets::default();
+        let (first, handle) = table.allocate(&mut buffers).unwrap();
+        let (second, _) = table.allocate(&mut buffers).unwrap();
+        app.insert_resource(table)
+            .insert_resource(buffers)
+            .init_resource::<VoxelRenderSettings>()
+            .add_systems(Update, upload);
+        let a = app.world_mut().spawn((first, SkeletonData::default())).id();
+        let b = app
+            .world_mut()
+            .spawn((second, SkeletonData::default()))
+            .id();
+        let read = |app: &App| {
+            let buffer = app
+                .world()
+                .resource::<Assets<ShaderBuffer>>()
+                .get(&handle)
+                .unwrap();
+            let rows = buffer.cast_slice::<Pose>().unwrap();
+            [rows[0][0], rows[1][0]]
+        };
+        app.update();
+        assert_eq!(read(&app), [Mat4::IDENTITY; 2]);
+        let pose = Mat4::from_translation(Vec3::X);
+        app.world_mut()
+            .get_mut::<SkeletonData>(a)
+            .unwrap()
+            .skin_matrices[0] = pose;
+        app.update();
+        assert_eq!(read(&app), [pose, Mat4::IDENTITY]);
+        app.world_mut()
+            .resource_mut::<VoxelRenderSettings>()
+            .bypass_skinning = true;
+        app.update();
+        assert_eq!(read(&app), [Mat4::IDENTITY; 2]);
+        app.world_mut()
+            .resource_mut::<VoxelRenderSettings>()
+            .bypass_skinning = false;
+        app.update();
+        assert_eq!(read(&app), [pose, Mat4::IDENTITY]);
+        app.world_mut()
+            .resource_mut::<Assets<ShaderBuffer>>()
+            .insert(handle.id(), ShaderBuffer::from(Vec::<Pose>::new()))
+            .unwrap();
+        app.update();
+        assert_eq!(read(&app), [pose, Mat4::IDENTITY]);
+
+        // Give an already clean skeleton the first actor's populated slot.
+        app.world_mut().despawn(a);
+        let (lease, _) = app
+            .world_mut()
+            .resource_scope(|world, mut table: Mut<PoseTable>| {
+                table
+                    .allocate(&mut world.resource_mut::<Assets<ShaderBuffer>>())
+                    .unwrap()
+            });
+        assert_eq!(lease.0, first.0);
+        app.world_mut().entity_mut(b).insert(lease);
+        app.update();
+        assert_eq!(read(&app), [Mat4::IDENTITY; 2]);
+    }
 
     #[test]
     fn last_pose_slot_does_not_wrap_into_the_first() {

@@ -17,7 +17,7 @@ pub(crate) fn upload_ranges(
     for (entity, slot) in &leases {
         owners[usize::from(slot.0)] = Some(entity);
     }
-    let Some(mut buffer) = table.prepare(&mut buffers) else {
+    let Some((mut buffer, _)) = table.prepare(&mut buffers) else {
         return;
     };
 

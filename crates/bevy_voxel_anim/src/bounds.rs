@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 /// Keep the bind-space boxes alive with the geometry even after asset reloads.
 #[derive(Component, Clone)]
+#[require(CachedCenters)]
 pub struct BoneBounds(Arc<[(usize, Aabb)]>);
 
 impl BoneBounds {
@@ -118,32 +119,62 @@ fn unsafe_transforms_leave_the_draw_unculled() {
 }
 
 type RenderChild<'a> = (
-    &'a GlobalTransform,
-    &'a SkinnedUniforms,
+    Ref<'a, GlobalTransform>,
+    Ref<'a, SkinnedUniforms>,
     Option<&'a mut Aabb>,
+);
+
+// Only the skinned centres are shared by all children. World scale and
+// billboard widths affect padding after transform propagation.
+#[derive(Component, Default)]
+pub(crate) struct CachedCenters(Aabb);
+
+type Character<'a> = (
+    Ref<'a, BoneBounds>,
+    Ref<'a, SkeletonData>,
+    &'a mut CachedCenters,
+    Option<Ref<'a, Children>>,
 );
 
 pub(super) fn update_bounds(
     mut commands: Commands,
     settings: Res<VoxelRenderSettings>,
     outlines: Option<Res<crate::VoxelOutlineSettings>>,
-    characters: Query<(&BoneBounds, &SkeletonData, &Children)>,
+    mut previous_bypass: Local<bool>,
+    mut previous_outlines: Local<crate::VoxelOutlineSettings>,
+    mut characters: Query<Character>,
     mut draws: Query<RenderChild, With<SkinnedBillboard>>,
 ) {
     #[cfg(test)]
     let _timer = crate::animation::profile::BOUNDS.start();
-    for (boxes, skeleton, children) in &characters {
-        let centers = if settings.bypass_skinning {
-            boxes.posed(&[Mat4::IDENTITY; MAX_BONES])
-        } else {
-            boxes.posed(&skeleton.skin_matrices)
-        };
+    let bypass = settings.bypass_skinning;
+    let outlines = outlines.as_deref().copied().unwrap_or_default();
+    let bypass_changed = *previous_bypass != bypass;
+    let style_changed = *previous_outlines != outlines;
+    *previous_bypass = bypass;
+    *previous_outlines = outlines;
+    for (boxes, skeleton, mut centers, children) in &mut characters {
+        let rebuild = bypass_changed
+            || boxes.is_changed()
+            || (!bypass && skeleton.is_changed())
+            || centers.is_added();
+        if rebuild {
+            #[cfg(test)]
+            crate::animation::profile::REBUILDS.record();
+            centers.0 = if bypass {
+                boxes.posed(&[Mat4::IDENTITY; MAX_BONES])
+            } else {
+                boxes.posed(&skeleton.skin_matrices)
+            };
+        }
+        let Some(children) = children else { continue };
         update_children(
             &mut commands,
             &mut draws,
-            children,
-            centers,
-            outlines.as_deref().copied().unwrap_or_default(),
+            &children,
+            centers.0,
+            outlines,
+            rebuild || style_changed || children.is_changed(),
         );
     }
 }
@@ -154,16 +185,24 @@ fn update_children(
     children: &Children,
     centers: Aabb,
     outlines: crate::VoxelOutlineSettings,
+    refresh: bool,
 ) {
     for child in children.iter() {
         let Ok((transform, appearance, current)) = draws.get_mut(child) else {
             continue;
         };
+        if !refresh
+            && !transform.is_changed()
+            && !appearance.is_changed()
+            && current.as_ref().is_some_and(|bounds| !bounds.is_changed())
+        {
+            continue;
+        }
         let bounds = outlines
             .apply(*appearance)
             .dimensions()
             .ok()
-            .and_then(|d| padded(centers, transform, d.max_width()));
+            .and_then(|d| padded(centers, &transform, d.max_width()));
         match (current, bounds) {
             (Some(mut old), Some(new)) => {
                 old.set_if_neq(new);
@@ -193,7 +232,14 @@ pub(crate) fn apply_centers(
     mut draws: Query<RenderChild, With<SkinnedBillboard>>,
 ) {
     for (centers, children) in &characters {
-        update_children(&mut commands, &mut draws, children, centers.0, default());
+        update_children(
+            &mut commands,
+            &mut draws,
+            children,
+            centers.0,
+            default(),
+            true,
+        );
     }
 }
 
@@ -207,6 +253,104 @@ mod tests {
             bone_index,
             color: LinearRgba::WHITE,
         }
+    }
+
+    #[test]
+    fn paused_centers_follow_pose_inputs_but_padding_follows_each_draw() {
+        let mut app = App::new();
+        app.init_resource::<VoxelRenderSettings>()
+            .add_systems(Update, update_bounds);
+        let root = app
+            .world_mut()
+            .spawn((
+                BoneBounds::new(&[voxel(0, IVec3::X)]),
+                SkeletonData::default(),
+            ))
+            .id();
+        let draw = |app: &mut App| {
+            app.world_mut()
+                .spawn((
+                    ChildOf(root),
+                    SkinnedBillboard {
+                        skeleton: root,
+                        model: default(),
+                    },
+                    GlobalTransform::IDENTITY,
+                    SkinnedUniforms::default(),
+                ))
+                .id()
+        };
+        let child = draw(&mut app);
+        let bounds = |app: &App| *app.world().get::<Aabb>(child).unwrap();
+        let stamp = |app: &App| {
+            app.world()
+                .entity(root)
+                .get_ref::<CachedCenters>()
+                .unwrap()
+                .last_changed()
+        };
+        app.update();
+        let cached = stamp(&app);
+        let initial = bounds(&app);
+        let moved =
+            GlobalTransform::from(Transform::from_xyz(10., 0., 0.).with_scale(Vec3::splat(2.)));
+        app.world_mut().entity_mut(child).insert(moved);
+        app.update();
+        assert_eq!(
+            moved.transform_point(bounds(&app).center.into()),
+            Vec3::X * 12.
+        );
+        assert_eq!(bounds(&app).half_extents, initial.half_extents * 0.5);
+        app.world_mut()
+            .get_mut::<SkinnedUniforms>(child)
+            .unwrap()
+            .point_size = 6.;
+        app.update();
+        let wide = bounds(&app);
+        assert!(wide.half_extents.x > initial.half_extents.x);
+        app.insert_resource(crate::VoxelOutlineSettings {
+            enabled: false,
+            ..default()
+        });
+        app.update();
+        assert!(bounds(&app).half_extents.x < wide.half_extents.x);
+        app.world_mut()
+            .remove_resource::<crate::VoxelOutlineSettings>();
+        let other = draw(&mut app);
+        app.update();
+        assert_eq!(bounds(&app), wide);
+        assert_eq!(*app.world().get::<Aabb>(other).unwrap(), initial);
+        app.world_mut()
+            .entity_mut(child)
+            .insert(GlobalTransform::from_scale(Vec3::ZERO));
+        app.update();
+        assert!(app.world().get::<Aabb>(child).is_none());
+        app.world_mut().entity_mut(child).insert(moved);
+        app.update();
+        assert_eq!(bounds(&app), wide);
+        assert_eq!(stamp(&app), cached);
+
+        app.world_mut()
+            .get_mut::<SkeletonData>(root)
+            .unwrap()
+            .skin_matrices[0] = Mat4::from_translation(Vec3::Y);
+        app.update();
+        assert_eq!(bounds(&app).center, Vec3A::X + Vec3A::Y);
+        app.world_mut()
+            .resource_mut::<VoxelRenderSettings>()
+            .bypass_skinning = true;
+        app.update();
+        assert_eq!(bounds(&app).center, Vec3A::X);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(BoneBounds::new(&[voxel(0, IVec3::Z)]));
+        app.update();
+        assert_eq!(bounds(&app).center, Vec3A::Z);
+        app.world_mut()
+            .resource_mut::<VoxelRenderSettings>()
+            .bypass_skinning = false;
+        app.update();
+        assert_eq!(bounds(&app).center, Vec3A::Y + Vec3A::Z);
     }
 
     #[test]

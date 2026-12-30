@@ -144,7 +144,7 @@ impl Scene {
             } else {
                 0.75 + f32::from(i % 11) * 0.05
             };
-            player.playing = phase != "pause";
+            player.playing = phase != "pause" && (phase != "mixed" || i.is_multiple_of(2));
             if phase == "blend" {
                 player.play_clip(&mut transition, "walking", 1.);
             } else if phase == "cold" {
@@ -153,6 +153,34 @@ impl Scene {
                 player.playing = false;
             }
         }
+    }
+
+    // Check the raw and outlined samples outside timing. Only the root
+    // transform changes. The player and the camera stay still.
+    fn move_paused(&self, app: &mut App) {
+        self.reset(app, "pause");
+        for _ in 0..12 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let (actor, &original) = world
+            .query_filtered::<(Entity, &Transform), With<AnimationPlayer>>()
+            .iter(world)
+            .nth(usize::from(self.count / 2))
+            .unwrap();
+        let sample =
+            |app: &mut App, name| super::recovery::frame(app, self.camera, name)[0].samples;
+        let before = sample(app, "paused");
+        app.world_mut()
+            .get_mut::<Transform>(actor)
+            .unwrap()
+            .translation
+            .x += 24.;
+        let moved = sample(app, "moved");
+        assert_ne!(before, moved);
+        *app.world_mut().get_mut::<Transform>(actor).unwrap() = original;
+        assert_eq!(before, sample(app, "restored"));
+        eprintln!("movement,{before},{moved}");
     }
 
     fn visible(&self, app: &App) -> u32 {
@@ -194,11 +222,15 @@ impl Scene {
             extract,
             writes,
             builds,
+            rebuilds,
+            compares,
         ] = drain();
         assert_eq!([play.1, bounds.1, upload.1, extract.1], [1; 4]);
         if detail {
             if matches!(phase, "pause" | "warm") {
                 assert_eq!((bones.1, guides.1, writes.1), (0, 0, 0));
+            } else if phase == "mixed" {
+                assert_eq!(bones.1, u64::from(self.count / 2));
             } else {
                 assert_eq!(bones.1, u64::from(self.count));
             }
@@ -206,8 +238,15 @@ impl Scene {
                 assert!(builds.1 > 0);
             }
         }
+        // Stable roster with contiguous slots. One write dirties the full
+        // initialised prefix, irrespective of spare capacity in the buffer.
+        let bytes = if writes.1 == 0 {
+            0
+        } else {
+            usize::from(self.count) * size_of::<crate::poses::Pose>()
+        };
         eprintln!(
-            "pose,{phase},{step},{detail},{visible},{wall},{prep},{wait},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "pose,{phase},{step},{detail},{visible},{wall},{prep},{wait},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{bytes}",
             play.0,
             bones.0,
             guides.0,
@@ -219,7 +258,9 @@ impl Scene {
             bones.1,
             guides.1,
             writes.1,
-            builds.1
+            builds.1,
+            rebuilds.1,
+            compares.1
         );
     }
 
@@ -257,7 +298,7 @@ impl Scene {
     }
 }
 
-fn drain() -> [(u64, u64); 10] {
+fn drain() -> [(u64, u64); 12] {
     use meter::{
         ADAPT, BONES, BOUNDS, BUILDS, CLOCK_OVERRIDE, EXTRACT, GUIDES, PLAYBACK, UPLOAD, WRITES,
     };
@@ -272,6 +313,8 @@ fn drain() -> [(u64, u64); 10] {
         &EXTRACT,
         &WRITES,
         &BUILDS,
+        &meter::REBUILDS,
+        &meter::COMPARES,
     ]
     .map(meter::Meter::take)
 }
@@ -307,6 +350,9 @@ fn serial() {
         roster(&mut app, camera, case.parse().unwrap())
     };
     activate(&mut app, camera);
+    if !fixture && matches!(scene.count, 274 | 512 | 1024) {
+        scene.move_paused(&mut app);
+    }
     eprintln!(
         "workers,{}",
         bevy::tasks::ComputeTaskPool::get().thread_num()
@@ -321,6 +367,7 @@ fn serial() {
         scene.series(&mut app, "independent");
         if matches!(scene.count, 274 | 512 | 1024) {
             scene.series(&mut app, "pause");
+            scene.series(&mut app, "mixed");
             scene.series(&mut app, "blend");
             scene.switches(&mut app);
             demand::grid_camera(
