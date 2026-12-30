@@ -1,8 +1,50 @@
 // Plan 46 visual fixture. Include temporarily from viewer/tests/offscreen/colour/raster.rs.
+// Stage 3A also reserves 12 px beyond the radius in glow::region for all three kernels.
+// Override only the lazy selection shader before the first selected actor.
+fn selection_kernel(app: &App, taps: u32) {
+    let (weights, divisor) = match taps {
+        5 => ("1.,4.,6.,4.,1.", 16),
+        7 => return,
+        9 => ("1.,8.,28.,56.,70.,56.,28.,8.,1.", 256),
+        _ => panic!("expected 5, 7 or 9 taps"),
+    };
+    let radius = taps / 2;
+    let mut shader = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl"
+    ))
+    .to_owned();
+    for (before, after) in [
+        (
+            "var i = -3; i <= 3;",
+            format!("var i = -{radius}; i <= {radius};"),
+        ),
+        (
+            "array<f32,7>(1.,6.,15.,20.,15.,6.,1.)[i+3]",
+            format!("array<f32,{taps}>({weights})[i+{radius}]"),
+        ),
+        ("sum/64.", format!("sum/{divisor}.")),
+    ] {
+        assert_eq!(shader.matches(before).count(), 1, "{before}");
+        shader = shader.replace(before, &after);
+    }
+    let path = std::path::Path::new("bevy_voxel_anim/shaders/raster/selection.wesl");
+    app.world()
+        .resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+        .insert_asset(path.to_owned(), path, shader.into_bytes());
+}
+
 #[test]
 #[ignore = "supervised Plan 46 visual references with vanilla"]
 fn outline_selection_reference() {
     let (mut app, cam) = host(true);
+    let taps = env::var("RWR_46_TAPS")
+        .ok()
+        .map(|s| s.parse::<u32>().unwrap());
+    if let Some(n) = taps {
+        eprintln!("selection kernel {n} taps");
+        selection_kernel(&app, n);
+    }
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
     app.world_mut().write_message(ToggleGrid);
     for _ in 0..20 {
@@ -51,6 +93,9 @@ fn outline_selection_reference() {
             ("grid", count),
             ("others", count - 1),
         ] {
+            if taps.is_some() && matches!(name, "others" | "front" | "rear") {
+                continue;
+            }
             let grid = name == "grid" || name == "others";
             app.world_mut()
                 .entity_mut(cam)
@@ -81,7 +126,7 @@ fn outline_selection_reference() {
                     eprintln!("grid selected {transform:?}");
                 }
             }
-            if env::var_os("RWR_46_GLOW").is_some() && name != "others" {
+            if (taps.is_some() || env::var_os("RWR_46_GLOW").is_some()) && name != "others" {
                 use bevy_voxel_anim::VoxelSelectionGlow;
                 let key = if matches!(name, "pair" | "panda" | "rear") {
                     bear
@@ -108,6 +153,9 @@ fn outline_selection_reference() {
                         .sum::<u64>()
                 };
                 for (suffix, blur) in [("raw", false), ("blur", true)] {
+                    if taps.is_some() && !blur {
+                        continue;
+                    }
                     app.world_mut()
                         .entity_mut(selected)
                         .insert(VoxelSelectionGlow {
@@ -136,7 +184,9 @@ fn outline_selection_reference() {
                     samples.iter().all(|pixels| *pixels != restored),
                     "{name}: missing glow"
                 );
-                assert!(samples[0] != samples[1], "{name}: no blur difference");
+                if taps.is_none() {
+                    assert!(samples[0] != samples[1], "{name}: no blur difference");
+                }
             } else {
                 frame(&mut app, cam, &format!("{name}-{bg}"), expected);
             }

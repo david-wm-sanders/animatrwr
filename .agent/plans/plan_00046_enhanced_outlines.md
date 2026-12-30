@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [Stage 2](#stage-2--one-selected-actor) verified on base `5a312f5`. Review the real High and Ultra captures in `renders/outline-46-selection/index.html` or [rebuild the comparison](#stage-2-evidence). Carry the blurred variant into [Stage 3](#stage-3--depth-overlap-and-motion) for depth, multiple owners and motion. Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
+**Handover** — [Stage 3A](#3a--compare-blur-widths) approved on base `e50f653`. Carry seven taps into [3B](#3b3e--composition-and-motion) for two simultaneous selections. Keep the 12 px near and 6 px grid presets for matched tests. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -9,8 +9,8 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
-| 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Review captures |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Next · Checkpoint B |
+| 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3A](#3a--compare-blur-widths) approved · 3B next |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
@@ -90,7 +90,7 @@ The [builder](ref/plan_00046_review.cjs) uses Node 24 built-ins and writes a fre
 Attach [`VoxelSelectionGlow`](../../crates/bevy_voxel_anim/src/render/glow.rs) to one actor root. Default strength is 75% with a cyan tint, 12 px radius and smoothing enabled. The grid fixture sets 6 px explicitly. Removing the component, zero strength, zero radius, multiple selections or an ineligible actor leaves Standard alone. There is no new viewer control or export option.
 
 1. Read the opaque Standard winners. High identifies the hardware slot and Ultra identifies the draw through its winning point. A half-resolution cell takes the nearest selected body sample among four pixels × four MSAA samples. Match its depth to the presented surface so background geometry cannot seed through an opaque wall.
-2. The [selection shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) jumps 8, 4, 2 and 1 half-texels between two pages. Gaussian falloff produces scalar coverage. The unblurred control skips the two five-tap binomial passes. Both variants reconstruct coverage bilinearly. Neither filters scene colour.
+2. The [selection shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) jumps 8, 4, 2 and 1 half-texels between two pages. Gaussian falloff produces scalar coverage. The unblurred control skips both binomial passes. Stage 2 used five taps per axis and Stage 3A adopted seven. Both variants reconstruct coverage bilinearly. Neither filters scene colour.
 3. Convert the tint to linear RGB, premultiply by strength and multiply all four channels by coverage. Blend over the linear RGBA16F target with reverse-depth testing and no depth writes. Skip each occupied Standard sample, including exterior ink. Draw the private fade afterwards. Stage 3 will test depth boundaries and moving owners.
 
 ### Stage 2 evidence
@@ -101,7 +101,7 @@ The work rectangle projects the posed bounds and adds the radius plus 8 px for f
 
 The blur softens the steps around the hat and the distant cowboy while keeping the crease and silhouette ink sharp. The glow is subtler against light ground. The rear panda does not tint the foreground cowboy. This prototype protects **all** occupied samples, including actors behind the selection. It picks the nearest contributing depth for the filtered field. Check this conservative policy against a depth-aware reference in Stage 3.
 
-To repeat, follow [Stage 1](#reproduce-the-review) with `$env:RWR_46_GLOW='1'`, a fresh output root such as `target/gpu-benchmark/46b`, and expect three pilot frames and 38 frames per complete case. Inspect the `selection` log lines for positive live bytes and zero remaining after removal. Remove the temporary include and environment flag afterwards. The [GPU comparison](ref/plan_00046_selection.html) only displays captured pixels. Its builder checks the original hashes before writing a new page.
+To repeat the five-tap baseline, use revision `e50f653` and follow [Stage 1](#reproduce-the-review) with `$env:RWR_46_GLOW='1'`, a fresh output root such as `target/gpu-benchmark/46b`, and expect three pilot frames and 38 frames per complete case. Inspect the `selection` log lines for positive live bytes and zero remaining after removal. Remove the temporary include and environment flag afterwards. The [GPU comparison](ref/plan_00046_selection.html) only displays captured pixels. Its builder checks the original hashes before writing a new page.
 
 ```powershell
 node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46b renders/outline-46-selection --selection
@@ -112,6 +112,41 @@ cargo clippy --offline --locked -p bevy_voxel_anim --tests -- -D warnings
 The release library suite passed 291 tests with 137 ignored. This includes both WESL binding variants and conservative bounds at odd viewport edges. Strict Clippy passed. The supervised runs above exercised the separate ignored viewer fixture. Interactive checks and performance measurements remain outside this stage.
 
 ## Stage 3 — Depth, overlap and motion
+
+### 3A — Compare blur widths
+
+- [x] Isolate the five-, seven- and nine-tap binomial filters in the supervised [visual fixture](ref/plan_00046_capture.rs). Use the same work rectangle, scene, tint, radius and strength for all three.
+- [x] Match five-tap captures to Stage 2 and check Standard after removing each effect. Compare Vulkan and DX12 on High and Ultra.
+- [x] Inspect the near cowboy, panda, overlap and distant grid on both backgrounds. Compare the three kernels in the offline reviewer before choosing a default.
+- [x] Adopt seven taps for the opt-in glow on High and Ultra. Verify the integrated filter against the approved images without a shader override.
+
+Each horizontal and vertical pass uses a normalised binomial filter on the same half-resolution coverage field. The wider kernels change the spread of the glow, leaving the distance falloff, depth rule and sharp ink untouched. All three use 75% strength with a 12 px radius near the camera and 6 px in the grid.
+
+| Taps per axis | Weights from edge to centre, mirrored | Divisor | Blur reads per half-resolution cell | Standard deviation in screen pixels per axis |
+| ---: | --- | ---: | ---: | ---: |
+| 5 | 1, 4, 6 | 16 | 10 | 2.00 |
+| 7 | 1, 6, 15, 20 | 64 | 14 | 2.45 |
+| 9 | 1, 8, 28, 56, 70 | 256 | 18 | 2.83 |
+
+The read counts cover the two blur passes only. The spread describes the filter before bilinear reconstruction. Neither predicts whole-frame cost.
+
+**Seven taps approved** — Seven taps soften the steps around the hat and shoulders. Nine spread the halo farther, most clearly in the grid, where the bright core is already small. On Vulkan High with dark ground, 307, 336 and 363 grid pixels respectively gained at least 30 green levels over Standard in the resolved RGBA8 captures. The peak increase fell from 142 to 137 to 133. This is a spatial comparison of the cyan glow, not a perceptual brightness measure. Black contours stayed distinct on both backgrounds.
+
+The [reviewer](ref/plan_00046_selection.html) opens with matched crops. Press **5**, **7** or **9** to compare full frames, **0** for Standard and **C** for crops. Magnify crops shows the hat and shoulders at 3× or the grid at 12×.
+
+**Verification** — One pilot and 12 full serial cases passed on an RTX 5070 Ti, driver 617.42. All recovered under the Stage 1 guard settings with peak sampled board growth of 662 MiB. The 32 five-tap images matched the Stage 2 hashes. All 96 post-removal images matched Stage 1 and all 96 named scratch checks returned to zero. All 48 glow pairs were byte-identical across APIs within each profile. The offline page decoded all 128 unique capture slots and opened in headless Edge. The SHA-256 of the generated `hashes.csv` was `AB836EE17E74B7671BCC1A86379364C2C5E252250605900FFD954906C65DBA44`.
+
+**Reproduction.** Temporarily include the [fixture](ref/plan_00046_capture.rs) as in [Stage 1](#reproduce-the-review) and change `radius.ceil() + 10.` to `radius.ceil() + 12.` in [the projected bounds](../../crates/bevy_voxel_anim/src/render/glow.rs) for the three-way comparison. This allows four half-resolution texels per side plus reconstruction and seed padding. Build once and revert both temporary edits. The fixture uses the embedded seven-tap shader directly and substitutes the five- and nine-tap filters only for their respective trials. Each process runs one kernel.
+
+Use the same supervisor settings and game root as Stage 1 with a fresh root such as `target/gpu-benchmark/46c`. For each backend and profile, set `$env:RWR_46_TAPS` to `5`, `7` or `9` and name the case directory `<backend>-<profile>-<taps>`. Use a separate nine-tap Vulkan High pilot with `RWR_46_PILOT=1` first. Expect two pilot frames and 16 frames per full case. Compare each five-tap image with the corresponding `-blur` hash in the Stage 2 manifest. Unset both variables after testing.
+
+```powershell
+node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46c renders/outline-46-blur --blur
+```
+
+**Integration check** — With `RWR_46_TAPS=7` and the normal 10 px filter margin, the pilot and four full cases under `target/gpu-benchmark/46d` passed on both APIs. All 32 selected frames matched the approved seven-tap hashes and all 32 removals restored Standard with zero live selection allocations. Peak sampled board growth was 536 MiB. The release library suite passed 291 tests with 137 ignored. Formatting and strict Clippy passed. The glow remains opt-in.
+
+### 3B–3E — Composition and motion
 
 - [ ] Test adjacent colours, a crossing pair, a foreground wall, screen edges and near-camera fading at 4× MSAA. Compare two candidate owners with an independent reference. Document where a third owner can change the result.
 - [ ] Check occlusion at each sample and prevent glow bleeding through opaque surfaces. Preserve independent translucent surfaces and the [renderer’s transparency requirements](../../crates/bevy_voxel_anim/docs/render-architecture.md).
@@ -127,6 +162,7 @@ The release library suite passed 291 tests with 137 ignored. This includes both 
 
 ## Stage 5 — Controls and accessibility
 
+- [ ] Review the glow size at range. The 6 px grid preset may be too large around a 9 × 13 px character. Compare 4, 5 and 6 px at native size in the full grid and during zoom, keeping seven taps, 75% strength and the near radius fixed. Check selection readability and separation from neighbours before choosing a distance curve.
 - [ ] Review settings, per-character overrides and optional export flags together. Keep an off switch and a steady, non-flashing alternative. Check legibility without relying on hue alone.
 - [ ] If approved, use the [viewer conventions](../../docs/viewer-development.md) for actions, Feathers, localisation and validated settings. Confirm live changes and reset behaviour.
 
@@ -143,5 +179,7 @@ The release library suite passed 291 tests with 137 ignored. This includes both 
 | Checkpoint | Evidence and decision |
 | --- | --- |
 | A · Visual target | [Stage 1 evidence](#stage-1-evidence) at `e037987` · Approved a steady opt-in glow on High and Ultra, 12 px near and 6 px distant at 75% strength, with foreground attenuation. |
+| Stage 2 · Visual review | The user preferred distance plus blur in the interactive comparison at `e50f653`. Keep it as the baseline while testing a slightly stronger blur. |
+| Stage 3A · Blur width | Seven taps approved for High and Ultra. Keep current radii pending a separate review of the distant glow. |
 | B · Composition | Pending |
 | C · Adoption | Pending |

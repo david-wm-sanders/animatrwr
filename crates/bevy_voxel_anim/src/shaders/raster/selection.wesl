@@ -90,19 +90,20 @@ fn jump2(@builtin(global_invocation_id) id: vec3<u32>) { jump(id.xy, 2, 0u); }
 fn jump1(@builtin(global_invocation_id) id: vec3<u32>) { jump(id.xy, 1, 1u); }
 
 // Blur scalar coverage only. Straight RGB and solid ink never enter the filter.
+// The seven binomial weights sum to 64. Each tap spans two screen pixels.
 fn blur(p: vec2<u32>, axis: vec2<i32>, src: u32) {
     if any(p >= cfg.extent) { return; }
     var sum = 0.;
     var z = 0u;
-    for (var i = -2; i <= 2; i++) {
+    for (var i = -3; i <= 3; i++) {
         let q = vec2<u32>(clamp(vec2<i32>(p) + axis*i, vec2<i32>(0), vec2<i32>(cfg.extent)-1));
         let v = field[index_of(q, src)];
-        let weight = array<f32,5>(1.,4.,6.,4.,1.)[i+2];
+        let weight = array<f32,7>(1.,6.,15.,20.,15.,6.,1.)[i+3];
         let a = bitcast<f32>(v.x);
         sum += a * weight;
         if a > 0. { z = max(z,v.y); }
     }
-    field[index_of(p, 1u-src)] = vec2<u32>(bitcast<u32>(sum/16.), z);
+    field[index_of(p, 1u-src)] = vec2<u32>(bitcast<u32>(sum/64.), z);
 }
 @compute @workgroup_size(8,8)
 fn horizontal(@builtin(global_invocation_id) id: vec3<u32>) { blur(id.xy, vec2<i32>(1,0), 0u); }

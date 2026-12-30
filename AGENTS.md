@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| 1 · Enhanced outlines | [00046 · Stage 3](.agent/plans/plan_00046_enhanced_outlines.md#stage-3--depth-overlap-and-motion) · Review the Stage 2 captures, then check depth, overlapping selections and motion on High and Ultra. |
+| 1 · Enhanced outlines | [00046 · Stage 3B](.agent/plans/plan_00046_enhanced_outlines.md#3b3e--composition-and-motion) · Test two simultaneous glow owners on High and Ultra using the approved seven-tap blur. |
 | 2 · Voxel visibility | [00034 · Stage 3](.agent/plans/plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) · Revisit the two-footprint test for High after the outline work. |
 | 3 · Reusable renderer | [00027 · Stage 3](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats) · Prove static and animated non-RWR inputs before considering extraction. |
 

@@ -91,8 +91,8 @@ pub(super) fn extract(
     }
 }
 
-// Keep the half-resolution grid locked to the viewport. Add two half
-// texels for blur, one for interpolation and the seed's 2x2 footprint.
+// Keep the half-resolution grid locked to the viewport. Allow three half-resolution
+// texels either side for the seven-tap blur, then 4 px for interpolation and seeding.
 fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<URect> {
     let full = URect::from_corners(UVec2::ZERO, size);
     let Some(bounds) = bounds else {
@@ -115,7 +115,7 @@ fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<
         lo = lo.min(pixel);
         hi = hi.max(pixel);
     }
-    let padding = radius.ceil() + 8.;
+    let padding = radius.ceil() + 10.;
     let min = (lo - padding).floor().as_uvec2() / 2 * 2;
     let max = (hi + padding).ceil().as_uvec2().min(size);
     min.cmplt(max).all().then_some(URect { min, max })
@@ -400,8 +400,8 @@ mod tests {
         let size = UVec2::new(801, 601);
         let bounds = Some(Aabb::default());
         let centre = region(size, Mat4::IDENTITY, bounds, 12.).unwrap();
-        assert_eq!(centre.min, UVec2::new(380, 280));
-        assert_eq!(centre.max, UVec2::new(421, 321));
+        assert_eq!(centre.min, UVec2::new(378, 278));
+        assert_eq!(centre.max, UVec2::new(423, 323));
         let edge = Mat4::from_translation(Vec3::new(1., -1., 0.));
         assert_eq!(region(size, edge, bounds, 6.).unwrap().max, size);
         let outside = Mat4::from_translation(Vec3::X * 2.);

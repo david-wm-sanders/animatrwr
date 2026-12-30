@@ -24,15 +24,32 @@ p{color:#b6bfd1}#detail{max-width:802px;margin:auto}[hidden]{display:none!import
 <select id="layout" aria-label="View"><option value="all">Compare crops</option><option value="0">Full · Standard</option><option value="1">Full · Unblurred</option><option value="2">Full · Soft glow</option></select></nav>
 <section id="crops"></section><figure id="detail" hidden><canvas width="800" height="600"></canvas></figure>
 <p id="caption" aria-live="polite"></p>
+<p id="shortcuts" hidden>Compare at full size with keys <b>5</b>, <b>7</b> and <b>9</b>. Press <b>0</b> for Standard or <b>C</b> for crops.</p>
 <p>Captured GPU output at 800 × 600 with 4× MSAA. Standard shows the same frame after removing the selection. The browser only crops and magnifies.</p>
 </main>
 <script>
 const frames=/*FRAMES*/{};
 const $=id=>document.getElementById(id);
+const kernels='vulkan-high-cowboy-dark-5' in frames;
+const labels=kernels?['5 taps','7 taps','9 taps']:['Standard','Unblurred','Soft glow'];
+const badges=kernels?['BASELINE','SOFTER','WIDEST']:['OFF','DISTANCE','DISTANCE + BLUR'];
+if(kernels){
+  document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3A';
+  document.title=document.querySelector('h1').textContent='Selection glow · Blur comparison';
+  labels.forEach((label,i)=>$('layout').options[i+1].text='Full · '+label);
+  $('layout').add(new Option('Full · Standard','3'));
+  $('layout').add(new Option('Magnify crops','zoom'));
+  $('shortcuts').hidden=false;
+  document.addEventListener('keydown',event=>{
+    if(event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
+    const choice=({5:'0',7:'1',9:'2',0:'3',c:'all'})[event.key.toLowerCase()];
+    if(choice!==undefined){$('layout').value=choice;render()}
+  });
+}
 let scene='cowboy', ticket=0;
-const canvases=['Standard','Unblurred','Soft glow'].map((title,i)=>{
+const canvases=labels.map((title,i)=>{
   const item=document.createElement('figure');
-  item.innerHTML='<canvas width="400" height="500"></canvas><figcaption>'+title+'<b>'+(i===0?'OFF':i===1?'DISTANCE':'DISTANCE + BLUR')+'</b></figcaption>';
+  item.innerHTML='<canvas width="400" height="500"></canvas><figcaption>'+title+'<b>'+badges[i]+'</b></figcaption>';
   $('crops').append(item);
   return item.querySelector('canvas');
 });
@@ -45,29 +62,35 @@ async function render(){
   const now=++ticket;
   for(const button of document.querySelectorAll('button'))button.setAttribute('aria-pressed',button.value===scene);
   const key=[$('api').value,$('gfx').value,scene,$('bg').value].join('-');
-  const images=await Promise.all(['','-raw','-blur'].map(s=>load(key+s)));
+  const variants=kernels?['-5','-7','-9','']:['','-raw','-blur'];
+  const images=await Promise.all(variants.map(s=>load(key+s)));
   if(now!==ticket)return;
   const detail=$('layout').value;
-  $('detail').hidden=detail==='all';
-  $('crops').hidden=detail!=='all';
+  const crop=detail==='all'||detail==='zoom';
+  $('detail').hidden=crop;
+  $('crops').hidden=!crop;
   const grid=scene==='grid';
   const src=document.querySelector('#detail canvas').getContext('2d');
   let x=400,y=300;
   if(grid){
-    const original=new Uint32Array(images[0].data.buffer), glow=new Uint32Array(images[2].data.buffer);
+    const original=new Uint32Array(images[kernels?3:0].data.buffer), glow=new Uint32Array(images[kernels?0:2].data.buffer);
     let n=0,sx=0,sy=0;
     for(let i=0;i<glow.length;i++)if(original[i]!==glow[i]){sx+=i%800;sy+=Math.floor(i/800);n++}
     x=Math.round(sx/n);y=Math.round(sy/n);
   }
-  images.forEach((image,i)=>{
+  const zoom=(grid?4:1)*(detail==='zoom'?3:1);
+  canvases.forEach((canvas,i)=>{
+    const image=images[i];
     src.putImageData(image,0,0);
-    const ctx=canvases[i].getContext('2d');
+    const ctx=canvas.getContext('2d');
     ctx.imageSmoothingEnabled=false;
-    if(grid)ctx.drawImage(src.canvas,x-50,y-62,100,125,0,0,400,500);
-    else ctx.drawImage(src.canvas,200,50,400,500,0,0,400,500);
+    const close=detail==='zoom'&&!grid;
+    const cx=close&&scene==='pair'?448:x;
+    const cy=close?(scene==='cowboy'?165:205):y;
+    ctx.drawImage(src.canvas,Math.round(cx-200/zoom),Math.round(cy-250/zoom),400/zoom,500/zoom,0,0,400,500);
   });
-  if(detail!=='all')src.putImageData(images[Number(detail)],0,0);
-  $('caption').textContent=(grid?'6 px · 274 actors'+(detail==='all'?' · 4× crop':''):'12 px')+'  /  75% strength  /  running · 0.20 s';
+  if(!crop)src.putImageData(images[Number(detail)],0,0);
+  $('caption').textContent=(grid?'6 px · 274 actors':'12 px')+(crop&&zoom>1?' · '+zoom+'× crop':'')+'  /  75% strength  /  running · 0.20 s';
 }
 for(const button of document.querySelectorAll('button'))button.onclick=()=>{scene=button.value;render()};
 for(const select of document.querySelectorAll('select'))select.onchange=render;
