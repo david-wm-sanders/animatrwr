@@ -215,8 +215,7 @@ fn outline_selection_reference() {
     gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
 }
 
-// Keep both bodies in the frame for each single-owner control. Orthogonal
-// colours let the verifier recover both coverages from the isolated glows.
+// Keep both bodies in the frame for each single-owner control.
 fn selection_pair(app: &mut App, cam: Entity, cowboy: Entity, panda: Entity) {
     use bevy_voxel_anim::VoxelSelectionGlow;
     let red = VoxelSelectionGlow {
@@ -229,6 +228,46 @@ fn selection_pair(app: &mut App, cam: Entity, cowboy: Entity, panda: Entity) {
         radius: 8.,
         ..default()
     };
+    if env::var_os("RWR_46_PALETTE").is_some() {
+        // Repeat 3C.1's frozen crossing, changing only the panda's green channel.
+        let blue = VoxelSelectionGlow {
+            colour: LinearRgba::new(0., 0., 1., 0.75),
+            ..cyan
+        };
+        for (i, x) in [-9., 0., 9.].into_iter().enumerate() {
+            if i != 1 && env::var_os("RWR_46_PILOT").is_some() {
+                continue;
+            }
+            app.world_mut()
+                .entity_mut(cowboy)
+                .insert(Transform::from_xyz(x, 0., 0.));
+            app.world_mut()
+                .entity_mut(panda)
+                .insert(Transform::from_xyz(-x, 0., -50.));
+            let shot = |app: &mut App, state: &str| {
+                frame(app, cam, &format!("cross-{i}-{state}"), 2);
+            };
+            shot(app, "off");
+            app.world_mut().entity_mut(cowboy).insert(red);
+            shot(app, "red");
+            for (name, glow) in [("cyan", cyan), ("blue", blue)] {
+                app.world_mut().entity_mut(panda).insert(glow);
+                shot(app, &format!("red-{name}"));
+                app.world_mut()
+                    .entity_mut(cowboy)
+                    .remove::<VoxelSelectionGlow>();
+                shot(app, name);
+                app.world_mut().entity_mut(cowboy).insert(red);
+            }
+            app.world_mut()
+                .entity_mut(cowboy)
+                .remove::<VoxelSelectionGlow>();
+            app.world_mut()
+                .entity_mut(panda)
+                .remove::<VoxelSelectionGlow>();
+        }
+        return;
+    }
     for (scene, (x, z), (u, w)) in [
         ("cowboy", (-9., 0.), (11., -50.)),
         ("panda", (-11., -50.), (9., 0.)),

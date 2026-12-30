@@ -10,7 +10,8 @@ const pair = mode === '--pair';
 const previous = mode === '--ownership' ? process.argv[5] : undefined;
 if(mode === '--ownership' && !previous)throw Error('Supply the original Stage 3C capture root');
 const depth = mode === '--depth' || !!previous;
-const gpu = mode === '--selection' || kernels || pair || depth;
+const palette = mode === '--palette';
+const gpu = mode === '--selection' || kernels || pair || depth || palette;
 const frames = {}, manifest = ['backend,graphics,frame,width,height,rgba_sha256'];
 const baseline = fs.readFileSync(path.join(__dirname,'plan_00046_hashes.csv'),'utf8').trim().split(/\r?\n/);
 function add(api,graphics,name,file,rgba=fs.readFileSync(file)) {
@@ -81,9 +82,43 @@ function verifyPair(scene, {off,red,cyan,both}) {
   if(scene==='edge' && !leftEdge)throw Error('Missing clipped glow');
 }
 
+// Swapping cyan for blue can only remove green, even over another glow.
+// Inspect resolved pixels here. Only the 3C.1 replay distinguishes MSAA lanes.
+function verifyPalette(scene, images) {
+  const {off,red,cyan,blue,'red-cyan':rc,'red-blue':rb}=images;
+  if(red.equals(off) || cyan.equals(off) || blue.equals(off))throw Error(scene+' missing control');
+  for(const [a,b] of [[cyan,blue],[rc,rb]]){
+    if(a.equals(b))throw Error(scene+' missing palette difference');
+    for(let i=0;i<a.length;i+=4){
+      if(a[i]!==b[i] || a[i+2]!==b[i+2] || a[i+3]!==b[i+3] || a[i+1]<b[i+1])
+        throw Error(scene+' unexpected channel change at '+i/4);
+    }
+  }
+  if(scene.endsWith('cross-1')){
+    const i=(384*800+394)*4;
+    const rgb=image=>'#'+image.toString('hex',i,i+3);
+    console.log(scene, [off,red,cyan,blue,rc,rb].map(rgb).join(' '));
+    if(rc[i+1]===rb[i+1] || rc[i]===cyan[i])throw Error(scene+' missing leg overlap');
+  }
+}
+
 for (const api of ['vulkan','dx12']) {
   for (const graphics of ['high','ultra']) {
     const folder = path.join(root, api+'-'+graphics, 'images');
+    if(palette){
+      for(let step=0;step<3;step++){
+        const scene='cross-'+step;
+        const images={};
+        for(const state of ['off','red','cyan','blue','red-cyan','red-blue']){
+          const name=scene+'-'+state;
+          const file=path.join(folder,name+'.rgba');
+          images[state]=fs.readFileSync(file);
+          add(api,graphics,name,file,images[state]);
+        }
+        verifyPalette(api+'-'+graphics+'-'+scene,images);
+      }
+      continue;
+    }
     if(depth){
       for(let step=0;step<3;step++){
         const names=['cross-'+step,'wall-'+step+'-off','wall-'+step+'-both'];
@@ -156,7 +191,7 @@ for (const api of ['vulkan','dx12']) {
 }
 const template = gpu ? 'plan_00046_selection.html' : 'plan_00046_review.html';
 const html = fs.readFileSync(path.join(__dirname,template),'utf8');
-if (gpu && !kernels && !pair && !depth) {
+if (gpu && !kernels && !pair && !depth && !palette) {
   for (const row of baseline) {
     if (!manifest.includes(row)) throw Error('Standard mismatch '+row);
   }

@@ -32,7 +32,8 @@ const frames=/*FRAMES*/{};
 const $=id=>document.getElementById(id);
 const kernels='vulkan-high-cowboy-dark-5' in frames;
 const pair='vulkan-high-cowboy-both' in frames;
-const depth='vulkan-high-cross-0' in frames;
+const palette='vulkan-high-cross-0-red-blue' in frames;
+const depth=palette||'vulkan-high-cross-0' in frames;
 const ownership='vulkan-high-previous-0' in frames;
 const labels=depth?['No wall','Wall · Standard','Wall · Both glows']:pair?['Cowboy','Panda','Both']:kernels?['5 taps','7 taps','9 taps']:['Standard','Unblurred','Soft glow'];
 const badges=depth?['BOTH GLOWS','OFF','4× MSAA']:pair?['RED · 12 PX','CYAN · 8 PX','DEPTH ORDER']:kernels?['BASELINE','SOFTER','WIDEST']:['OFF','DISTANCE','DISTANCE + BLUR'];
@@ -46,6 +47,14 @@ if(depth){
     b.value=String(i);
   });
   $('shortcuts').textContent='Use 1, 2 and 3 for the full-size views. Press 0 for Standard or C for crops.';
+  if(palette){
+    document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.2';
+    document.title=document.querySelector('h1').textContent='Selection glow · Palette comparison';
+    $('bg').hidden=false;
+    $('bg').setAttribute('aria-label','Glow comparison');
+    $('bg').replaceChildren(new Option('Both glows','both'),new Option('Isolated glows','solo'));
+    $('shortcuts').textContent='Press 1, 2 or 3 for a full view, 0 for Standard or C for crops. Magnify the hand on Approach and the legs at Crossing.';
+  }
   if(ownership){
     document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.1';
     document.title=document.querySelector('h1').textContent='Foreground glow over a character';
@@ -66,17 +75,17 @@ if(kernels||pair){
 }
 if(kernels||pair||depth){
   labels.forEach((label,i)=>$('layout').options[i+1].text='Full · '+label);
-  if(!depth||ownership)$('layout').add(new Option('Full · Standard','3'));
+  if(!depth||ownership||palette)$('layout').add(new Option('Full · Standard','3'));
   $('layout').add(new Option('Magnify crops','zoom'));
   $('shortcuts').hidden=false;
   document.addEventListener('keydown',event=>{
     if(event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
     const keys=kernels?{5:'0',7:'1',9:'2'}:{1:'0',2:'1',3:'2'};
-    const choice=({...keys,0:depth&&!ownership?'1':'3',c:'all'})[event.key.toLowerCase()];
+    const choice=({...keys,0:depth&&!ownership&&!palette?'1':'3',c:'all'})[event.key.toLowerCase()];
     if(choice!==undefined){$('layout').value=choice;render()}
   });
 }
-let scene=depth?'0':'cowboy', ticket=0;
+let scene=palette?'1':depth?'0':'cowboy', ticket=0;
 const canvases=labels.map((title,i)=>{
   const item=document.createElement('figure');
   item.innerHTML='<canvas width="400" height="500"></canvas><figcaption>'+title+'<b>'+badges[i]+'</b></figcaption>';
@@ -96,6 +105,20 @@ async function render(){
   const prefix=[$('api').value,$('gfx').value,''].join('-');
   const steps=ownership?['previous-'+scene,'cross-'+scene,'wall-'+scene+'-both','wall-'+scene+'-off']:['cross-'+scene,'wall-'+scene+'-off','wall-'+scene+'-both'];
   const names=depth?steps.map(s=>prefix+s):variants.map(s=>key+s);
+  if(palette){
+    const solo=$('bg').value==='solo';
+    const states=solo?['red','cyan','blue']:['red','red-cyan','red-blue'];
+    const titles=solo?['Cowboy alone','Panda alone','Panda alone']:['Cowboy alone','Red + cyan','Red + blue'];
+    const tags=solo?['RED','CYAN','BLUE']:['CONTROL','COMPLEMENTARY','GREEN REMOVED'];
+    names.length=0;
+    for(const state of [...states,'off'])names.push(prefix+'cross-'+scene+'-'+state);
+    canvases.forEach((canvas,i)=>{
+      const caption=canvas.nextElementSibling;
+      caption.firstChild.textContent=titles[i];
+      caption.lastChild.textContent=tags[i];
+      $('layout').options[i+1].text='Full · '+(solo?tags[i]:titles[i]);
+    });
+  }
   const images=await Promise.all(names.map(load));
   if(now!==ticket)return;
   const detail=$('layout').value;
@@ -105,6 +128,7 @@ async function render(){
   const grid=scene==='grid';
   const src=document.querySelector('#detail canvas').getContext('2d');
   let x=400,y=300;
+  if(palette&&detail==='zoom')[x,y]=[[425,260],[394,384],[385,267]][scene];
   if(grid){
     const original=new Uint32Array(images[kernels?3:0].data.buffer), glow=new Uint32Array(images[kernels?0:2].data.buffer);
     let n=0,sx=0,sy=0;
@@ -136,6 +160,14 @@ async function render(){
   if(!crop)src.putImageData(images[Number(detail)],0,0);
   const magnification=scene==='apart'&&detail==='zoom'?' · split crop':crop&&zoom>1?' · '+zoom+'× crop':'';
   $('caption').textContent=(pair||depth?'7 taps per axis':grid?'6 px · 274 actors':'12 px')+magnification+'  /  75% strength  /  running · 0.20 s';
+  if(palette){
+    $('caption').textContent+='  /  Cowboy 12 px · Panda 8 px';
+    if(scene==='1'&&crop){
+      const offset=(384*800+394)*4;
+      const rgb=img=>'#'+Array.from(img.data.subarray(offset,offset+3),v=>v.toString(16).padStart(2,'0')).join('').toUpperCase();
+      $('caption').textContent+='  /  Leg overlap (394, 384)  '+images.slice(0,3).map(rgb).join(' · ');
+    }
+  }
 }
 for(const button of document.querySelectorAll('button'))button.onclick=()=>{scene=button.value;render()};
 for(const select of document.querySelectorAll('select'))select.onchange=render;

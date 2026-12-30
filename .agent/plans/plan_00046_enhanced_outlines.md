@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [3C.1](#3c1--foreground-glow-over-a-background-character) restored the hand glow over the panda on High and Ultra. Review `renders/outline-46-ownership/index.html`. Next, [compare palettes](#3c2--isolate-the-palette) with the existing blend before evaluating depth weighting. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
+**Handover** — [3C.2](#3c2--isolate-the-palette) confirmed that switching cyan to blue turns the grey overlap purple with the existing blend. Review `renders/outline-46-palette/index.html`. Next, [compare depth-weighted dominance](#3c3--compare-depth-weighted-dominance) with both palettes. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -10,7 +10,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3C.1](#3c1--foreground-glow-over-a-background-character) complete · [3C.2](#3c2--isolate-the-palette) next |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3C.2](#3c2--isolate-the-palette) complete · [3C.3](#3c3--compare-depth-weighted-dominance) next |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
@@ -247,8 +247,20 @@ Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46i render
 
 #### 3C.2 — Isolate the palette
 
-- [ ] In **Crossing** (`cross-1`), compare red/cyan and red/blue with the same linear premultiplied blending, pose, radii and strength. Red and cyan are complementary. Their overlap near the legs reaches neutral grey (`#8B8A8B` at x 394, y 384). Use red/blue to judge a purple overlap independently of the blend rule.
-- [ ] Keep red/cyan as a stress case. Use separate captures of each glow as controls and inspect the hand, legs and contact edges at native size and magnified.
+- [x] Compare red/cyan and red/blue with the same linear premultiplied blending, pose, radii and strength.
+- [x] Keep red/cyan as a stress case. Use separate captures of each glow as controls and inspect the hand, legs and contact edges at native size and magnified.
+
+**Result at `7ea052a`** — At Crossing, the pixel between the legs (394, 384) gave identical results on High and Ultra across Vulkan and DX12. Red and cyan contribute nearly equal amounts of each RGB channel here. Removing green from the panda turns the overlap purple.
+
+| Standard | Cowboy only | Cyan only | Blue only | Red + cyan | Red + blue |
+| --- | --- | --- | --- | --- | --- |
+| `#21232C` | `#8C1D25` | `#1A9E9F` | `#1A1C9F` | `#8B8A8B` | `#8B178B` |
+
+At native size and 3×, the red halo follows the hand over the panda on Approach. Cyan makes the panda easier to see against the dark background. Blue makes the overlap less conspicuous between the legs and along the shoulder on Exit. Keep both for 3C.3. These are frozen poses with the same foreground actor. Motion and ordering remain open.
+
+**Verification** — All 72 captures passed. All 12 red/cyan pairs matched their 3C.1 hashes. The eight isolated Approach controls matched the earlier raw frames byte for byte. In the panda-only and combined frames, switching to blue reduced green and preserved red, blue and alpha. All 18 frames per profile matched across APIs. The supervisor confirmed recovery for the pilot and all four runs. Headless Edge checked 144 reviewer combinations, including full-frame pixel comparisons. Manifest SHA-256 `0DDE438350D45B3D5E2336369B239D30C4ED1315F0A69E4A106A0F7977AFC517`.
+
+**Repeat** — Include only the [capture fixture](ref/plan_00046_capture.rs) in the offscreen raster test. Build with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Run the supervised `outline_selection_reference` as in 3B with `RWR_46_PAIR=1` and `RWR_46_PALETTE=1`. Set `RWR_46_PILOT=1` for Crossing alone, then unset it for all three positions. Use a fresh output root. Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46l renders/outline-46-palette --palette`. Choose **Isolated glows** for the controls or press **0** for Standard.
 
 #### 3C.3 — Compare depth-weighted dominance
 
@@ -303,5 +315,6 @@ Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46i render
 | Stage 3C · Occlusion | [Four-sample replay](#3c--depth-and-occlusion) explained the panda edge by rounding and confirmed wall rejection. Keep those controls. |
 | Stage 3C · Visual feedback | Approved [owner and depth checks](#3c1--foreground-glow-over-a-background-character) and a [depth-weighted dominance trial](#3c3--compare-depth-weighted-dominance). [Review the comparison](#3c4--interactive-review) before fading. |
 | Stage 3C.1 · Foreground glow | [Owner-aware sample checks](#3c1--foreground-glow-over-a-background-character) passed. Keep the palette and blend unchanged for the hand review. |
+| Stage 3C.2 · Palette | [Matched controls](#3c2--isolate-the-palette) isolate the grey overlap. User approved retaining both palettes for the blend comparison. |
 | B · Composition | Pending |
 | C · Adoption | Pending |
