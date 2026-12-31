@@ -282,9 +282,9 @@ pub(super) fn configure_camera_colour(
     adapter: Option<Res<RenderAdapter>>,
     preferences: Res<VoxelRenderPreferences>,
     benchmark: Option<Res<super::BenchmarkPreset>>,
-    (raster, pair): (
+    (raster, trial): (
         Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
-        Option<Res<super::OitPairTrial>>,
+        Option<Res<super::OitFadeTrial>>,
     ),
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -317,11 +317,12 @@ pub(super) fn configure_camera_colour(
         commands
             .entity(*camera)
             .insert((standard_camera(), VoxelRasterCamera));
-        if pair.is_some() && benchmark.is_none() {
-            commands
-                .entity(*camera)
-                .insert(bevy_msaa_oit::MsaaOit::default());
-        }
+    }
+    if (raster.is_some() || preferences.compacts_voxels()) && trial.is_some() && benchmark.is_none()
+    {
+        commands
+            .entity(*camera)
+            .insert(bevy_msaa_oit::MsaaOit::default());
     }
     info!("Viewer camera uses linear RGBA16F with 4× MSAA");
 }

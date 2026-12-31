@@ -1,15 +1,15 @@
 # animatrwr — Multiple fading characters on High and Ultra
 
-**Status** — Checkpoint A approved · Stage 2 in progress · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
+**Status** — Checkpoint B approved · Stage 4 next · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Resume at [2C](#stage-2--integrate-the-compositor) with admission, rejection and lifetime checks for the [Ultra pair trial](#2b--ultra-pair-trial). The default viewer still exercises [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range). Keep the two-ghost reference independent. Stage 3 adds High’s hardware producer and generalises the pair.
+**Handover** — Keep the trial opt-in. Start [Stage 4](#stage-4--bound-memory-and-replay-deep-stacks) with a breakdown of High and Ultra storage costs. Use a deliberately close pair for simultaneous fades and verify the partial count. The default viewer retains [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Qualify the existing two-ghost reference](#stage-1--qualify-the-existing-two-ghost-reference) | Complete · Checkpoint A approved |
-| 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | 2A–B complete · 2C next |
-| 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Proposed · Checkpoint B |
-| 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Proposed · Checkpoint C |
+| 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | Complete · 2C–D verified alongside Stage 3 |
+| 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
+| 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Next · Checkpoint C |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Proposed · Checkpoint D |
 
 ## What we already have
@@ -23,7 +23,7 @@ The [retained fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/ghos
 | Fading characters alone | The provider’s standalone callback orders and blends the pair. | Extend the voxel-only resolve beyond two inputs without paying for mesh capture. |
 | Fading characters and participating meshes | The mixed resolver interleaves voxel winners and captured mesh fragments at each MSAA sample. | Supply the same variable set of surfaces and preserve [Plan 37’s mesh limits](../../crates/bevy_msaa_oit/README.md#what-works). |
 
-[High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) rejects a second private draw. [Ultra](../../crates/bevy_voxel_anim/src/render/raster.rs) reserves one optional private pass. Both can fall back to [ordinary rendering](../../crates/bevy_voxel_anim/src/render/surface.rs) even if the silhouettes never touch. Sorting whole actors by distance can reverse the correct order on part of an intersection.
+By default [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) rejects a second private draw. [Ultra](../../crates/bevy_voxel_anim/src/render/raster.rs) reserves one optional private pass. Both can fall back to [ordinary rendering](../../crates/bevy_voxel_anim/src/render/surface.rs) even if the silhouettes never touch. Sorting whole actors by distance can reverse the correct order on part of an intersection.
 
 **Goal** — Remove actor count as a reason for fallback. Follow the [surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Select each character’s nearest surface, including outline-only coverage, independently at each sample. Apply opacity once, order against other surfaces and participating fragments, then blend premultiplied linear colour before MSAA resolve. Two half-opacity characters over an opaque wall contribute 50% front, 25% rear and 25% wall.
 
@@ -101,8 +101,8 @@ Keep the existing `FragmentProvider` and `ProviderView` boundary private to this
 
 - [x] **2A** — Move `bevy_msaa_oit` into production dependencies and register `MsaaOitPlugin` once in the viewer. Keep the compositor independent of voxel types. Keep standalone voxel consumers functional without requiring the host to install the plugin.
 - [x] **2B** — Use the existing [fragment provider interface](archive/plan_00037_unified_transparency.md#5e-results) to connect one voxel provider per eligible view. Start with the verified pair behind an explicit trial selection. Keep CPU readbacks and test fixtures out of the frame loop.
-- [ ] **2C** — Check HDR colour, sampleable opaque depth, 4× MSAA, storage bindings, pipeline readiness and memory before taking ownership. Submit a complete view through exactly one route. Preserve ordinary rendering on rejection and report the reason. Check that removing a participant or camera releases its state.
-- [ ] **2D** — Verify standalone and mixed callbacks are mutually exclusive. Only opted-in meshes share OIT ordering. Keep non-participants on Bevy’s ordinary path and avoid duplicate draws.
+- [x] **2C** — Check HDR colour, sampleable opaque depth, 4× MSAA, storage bindings, pipeline readiness and memory before taking ownership. Submit a complete view through exactly one route. Preserve ordinary rendering on rejection and report the reason. Check that removing a participant or camera releases its state.
+- [x] **2D** — Verify standalone and mixed callbacks are mutually exclusive. Only opted-in meshes share OIT ordering. Keep non-participants on Bevy’s ordinary path and avoid duplicate draws.
 
 ### 2A — Viewer registration · `b8bd840`
 
@@ -121,7 +121,7 @@ cargo dev -- view soldier_snowman -a running --graphics ultra --oit-pair
 cargo dev -- view soldier_snowman -a running --graphics ultra
 ```
 
-The [provider](../../crates/bevy_voxel_anim/src/render/raster/pair.rs) runs only for two visible partial actors on an eligible full-target camera. Each actor uses its own Standard pass with shared point and pose inputs. The [shader](../../crates/bevy_voxel_anim/src/render/raster/pair.wgsl) reads both independent winner pages and the actual fade uniforms. At each sample it rejects occluded winners, applies opacity once and orders by reverse depth with main-entity rank breaking ties. No extra winner copy, CPU readback or test fixture enters the live path. Without participating meshes the pair blends directly. With participating meshes it feeds the same keys into mixed ordering.
+The pair provider at `0c0afa1` runs only for two visible partial actors on an eligible full-target camera. Each actor uses its own Standard pass with shared point and pose inputs. The pair shader reads both independent winner pages and the actual fade uniforms. At each sample it rejects occluded winners, applies opacity once and orders by reverse depth with main-entity rank breaking ties. No extra winner copy, CPU readback or test fixture enters the live path. Without participating meshes the pair blends directly. With participating meshes it feeds the same keys into mixed ordering.
 
 **Scope.** Zero and one partial actor retain existing presentation. Three or more partial actors and two simultaneously glowing partial actors still fall back. The viewer has one selected actor. High reuses one attachment set and needs a separate retention step in Stage 3. For 2C check first-use pipeline creation, resource pressure, lost or rejected attachments, camera removal and provider transitions. A submission count alone cannot prove successful mixed presentation after a late rejection.
 
@@ -135,12 +135,41 @@ For 2D, keep the cross-backend difference visible. Comparing all 800 × 600 RGBA
 
 Formatting and the locked all-target workspace check passed. Focused viewer Clippy returned to its 2A warning counts. The workspace-wide strict failures recorded in 2A remain out of scope. Interactive review is pending.
 
+### 2C and 2D · verified with Stage 3
+
+[Camera validation](../../crates/bevy_msaa_oit/src/lib.rs) filters invalid requests before extraction. The [mesh phase](../../crates/bevy_msaa_oit/src/render.rs) checks the actual attachments and claims participating draws only after preparing a complete route. The voxel side checks full-target HDR, 4× MSAA, sampleable depth, provider limits, projected storage, actor membership and producer readiness. A failed voxel producer leaves the mixed callback an empty descriptor instead of stale winners. [Ultra](../../crates/bevy_voxel_anim/src/render/raster.rs) reports the admission issue. [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) retains its ordinary fallback and the trial logs admission failures.
+
+The [regression](../../crates/bevy_voxel_anim/src/render/raster/fades/tests.rs) forces an invalid one-byte mesh pool. Both actors return to ordinary draws and restoring the request restores the image. The unmarked pane contributes 50% red once. Marking it switches to shared ordering. Removing it from a one-fade view releases the provider. Despawning the camera releases its pages. These checks do not simulate device loss, a late attachment change or exhaustion during fragment capture. Retain the existing mixed failure diagnostics and exercise pressure and recovery in Stage 4.
+
 ## Stage 3 — Generalise the voxel provider
 
-- [ ] Replace the fixed pair with a per-view list of visible partial actors. Give each a stable identity, independent opacity, projected bounds and surface location, including repeated instances of one model. Keep opaque depth, hidden actors and High’s occluder list consistent.
-- [ ] Feed the same provider from High’s hardware depth and owner attachments and Ultra’s compute winners. Retain each actor’s winners before reusing scratch. Preserve Standard ink, depth rejection and selection glow. The two-owner glow policy must never truncate transparency.
-- [ ] Extend standalone traversal and mixed gathering together. Compare zero, one, two, three and deeper stacks, unequal opacities, reversed spawn order, exact ties and intersections that change order within one pixel. Check continuity as actors enter and leave the partial set.
-- [ ] Keep the existing zero- and one-fade paths when no participating mesh needs shared ordering. Route even one fading character through mixed ordering when required. Keep the count-based production fallback until the replacement qualifies.
+- [x] Replace the fixed pair with a per-view list of visible partial actors. Give each a stable identity, independent opacity, projected bounds and surface location, including repeated instances of one model. Keep opaque depth, hidden actors and High’s occluder list consistent.
+- [x] Feed the same provider from High’s hardware depth and owner attachments and Ultra’s compute winners. Retain each actor’s winners before reusing scratch. Preserve Standard ink, depth rejection and selection glow. The two-owner glow policy must never truncate transparency.
+- [x] Extend standalone traversal and mixed gathering together. Compare zero, one, two, three and deeper stacks, unequal opacities, reversed spawn order, exact ties and intersections that change order within one pixel. Check continuity as actors enter and leave the partial set.
+- [x] Keep the existing zero- and one-fade paths when no participating mesh needs shared ordering. Route even one fading character through mixed ordering when required. Keep the count-based production fallback until the replacement qualifies.
+
+### Stage 3 implementation · working tree over `0c0afa1`
+
+The hidden viewer switch is now `--oit-fades`. The original `--oit-pair` spelling remains an alias. Neither changes stored settings. Without the switch, two partial actors still select the ordinary fallback.
+
+```powershell
+cargo dev -- view soldier_snowman -a running --graphics high --oit-fades
+cargo dev -- view soldier_snowman -a running --graphics ultra --oit-fades
+```
+
+The [provider](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) orders visible partial draws by main entity. Each descriptor records padded projected bounds, opacity and an offset into a shared buffer of 8-byte Standard winners. Retain whole 8-pixel tile rows in one GPU copy per character. Both producers finish a character’s glow field before moving to the next one. The two selected glow owners have independent coverage masks and do not limit the list of fades.
+
+The [shader](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) orders each of four samples independently. Standalone presentation uses a pair shortcut or repeated selection. Mixed presentation feeds the same keys to mesh sorting and replay. One actor joins mixed ordering only for visible participating geometry. No provider is needed for zero fades. Hardware attachments remain reusable on High. Ultra still reserves independent passes and charges the saved winners against its budget. Exact-size buffers and full-width strips can be expensive as coverage changes. Measure that in Stage 4.
+
+**Viewer comparison.** With the Stage 1 static-DXC commands and budgets, run `oit_pair_fade`, `oit_pair_overlap` and the unchanged `mixed_model_fade` control with each profile and API. All 12 processes passed and recovered. Peak sampled board growth was 495 MiB on Vulkan and 441 MiB on DX12. At X +6 High retained Standard and Ultra composed both actors. Both controls fell back. Each overlap checked 16,641 foreground interiors at 25.82% opacity. All 20 RGBA8 captures matched the corresponding Stage 2B Ultra SHA-256 on the same backend, including glass and restoration. Keep the existing cross-backend rounding observation. Logs and captures are under `target/gpu-benchmark/47-3-0c0afa1-release/`.
+
+**Independent composition check.** Run `render::raster::fades::tests::verify_fade_stack` from the Stage 1 renderer test binary with each API and profile. The [fixture](../../crates/bevy_voxel_anim/src/render/raster/fades/tests.rs) reads the saved Standard winners only in tests. It sorts each of the four samples on the CPU, blends linear colours with each actor’s own opacity and the analytical glass plane, then compares the resolved 256 × 256 frame. This verifies ordering and blending given the saved winners. The earlier single-actor and two-ghost controls remain the check on producer behaviour.
+
+- All four final runs in `target/gpu-benchmark/47-3-0c0afa1-ties/` recovered. Across 48 full-frame comparisons the largest difference was one 8-bit channel step. The crossing pair reversed front actor within 516 individual pixels. Reversing spawn order passed the same CPU ordering rule. Tests include three coincident winners with different colours, nine overlapping actors with and without glass, and one fading actor with glass.
+- Two glow owners changed the three-actor image without losing the third actor’s descriptor. Removing both glows restored the clean frame byte for byte. Compare glow appearance interactively. The CPU reference excludes the halo itself.
+- `cargo test --workspace --locked` passed 715 tests with 192 ignored by default. The last additions to the ignored GPU fixture ran separately as above. Formatting, all-target workspace check and strict Clippy for both rendering crates passed. Viewer Clippy retained existing warnings. The viewer runs used the offscreen host. A CLI startup regression test also checks the trial resource on High and Ultra, with and without the flag. No timings yet.
+
+**Interactive review.** The user confirmed LAB BENCH works but could not confirm simultaneous fades in the ordinary grid. [Grid centres](../../src/plugins/viewer/stress_test.rs) are 65 units apart. Two centred [default fade ranges](../../crates/bevy_voxel_anim/src/proximity.rs) reach only 30 units each, leaving a 5-unit gap. Automatic reach can extend the outer distance to 40 units. The supervised snowman and panda crossing confirmed two partial actors at X +6.
 
 **Checkpoint B** — Review High and Ultra against the same per-sample reference. Confirm both routes preserve the rear character and never reveal a character’s own interior.
 
@@ -166,6 +195,6 @@ Formatting and the locked all-target workspace check passed. Focused viewer Clip
 | Checkpoint | Evidence | Decision |
 | --- | --- | --- |
 | A · Reference and interface | [Stage 1 evidence](#stage-1-evidence--2bbd2ae) · [Viewer recovery](#viewer-fallback-and-recovery) | Approved 31 December 2026. Retain `FragmentProvider` and `ProviderView`, use one voxel provider per eligible view and start with two actors behind an opt-in. Preserve the zero- and single-fade fast paths and the independent two-ghost reference. |
-| B · Native composition | | |
+| B · Native composition | Stage 3 over `0c0afa1` · 20 matched captures and 48 CPU comparisons across High and Ultra on Vulkan and DX12 | Approved 31 December 2026. Retain the opt-in provider for storage and pressure tests. Use controlled overlaps alongside ordinary LAB BENCH. |
 | C · Capacity and replay | | |
 | D · Adoption | | |

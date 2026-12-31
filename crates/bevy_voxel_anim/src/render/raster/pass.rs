@@ -91,8 +91,8 @@ impl CameraPass {
             } else {
                 BufferUsages::STORAGE
             };
-            let usage = if feedback.is_some()
-                && matches!(slot, Slot::Headers | Slot::Sums | Slot::Status)
+            let usage = if slot == Slot::Output
+                || (feedback.is_some() && matches!(slot, Slot::Headers | Slot::Sums | Slot::Status))
             {
                 usage | BufferUsages::COPY_SRC
             } else {
@@ -108,7 +108,6 @@ impl CameraPass {
                     | Slot::Sources
                     | Slot::Scene
                     | Slot::Raw
-                    | Slot::Output
                     | Slot::Headers
                     | Slot::Sums
                     | Slot::Status
@@ -297,19 +296,22 @@ impl CameraPass {
     }
 }
 
+type Presentation = (
+    Entity,
+    &'static ViewDepthStencilTexture,
+    &'static ViewTarget,
+    &'static bevy::render::view::RenderVisibleEntities,
+    Option<&'static crate::BillboardCapture>,
+    Option<&'static super::fades::Pages>,
+);
+
 pub(super) fn compose(
-    view: ViewQuery<(
-        Entity,
-        &ViewDepthStencilTexture,
-        &ViewTarget,
-        &bevy::render::view::RenderVisibleEntities,
-        Option<&crate::BillboardCapture>,
-    )>,
+    view: ViewQuery<Presentation>,
     views: Res<Views>,
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
-    let (id, depth, target, visible, capture) = view.into_inner();
+    let (id, depth, target, visible, capture, pages) = view.into_inner();
     let Some(layers) = views.active(id) else {
         return;
     };
@@ -328,17 +330,18 @@ pub(super) fn compose(
                     &colour,
                     depth,
                     (&camera.buffers[&Slot::Output], source),
-                    private,
+                    private.then(|| layers.private_ids[index - first_private]),
                 );
             }
         };
         if private {
-            if layers.private_glow == Some(index - first_private) {
-                halos(&mut ctx);
-            }
-            // The OIT callback consumes both pages after the main pass.
-            // It alone records their contribution to the submission report.
-            if layers.partial == 2 {
+            halos(&mut ctx);
+            if let Some(pages) = pages {
+                pages.save(
+                    ctx.command_encoder(),
+                    index - first_private,
+                    &camera.buffers[&Slot::Output],
+                );
                 continue;
             }
         }

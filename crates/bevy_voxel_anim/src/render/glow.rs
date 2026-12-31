@@ -133,13 +133,6 @@ enum Subject {
 pub(super) struct Owners([Option<Owner>; 2]);
 
 impl Owners {
-    pub(super) fn fades(self, draw: Entity) -> bool {
-        self.0.into_iter().flatten().any(|owner| {
-            matches!(owner.source, Subject::Live(id) if id == draw)
-                && matches!(owner.surface, Surface::Fading(_))
-        })
-    }
-
     // Match the two high bits of the Standard depth word. Assign these
     // before clipping fields so a surviving second owner keeps its tag.
     const TAGS: [u32; 2] = [1 << 30, 2 << 30];
@@ -184,7 +177,7 @@ impl Owners {
 
 // Keep the half-resolution grid locked to the viewport. Allow three half-resolution
 // texels either side for the seven-tap blur, then 4 px for interpolation and seeding.
-fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<URect> {
+pub(super) fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<URect> {
     let full = URect::from_corners(UVec2::ZERO, size);
     let Some(bounds) = bounds else {
         return Some(full);
@@ -219,13 +212,14 @@ pub(super) enum Source<'a> {
 }
 
 pub(super) struct Pass {
+    last_private: Option<Entity>,
     first: Field,
     second: Option<Field>,
     present: RenderPipeline,
 }
 
 struct Field {
-    private: bool,
+    private: Option<Entity>,
     rect: URect,
     params: Buffer,
     pages: Buffer,
@@ -285,7 +279,11 @@ impl Selection {
             let settings = FieldSettings {
                 tag,
                 opacity,
-                save_ink: mixed && opacity.is_none(),
+                draw: match owner.source {
+                    Subject::Live(id) if opacity.is_some() => Some(id),
+                    _ => None,
+                },
+                save_ink: mixed && second.is_some(),
                 paired: second.is_some(),
             };
             actor.prepare_field(old, view, settings, pipelines, (device, queue, cache))
@@ -300,6 +298,7 @@ impl Selection {
             .get_render_pipeline(pipelines.present[usize::from(second.is_some())])?
             .clone();
         Some(Pass {
+            last_private: None,
             first,
             second,
             present,
@@ -310,6 +309,7 @@ impl Selection {
 struct FieldSettings {
     tag: u32,
     opacity: Option<f32>,
+    draw: Option<Entity>,
     save_ink: bool,
     paired: bool,
 }
@@ -344,7 +344,7 @@ impl Actor {
         let mut pass = previous
             .filter(|p| p.pages.size() >= bytes)
             .unwrap_or_else(|| Field {
-                private: false,
+                private: None,
                 rect,
                 params: device.create_buffer(&BufferDescriptor {
                     label: Some("Selection parameters"),
@@ -389,7 +389,7 @@ impl Actor {
             min: rect.min + view.viewport.xy(),
             max: rect.max + view.viewport.xy(),
         };
-        pass.private = settings.opacity.is_some();
+        pass.private = settings.draw;
         pass.compute = compute;
         Some(pass)
     }
@@ -544,6 +544,15 @@ impl Field {
 }
 
 impl Pass {
+    pub(super) fn order(&mut self, draws: impl Iterator<Item = Entity>) {
+        self.last_private = draws
+            .filter(|&id| {
+                self.first.private == Some(id)
+                    || self.second.as_ref().is_some_and(|f| f.private == Some(id))
+            })
+            .last();
+    }
+
     /// Save the opaque field before High reuses its attachments. Finish the
     /// pair only once the private contours exist, before blending that surface.
     pub(super) fn record(
@@ -553,13 +562,15 @@ impl Pass {
         colour: &super::standard::ViewColour,
         depth: &ViewDepthStencilTexture,
         (ink, source): (&Buffer, Source),
-        private: bool,
+        private: Option<Entity>,
     ) {
-        let mut fields = std::iter::once(&self.first).chain(&self.second);
-        for field in fields.clone().filter(|field| field.private == private) {
+        let fields = std::iter::once(&self.first).chain(&self.second);
+        for field in fields.filter(|field| field.private == private) {
             field.compute(ctx, device, ink, source);
         }
-        if fields.any(|field| field.private) != private {
+        // Private draws arrive in main-entity order. The caller supplies
+        // the last selected private draw, independent of unrelated fades.
+        if self.last_private != private {
             return;
         }
         let layout = self.present.get_bind_group_layout(0).into();

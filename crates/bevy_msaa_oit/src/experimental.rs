@@ -3,7 +3,7 @@
 //! variant binds a second input only on explicitly selected render views.
 
 mod rectangles;
-pub use crate::render::retained_outputs;
+pub use crate::render::{Scene as OitScene, retained_outputs};
 use crate::{MsaaOitError, render::Report};
 use bevy::{
     prelude::{Component, Entity, URect, UVec2, World},

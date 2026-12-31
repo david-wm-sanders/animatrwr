@@ -10,7 +10,7 @@ struct Settings {
     viewport: vec2<u32>,
     limit: vec2<u32>, // exclusive full-resolution end, including odd scissor sizes
     fade: f32, // positive only for the selected private surface
-    save_ink: u32, // opaque partner of a selected fading actor
+    save_ink: u32, // save coverage before another owner reuses scratch
     near_plane: f32,
     paired: u32,
 }
@@ -149,7 +149,7 @@ struct Halo {
 fn contribution(p: vec2<u32>, style: Settings, second: bool, surface: vec2<u32>, lane: u32) -> Halo {
     // Never tint the selected actor's own body or its final contour.
     var opaque = surface;
-    if style.fade > 0. {
+    if style.fade > 0. && style.save_ink == 0u {
         if surface.y != 0u { return Halo(); }
     }
     @if(PAIR) if style.save_ink != 0u {

@@ -154,9 +154,9 @@ fn mixed_model_fade() {
 }
 
 #[test]
-#[ignore = "supervised Ultra OIT trial with the installed vanilla pair"]
+#[ignore = "supervised High or Ultra OIT trial with the installed vanilla pair"]
 fn oit_pair_fade() {
-    assert_eq!(profile(), "ultra");
+    assert!(matches!(profile().as_str(), "high" | "ultra"));
     sweep_pair(true);
 }
 
@@ -268,10 +268,10 @@ fn check_pair_route(app: &mut App, cam: Entity, mode: &str, dx: f32, partial: us
 }
 
 #[test]
-#[ignore = "supervised Ultra OIT overlap with unequal opacity and participating glass"]
+#[ignore = "supervised High or Ultra OIT overlap with unequal opacity and participating glass"]
 fn oit_pair_overlap() {
     use bevy_msaa_oit::{MsaaOitDiagnostics, MsaaOitParticipant};
-    assert_eq!(profile(), "ultra");
+    assert!(matches!(profile().as_str(), "high" | "ultra"));
     let (mut app, cam, front, back) = arrange_pair(
         "soldier_cowboy_pink",
         start_configured(true, true, SIZE, true),
@@ -295,14 +295,13 @@ fn oit_pair_overlap() {
         VoxelCameraFadeRange::new(0., 200.).unwrap(),
     ));
     let pair = frame(&mut app, cam, "oit-pair", 2);
-    assert_eq!(
-        app.world()
-            .resource::<VoxelRenderStatus>()
-            .raster(cam)
-            .unwrap()
-            .partial,
-        2
-    );
+    let status = app.world().resource::<VoxelRenderStatus>();
+    if profile() == "ultra" {
+        assert_eq!(status.raster(cam).unwrap().partial, 2);
+    } else {
+        assert!(status.standard(cam));
+        assert_eq!(status.view(cam).unwrap().compute, 2);
+    }
 
     // Exercise the mixed pipeline on the same camera with a red foreground pane.
     let glass = panel(&mut app, cam, true);

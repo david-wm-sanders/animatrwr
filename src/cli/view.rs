@@ -38,9 +38,9 @@ pub(super) struct ViewArgs {
     #[arg(long)]
     pub show_rot_cycle: bool,
 
-    /// Trial per-sample ordering for two fading actors on Ultra.
-    #[arg(long, hide = true)]
-    pub oit_pair: bool,
+    /// Trial per-sample ordering for fading actors on High or Ultra.
+    #[arg(long, alias = "oit-pair", hide = true)]
+    pub oit_fades: bool,
 
     /// Ignore the user settings file for this session.
     #[arg(long)]
@@ -76,10 +76,10 @@ impl ViewArgs {
         let requested =
             model.is_some() || self.animation.is_some() || self.time.is_some() || self.paused;
         let preferences = graphics.resolve(bevy_voxel_anim::VoxelFallback::Allow)?;
-        if self.oit_pair && !graphics.ultra() {
+        if self.oit_fades && !(graphics.ultra() || preferences.compacts_voxels()) {
             return Err(clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
-                "--oit-pair requires --graphics ultra",
+                "--oit-fades requires --graphics high or ultra",
             ));
         }
         Ok(ViewerRequest {
@@ -99,7 +99,7 @@ impl ViewArgs {
             mode: ViewerMode::Interactive {
                 window_size: self.window_size,
                 show_rot_cycle: self.show_rot_cycle,
-                oit_pair: self.oit_pair,
+                oit_fades: self.oit_fades,
                 graphics: explicit,
                 vsync: self.vsync,
                 near_camera_fade: self.near_camera_fade,

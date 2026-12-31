@@ -223,7 +223,7 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: None,
                 show_rot_cycle: false,
-                oit_pair: false,
+                oit_fades: false,
                 graphics: None,
                 vsync: None,
                 near_camera_fade: None,
@@ -251,7 +251,7 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: Some((800, 600)),
                 show_rot_cycle: true,
-                oit_pair: false,
+                oit_fades: false,
                 graphics: None,
                 vsync: None,
                 near_camera_fade: None,
@@ -261,13 +261,31 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
 }
 
 #[test]
-fn pair_trial_is_exclusive_to_the_ultra_viewer() {
-    let request = viewer("view --graphics ultra --oit-pair");
-    assert!(matches!(
-        request.mode,
-        ViewerMode::Interactive { oit_pair: true, .. }
-    ));
-    for args in ["view --graphics high", "benchmark --graphics ultra"] {
+fn fade_trial_is_exclusive_to_high_and_ultra_viewers() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("media/packages")).unwrap();
+    for (args, enabled) in [
+        ("view --graphics ultra --oit-pair", true),
+        ("view --graphics high --oit-fades", true),
+        ("view --graphics ultra", false),
+        ("view --graphics high", false),
+    ] {
+        let mut request = viewer(args);
+        request.package.discovery.rwr_dir = Some(root.path().into());
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut request);
+        crate::prepare_viewer(&mut app, &request).unwrap();
+        assert_eq!(
+            app.world()
+                .contains_resource::<animatrwr::plugins::viewer::OitFadeTrial>(),
+            enabled
+        );
+    }
+    for args in [
+        "view --graphics medium",
+        "view --graphics low",
+        "benchmark --graphics ultra",
+    ] {
         assert!(parse_from(format!("animatrwr {args} --oit-pair").split_whitespace()).is_err());
     }
 }

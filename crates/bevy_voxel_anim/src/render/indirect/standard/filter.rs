@@ -124,7 +124,7 @@ fn storage(device: &RenderDevice, size: u64) -> Buffer {
     device.create_buffer(&BufferDescriptor {
         label: Some("Standard samples"),
         size,
-        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     })
 }
