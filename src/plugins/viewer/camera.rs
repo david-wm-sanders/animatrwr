@@ -140,7 +140,17 @@ fn switch_controller(
             transform.translation = center + offset;
             transform.look_at(center, Vec3::Y);
             if let Projection::Perspective(perspective) = &mut *projection {
+                // Orbit scales the near plane with anchor distance. The free
+                // camera must still see nearby actors after a long zoom out.
+                #[cfg(feature = "ultra-fade-trace-cpu")]
+                let orbit_near = perspective.near;
+                perspective.near = PerspectiveProjection::default().near;
                 perspective.far = distance * 4.0;
+                #[cfg(feature = "ultra-fade-trace-cpu")]
+                info!(
+                    "ultra-fade grid camera={entity} near={} far={} fov={} orbit_near={orbit_near}",
+                    perspective.near, perspective.far, perspective.fov
+                );
             }
             commands
                 .entity(entity)

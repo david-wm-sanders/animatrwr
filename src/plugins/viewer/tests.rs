@@ -1390,6 +1390,37 @@ fn automated_grid_requests_coalesce_and_never_write_keyboard_state() {
 }
 
 #[test]
+fn grid_resets_the_orbit_near_plane_before_rendering() {
+    use bevy::camera::CameraProjection;
+    use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
+
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    let (camera, mut orbit) = world
+        .query::<(Entity, &mut PanOrbitCamera)>()
+        .single_mut(world)
+        .unwrap();
+    // A distant orbit left the first grid visit clipping at 761 units.
+    orbit.last_anchor_depth = -15_220.0;
+    world.run_schedule(PreUpdate);
+    assert!(
+        matches!(world.get::<Projection>(camera), Some(Projection::Perspective(p)) if p.near > 760.0)
+    );
+
+    for _ in 0..2 {
+        press_shortcut(world, KeyCode::KeyX);
+        let Some(Projection::Perspective(p)) = world.get::<Projection>(camera) else {
+            panic!("expected perspective");
+        };
+        assert!((p.near - 0.1).abs() < f32::EPSILON);
+        // A point halfway through the default fade must survive depth clipping.
+        let clip = p.get_clip_from_view() * Vec4::new(0., 0., -22.5, 1.);
+        assert!(0. < clip.z && clip.z <= clip.w);
+        press_shortcut(world, KeyCode::KeyX);
+    }
+}
+
+#[test]
 fn viewer_loads_fallback_and_round_trips_the_grid() {
     let mut app = viewer_with_catalog();
     app.update();
