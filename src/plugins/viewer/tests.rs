@@ -352,6 +352,36 @@ fn grid_defers_poses_except_for_stick_overlays_and_single_view() {
     assert_eq!(count::<PoseEvaluationPolicy>(world), 0);
 }
 
+#[cfg(feature = "ultra-fade-trace-cpu")]
+#[test]
+fn fade_trace_labels_follow_grid_reentry_without_naming_the_roots() {
+    use super::stress_test::StressTestState;
+    use bevy_voxel_anim::diagnostics::UltraFadeTraceLabels;
+    // The fixture deliberately shares one asset between two catalogue entries.
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    for _ in 0..2 {
+        press_shortcut(world, KeyCode::KeyX);
+        world.run_schedule(PostUpdate);
+        let labels = &world.resource::<UltraFadeTraceLabels>().0;
+        assert_eq!(labels.len(), 2);
+        for (index, name) in ["first", "second"].into_iter().enumerate() {
+            let root = world
+                .resource::<StressTestState>()
+                .character(index)
+                .unwrap();
+            assert_eq!(labels[&root], name);
+            assert!(world.get::<Name>(root).is_none());
+        }
+        press_shortcut(world, KeyCode::KeyX);
+        world.run_schedule(PostUpdate);
+        let labels = &world.resource::<UltraFadeTraceLabels>().0;
+        let root = world.resource::<ViewerSelection>().character.unwrap();
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[&root], "second");
+    }
+}
+
 #[test]
 fn repeated_models_reuse_one_buffer_across_single_and_grid_views() {
     let mut app = viewer_with_catalog();

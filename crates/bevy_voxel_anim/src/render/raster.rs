@@ -6,6 +6,8 @@ mod capacity;
 mod layout;
 mod pass;
 mod pipelines;
+#[cfg(feature = "ultra-fade-trace-cpu")]
+mod trace;
 
 use super::{BillboardBuffers, BillboardDraw, Character, characters::CharacterTable};
 use crate::{VoxelPath, VoxelViewReport, point_pool::Uploads};
@@ -133,6 +135,8 @@ fn extract(
 
 #[derive(Resource, Default)]
 pub(super) struct Views {
+    #[cfg(feature = "ultra-fade-trace-cpu")]
+    trace: trace::Trace,
     #[cfg(test)]
     test_group_limit: Option<u32>,
     #[cfg(test)]
@@ -251,6 +255,7 @@ impl Inputs<'_, '_> {
         visible: &RenderVisibleEntities,
         buffers: &BillboardBuffers,
         pose_bytes: u64,
+        #[cfg(feature = "ultra-fade-trace-cpu")] mut sample: Option<&mut trace::Sample>,
     ) -> Result<Partition, Issue> {
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
         // A depth tie goes to the larger packed rank. Visibility iteration
@@ -287,7 +292,12 @@ impl Inputs<'_, '_> {
                 return Err(Issue::Pending);
             }
             let count = u32::try_from(b.points.point_count()).map_err(|_| Issue::Extent)?;
-            match factors.get(&entity).copied() {
+            let factor = factors.get(&entity).copied();
+            #[cfg(feature = "ultra-fade-trace-cpu")]
+            if let Some(target) = sample.as_deref_mut().filter(|s| s.draw == entity) {
+                target.route(factor, &counts, slot, row.point_offset, count);
+            }
+            match factor {
                 Some(0.) => hidden += 1,
                 Some(alpha) if alpha < 1. => {
                     // A second intersecting partial surface requires shared ordering.
@@ -453,17 +463,17 @@ impl Views {
             return Err(Issue::Subject);
         }
         let buffers = inputs.draws.get(draw).map_err(|_| Issue::Pending)?;
-        let points = &inputs
-            .pages
-            .get(buffers.points.id())
-            .ok_or(Issue::Pending)?
-            .buffer;
-        let poses = &inputs
-            .pages
-            .get(&buffers.poses)
-            .ok_or(Issue::Pending)?
-            .buffer;
-        let batch = inputs.partition(id, visible, buffers, poses.size())?;
+        let pages = &inputs.pages;
+        let points = &pages.get(buffers.points.id()).ok_or(Issue::Pending)?.buffer;
+        let poses = &pages.get(&buffers.poses).ok_or(Issue::Pending)?.buffer;
+        let batch = inputs.partition(
+            id,
+            visible,
+            buffers,
+            poses.size(),
+            #[cfg(feature = "ultra-fade-trace-cpu")]
+            self.trace.samples.get_mut(&id),
+        )?;
         let selection = capture.map_or(batch.selection, |photo| {
             super::glow::Owners::photograph(photo, 0)
         });
@@ -616,6 +626,11 @@ impl Layers {
 }
 
 pub(super) fn register(app: &mut App) {
+    #[cfg(feature = "ultra-fade-trace-cpu")]
+    app.sub_app_mut(RenderApp).add_systems(
+        ExtractSchedule,
+        trace::extract.after(crate::VoxelStatusPublished),
+    );
     app.sub_app_mut(RenderApp)
         .init_resource::<Requests>()
         .init_gpu_resource::<Views>()

@@ -63,9 +63,16 @@ impl CameraCapsule {
         }
     }
 
+    pub(crate) fn axis(self, world: &GlobalTransform) -> [Vec3; 2] {
+        [
+            world.transform_point(self.start),
+            world.transform_point(self.end),
+        ]
+    }
+
     pub(crate) fn distance(self, world: &GlobalTransform, camera: Vec3) -> f32 {
-        let start = world.transform_point(self.start);
-        let segment = world.transform_point(self.end) - start;
+        let [start, end] = self.axis(world);
+        let segment = end - start;
         let delta = camera - start;
         let length = segment.length_squared();
         let t = if length > 0. {

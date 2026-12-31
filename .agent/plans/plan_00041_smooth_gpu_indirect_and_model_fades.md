@@ -1,8 +1,8 @@
 # animatrwr — Smooth GPU-indirect fading and model-specific distances
 
-**Status** — Proposed · Follow-up to [Plan 39](archive/plan_00039_compute_camera_fade.md#review-log) · Reference `937cb95`
+**Status** — Stage 1 in progress · Follow-up to [Plan 39](archive/plan_00039_compute_camera_fade.md#review-log) · Reference `937cb95`
 
-**Handover** — Investigate [intermittent near-camera popping in Ultra LAB BENCH](#high-versus-ultra-near-camera-pop). The skeleton remained visible and neither resizing nor switching fullscreen restored the voxels or fade. Next, trace one actor from the camera distance calculation to the completed Ultra frame. Keep High as the control and retain the signed-off 15–30 unit range.
+**Handover** — Investigate [intermittent near-camera popping in Ultra LAB BENCH](#high-versus-ultra-near-camera-pop). Leaving and re-entering the grid restored fading once in the same process. The initial Full traces were healthy. Compare [Baseline, CPU and Full](#ultra-fade-trace) to see whether instrumentation affects reproduction. Keep High as the control and retain the signed-off 15–30 unit range.
 
 Can Medium's GPU-built indirect path blend nearby characters smoothly while keeping the rest of the scene on GPU submission? Separately, can large models fade early enough to hide near-plane clipping without making small characters disappear too soon?
 
@@ -12,7 +12,7 @@ Keep the signed-off viewer defaults until each experiment earns adoption. Either
 
 | Stage | Question | Status |
 | --- | --- | --- |
-| [1](#stage-1--establish-controls) | Does Ultra pop more than High, and can we separate clipping from blending and grain? | Next |
+| [1](#stage-1--establish-controls) | Does Ultra pop more than High, and can we separate clipping from blending and grain? | [Instrumenting Ultra](#ultra-fade-trace) |
 | [2](#stage-2--smooth-gpu-built-indirect-fading) | Can a private surface replace exactly one opaque actor? | Pending · Checkpoint A |
 | [3](#stage-3--model-specific-fade-distances) | Which stable distance rule helps oversized models? | Pending · Checkpoint B |
 | [4](#stage-4--verify-interactions) | Which changes are safe to adopt together? | Pending · Checkpoint C |
@@ -33,7 +33,8 @@ During [Plan 46’s glow review](archive/plan_00046_enhanced_outlines.md#viewer-
 
 - [x] Compare the cut with the [CPU skeleton overlay](../../src/plugins/viewer/debug.rs). The user enabled G and reported that the skeleton remained visible as the voxels popped. The screenshot shows green segments extending through the empty area above the surviving pink leg. The black contour and cyan glow follow the remaining voxels. This weakens the whole-character clipping explanation. Joint depths and GPU point coverage remain unmeasured.
 - [x] Try resizing the window and entering and leaving fullscreen during a failure. The user reported that neither restored missing voxels or visible fading. A simple projected-size threshold is less likely. The affected points' actual tile spans were not measured, so a bin transition remains unverified.
-- [ ] Compare fresh launches and repeated passes within one launch. Freeze the same grid cell, model, clip time and camera transform on a working and failing run. Include the first frames after entering the grid and replay on High. Record backend, frame, visible actor count and effective route.
+- [x] The user observed one recovery after leaving and re-entering LAB BENCH without restarting the application. The exact camera path and pose were not matched. Repeated switching as a trigger remains unconfirmed.
+- [ ] Compare two passes through the same actor before switching, then repeat after X → single view → X. The [grid](../../src/plugins/viewer/stress_test.rs) respawns the actors and [pose slots](../../crates/bevy_voxel_anim/src/poses.rs) can be reused. The [camera](../../src/plugins/viewer/camera.rs) keeps its entity but resets its controller and transform. Match by model, grid cell, clip time and camera transform. Compare draw IDs, pose slots, point offsets, opacity and route across entries. Changed IDs alone are expected. Repeat on High and across fresh launches if needed.
 - [ ] At a fixed camera position verify the [live toggle](../../src/plugins/viewer/ui/tools/menu/settings.rs) reaches the active camera and its [extracted requests](../../crates/bevy_voxel_anim/src/render/surface.rs). Log the foreground model, main and render entity IDs, transformed bind axis, distance, range and opacity. At 22.5 units the [default curve](../../crates/bevy_voxel_anim/src/proximity.rs) predicts 50% with fading enabled and full opacity with it disabled. At or beyond 30 units both settings look identical even if a limb clips. Repeat on the second actor and toggle glow separately.
 - [ ] Follow the same draw into Ultra. Match its opaque, private or hidden assignment to the [completed camera report](../../crates/bevy_voxel_anim/src/render/raster.rs) by camera, generation and frame. The [viewer log](../../src/plugins/viewer/camera.rs) reports route or issue changes, so a stable route can conceal changes in the partial and hidden counts. Verify actor identity as well as totals. Check for fallback or a duplicate opaque copy. Compare background-only, opaque and faded samples at the same pixel.
 - [ ] If the actor takes the expected route, trace a missing torso point and a surviving leg point on the same draw. Compare CPU and GPU posed positions, [projected bounds](../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl), fine tile count, [regional or global bin membership](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) and raw winners. Ultra routes footprints covering more than 64 fine tiles through larger bins. Check whether the loss follows that boundary before attributing it to fading.
@@ -41,6 +42,48 @@ During [Plan 46’s glow review](archive/plan_00046_enhanced_outlines.md#viewer-
 - [ ] Replay [the moving sweep](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs) at identical camera positions on High and Ultra. Start paused with glow off, using the cowboy and snowman over the unit-scale panda. Repeat with animation, glow and normal-speed grid travel. Record frame times to distinguish a missed intermediate view from a different image at the same position.
 - [ ] At the first disagreement, compare the camera fade factor, private and opaque membership, effective path and fallback reason. Capture the adjacent opaque, faded and rear-only frames. Check whether linear colour follows the expected opacity even when the winning voxel changes.
 - [ ] If only Ultra changes winners early, compare [projected coverage and near-plane rejection](../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl) with High’s hardware coverage. Check large-square regional bins against direct traversal. If winners match but blending differs, inspect [private presentation](../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl) and compare with `7f8d438` before deferred resolves. If both routes clip together, carry the example into [Stage 3](#stage-3--model-specific-fade-distances).
+
+### Ultra fade trace
+
+Working tree on `ce75158`. Keep the interactive [trace](../../crates/bevy_voxel_anim/src/render/raster/trace.rs) opt-in and independent of the offline `visibility-probe` feature. Exclude it from performance measurements. Retire the diagnostic once the failure is understood and a smaller regression test covers its cause.
+
+- [x] Record the nearest character on each Ultra viewer camera, including proximity-hidden and frustum-culled draws. Compare the expected opacity with the factor that reaches partitioning, the pose slot and the dense point range. Join to the previous frame's completed report after publication.
+- [x] Sample GPU projection records, tile status, the private opacity uniform and raw winning samples asynchronously. Allow one mapping in flight. Keep the rendering shaders unchanged.
+- [x] Validate the trace against a known opaque → partial → hidden → opaque transition and compare captures against Plan 46.
+- [x] Separate CPU routing diagnostics from extra GPU work. Look up names by root from the viewer catalogue and current grid or selection, leaving character archetypes unchanged. Two roots can share a model asset.
+- [ ] Compare matched launches in each mode. Record failures per fresh launch separately from re-entries in the same process. Keep camera route, actor, settings and backend consistent. An intermittent failure can disappear by chance.
+- [ ] Compare a failing interactive grid trace with a healthy launch. Establish whether the first divergence is in pose, projection, actor assignment or presentation before changing rendering.
+
+**Interactive capture.** From the repository root, run once per launch in PowerShell. Press X, approach the cowboy and hold the camera still for a second if the defect appears. Keep logging through the next grid entry. The `Stress test enabled` and `Stress test disabled` lines separate attempts within one log. An instance launched before the trace build cannot emit these diagnostic samples.
+
+| [Launcher](../../scripts/Trace-UltraFade.ps1) | Cargo feature | What changes |
+| --- | --- | --- |
+| `.\scripts\Trace-UltraFade.ps1 -Mode Baseline` | No trace feature | Ordinary Ultra viewer with the same PowerShell console logging |
+| `.\scripts\Trace-UltraFade.ps1 -Mode CPU` | `ultra-fade-trace-cpu` | Adds model lookup, camera and draw extraction, partition and report logs |
+| `.\scripts\Trace-UltraFade.ps1 -Mode Full` (default) | `ultra-fade-trace` | Adds [GPU readbacks](../../crates/bevy_voxel_anim/src/render/raster/trace/readback.rs) to CPU mode |
+
+The launcher starts `view soldier_cowboy_pink -a running --graphics ultra` and mirrors both output streams to `target/ultra-fade-<mode>-*.log`. Use `-Paused` for a fixed pose or `-DryRun` to preview the command and path. The older logs without a mode in their filenames used the original Full trace, which attached a `Name` component to grid roots.
+
+**Instrumentation effects.** The initial 15 traced Vulkan launches contained 580 GPU samples with status zero. All 384 paired private opacity values agreed with the CPU log to its four decimal places. One busy sample skipped GPU capture. No failing launch was reported in this set. The [extra buffer usages and copies](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) in Full can change GPU transitions and timing. The mapping is asynchronous and does not gate the next frame. All three builds retain Ultra's normal adaptive capacity feedback. If Baseline fails, try CPU on the same route. If CPU also fails, compare the actor and route with Full before attributing the difference to readbacks.
+
+Match `ultra-fade` lines by `sample` and `view`. The nearest actor within 60 units (or the configured outer distance if greater) can change during travel. Capture on actor, enablement and fade phase changes, otherwise every 250 ms. Compare `expected_alpha`, `partition`, `private_alpha` and the completed report. A pending route can fall back before submission. A hidden actor has no GPU draw. `gpu=busy` skips a readback.
+
+The readback samples the first 8,192 projection records at most and up to 16 strips of 32 tiles of raw MSAA winners, capped at 1,245,192 bytes including the header. `oversized` counts projected bounds spanning over 64 fine tiles. `sampled_wins` counts the actor's winning samples inside those strips before colour composition. Zero sampled wins can miss a small silhouette. The uniform proves the uploaded opacity, not the final blended colour.
+
+**Vulkan control.** Build with `cargo test --locked -p animatrwr --features ultra-fade-trace --lib --no-run`. Run the exact `plugins::viewer::tests::offscreen::colour::raster::raster_fade` test with [Plan 46 supervision](archive/plan_00046_enhanced_outlines.md#6d--regression-checks-and-adoption), 4,866 MiB peak including staging, 0 MiB resize and 2,048 MiB reserve. The first attempt traced an explicitly hidden actor at the same position. Filter by inherited visibility while retaining actors hidden by proximity. In `target/gpu-benchmark/41-trace-b` all six 800 × 600 RGBA hashes matched `46ze/vulkan-ultra-hd-travel-1`. At 30 units the actor was opaque. At 22.5 units the request, private partition and GPU uniform agreed at 0.5 with 885 of 1,923 points projected and 91,461 of 131,072 sampled wins. At 15 units the report counted one hidden actor. Returning to 30 restored the original sampled counts.
+
+**Checks.** The supervised `raster_selection_fade` run in `41-trace-glow` matched all seven hashes from `46ze/vulkan-ultra-hd-fade-1`. The GPU uniform was 0.535503 against 0.5355 expected for the fixture's custom range. Both Vulkan checks recovered. These two-actor controls do not establish the cause of the intermittent full-grid failure. DX12 and the interactive comparison remain untested with the trace.
+
+`cargo fmt --all --check` and `cargo check --locked -p animatrwr` passed, including a second check with `--features bevy/dynamic_linking,ultra-fade-trace`. Strict renderer Clippy passed with `--lib --tests --features ultra-fade-trace`. With that feature, `cargo test --locked --lib` passed 297 renderer tests (137 ignored) and 222 application tests (34 ignored) using the respective package selectors.
+
+**Mode split checks on `ce75158` plus working changes.** For the three feature sets above (each with `bevy/dynamic_linking`), `cargo check --locked -p animatrwr` passed and `cargo tree -i bevy_voxel_anim -e features` confirmed the intended feature graph. Launcher dry runs checked the default and each named mode, model, pause flag, log prefix and invalid mode rejection. Formatting passed. The two focused runs passed five tests with none ignored. The viewer fixture verifies distinct labels on shared assets, unchanged root components and label replacement on two grid re-entries.
+
+```powershell
+cargo test --locked -p animatrwr --lib --features ultra-fade-trace-cpu -- fade_trace_labels grid_defers_poses
+cargo test --locked -p bevy_voxel_anim --lib --features ultra-fade-trace -- render::raster::trace
+```
+
+Strict renderer Clippy passed. Strict application Clippy reported existing catalogue warnings and, with `--no-deps`, existing application and test lints outside the changed lines. No new GPU run during interactive reproduction. The earlier Vulkan controls predate the mode split.
 
 ### Dithering and reach controls
 
