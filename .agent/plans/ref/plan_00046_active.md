@@ -1,6 +1,6 @@
 # Plan 46 · Active selection costs
 
-See [Stage 6B](../plan_00046_enhanced_outlines.md#6b-method) for the fixture, supervision, repeat checks and conclusions. The main series used `832553c` with test-only instrumentation on an RTX 5070 Ti, driver 617.42. These are paused scenes with two, 274 or 211 visible actors. The two 4K Vulkan High repeats are reported separately in the plan.
+See [Stage 6B](../archive/plan_00046_enhanced_outlines.md#6b-method) for the fixture, supervision, repeat checks and conclusions. The main series used `832553c` with test-only instrumentation on an RTX 5070 Ti, driver 617.42. These are paused scenes with two, 274 or 211 visible actors. The two 4K Vulkan High repeats are reported separately in the plan.
 
 ## Serial host timing and storage
 

@@ -84,7 +84,7 @@ Explicit `--graphics` and `--window-size` override saved choices for one launch.
 
 In Appearance, **Selection glow** cycles between Off (default), Cyan and Dark contrast. On High and Ultra a steady halo follows the selected model into interactive LAB BENCH. Try Dark contrast against pale backgrounds. Other profiles remember the choice without drawing the halo.
 
-The glow grows from 5 px at range to 15 px up close. Adjust both radii in half-pixel steps or set them equal for a fixed radius. **Reset glow radii** restores both defaults. In `[outlines]`, set `selection_glow` to `"off"`, `"cyan"` or `"dark"`. The default `glow_range = [5.0, 15.0]` lists the distant radius first. Both values must be between 1 and 16 px, with the distant radius no larger than the close one.
+The glow grows from 4 px at range to 16 px up close. It eases between these radii as one world unit grows from 1 to 6 physical pixels on screen. Adjust both radii in half-pixel steps or set them equal for a fixed radius. **Reset glow radii** restores both defaults. In `[outlines]`, set `selection_glow` to `"off"`, `"cyan"` or `"dark"`. The default `glow_range = [4.0, 16.0]` lists the distant radius first. Both values must be between 1 and 16 px, with the distant radius no larger than the close one.
 
 Timed benchmarks and CLI exports ignore viewer settings. F12 freezes the viewer’s active selection glow, outline colour, visibility, thickness and Standard pixel limits on a transparent background.
 

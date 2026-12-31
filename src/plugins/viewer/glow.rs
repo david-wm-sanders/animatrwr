@@ -25,8 +25,10 @@ pub(super) fn register(app: &mut App) {
 // Use the same rest centre as the orbit controller. Animated bounds would
 // make the radius pulse as the character runs, even with a fixed camera.
 fn radius(range: GlowRange, pixels_per_unit: f32) -> f32 {
+    const FAR: f32 = 1.;
+    const NEAR: f32 = 6.;
     let [far, near] = range.radii();
-    let t = ((pixels_per_unit - 0.5) / 2.).clamp(0., 1.);
+    let t = ((pixels_per_unit - FAR) / (NEAR - FAR)).clamp(0., 1.);
     far + (near - far) * t * t * (3. - 2. * t)
 }
 
@@ -114,7 +116,15 @@ fn same_style(a: VoxelSelectionGlow, b: VoxelSelectionGlow) -> bool {
 
 #[test]
 fn radius_eases_between_the_distant_and_near_limits() {
-    for (scale, expected) in [(0.3, 5.), (0.5, 5.), (1.5, 10.), (2.5, 15.), (100., 15.)] {
+    for (scale, expected) in [
+        (0.3, 4.),
+        (1., 4.),
+        (2.25, 5.875),
+        (3.5, 10.),
+        (4.75, 14.125),
+        (6., 16.),
+        (100., 16.),
+    ] {
         assert!((radius(GlowRange::default(), scale) - expected).abs() < f32::EPSILON);
         assert!((radius(GlowRange::new(8., 8.).unwrap(), scale) - 8.).abs() < f32::EPSILON);
     }

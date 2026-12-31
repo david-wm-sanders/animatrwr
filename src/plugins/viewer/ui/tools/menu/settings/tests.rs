@@ -77,9 +77,10 @@ fn glow_sliders_preview_clamp_save_and_reset_together() {
         hotkey(app);
         press(app, Action::Tab(Category::Appearance));
     };
-    let defaults = GlowRange::new(5., 15.).unwrap();
+    let defaults = GlowRange::new(4., 16.).unwrap();
     assert_eq!(live(&app), defaults);
     open(&mut app);
+    change(&mut app, SliderField::GlowMaximum, 15.);
     change(&mut app, SliderField::GlowMinimum, 16.);
     assert_eq!(live(&app), GlowRange::new(15., 15.).unwrap());
     press(&mut app, Action::Cancel);
@@ -87,7 +88,7 @@ fn glow_sliders_preview_clamp_save_and_reset_together() {
     assert!(!path.exists());
     open(&mut app);
     change(&mut app, SliderField::GlowMaximum, 1.);
-    assert_eq!(live(&app), GlowRange::new(5., 5.).unwrap());
+    assert_eq!(live(&app), GlowRange::new(4., 4.).unwrap());
     change(&mut app, SliderField::GlowMaximum, 16.);
     change(&mut app, SliderField::GlowMinimum, 6.4);
     let expected = GlowRange::new(6.5, 16.).unwrap();

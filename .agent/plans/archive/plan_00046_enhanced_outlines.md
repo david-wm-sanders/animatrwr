@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [6C.1](#6c1d-results) approved and integrated. [6D production checks](#6d--regression-checks-and-adoption) passed for High and Ultra. Review the viewer and defaults at Checkpoint C. One intermittent skeleton-only failure remains unexplained. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
+**Handover** — Complete · Checkpoint C approved. Ship the opt-in [4–16 px selection glow](#viewer-glow-scaling-trial) on High and Ultra. Investigate [intermittent Ultra LAB BENCH popping in Plan 41](../plan_00041_smooth_gpu_indirect_and_model_fades.md#high-versus-ultra-near-camera-pop). One [skeleton-only export failure](#6d--regression-checks-and-adoption) remains unexplained. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -11,31 +11,31 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
 | 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Complete · Checkpoint B approved |
-| 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Complete · Ready for review |
+| 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Complete · [Export checks](#stage-4-evidence) |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Complete · Viewer review passed |
-| 6A | [Production blending and disabled baseline](#6a--production-blending-and-disabled-baseline) | Complete · Proceed to 6B |
+| 6A | [Production blending and disabled baseline](#6a--production-blending-and-disabled-baseline) | Complete · [Results](#6a-evidence) |
 | 6B | [Active effects](#6b--active-effects) | Complete · [Results](#6b-results) |
 | 6C | [Optimisation and recovery](#6c--optimisation-and-recovery) | Complete · [Results](#6c-results) |
 | 6C.1 | [Deferred MSAA resolve](#6c1--deferred-msaa-resolve) | [Complete](#6c1d-results) · Deferred resolves approved |
-| 6D | [Regression checks and adoption](#6d--regression-checks-and-adoption) | Automated checks complete · Checkpoint C pending |
+| 6D | [Regression checks and adoption](#6d--regression-checks-and-adoption) | Complete · Checkpoint C approved |
 
 ## Stage 1 — Recover the visual reference
 
-- [x] Trace [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results), its historical fixtures and the remaining [contour shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl). Identify which glow code still compiles in the shipping pipelines. Use the retired experiment revision only to recover missing evidence.
+- [x] Trace [Plan 33](plan_00033_screen_space_outlines.md#stage-10-results), its historical fixtures and the remaining [contour shader](../../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl). Identify which glow code still compiles in the shipping pipelines. Use the retired experiment revision only to recover missing evidence.
 - [x] Freeze a cowboy, panda, overlapping pair and a distant LAB BENCH selection. Save Standard references with pose, camera, dimensions, backend and decoded RGBA hashes. Include a bright background and a dark one.
 - [x] Compare a solid selection halo, a soft glow and a short damage pulse. Propose the first effect, screen width and behaviour through a partially faded actor for Checkpoint A.
 
-**Checkpoint A approved** — Start with a steady per-character selection glow on High and Ultra. Keep the existing graphics profiles in [Plan 27](plan_00027_point_cloud_render_strategies.md#25d--review-promotion).
+**Checkpoint A approved** — Start with a steady per-character selection glow on High and Ultra. Keep the existing graphics profiles in [Plan 27](../plan_00027_point_cloud_render_strategies.md#25d--review-promotion).
 
 ### Stage 1 evidence
 
-All 12 original PNGs in `renders/glow-2bffe5c/` matched the [Plan 33 SHA-256 records](ref/plan_00033_glow_captures.csv) using `Get-FileHash`. No rebuild needed. The approved wide effect C used half-resolution Euclidean jump flooding, Gaussian falloff, separable blur and bilinear reconstruction. [Plan 33's final cost comparison](archive/plan_00033_screen_space_outlines.md#stage-10-results) excluded that effect.
+All 12 original PNGs in `renders/glow-2bffe5c/` matched the [Plan 33 SHA-256 records](../ref/plan_00033_glow_captures.csv) using `Get-FileHash`. No rebuild needed. The approved wide effect C used half-resolution Euclidean jump flooding, Gaussian falloff, separable blur and bilinear reconstruction. [Plan 33's final cost comparison](plan_00033_screen_space_outlines.md#stage-10-results) excluded that effect.
 
-[High](../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) and [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) both select `RINGS` and `VIEW_BATCH` without `GLOW`. The [remaining shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) has a small local five-tap blur branch. The batched style uses the glow word for crease strength. The [binding tests](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/bindings.rs) still exercise non-batched variants. Turning on a flag alone cannot restore C.
+[High](../../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) and [Ultra](../../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) both select `RINGS` and `VIEW_BATCH` without `GLOW`. The [remaining shader](../../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) has a small local five-tap blur branch. The batched style uses the glow word for crease strength. The [binding tests](../../../crates/bevy_voxel_anim/src/render/raster/tests/scale/bindings.rs) still exercise non-batched variants. Turning on a flag alone cannot restore C.
 
 ### Visual comparison
 
-The [capture fixture](ref/plan_00046_capture.rs) freezes the real offscreen viewer in `game/vanilla` with local `running` at 0.20 s. High and Ultra each rendered 14 RGBA8 frames per backend at 800 × 600, 4× MSAA and 45° vertical FOV on an RTX 5070 Ti. Both backgrounds use sRGB, dark `#21232c` and light `#efebde`. The HUD is hidden.
+The [capture fixture](../ref/plan_00046_capture.rs) freezes the real offscreen viewer in `game/vanilla` with local `running` at 0.20 s. High and Ultra each rendered 14 RGBA8 frames per backend at 800 × 600, 4× MSAA and 45° vertical FOV on an RTX 5070 Ti. Both backgrounds use sRGB, dark `#21232c` and light `#efebde`. The HUD is hidden.
 
 | Scene | Camera and actor positions | Review finding |
 | --- | --- | --- |
@@ -43,9 +43,9 @@ The [capture fixture](ref/plan_00046_capture.rs) freezes the real offscreen view
 | Overlap | Same camera. Cowboy (−9, 0, 0), panda (10, 0, −34). Capture both and each alone. | Select the rear panda and vary front opacity. Full strength through the cowboy would hide the separation around his hand. |
 | LAB BENCH | 274 actors, grid camera (1256.9375, 1574.5, 1256.9375), quaternion (−0.32379538, 0.35841084, 0.13412043, 0.8652803). Repeat without the cowboy at (65, 0, 65). | The 9 × 13 px selection needs a smaller radius. Compare the 4× crop with Full frame. A 6 px glow draws attention without recolouring neighbouring bodies. |
 
-All four supervised runs and the Vulkan High pilot completed both boundaries and recovered. Every readback required a complete profile report. All 28 Vulkan/DX12 pairs matched exactly within their profile. **Keep separate High and Ultra controls.** Across profiles, the cowboy differed at 11 pixels, panda 35, pair 27 and grid 2,581 of 480,000 on either background. These differences exist in Standard before any effects. Keep the [56 decoded RGBA hashes](ref/plan_00046_hashes.csv) as the baseline.
+All four supervised runs and the Vulkan High pilot completed both boundaries and recovered. Every readback required a complete profile report. All 28 Vulkan/DX12 pairs matched exactly within their profile. **Keep separate High and Ultra controls.** Across profiles, the cowboy differed at 11 pixels, panda 35, pair 27 and grid 2,581 of 480,000 on either background. These differences exist in Standard before any effects. Keep the [56 decoded RGBA hashes](../ref/plan_00046_hashes.csv) as the baseline.
 
-The [browser study](ref/plan_00046_review.html) uses resolved masks from the isolated actors and the grid difference. It previews a full-resolution ring, half-resolution Euclidean jump flood with Gaussian falloff, five-tap separable blur and bilinear reconstruction, and a 420 ms hit. It blends in linear light. The opacity slider mixes the opaque pair and the rear-only capture. This approximates ordered composition. Only the hit animates. Moving geometry, scene depth, subpixel coverage and GPU cost still need the later stages.
+The [browser study](../ref/plan_00046_review.html) uses resolved masks from the isolated actors and the grid difference. It previews a full-resolution ring, half-resolution Euclidean jump flood with Gaussian falloff, five-tap separable blur and bilinear reconstruction, and a 420 ms hit. It blends in linear light. The opacity slider mixes the opaque pair and the rear-only capture. This approximates ordered composition. Only the hit animates. Moving geometry, scene depth, subpixel coverage and GPU cost still need the later stages.
 
 **Checks.** Headless Edge passed all 32 combinations of scene, background, backend and profile. Checked Standard against captured bytes, preservation of selected bodies and the opaque foreground, the hidden endpoint, partial fade and pulse peak and return. Inspected the cowboy, bright panda, grid and both overlap selections. Regeneration reproduced the standalone page and manifest byte for byte.
 
@@ -53,7 +53,7 @@ The [browser study](ref/plan_00046_review.html) uses resolved masks from the iso
 
 ### Reproduce the review
 
-Use the [GPU supervisor](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) for one process at a time. Check existing hashes before regenerating frames. On the reviewed revision, temporarily add the following line after `mod sweep;` in [the viewer raster tests](../../src/plugins/viewer/tests/offscreen/colour/raster.rs), then remove that line after building.
+Use the [GPU supervisor](../../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) for one process at a time. Check existing hashes before regenerating frames. On the reviewed revision, temporarily add the following line after `mod sweep;` in [the viewer raster tests](../../../src/plugins/viewer/tests/offscreen/colour/raster.rs), then remove that line after building.
 
 ```rust
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_capture.rs"));
@@ -81,7 +81,7 @@ foreach ($run in 'vulkan-high-pilot','vulkan-high','vulkan-ultra','dx12-high','d
 node .agent/plans/ref/plan_00046_review.cjs $root renders/outline-46
 ```
 
-The [builder](ref/plan_00046_review.cjs) uses Node 24 built-ins and writes a fresh, self-contained `index.html` and `hashes.csv`. Compare the latter with the reference before accepting a new baseline. No server or installed game is needed for the built page.
+The [builder](../ref/plan_00046_review.cjs) uses Node 24 built-ins and writes a fresh, self-contained `index.html` and `hashes.csv`. Compare the latter with the reference before accepting a new baseline. No server or installed game is needed for the built page.
 
 ## Stage 2 — One selected actor
 
@@ -91,21 +91,21 @@ The [builder](ref/plan_00046_review.cjs) uses Node 24 built-ins and writes a fre
 
 ### Stage 2 prototype
 
-Attach [`VoxelSelectionGlow`](../../crates/bevy_voxel_anim/src/render/glow.rs) to one actor root. Default strength is 75% with a cyan tint, 12 px radius and smoothing enabled. The grid fixture sets 6 px explicitly. Removing the component, zero strength, zero radius, multiple selections or an ineligible actor leaves Standard alone. There is no new viewer control or export option.
+Attach [`VoxelSelectionGlow`](../../../crates/bevy_voxel_anim/src/render/glow.rs) to one actor root. Default strength is 75% with a cyan tint, 12 px radius and smoothing enabled. The grid fixture sets 6 px explicitly. Removing the component, zero strength, zero radius, multiple selections or an ineligible actor leaves Standard alone. There is no new viewer control or export option.
 
 1. Read the opaque Standard winners. High identifies the hardware slot and Ultra identifies the draw through its winning point. A half-resolution cell takes the nearest selected body sample among four pixels × four MSAA samples. Match its depth to the presented surface so background geometry cannot seed through an opaque wall.
-2. The [selection shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) jumps 8, 4, 2 and 1 half-texels between two pages. Gaussian falloff produces scalar coverage. The unblurred control skips both binomial passes. Stage 2 used five taps per axis and Stage 3A adopted seven. Both variants reconstruct coverage bilinearly. Neither filters scene colour.
+2. The [selection shader](../../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) jumps 8, 4, 2 and 1 half-texels between two pages. Gaussian falloff produces scalar coverage. The unblurred control skips both binomial passes. Stage 2 used five taps per axis and Stage 3A adopted seven. Both variants reconstruct coverage bilinearly. Neither filters scene colour.
 3. Convert the tint to linear RGB, premultiply by strength and multiply all four channels by coverage. Blend over the linear RGBA16F target with reverse-depth testing and no depth writes. Skip each occupied Standard sample, including exterior ink. Draw the private fade afterwards. Stage 3 will test depth boundaries and moving owners.
 
 ### Stage 2 evidence
 
-The [fixture](ref/plan_00046_capture.rs) used the Stage 1 cameras and actors. A three-frame Vulkan High pilot preceded four supervised runs of 38 captures each. All five passed the memory and recovery guards. All 76 pairs matched byte for byte across Vulkan and DX12 within their respective profiles. All 56 Standard hashes matched [Stage 1](ref/plan_00046_hashes.csv), including 48 removals and eight unselected grid controls. Each selected scene differed from Standard and its unblurred control.
+The [fixture](../ref/plan_00046_capture.rs) used the Stage 1 cameras and actors. A three-frame Vulkan High pilot preceded four supervised runs of 38 captures each. All five passed the memory and recovery guards. All 76 pairs matched byte for byte across Vulkan and DX12 within their respective profiles. All 56 Standard hashes matched [Stage 1](../ref/plan_00046_hashes.csv), including 48 removals and eight unselected grid controls. Each selected scene differed from Standard and its unblurred control.
 
 The work rectangle projects the posed bounds and adds the radius plus 8 px for filtering and alignment. Missing bounds or a camera-plane crossing conservatively use the full viewport. The two half-resolution pages use 16 bytes per half-resolution cell in total, plus a 64-byte uniform. They can grow while active. Both named allocations disappeared after each removal. Reported live allocations for the dark cowboy were about 539 kB on Vulkan and 655 kB on DX12, dropping to 9 kB and 131 kB respectively for the grid selection. These are allocator readings, not whole-device VRAM or timing results.
 
 The blur softens the steps around the hat and the distant cowboy while keeping the crease and silhouette ink sharp. The glow is subtler against light ground. The rear panda does not tint the foreground cowboy. This prototype protects **all** occupied samples, including actors behind the selection. It picks the nearest contributing depth for the filtered field. Check this conservative policy against a depth-aware reference in Stage 3.
 
-To repeat the five-tap baseline, use revision `e50f653` and follow [Stage 1](#reproduce-the-review) with `$env:RWR_46_GLOW='1'`, a fresh output root such as `target/gpu-benchmark/46b`, and expect three pilot frames and 38 frames per complete case. Inspect the `selection` log lines for positive live bytes and zero remaining after removal. Remove the temporary include and environment flag afterwards. The [GPU comparison](ref/plan_00046_selection.html) only displays captured pixels. Its builder checks the original hashes before writing a new page.
+To repeat the five-tap baseline, use revision `e50f653` and follow [Stage 1](#reproduce-the-review) with `$env:RWR_46_GLOW='1'`, a fresh output root such as `target/gpu-benchmark/46b`, and expect three pilot frames and 38 frames per complete case. Inspect the `selection` log lines for positive live bytes and zero remaining after removal. Remove the temporary include and environment flag afterwards. The [GPU comparison](../ref/plan_00046_selection.html) only displays captured pixels. Its builder checks the original hashes before writing a new page.
 
 ```powershell
 node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46b renders/outline-46-selection --selection
@@ -119,7 +119,7 @@ The release library suite passed 291 tests with 137 ignored. This includes both 
 
 ### 3A — Compare blur widths
 
-- [x] Isolate the five-, seven- and nine-tap binomial filters in the supervised [visual fixture](ref/plan_00046_capture.rs). Use the same work rectangle, scene, tint, radius and strength for all three.
+- [x] Isolate the five-, seven- and nine-tap binomial filters in the supervised [visual fixture](../ref/plan_00046_capture.rs). Use the same work rectangle, scene, tint, radius and strength for all three.
 - [x] Match five-tap captures to Stage 2 and check Standard after removing each effect. Compare Vulkan and DX12 on High and Ultra.
 - [x] Inspect the near cowboy, panda, overlap and distant grid on both backgrounds. Compare the three kernels in the offline reviewer before choosing a default.
 - [x] Adopt seven taps for the opt-in glow on High and Ultra. Verify the integrated filter against the approved images without a shader override.
@@ -136,11 +136,11 @@ The read counts cover the two blur passes only. The spread describes the filter 
 
 **Seven taps approved** — Seven taps soften the steps around the hat and shoulders. Nine spread the halo farther, most clearly in the grid, where the bright core is already small. On Vulkan High with dark ground, 307, 336 and 363 grid pixels respectively gained at least 30 green levels over Standard in the resolved RGBA8 captures. The peak increase fell from 142 to 137 to 133. This is a spatial comparison of the cyan glow, not a perceptual brightness measure. Black contours stayed distinct on both backgrounds.
 
-The [reviewer](ref/plan_00046_selection.html) opens with matched crops. Press **5**, **7** or **9** to compare full frames, **0** for Standard and **C** for crops. Magnify crops shows the hat and shoulders at 3× or the grid at 12×.
+The [reviewer](../ref/plan_00046_selection.html) opens with matched crops. Press **5**, **7** or **9** to compare full frames, **0** for Standard and **C** for crops. Magnify crops shows the hat and shoulders at 3× or the grid at 12×.
 
 **Verification** — One pilot and 12 full serial cases passed on an RTX 5070 Ti, driver 617.42. All recovered under the Stage 1 guard settings with peak sampled board growth of 662 MiB. The 32 five-tap images matched the Stage 2 hashes. All 96 post-removal images matched Stage 1 and all 96 named scratch checks returned to zero. All 48 glow pairs were byte-identical across APIs within each profile. The offline page decoded all 128 unique capture slots and opened in headless Edge. The SHA-256 of the generated `hashes.csv` was `AB836EE17E74B7671BCC1A86379364C2C5E252250605900FFD954906C65DBA44`.
 
-**Reproduction.** Temporarily include the [fixture](ref/plan_00046_capture.rs) as in [Stage 1](#reproduce-the-review) and change `radius.ceil() + 10.` to `radius.ceil() + 12.` in [the projected bounds](../../crates/bevy_voxel_anim/src/render/glow.rs) for the three-way comparison. This allows four half-resolution texels per side plus reconstruction and seed padding. Build once and revert both temporary edits. The fixture uses the embedded seven-tap shader directly and substitutes the five- and nine-tap filters only for their respective trials. Each process runs one kernel.
+**Reproduction.** Temporarily include the [fixture](../ref/plan_00046_capture.rs) as in [Stage 1](#reproduce-the-review) and change `radius.ceil() + 10.` to `radius.ceil() + 12.` in [the projected bounds](../../../crates/bevy_voxel_anim/src/render/glow.rs) for the three-way comparison. This allows four half-resolution texels per side plus reconstruction and seed padding. Build once and revert both temporary edits. The fixture uses the embedded seven-tap shader directly and substitutes the five- and nine-tap filters only for their respective trials. Each process runs one kernel.
 
 Use the same supervisor settings and game root as Stage 1 with a fresh root such as `target/gpu-benchmark/46c`. For each backend and profile, set `$env:RWR_46_TAPS` to `5`, `7` or `9` and name the case directory `<backend>-<profile>-<taps>`. Use a separate nine-tap Vulkan High pilot with `RWR_46_PILOT=1` first. Expect two pilot frames and 16 frames per full case. Compare each five-tap image with the corresponding `-blur` hash in the Stage 2 manifest. Unset both variables after testing.
 
@@ -157,9 +157,9 @@ node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46c renders/out
 - [x] Compare against independent captures of each glow with the same geometry. Reverse foreground depth and insertion order. Check separated actors, a clipped edge, removal and third-owner admission.
 - [x] Confirm single-owner captures still match 3A on High and Ultra.
 
-**Ownership** — Both producers map their visible opaque draws back to the same actor roots. High supplies the hardware slot and Ultra supplies the current raster draw index. Each view keeps the first two distinct eligible roots in entity order. Two independent [fields](../../crates/bevy_voxel_anim/src/render/glow.rs) cost one pair of half-resolution pages per selected actor. They avoid propagating a single nearest colour through the blur. A narrow nearby effect cannot displace a wider one during the distance search.
+**Ownership** — Both producers map their visible opaque draws back to the same actor roots. High supplies the hardware slot and Ultra supplies the current raster draw index. Each view keeps the first two distinct eligible roots in entity order. Two independent [fields](../../../crates/bevy_voxel_anim/src/render/glow.rs) cost one pair of half-resolution pages per selected actor. They avoid propagating a single nearest colour through the blur. A narrow nearby effect cannot displace a wider one during the distance search.
 
-Only pixels inside both rectangles need both glows. The [shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) presents the farther filtered depth first, then the nearer one, using premultiplied blending without writing depth. Equal depths put the later root on top. Each draw retains its own scissor. Standard body and ink samples remain protected.
+Only pixels inside both rectangles need both glows. The [shader](../../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) presents the farther filtered depth first, then the nearer one, using premultiplied blending without writing depth. Equal depths put the later root on top. Each draw retains its own scissor. Standard body and ink samples remain protected.
 
 **Limit** — Two is a per-view cap for this experiment. A third eligible actor can lose its halo even in a separate part of the view. A fully occluded actor can also occupy a slot. For example, if the first two roots are behind a wall, a third visible selection gets no glow. An effect falling out of the eligible set can then change the admitted pair. Review per-region admission or explicit selection priorities before supporting crowds of effects.
 
@@ -180,9 +180,9 @@ Build a fresh reviewer with `node .agent/plans/ref/plan_00046_review.cjs target/
 
 - [x] Test a crossing pair, a foreground wall and screen edges at 4× MSAA.
 - [x] Inspect pixel (389, 282) in the panda-front case on each sample. Cyan alone resolved to Standard there. Red alone gave RGB (174, 80, 6) and both gave (174, 81, 8).
-- [x] Check occlusion at each sample and prevent glow bleeding through opaque surfaces. Leave the independent translucent surfaces and [transparency requirements](../../crates/bevy_voxel_anim/docs/render-architecture.md) intact for 3D.
+- [x] Check occlusion at each sample and prevent glow bleeding through opaque surfaces. Leave the independent translucent surfaces and [transparency requirements](../../../crates/bevy_voxel_anim/docs/render-architecture.md) intact for 3D.
 
-**Method** — Freeze the Stage 3B pair at 800 × 600. Bevy's 4× colour attachment only permits rendering. After each ordinary capture, [replay the halo draws](ref/plan_00046_samples.rs) on transparent RGBA16F with the original pipeline, bindings, scissors and live depth. Extract the red and cyan contributions, scene depth and Standard ink at all 1,920,000 samples. This isolates the halo before resolve and leaves the main colour attachment alone. Compare the ordinary screenshots separately.
+**Method** — Freeze the Stage 3B pair at 800 × 600. Bevy's 4× colour attachment only permits rendering. After each ordinary capture, [replay the halo draws](../ref/plan_00046_samples.rs) on transparent RGBA16F with the original pipeline, bindings, scissors and live depth. Extract the red and cyan contributions, scene depth and Standard ink at all 1,920,000 samples. This isolates the halo before resolve and leaves the main colour attachment alone. Compare the ordinary screenshots separately.
 
 **Panda edge** — On both APIs and profiles, three samples contained ink and received neither glow. Only sample 2 was open. Its red contribution was 0.692871 alone and 0.691895 behind cyan. Cyan contributed 0.001558 both alone and over red. This explains the apparent discrepancy. The three covered samples have zero blue. The open sample starts with sRGB blue 44. Blending in linear light, averaging the four samples and encoding back to sRGB predicts the observed blue values.
 
@@ -205,8 +205,8 @@ Vulkan and DX12 matched byte for byte across all 26 frame pairs within profiles.
 
 **Reproduction** — Use the [Stage 1 procedure](#reproduce-the-review) on the 3C revision with these temporary additions. Remove the hooks after building.
 
-1. Beside the capture include, include [plan_00046_depth.rs](ref/plan_00046_depth.rs) the same way. In the capture fixture, call `selection_depth` in place of `selection_pair` with the same arguments.
-2. In [glow.rs](../../crates/bevy_voxel_anim/src/render/glow.rs), add the following module. At the end of `Pass::record`, immediately after the draw loop, call `drop(pass);` then `sample46::record(self, ctx, device, depth, ink, &group);`. Add `pub use render::glow::sample46;` beside the glow export in [lib.rs](../../crates/bevy_voxel_anim/src/lib.rs).
+1. Beside the capture include, include [plan_00046_depth.rs](../ref/plan_00046_depth.rs) the same way. In the capture fixture, call `selection_depth` in place of `selection_pair` with the same arguments.
+2. In [glow.rs](../../../crates/bevy_voxel_anim/src/render/glow.rs), add the following module. At the end of `Pass::record`, immediately after the draw loop, call `drop(pass);` then `sample46::record(self, ctx, device, depth, ink, &group);`. Add `pub use render::glow::sample46;` beside the glow export in [lib.rs](../../../crates/bevy_voxel_anim/src/lib.rs).
 
 ```rust
 /// Temporary Plan 46 sample replay.
@@ -221,11 +221,11 @@ pub mod sample46 {
 
 #### 3C.1 — Foreground glow over a background character
 
-In **Approach** (`cross-0`), the cowboy’s left hand retains its black contour but loses its red halo over the panda. [Standard contours](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) are composed before [the halo pass](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl). The halo currently discards every occupied Standard sample before depth testing can distinguish the two actors.
+In **Approach** (`cross-0`), the cowboy’s left hand retains its black contour but loses its red halo over the panda. [Standard contours](../../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) are composed before [the halo pass](../../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl). The halo currently discards every occupied Standard sample before depth testing can distinguish the two actors.
 
 - [x] Replace blanket rejection with an owner and depth check for each glow at each MSAA sample. Keep the hardware depth test against opaque geometry. Preserve the existing seven-tap blur and blending for this comparison.
 - [x] Trace the winning body or contour owner through High and Ultra. Preserve the final owner where a foreground contour replaces a different actor’s body. Account for storage and guard against a near blur tap borrowing depth across an occluder.
-- [x] Update the [sample checks](ref/plan_00046_depth.rs) to require a positive red contribution over eligible panda samples by the hand. Reverse the depth order and test both selected and unselected background actors.
+- [x] Update the [sample checks](../ref/plan_00046_depth.rs) to require a positive red contribution over eligible panda samples by the hand. Reverse the depth order and test both selected and unselected background actors.
 
 | Sample beneath a glow | Expected result |
 | --- | --- |
@@ -235,7 +235,7 @@ In **Approach** (`cross-0`), the cowboy’s left hand retains its black contour 
 | Nearer opaque wall | Block the glow on covered samples only |
 | Clear background | Preserve the existing halo |
 
-**Implementation** — High marks the two selected hardware slots and Ultra marks the two selected draw rows in the existing paint table. [Contours](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) copy the final winner’s tag, including a nearer outline replacing another actor’s body. An unselected actor has tag zero. Reversed depth in [0, 1] uses at most the low 30 bits of a positive float. The tag fits into the top two bits and [opaque presentation](../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl) removes it before converting back to float. The sample remains 8 bytes, colour and alpha stay intact and no new buffer is needed.
+**Implementation** — High marks the two selected hardware slots and Ultra marks the two selected draw rows in the existing paint table. [Contours](../../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) copy the final winner’s tag, including a nearer outline replacing another actor’s body. An unselected actor has tag zero. Reversed depth in [0, 1] uses at most the low 30 bits of a positive float. The tag fits into the top two bits and [opaque presentation](../../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl) removes it before converting back to float. The sample remains 8 bytes, colour and alpha stay intact and no new buffer is needed.
 
 Seed only where the tagged depth matches a raw body hit. This removes the separate owner lookup from both seed kernels. During blur and bilinear reconstruction use the farthest contributing seed for depth testing. A faint near tap can no longer pull a farther contribution through a wall. This conservative rule can trim a mixed-depth halo where only part of the filter footprint lies in front. The fragment shader still tests each glow independently against the final sample before blending.
 
@@ -247,7 +247,7 @@ All 30 Vulkan/DX12 frame pairs matched, as did the 32 pairs in the seven-tap con
 
 Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46i renders/outline-46-ownership --ownership target/gpu-benchmark/46h`. Headless Edge checked 72 reviewer combinations. The manifest SHA-256 was `7076F377AA83C6586CAEAD06D7878894AEE5AAC09D1B1C0B2A3636CFEDD166C3`.
 
-**Regression checks** — `cargo fmt --all --check` and `cargo clippy --offline --locked -p bevy_voxel_anim --tests -- -D warnings` passed. `cargo test --release --offline --locked -p bevy_voxel_anim --lib` passed 292 tests with 137 ignored. Ran [standard_coverage_preserves_unclaimed_colour_and_depth](../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/standard.rs) separately under the supervisor on both APIs (`46k`). All five fractional widths preserved the winning tag, colour and depth on each lane.
+**Regression checks** — `cargo fmt --all --check` and `cargo clippy --offline --locked -p bevy_voxel_anim --tests -- -D warnings` passed. `cargo test --release --offline --locked -p bevy_voxel_anim --lib` passed 292 tests with 137 ignored. Ran [standard_coverage_preserves_unclaimed_colour_and_depth](../../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/standard.rs) separately under the supervisor on both APIs (`46k`). All five fractional widths preserved the winning tag, colour and depth on each lane.
 
 #### 3C.2 — Isolate the palette
 
@@ -264,7 +264,7 @@ At native size and 3×, the red halo follows the hand over the panda on Approach
 
 **Verification** — All 72 captures passed. All 12 red/cyan pairs matched their 3C.1 hashes. The eight isolated Approach controls matched the earlier raw frames byte for byte. In the panda-only and combined frames, switching to blue reduced green and preserved red, blue and alpha. All 18 frames per profile matched across APIs. The supervisor confirmed recovery for the pilot and all four runs. Headless Edge checked 144 reviewer combinations, including full-frame pixel comparisons. Manifest SHA-256 `0DDE438350D45B3D5E2336369B239D30C4ED1315F0A69E4A106A0F7977AFC517`.
 
-**Repeat** — Include only the [capture fixture](ref/plan_00046_capture.rs) in the offscreen raster test. Build with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Run the supervised `outline_selection_reference` as in 3B with `RWR_46_PAIR=1` and `RWR_46_PALETTE=1`. Set `RWR_46_PILOT=1` for Crossing alone, then unset it for all three positions. Use a fresh output root. Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46l renders/outline-46-palette --palette`. Choose **Isolated glows** for the controls or press **0** for Standard.
+**Repeat** — Include only the [capture fixture](../ref/plan_00046_capture.rs) in the offscreen raster test. Build with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Run the supervised `outline_selection_reference` as in 3B with `RWR_46_PAIR=1` and `RWR_46_PALETTE=1`. Set `RWR_46_PILOT=1` for Crossing alone, then unset it for all three positions. Use a fresh output root. Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46l renders/outline-46-palette --palette`. Choose **Isolated glows** for the controls or press **0** for Standard.
 
 #### 3C.3 — Compare depth-weighted dominance
 
@@ -272,7 +272,7 @@ At native size and 3×, the red halo follows the hand over the panda on Approach
 - [x] For C, favour the nearer visible glow smoothly as depth separation increases. Use comparable view-space distances, keep the combined opacity fixed for the colour comparison and preserve single-glow output. A faint foreground tail should not erase a strong rear halo.
 - [x] Swap depth and insertion order. Inspect equal depths and small depth changes for abrupt colour changes, bright seams or lost separation. Apply weighting only where both glows pass 3C.1 at the same sample.
 
-**Experiment at `19bd146`** — The [trial patch](ref/plan_00046_blend.patch) keeps the two selection fields and the 3C.1 ownership checks. In their intersection the fragment shader reads the same read-only 4× scene depth attachment that hardware tests. Combine colours once only if both glows pass at that sample. Otherwise retain the independent hardware-tested draws. Outside the intersection and for single selections the existing path still applies.
+**Experiment at `19bd146`** — The [trial patch](../ref/plan_00046_blend.patch) keeps the two selection fields and the 3C.1 ownership checks. In their intersection the fragment shader reads the same read-only 4× scene depth attachment that hardware tests. Combine colours once only if both glows pass at that sample. Otherwise retain the independent hardware-tested draws. Outside the intersection and for single selections the existing path still applies.
 
 | Rule | Colour when both glows survive |
 | --- | --- |
@@ -292,13 +292,13 @@ All three use combined opacity `a + b − a × b`. For C, recover each filtered 
 | Panda in front | 20 | 195 | 27 |
 | Level roots | 22 | 192 | 20 |
 
-The [review script](ref/plan_00046_review.cjs) measures the largest red or blue step in 8-bit sRGB between horizontal or vertical neighbours over clear background. Both isolated glows must exceed 90 in their respective channels at both pixels. Crossing had 893 qualifying edges. The largest difference from A in the sum of linear red and blue was 0.00895. This sum checks opacity indirectly because the two tints each sum to one in those channels.
+The [review script](../ref/plan_00046_review.cjs) measures the largest red or blue step in 8-bit sRGB between horizontal or vertical neighbours over clear background. Both isolated glows must exceed 90 in their respective channels at both pixels. Crossing had 893 qualifying edges. The largest difference from A in the sum of linear red and blue was 0.00895. This sum checks opacity indirectly because the two tints each sum to one in those channels.
 
 **Continuity** — Moving the cowboy root ±0.1 units around Level kept C's largest step at 20. Equal root depth need not mean equal seed depth. A separate Crossing control held both fields and depth tests fixed and forced the weighting gap to −0.1, 0 and +0.1 units. Each perturbation changed at most one 8-bit level per channel from the tie. Reversing component insertion matched all 48 references across both foreground orders, three rules, two palettes and four API/profile combinations. Root IDs stayed fixed.
 
 **Verification** — The 22-frame pilot and four supervised 88-frame runs recovered. Peak sampled board growth was 488 MiB. All 72 previous palette hashes matched. Vulkan and DX12 matched byte for byte within each profile. High and Ultra have distinct source images. Headless Edge checked 336 reviewer combinations. Manifest SHA-256 `5622D7460F03FD480EF1FB4FA13BADBCC41DC72030BFDA02716EF2F24F0E18C0`. No timing claim. The wall and clipped-edge controls remain in 3C.4.
 
-**Repeat** — From the clean baseline with the [blend fixture](ref/plan_00046_blend.rs) present, run `git apply .agent/plans/ref/plan_00046_blend.patch`. It includes both temporary test hooks. Follow 3C.2's release build and supervisor procedure with `RWR_46_PAIR=1` and `RWR_46_BLEND=1` in place of the palette flag. After capture, reverse only this patch with `git apply -R .agent/plans/ref/plan_00046_blend.patch`. Build the local comparison with `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46m renders/outline-46-blending --blend`.
+**Repeat** — From the clean baseline with the [blend fixture](../ref/plan_00046_blend.rs) present, run `git apply .agent/plans/ref/plan_00046_blend.patch`. It includes both temporary test hooks. Follow 3C.2's release build and supervisor procedure with `RWR_46_PAIR=1` and `RWR_46_BLEND=1` in place of the palette flag. After capture, reverse only this patch with `git apply -R .agent/plans/ref/plan_00046_blend.patch`. Build the local comparison with `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46m renders/outline-46-blending --blend`.
 
 #### 3C.3B — Soft occlusion around the foreground silhouette
 
@@ -341,18 +341,18 @@ Headless Edge checked 1,008 combinations of scene, API, profile, palette, compar
 
 #### 3C.4 — Interactive review
 
-- [x] Extend the [reviewer](ref/plan_00046_selection.html) with matched Approach, Crossing and Exit crops. Compare the original and corrected hand overlap, then switch palettes and blend rules independently.
+- [x] Extend the [reviewer](../ref/plan_00046_selection.html) with matched Approach, Crossing and Exit crops. Compare the original and corrected hand overlap, then switch palettes and blend rules independently.
 - [x] Repeat the supervised High and Ultra checks on Vulkan and DX12. Keep the tilted wall, clipped edge, self-protection, removal and Standard controls. Record intentional differences separately from regressions.
 - [x] Review wide C2 against the occlusion controls before [3D](#3d--fading). Retain both palettes.
 
 **Review** — Open `renders/outline-46-occlusion/index.html` locally. **Hand fix** shows the original missing red rim, the owner and depth correction, then wide C2. Only the original red/cyan pairing has a historical reference. Choose **Blend rules** to compare either palette, then toggle **Tilted wall** on Approach, Crossing and Exit. Check the shoulder at Level, the reversed overlap with Panda in front and the left edge. Press 0 for Standard.
 
-**Results at `bcf744c` with the [occlusion fixture](ref/plan_00046_occlusion.rs)** — Four supervised runs produced 396 frames. All 240 matching prior hashes passed. Vulkan and DX12 agreed byte for byte within each graphics profile. All 36 removals restored Standard exactly and released the selection allocations. All runs recovered with peak sampled board growth of 491 MiB. The reviewer includes 12 verified original captures from `46h`. Headless Edge checked 1,368 combinations, including full-frame bytes and exposed wall edges in magnified crops.
+**Results at `bcf744c` with the [occlusion fixture](../ref/plan_00046_occlusion.rs)** — Four supervised runs produced 396 frames. All 240 matching prior hashes passed. Vulkan and DX12 agreed byte for byte within each graphics profile. All 36 removals restored Standard exactly and released the selection allocations. All runs recovered with peak sampled board growth of 491 MiB. The reviewer includes 12 verified original captures from `46h`. Headless Edge checked 1,368 combinations, including full-frame bytes and exposed wall edges in magnified crops.
 
 - On Approach, 2,439 samples in the glove region received the foreground red glow over the panda. Wide C2 softens the cyan band below the hand. Reversing the foreground let the panda glow reach the cowboy. Neither glow tinted its own surface or leaked from behind the nearer actor in the separated-depth scenes.
 - Both palettes preserved the solid green wall. The four-sample checks also covered partially blocked pixels. The clipped glow reached the left edge without wrapping to the right. Changing cyan to blue affected only green in the paired images. No motion, fade or performance claim.
 
-**Repeat** — Follow the [3C.3 procedure](#3c3--compare-depth-weighted-dominance) with the updated [trial patch](ref/plan_00046_blend.patch). Build with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Set `RWR_46_PAIR=1` and `RWR_46_REVIEW=1` only for the review mode. Add `RWR_46_PILOT=1` for the 22-frame pilot, then unset it for the full series. Exclude `warm-*`. The first pilot in `46p` compared the pair to itself and stopped safely. Saving the cowboy-only warm-up before enabling the panda fixed the fixture. The new pilot passed all 12 reference hashes.
+**Repeat** — Follow the [3C.3 procedure](#3c3--compare-depth-weighted-dominance) with the updated [trial patch](../ref/plan_00046_blend.patch). Build with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Set `RWR_46_PAIR=1` and `RWR_46_REVIEW=1` only for the review mode. Add `RWR_46_PILOT=1` for the 22-frame pilot, then unset it for the full series. Exclude `warm-*`. The first pilot in `46p` compared the pair to itself and stopped safely. Saving the cowboy-only warm-up before enabling the panda fixed the fixture. The new pilot passed all 12 reference hashes.
 
 After reversing the patch, run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46q renders/outline-46-occlusion --review target/gpu-benchmark/46h` with a fresh output directory. Manifest SHA-256 `252A26F8F95E0EA6FF2493AB18CF683CBB08599C5A81053A83C6C86021EEED4A`.
 
@@ -362,11 +362,11 @@ After reversing the patch, run `node .agent/plans/ref/plan_00046_review.cjs targ
 - [x] Freeze Approach and Panda in front. Vary opacity alone, then move the camera through the default 15–30 unit range. Check both palettes and opaque, partial and hidden routing.
 - [x] Measure rear glow transmission on fully covered pixels. Compare the selected foreground at the opaque boundary and inside the fade.
 
-**Finding at `5afda1b` with the wide C2 trial** — [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) and [Ultra](../../crates/bevy_voxel_anim/src/render/raster.rs) choose glow owners only from opaque draws. They present opaque ink and glows before blending the private fading surface. This attenuates the rear glow once, but removes the front selection as soon as opacity drops below one. In all 120 partial comparisons, selecting only the foreground matched Standard byte for byte and selecting both matched rear only. Changing the tint or adjusting the depth bias cannot recover a missing owner.
+**Finding at `5afda1b` with the wide C2 trial** — [High](../../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) and [Ultra](../../../crates/bevy_voxel_anim/src/render/raster.rs) choose glow owners only from opaque draws. They present opaque ink and glows before blending the private fading surface. This attenuates the rear glow once, but removes the front selection as soon as opacity drops below one. In all 120 partial comparisons, selecting only the foreground matched Standard byte for byte and selecting both matched rear only. Changing the tint or adjusting the depth bias cannot recover a missing owner.
 
 **Review** — Open `renders/outline-46-fade/index.html`. Toggle 100% and 99.3% on the fixed cowboy view. The middle GPU capture loses the red rim around the hat and glove. At 50% compare **Front only**, **Rear only** and **Both selected**. The right column is an illustrative linear-light interpolation of matched opaque and hidden screenshots, calculated after resolve. It shows a continuity target, not a measured GPU implementation. **Camera travel** captures separate opaque and hidden controls at each intermediate camera position.
 
-**Transmission** — The [fixture](ref/plan_00046_fade.rs) uses `VoxelCameraFade` on the frozen 3C.4 pair. Shift both ends of the range equally for fixed projections. For camera travel, use the default range at distances 30.25, 29.25, 26.25, 22.5, 18.75, 15.75 and 14.75 units from the cowboy's bind axis. Verify private and hidden draw counts. The [comparison](ref/plan_00046_fade.cjs) takes pixels owned by the front actor at all four opaque MSAA samples. Subtract Standard from the isolated rear selection in linear light. Divide the total by the same difference with the front hidden, requiring at least 0.08 hidden signal in the rear tint's red or blue channel per pixel.
+**Transmission** — The [fixture](../ref/plan_00046_fade.rs) uses `VoxelCameraFade` on the frozen 3C.4 pair. Shift both ends of the range equally for fixed projections. For camera travel, use the default range at distances 30.25, 29.25, 26.25, 22.5, 18.75, 15.75 and 14.75 units from the cowboy's bind axis. Verify private and hidden draw counts. The [comparison](../ref/plan_00046_fade.cjs) takes pixels owned by the front actor at all four opaque MSAA samples. Subtract Standard from the isolated rear selection in linear light. Divide the total by the same difference with the front hidden, requiring at least 0.08 hidden signal in the rear tint's red or blue channel per pixel.
 
 | Fixed view | Eligible pixels | Rear signal at 99.275% front opacity | At 50% | At 0.725% |
 | --- | ---: | ---: | ---: | ---: |
@@ -384,17 +384,17 @@ All 88 measurable cases were within 0.40 percentage points of `1 − opacity`. M
 **Approved behaviour** — A selected character keeps its glow as it moves into and out of the camera fade range on High and Ultra. The glow fades with the character. At zero opacity the character contributes no colour, glow or suppression of other glows. Its selection component stays on the root so the effect returns automatically.
 
 - [x] **Keep the owner.** Apply the same two-owner priority across opaque and partially visible actors in each view. Carry the selected root, style and camera opacity through the private surface path. Keep fading actors out of opaque depth and visibility compaction. Check a solo fade with no opaque actors as well as the pair.
-- [x] **Preserve the silhouette.** On [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), preserve the required opaque glow data before reusing the hardware attachments. On [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs), identify the private pass explicitly. Seed the fading glow from visible body samples and protect its full silhouette, including outline ink. Keep owner tags distinct across passes even when local slots coincide.
+- [x] **Preserve the silhouette.** On [High](../../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), preserve the required opaque glow data before reusing the hardware attachments. On [Ultra](../../../crates/bevy_voxel_anim/src/render/raster/pass.rs), identify the private pass explicitly. Seed the fading glow from visible body samples and protect its full silhouette, including outline ink. Keep owner tags distinct across passes even when local slots coincide.
 - [x] **Blend once.** Scale premultiplied glow colour and alpha together by camera opacity. Release wide C2's suppression of the rear halo as the nearer actor fades. Where the private surface already attenuates the rear glow, avoid applying that factor again. Preserve self-protection and opaque wall rejection at each MSAA sample. Check shared halo space outside the body as well as covered pixels.
-- [x] **Verify both directions.** Extend the [fade fixture](ref/plan_00046_fade.rs) and [comparison](ref/plan_00046_fade.cjs) to fail on loss of a measurable foreground glow. Repeat both palettes, reversed ownership and the default camera sweep on Vulkan and DX12. Compare isolated foreground glow against Standard in linear light. At 99.275% opacity it should remain close to full strength, at 50% about half, and at zero absent. Check the return to opaque for stale fields or changed priority.
+- [x] **Verify both directions.** Extend the [fade fixture](../ref/plan_00046_fade.rs) and [comparison](../ref/plan_00046_fade.cjs) to fail on loss of a measurable foreground glow. Repeat both palettes, reversed ownership and the default camera sweep on Vulkan and DX12. Compare isolated foreground glow against Standard in linear light. At 99.275% opacity it should remain close to full strength, at 50% about half, and at zero absent. Check the return to opaque for stale fields or changed priority.
 - [x] **Prepare the comparison.** Match the approved opaque wide C2 and hidden rear-only hashes. Repeat the 3D rear-transmission measurements and keep the separate Standard edge discrepancy visible. Show the previous GPU result, revised GPU result and labelled smooth reference together. Record any additional scratch storage and confirm that disabling selection releases it.
 - [x] **Advance to 3E.** The user requested motion after the fade comparison. Keep the first step and midpoint available for joint review at Checkpoint B.
 
 **Acceptance** — No abrupt halo loss or return at the fade boundaries. The rear glow still passes through fully covered pixels in proportion to foreground transparency. Unselected scenes keep their Standard appearance. The offline preview guides visual review and is not a pixel-exact shader reference.
 
-**Implementation at `b9066d1` plus working changes** — [Selection](../../crates/bevy_voxel_anim/src/render/glow.rs) assigns root priority before routing the fields. The private pass contains one character, so its winning samples identify that character directly. The opaque partner saves 16 ownership bits per half-resolution cell (four pixels × four samples), including contour ink. The two passes share no slot index. Four focused tests passed, including opaque slot zero in either priority order.
+**Implementation at `b9066d1` plus working changes** — [Selection](../../../crates/bevy_voxel_anim/src/render/glow.rs) assigns root priority before routing the fields. The private pass contains one character, so its winning samples identify that character directly. The opaque partner saves 16 ownership bits per half-resolution cell (four pixels × four samples), including contour ink. The two passes share no slot index. Four focused tests passed, including opaque slot zero in either priority order.
 
-The [ordinary shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) attenuates premultiplied colour and alpha before source-over. The [C2 trial](ref/plan_00046_blend.patch) mixes the isolated remaining glow with the full depth-weighted pair by camera opacity where both halos meet. On the fading body only the other halo can contribute. The private surface then attenuates it once.
+The [ordinary shader](../../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) attenuates premultiplied colour and alpha before source-over. The [C2 trial](../ref/plan_00046_blend.patch) mixes the isolated remaining glow with the full depth-weighted pair by camera opacity where both halos meet. On the fading body only the other halo can contribute. The private surface then attenuates it once.
 
 **Results** — The 78-frame pilot and four supervised 198-frame runs under `target/gpu-benchmark/46s` recovered. Of 744 prior captures, all 544 controls matched, including opaque, hidden, Standard and rear-only images. All 200 captures with a partially visible selected foreground changed as intended. The additional 48 controls covered return through the fade, ordinary source-over, the tilted wall and a solo fade. All three return steps matched the corresponding inbound frames byte for byte.
 
@@ -410,7 +410,7 @@ The foreground measurement uses the same 0.08 minimum linear signal as 3D, restr
 
 **Repeat** — Follow 3D's supervisor procedure with the refreshed patch and fixture. Use the saved 3D reviewer at `renders/outline-46-fade` for the original frames. Build the standalone comparison with `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46s renders/outline-46-fade-owners --fade renders/outline-46-fade`. Manifest SHA-256 `9E23D7F554FEE3174ABAB474A6683846D43A786DF62CD4EE95580337C8647921`. Edge checked 672 reviewer states. The middle column is the revised GPU output, the right column is still the smooth reference.
 
-**Unpatched checks** — Reversing the trial patch restored the checksums of all five production files. Rebuild the release test executable and run [the fade regression](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) with `raster_selection_fade --ignored --nocapture --test-threads=1` under the same supervisor for both APIs and profiles. All four runs passed and recovered under `target/gpu-benchmark/46s/ordinary-*`. All 744 original frames embedded in the comparison matched their 3D hashes.
+**Unpatched checks** — Reversing the trial patch restored the checksums of all five production files. Rebuild the release test executable and run [the fade regression](../../../src/plugins/viewer/tests/offscreen/colour/raster.rs) with `raster_selection_fade --ignored --nocapture --test-threads=1` under the same supervisor for both APIs and profiles. All four runs passed and recovered under `target/gpu-benchmark/46s/ordinary-*`. All 744 original frames embedded in the comparison matched their 3D hashes.
 
 `cargo fmt --all --check` and strict Clippy for `bevy_voxel_anim --lib --tests` passed. The renderer's release library suite passed 293 tests with 137 ignored. Broader strict Clippy still reports existing warnings in untouched `rwr_catalog` and `animatrwr` files, including `map_unwrap_or`, empty assertions, midpoint calculations and unfulfilled lint expectations.
 
@@ -420,7 +420,7 @@ The foreground measurement uses the same 0.08 minimum linear signal as 3D, restr
 - [x] Cross the actors and pan slowly. Compare identical states approached from opposite directions. Check selection transfer, removal, despawn and scratch release on High and Ultra across both APIs.
 - [x] Prepare a synchronised offline comparison. Inspect the silhouette, overlap and background for shimmer and stale fields before Checkpoint B.
 
-**Review** — Open `renders/outline-46-motion/index.html` locally. Space plays or pauses and the arrow keys step through consecutive captures. Use 6 fps to inspect contact or 30 fps for a two-second round trip. Playback speed is a review aid. The [fixture](ref/plan_00046_motion.rs) advances the viewer at 60 Hz with the same frozen `running` pose as 3D.1. The browser plays the measured states forwards then backwards without synthesising in-between frames.
+**Review** — Open `renders/outline-46-motion/index.html` locally. Space plays or pauses and the arrow keys step through consecutive captures. Use 6 fps to inspect contact or 30 fps for a two-second round trip. Playback speed is a review aid. The [fixture](../ref/plan_00046_motion.rs) advances the viewer at 60 Hz with the same frozen `running` pose as 3D.1. The browser plays the measured states forwards then backwards without synthesising in-between frames.
 
 | Sequence | Change over 30 updates | Result on High and Ultra |
 | --- | --- | --- |
@@ -432,9 +432,9 @@ The foreground measurement uses the same 0.08 minimum linear signal as 3D, restr
 
 **Slow pan** — Compare frames 8 and 9 in Overlap at 5×. At (400, 332) on Vulkan High the background stays `#21232C`. Source-over goes from `#337477` to `#239C9D`, while wide C2 goes from `#48454A` to `#368788`. The brighter cyan persists as the camera travels. Reversing the camera reproduces the same change at the same location. The sharper transition is consistent with the nearer footprint weakening as the two half-resolution fields move. This test does not isolate the cause.
 
-The [analysis](ref/plan_00046_motion.cjs) measures the largest adjacent-frame channel change per pixel where Standard stays clear at the pixel and its four neighbours. Include pixels reaching 55 in red or blue in either frame. Both blends measured 23 at p95 and 31 at p99 on both profiles and APIs. Source-over peaked at 40. Wide C2 peaked at 66, with 310 of about 468,000 observations above 40 per run (0.066%). These are screen-space changes including the intended motion. They do not measure flicker alone.
+The [analysis](../ref/plan_00046_motion.cjs) measures the largest adjacent-frame channel change per pixel where Standard stays clear at the pixel and its four neighbours. Include pixels reaching 55 in red or blue in either frame. Both blends measured 23 at p95 and 31 at p99 on both profiles and APIs. Source-over peaked at 40. Wide C2 peaked at 66, with 310 of about 468,000 observations above 40 per run (0.066%). These are screen-space changes including the intended motion. They do not measure flicker alone.
 
-**Evidence** — The Vulkan High pilot and four supervised runs on Vulkan and DX12 recovered. Peak sampled board growth was 477 MiB. All 1,488 forward states matched the reverse render byte for byte. All 312 checks against 3D.1 hashes passed. Of 768 High and Ultra image pairs across APIs, 714 matched exactly. The remaining 54 differed by one level at 78 pixels in total. The [offline reviewer](ref/plan_00046_motion.html) passed 1,572 full-frame panel comparisons in headless Edge. Manifest SHA-256 `B0F1C874E1F890B12E9C434B6175D482CF99E1DA83FE7799CB6353AE3A1C4BF0`. No timing claim. The trial hooks were removed and all five input file checksums restored.
+**Evidence** — The Vulkan High pilot and four supervised runs on Vulkan and DX12 recovered. Peak sampled board growth was 477 MiB. All 1,488 forward states matched the reverse render byte for byte. All 312 checks against 3D.1 hashes passed. Of 768 High and Ultra image pairs across APIs, 714 matched exactly. The remaining 54 differed by one level at 78 pixels in total. The [offline reviewer](../ref/plan_00046_motion.html) passed 1,572 full-frame panel comparisons in headless Edge. Manifest SHA-256 `B0F1C874E1F890B12E9C434B6175D482CF99E1DA83FE7799CB6353AE3A1C4BF0`. No timing claim. The trial hooks were removed and all five input file checksums restored.
 
 **Repeat** — Use [3C.3's temporary patch](#3c3--compare-depth-weighted-dominance) and [supervised release procedure](#reproduce-the-review) with `RWR_46_PAIR=1` and `RWR_46_MOTION=1`. Use a fresh output root in place of `46t`. Check the five-state pilot before running the four full cases. Omit the output directory from the following command for the pilot. Append `--verify` to check an existing reviewer against its inputs.
 
@@ -456,9 +456,9 @@ node .agent/plans/ref/plan_00046_motion.cjs target/gpu-benchmark/46t renders/out
 
 ### Stage 4 evidence
 
-Working tree on `0518902`. The [F12 regression](../../src/plugins/viewer/photo.rs) changed the live glow to a smaller, dimmer red one while a cyan capture was pending. The saved image retained the original cyan style. A capture owns its frozen style and waits for the matching surface and glow work. A plain draw cannot satisfy that request. The CLI uses a steady effect independent of playback and wall time. Low, Medium and skeleton-only reject `--glow`. A skeleton overlay is supported.
+Working tree on `0518902`. The [F12 regression](../../../src/plugins/viewer/photo.rs) changed the live glow to a smaller, dimmer red one while a cyan capture was pending. The saved image retained the original cyan style. A capture owns its frozen style and waits for the matching surface and glow work. A plain draw cannot satisfy that request. The CLI uses a steady effect independent of playback and wall time. Low, Medium and skeleton-only reject `--glow`. A skeleton overlay is supported.
 
-Run the [Photographrwr workflow](../skills/photographrwr/SKILL.md) with the [GPU supervisor](../skills/benchmark-lab-bench/SKILL.md). Repeat on High and Ultra with each backend. Compare against the same commands without `--glow`.
+Run the [Photographrwr workflow](../../skills/photographrwr/SKILL.md) with the [GPU supervisor](../../skills/benchmark-lab-bench/SKILL.md). Repeat on High and Ultra with each backend. Compare against the same commands without `--glow`.
 
 ```powershell
 animatrwr render shot soldier_cowboy_pink -a running -t 0.2 --size 320x240 --target 0,28,0 --distance 100 --graphics high --glow -o renders/cowboy-glow.png
@@ -479,11 +479,11 @@ All 52 supervised runs recovered, with peak sampled growth of 463 MiB. Local gua
 
 - [x] Review the glow size at range. The 6 px grid preset may be too large around a 9 × 13 px character. Compare 4, 5 and 6 px at native size in the full grid and during zoom, keeping seven taps, 75% strength and the near radius fixed. Check selection readability and separation from neighbours before choosing a distance curve.
 - [x] Review settings, per-character overrides and optional export flags together. Keep an off switch and a steady, non-flashing alternative. Check legibility without relying on hue alone.
-- [x] Use the [viewer conventions](../../docs/viewer-development.md) for actions, Feathers, localisation and validated settings. Confirm live changes and reset behaviour.
+- [x] Use the [viewer conventions](../../../docs/viewer-development.md) for actions, Feathers, localisation and validated settings. Confirm live changes and reset behaviour.
 
 ### Stage 5 range comparison
 
-At `f5a4c92` the [range fixture](ref/plan_00046_range.rs) froze the Stage 1 grid and moved the real camera towards the cowboy at 1×, 2×, 3×, 4×, 6×, 8× and 12×. Test each distant radius against Standard with the same 75% cyan and seven taps. Interpolate towards 12 px with smoothstep between 0.5 and 2.5 physical pixels per world unit at the actor's centre. Near views at 8× and 12× converged byte for byte.
+At `f5a4c92` the [range fixture](../ref/plan_00046_range.rs) froze the Stage 1 grid and moved the real camera towards the cowboy at 1×, 2×, 3×, 4×, 6×, 8× and 12×. Test each distant radius against Standard with the same 75% cyan and seven taps. Interpolate towards 12 px with smoothstep between 0.5 and 2.5 physical pixels per world unit at the actor's centre. Near views at 8× and 12× converged byte for byte.
 
 | Distant radius | Pixels changed on dark | Stronger greyscale change on dark | Stronger greyscale change on light |
 | --- | ---: | ---: | ---: |
@@ -493,9 +493,9 @@ At `f5a4c92` the [range fixture](ref/plan_00046_range.rs) froze the Stage 1 grid
 
 High full grid, 800 × 600. The last two columns count changes of at least 10 levels in a weighted greyscale estimate over encoded RGB. This compares the presets, not accessibility conformance. **Propose 5 px** for better separation than 6 px with a clearer signal than 4 px. In greyscale on pale ground even 6 px is easy to miss. Provide a darker alternative and preserve the ink silhouette.
 
-The pilot and four supervised runs recovered with at most 478 MiB sampled growth. All eight full-grid controls matched the [original hashes](ref/plan_00046_hashes.csv). Of 112 Vulkan/DX12 pairs, 88 were identical. High differed at 4, 1 and 2 pixels at 2×, 3× and 8× respectively, on both backgrounds. The signed channel differences matched the Standard control exactly at every radius. No backend difference in the added glow.
+The pilot and four supervised runs recovered with at most 478 MiB sampled growth. All eight full-grid controls matched the [original hashes](../ref/plan_00046_hashes.csv). Of 112 Vulkan/DX12 pairs, 88 were identical. High differed at 4, 1 and 2 pixels at 2×, 3× and 8× respectively, on both backgrounds. The signed channel differences matched the Standard control exactly at every radius. No backend difference in the added glow.
 
-To reproduce, use the Stage 1 include and supervisor procedure with `plan_00046_range.rs`, `cargo test --locked --offline -p animatrwr --lib --no-run` and `selection_radius_reference`. Use 4,864 MiB peak, no resize, 2,048 MiB reserve and 240 s deadline. Put the guard in `<root>/<backend>-<profile>/guard` and captures in the sibling `images` directory. Remove the temporary include after compilation. Run the [builder](ref/plan_00046_range.cjs) with the [template](ref/plan_00046_range.html) beside it.
+To reproduce, use the Stage 1 include and supervisor procedure with `plan_00046_range.rs`, `cargo test --locked --offline -p animatrwr --lib --no-run` and `selection_radius_reference`. Use 4,864 MiB peak, no resize, 2,048 MiB reserve and 240 s deadline. Put the guard in `<root>/<backend>-<profile>/guard` and captures in the sibling `images` directory. Remove the temporary include after compilation. Run the [builder](../ref/plan_00046_range.cjs) with the [template](../ref/plan_00046_range.html) beside it.
 
 ```powershell
 node .agent/plans/ref/plan_00046_range.cjs target/gpu-benchmark/46v renders/outline-46-range target/gpu-benchmark/46x
@@ -504,15 +504,15 @@ node .agent/plans/ref/plan_00046_range.cjs target/gpu-benchmark/46v renders/outl
 **Approved controls** — Add a steady selection glow to Appearance. Offer Off by default, cyan and a darker contrast choice with text labels. Use 5 px at range and 12 px up close. Keep CLI tuning as [future work](#future-work).
 
 - Use a validated setting under `[outlines]`. Support live preview, Cancel, Apply, reset and restart. Preserve the choice on unsupported profiles and explain availability in both locales. Keep it independent of colour-by-bone and the outline ink colour.
-- Track the active character in single view. When entering the interactive grid, [the viewer despawns the single actor](../../src/plugins/viewer/stress_test.rs). Resolve its grid counterpart by active catalogue index and drop stale selections on catalogue switches. Leave timed benchmarks unchanged.
+- Track the active character in single view. When entering the interactive grid, [the viewer despawns the single actor](../../../src/plugins/viewer/stress_test.rs). Resolve its grid counterpart by active catalogue index and drop stale selections on catalogue switches. Leave timed benchmarks unchanged.
 - Apply the evaluated radius to the viewer-owned `VoxelSelectionGlow` only. Respect independent per-actor overrides. F12 freezes the current style. Verify the dark alternative in greyscale on both grounds before accepting it.
 
 ### Stage 5 viewer checks
 
-The [Appearance control](../../src/plugins/viewer/ui/tools/menu/settings/widgets.rs) cycles through Off, Cyan and Dark contrast. [Selection tracking](../../src/plugins/viewer/glow.rs) uses the rest centre to avoid changing the highlight with the running pose. Standard and Ultra camera markers enable the effect. A timed benchmark preset skips the system. Classic retains the preference. A pre-existing actor glow or a changed custom style takes precedence.
+The [Appearance control](../../../src/plugins/viewer/ui/tools/menu/settings/widgets.rs) cycles through Off, Cyan and Dark contrast. [Selection tracking](../../../src/plugins/viewer/glow.rs) uses the rest centre to avoid changing the highlight with the running pose. Standard and Ultra camera markers enable the effect. A timed benchmark preset skips the system. Classic retains the preference. A pre-existing actor glow or a changed custom style takes precedence.
 
 - [x] `cargo test --locked --offline -p animatrwr --lib` passed 220 tests with 34 ignored, including separate coverage for invalid TOML, preview, cancel, pin, restart and reset in the active suite. Formatting passed. App Clippy with warnings enabled returned to the pre-existing warning set. Strict application Clippy remains outstanding.
-- [x] Run [`selection_glow_follows_the_grid`](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) through the same supervisor with root `46x` and no temporary include. Settle the real grid, then pin all players to 0.2 s as in the comparison. An initial unpinned run under `46w` exercised the transition but had a different starting pose. Both sets of four runs recovered. Peak sampled growth was 484 MiB.
+- [x] Run [`selection_glow_follows_the_grid`](../../../src/plugins/viewer/tests/offscreen/colour/raster.rs) through the same supervisor with root `46x` and no temporary include. Settle the real grid, then pin all players to 0.2 s as in the comparison. An initial unpinned run under `46w` exercised the transition but had a different starting pose. Both sets of four runs recovered. Peak sampled growth was 484 MiB.
 - [x] On both APIs and profiles the viewer matched the Off and 5 px cyan reference bytes for both backgrounds. Dark contrast matched between APIs within each profile. Verify single → grid → single identity and radius, removal on Off and preservation of a custom override. The optional final builder argument adds the live 1× contrast comparison.
 - [x] At 1× in greyscale on light ground, Dark contrast changed 210 pixels by at least 10 levels on High (208 Ultra), against 50 (49) for cyan. On dark ground prefer cyan, with 390 (388) against 10 (9). No automatic background detection. Checked the light comparison in headless Edge.
 
@@ -528,11 +528,11 @@ After reviewing Stage 5 the user requested a 15 px close radius. Keep the 5 px d
 
 ## Stage 6 — Cost and adoption
 
-Use the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) throughout. Keep captures and GPU profiling separate from serial release timings. Compare High and Ultra separately on Vulkan and DX12 at 1920 × 1080 and 3840 × 2160. Stop a series on failed admission, missing frames, unexpected fallback or failed recovery.
+Use the [benchmark skill](../../skills/benchmark-lab-bench/SKILL.md) throughout. Keep captures and GPU profiling separate from serial release timings. Compare High and Ultra separately on Vulkan and DX12 at 1920 × 1080 and 3840 × 2160. Stop a series on failed admission, missing frames, unexpected fallback or failed recovery.
 
 ### 6A — Production blending and disabled baseline
 
-- [x] Freeze Standard at `5a312f5`, immediately before the glow prototype. Use the same [offscreen viewer fixture](ref/plan_00046_cost.rs) for both builds. Hold the roster, playback, camera and build settings fixed.
+- [x] Freeze Standard at `5a312f5`, immediately before the glow prototype. Use the same [offscreen viewer fixture](../ref/plan_00046_cost.rs) for both builds. Hold the roster, playback, camera and build settings fixed.
 - [x] Integrate [wide C2](#3c3b--soft-occlusion-around-the-foreground-silhouette) for two selections in production. Preserve per-sample depth rejection, foreground suppression, fades, stable owners, ink and the single-owner path. Verify against approved trial evidence without shipping diagnostic hooks.
 - [x] Compare Standard to the integrated build with selection off. Require complete reports, unchanged Standard images and zero live selection scratch. Measure playing and paused host medians, p95, GPU allocation and peak sampled memory. Estimate A/A noise before interpreting differences.
 
@@ -540,13 +540,13 @@ Use the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) throughout. Ke
 
 #### 6A evidence
 
-**Production** — The user chose wide C2. [Field preparation](../../crates/bevy_voxel_anim/src/render/glow.rs) allocates a third 8-byte page per half-resolution cell for a pair. Its two words hold the soft silhouette and, where needed, saved sample ownership. [The shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) saves the silhouette before blur, samples read-only scene depth and emits the joint colour once where both glows pass. Single selections and captures still require two pages. The viewer selects one actor. Plugin users can supply two. No trial switch or diagnostic bindings shipped.
+**Production** — The user chose wide C2. [Field preparation](../../../crates/bevy_voxel_anim/src/render/glow.rs) allocates a third 8-byte page per half-resolution cell for a pair. Its two words hold the soft silhouette and, where needed, saved sample ownership. [The shader](../../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) saves the silhouette before blur, samples read-only scene depth and emits the joint colour once where both glows pass. Single selections and captures still require two pages. The viewer selects one actor. Plugin users can supply two. No trial switch or diagnostic bindings shipped.
 
-**Replay** — In a disposable copy of `3df6605` with the production changes, append the [capture](ref/plan_00046_capture.rs) and [motion](ref/plan_00046_motion.rs) fixtures to [the offscreen tests](../../src/plugins/viewer/tests/offscreen/colour/raster.rs). Route the pair call to `selection_motion`, remove the trial imports and stores and iterate just `["standard", "wide"]`. Use the 3E procedure with `RWR_46_PAIR=1` and no trial patch. Keep the old patch with the earlier revision for the historical alternatives.
+**Replay** — In a disposable copy of `3df6605` with the production changes, append the [capture](../ref/plan_00046_capture.rs) and [motion](../ref/plan_00046_motion.rs) fixtures to [the offscreen tests](../../../src/plugins/viewer/tests/offscreen/colour/raster.rs). Route the pair call to `selection_motion`, remove the trial imports and stores and iterate just `["standard", "wide"]`. Use the 3E procedure with `RWR_46_PAIR=1` and no trial patch. Keep the old patch with the earlier revision for the historical alternatives.
 
 All 12 supervised visual runs recovered on Vulkan and DX12, High and Ultra. Each `outline_selection_reference` run matched 124 Standard, 124 wide C2 and 12 control or lifecycle hashes against the 3E manifest. Reverse playback reproduced all 992 motion states across the four runs. Clearing both owners released selection storage. All 32 `selection_glow_follows_the_grid` frames matched 46y and all four `raster_selection_fade` checks passed. The known slow-pan step is unchanged.
 
-**Timing method** — Build the [cost fixture](ref/plan_00046_cost.rs) appended to the same offscreen module on both revisions with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Keep separate executables and ensure Cargo rebuilds the workspace crates when switching source roots. Use `tools/gpu-benchmark/supervise.py` with `--peak-mib 4864 --resize-mib 0 --reserve-mib 2048 --deadline 300` and `selection_cost_reference --ignored --nocapture --test-threads=1`. Set `RWR_DIR`, `RWR_VIEW_PROFILE=high|ultra`, `RWR_46_SIZE=hd|uhd` and DXC for DX12. No screenshot readbacks in timed runs. This exercises the actual viewer with UI hidden and supports both resolutions and profiles.
+**Timing method** — Build the [cost fixture](../ref/plan_00046_cost.rs) appended to the same offscreen module on both revisions with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Keep separate executables and ensure Cargo rebuilds the workspace crates when switching source roots. Use `tools/gpu-benchmark/supervise.py` with `--peak-mib 4864 --resize-mib 0 --reserve-mib 2048 --deadline 300` and `selection_cost_reference --ignored --nocapture --test-threads=1`. Set `RWR_DIR`, `RWR_VIEW_PROFILE=high|ultra`, `RWR_46_SIZE=hd|uhd` and DXC for DX12. No screenshot readbacks in timed runs. This exercises the actual viewer with UI hidden and supports both resolutions and profiles.
 
 Use the pink cowboy and the full 274-model grid, `running` from 0.2 s, fixed 60 Hz simulation, playing then paused. Each interval warms up for 16 updates and samples 120 host updates. Require consecutive complete reports with the same generation and expected count. Check the allocator after each interval. Local evidence lives under `target/gpu-benchmark/46z/`.
 
@@ -579,7 +579,7 @@ Thirty of 32 median changes and 31 of 32 p95 changes were within the repeat spre
 
 #### 6B method
 
-Use a clean disposable archive of `832553c`. Apply the [measurement patch](ref/plan_00046_active.patch) there and copy the [active fixture](ref/plan_00046_active.rs) to `src/plugins/viewer/tests/offscreen/colour/active.rs`. Build with the 6A release command, checking that Cargo recompiles both the renderer and the app. Run `selection_active_cost --ignored --nocapture --test-threads=1` under the same supervisor. Use a separate process for each combination of backend, profile, resolution and pass.
+Use a clean disposable archive of `832553c`. Apply the [measurement patch](../ref/plan_00046_active.patch) there and copy the [active fixture](../ref/plan_00046_active.rs) to `src/plugins/viewer/tests/offscreen/colour/active.rs`. Build with the 6A release command, checking that Cargo recompiles both the renderer and the app. Run `selection_active_cost --ignored --nocapture --test-threads=1` under the same supervisor. Use a separate process for each combination of backend, profile, resolution and pass.
 
 Freeze `running` at 0.2 s. Put the pink cowboy and panda 50 units apart in depth. Use a close pair, the full grid with the pair moved in front and the same grid at 30% camera distance. Keep the remaining actors in place. Use the viewer’s radius curve for each selected actor independently. The host fixture installs the second selection directly. Both colours have 75% strength. Clear previous allocations before each case, wait for 16 consecutive ready updates and require the correct owner count, intersecting pair rectangles and stable camera reports.
 
@@ -596,7 +596,7 @@ Use separate output directories under `target/gpu-benchmark/46zb/`. Run the imag
 
 #### 6B results
 
-All 40 main processes, two GPU pilots and two reverse-order GPU repeats recovered. The [full tables](ref/plan_00046_active.md) cover 23,040 measured host updates and 14,400 complete GPU samples in the main series. Measurements are for paused scenes on one RTX 5070 Ti. GPU sums include the glow passes only. They exclude host preparation and any work elsewhere in Standard.
+All 40 main processes, two GPU pilots and two reverse-order GPU repeats recovered. The [full tables](../ref/plan_00046_active.md) cover 23,040 measured host updates and 14,400 complete GPU samples in the main series. Measurements are for paused scenes on one RTX 5070 Ti. GPU sums include the glow passes only. They exclude host preparation and any work elsewhere in Standard.
 
 | Scene | One glow | Two glows | Additional second owner | Wide C2 over ordered |
 | --- | ---: | ---: | ---: | ---: |
@@ -623,7 +623,7 @@ Ranges span High and Ultra on Vulkan and DX12. The second-owner column already i
 
 #### 6C method
 
-In a disposable archive of `12c8f8f`, prepare the [6B fixture](#6b-method) without building it. Apply the [recovery patch](ref/plan_00046_recovery.patch) next, copy the [extra fixture](ref/plan_00046_recovery.rs) alongside `active.rs` as `recovery.rs`, then build the release tests. Use the same GPU supervisor and settings as 6B, with 512 MiB resize allowance for lifetime and fallback runs. Keep all instrumentation outside production.
+In a disposable archive of `12c8f8f`, prepare the [6B fixture](#6b-method) without building it. Apply the [recovery patch](../ref/plan_00046_recovery.patch) next, copy the [extra fixture](../ref/plan_00046_recovery.rs) alongside `active.rs` as `recovery.rs`, then build the release tests. Use the same GPU supervisor and settings as 6B, with 512 MiB resize allowance for lifetime and fallback runs. Keep all instrumentation outside production.
 
 - For `selection_active_cost`, use `RWR_46_SIZE=uhd` and point `RWR_46_REFERENCE` at the matching 6B image directory. The image and GPU variants use the same two actors, attachments, bindings and compute work throughout. The empty variant skips both draws. Tight scissors intersect each original rectangle with the bounding box of the final pixels changed by the pair, plus 4 px. The box comes from the frozen controls outside the timed updates. It estimates potential savings for these poses only. A moving character would require a fresh conservative bound.
 - Compare current and tight with the 6B pair and empty with off. Then profile current, tight, empty and the reverse order using 120 frames per case. Interpret empty as a control for pass costs, including any work the driver can elide without draws.
@@ -665,15 +665,15 @@ All four concurrent `f12_glow_reference` tests kept the live viewer active while
 The [6C full-grid control](#6c-results) spent 86–92 µs in an empty 4K glow pass. Bevy 0.20.1’s `ViewTarget::get_color_attachment` supplies a resolve target for MSAA. How much of that time goes towards producing a single-sample image that the next pass immediately replaces?
 
 - [x] **A · Isolate the resolve.** Repeat the [empty-pass experiment](#6c-method) on High and Ultra, Vulkan and DX12. Alternate the current attachment with the same attachment using `resolve_target = None`. Keep the 4× RGBA16F view, load/store operations, depth, bindings and zero draws identical. Start at 4K and check resolution scaling at 1080p. Record GPU median, p95 and repeat variation. An empty pass may be optimised away. Confirm any apparent saving with real draws.
-- [x] **B · Defer intermediate resolves.** Trace [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) and [glow presentation](../../crates/bevy_voxel_anim/src/render/glow.rs) per view. Identify the next reader of resolved colour. In an isolated prototype, skip a resolve only when a later pass will load the same stored multisample colour and resolve it before that reader. Base this decision on passes ready to run. Preserve the final resolve and retain the current behaviour whenever the next pass is uncertain.
+- [x] **B · Defer intermediate resolves.** Trace [High](../../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), [Ultra](../../../crates/bevy_voxel_anim/src/render/raster/pass.rs) and [glow presentation](../../../crates/bevy_voxel_anim/src/render/glow.rs) per view. Identify the next reader of resolved colour. In an isolated prototype, skip a resolve only when a later pass will load the same stored multisample colour and resolve it before that reader. Base this decision on passes ready to run. Preserve the final resolve and retain the current behaviour whenever the next pass is uncertain.
 - [x] **C · Verify correctness and recovery.** Compare decoded RGBA against the approved controls for no glow, one owner, overlapping owners and private fades with and without glows. Check missing pipelines, storage denial, fallback, resize and camera removal. Verify simultaneous viewer and F12 cameras, multiple views and Photographrwr exports independently. Require exact matches and current frames on each backend.
-- [x] **D · Measure the whole sequence.** Use the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) for matched release runs in both orders. Repeat the close, full and partial scenes at both resolutions, including DX12 High partial. Compare GPU time from the first affected pass through the final resolve, then measure serial host intervals separately. Record median, p95, memory and any regressions against the unchanged renderer.
+- [x] **D · Measure the whole sequence.** Use the [benchmark skill](../../skills/benchmark-lab-bench/SKILL.md) for matched release runs in both orders. Repeat the close, full and partial scenes at both resolutions, including DX12 High partial. Compare GPU time from the first affected pass through the final resolve, then measure serial host intervals separately. Record median, p95, memory and any regressions against the unchanged renderer.
 
 **Review before 6D** — The user approved deferred MSAA resolves for High and Ultra after reviewing image parity, recovery and complete sequence timings.
 
 #### 6C.1 method
 
-Prepare the [6C archive](#6c-method), including both fixtures. Apply the [resolve patch](ref/plan_00046_resolve.patch) in that copy only. Build the release tests as in 6B. The patch adds a separate `resolve46` binary for CLI checks. Use the [same supervisor](#6a-evidence), DXC, profiles and resolutions. Keep the pair, wide C2, scissors and 4× RGBA16F attachment fixed.
+Prepare the [6C archive](#6c-method), including both fixtures. Apply the [resolve patch](../ref/plan_00046_resolve.patch) in that copy only. Build the release tests as in 6B. The patch adds a separate `resolve46` binary for CLI checks. Use the [same supervisor](#6a-evidence), DXC, profiles and resolutions. Keep the pair, wide C2, scissors and 4× RGBA16F attachment fixed.
 
 - **Empty pass** — Run `selection_active_cost` with `RWR_46_GPU=1` and `RWR_46_EMPTY=1`. The preceding opaque pass still resolves. The two alternatives omit both glow draws, bind the same resources and vary only the glow resolve target.
 - **Real draws** — Clear `RWR_46_EMPTY`. Time the opaque Standard presentation, both fields and their glow through the final resolve as one GPU interval. Disable the inner timestamps. Run again without `RWR_46_GPU` for serial host updates. The timed scenes have two opaque owners. Private passes have separate correctness checks.
@@ -716,7 +716,7 @@ Four focused workspace tests passed for CLI opt-in, required glow, Auto fallback
 
 #### 6C.1D results
 
-All 70 supervised runs across A–D recovered. [Full timings and reverse-order checks](ref/plan_00046_resolve.md) cover 11,520 GPU samples with real draws and 20,160 serial host updates. All GPU intervals delivered 120 fresh results with no missing frames. The timed runs retained identical actor counts, radii, scissor areas and workgroup counts. Local logs are under `target/gpu-benchmark/46zd/`.
+All 70 supervised runs across A–D recovered. [Full timings and reverse-order checks](../ref/plan_00046_resolve.md) cover 11,520 GPU samples with real draws and 20,160 serial host updates. All GPU intervals delivered 120 fresh results with no missing frames. The timed runs retained identical actor counts, radii, scissor areas and workgroup counts. Local logs are under `target/gpu-benchmark/46zd/`.
 
 | Paired glow | Median GPU saving across 12 comparisons | Largest same-mode repeat difference |
 | --- | ---: | ---: |
@@ -734,9 +734,9 @@ Both deferred interval medians beat both current medians in every comparison. GP
 ### 6D — Regression checks and adoption
 
 - [x] Retain small regression checks for disabled, single, overlap, fade and export paths. Record hashes, commands, limits and deferred work. Preserve evidence before removing research code.
-- [ ] Review user-facing settings, renderer documentation and defaults against the measured results and interactive review.
+- [x] Reviewed the [README](../../../README.md), [embedded defaults](../../../assets/settings.default.toml) and [renderer guide](../../../crates/bevy_voxel_anim/docs/render-architecture.md). The viewer starts with glow off. Cyan and Dark use the adjustable 4–16 px range by default. F12 freezes the active style. Photographrwr keeps its independent 12 px cyan preset at 75% strength with `--glow`.
 
-**Production integration** — Working tree on `7f8d438`. [ViewColour](../../crates/bevy_voxel_anim/src/render/standard.rs) chooses the final writer independently for each camera from prepared work. The new test covers Standard alone, a ready glow and a private fade with or without glow. High and Ultra use the same rule, including captures. Preserve Bevy’s load and store operations and request each attachment only when recording the pass. The [architecture guide](../../crates/bevy_voxel_anim/docs/render-architecture.md) explains the ordering. The [6C.1 measurements](ref/plan_00046_resolve.md) are from the isolated prototype. No trial switches or timestamps were added to production.
+**Production integration** — Working tree on `7f8d438`. [ViewColour](../../../crates/bevy_voxel_anim/src/render/standard.rs) chooses the final writer independently for each camera from prepared work. The new test covers Standard alone, a ready glow and a private fade with or without glow. High and Ultra use the same rule, including captures. Preserve Bevy’s load and store operations and request each attachment only when recording the pass. The [architecture guide](../../../crates/bevy_voxel_anim/docs/render-architecture.md) explains the ordering. The [6C.1 measurements](../ref/plan_00046_resolve.md) are from the isolated prototype. No trial switches or timestamps were added to production.
 
 **Verification** — Run `cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings`, `cargo test --locked -p bevy_voxel_anim --lib` and `cargo test --locked -p animatrwr --lib --bin animatrwr`. Formatting and strict Clippy passed. The ordinary suites passed 294 renderer, 222 application library and 43 CLI tests. They ignored 137, 34 and five respectively. Run the selected ignored tests separately as below.
 
@@ -746,9 +746,15 @@ Use the 6C.1 supervisor settings with the workspace debug test binaries and `car
 - `f12_glow_reference` and the [Stage 4 shot](#stage-4-evidence) with and without glow reproduced the approved decoded RGBA hashes across 12 PNGs.
 - On Vulkan the five `photographrwr_` fixtures and three `f12_preserves_pose` or `f12_preserves_frozen_ranges` tests passed individually. The first `photographrwr_skeleton_excludes_voxels` invocation failed with “no visible foreground”. It reported `voxel_path=n/a` and recovered. Four fresh runs of the same binary passed. The cause is unresolved.
 
-**Viewer review** — Keep the [approved controls](#stage-5-viewer-checks) and defaults. With High and Ultra, toggle Off → Cyan → Dark, enter the grid with X, move through the selected character’s fade and return to single view for F12. Check for stale frames or a missing halo. The Stage 5 interactive review predates this integration.
+#### Viewer glow scaling trial
 
-**Checkpoint C** — Choose whether to ship, refine or retire Enhanced. Review defaults and documentation separately.
+- [x] **Option B** — Starting from `74d0e41`, change the [viewer curve](../../../src/plugins/viewer/glow.rs) to smoothstep from 1 to 6 physical pixels per world unit at the actor’s rest centre. Default to 8–16 px. At 2.5 px per unit the radius now reaches 9.73 px, down from 15 px. The [Stage 5](#adjustable-viewer-radii) and 6C.1 evidence describes the earlier 5–15 px curve. Saved radii still override defaults. F12 follows the live radius and the CLI keeps 12 px.
+- [x] Run `cargo test --locked -p animatrwr --lib` (222 passed, 34 ignored), formatting and the supervised `selection_glow_follows_the_grid` test. All four High and Ultra runs recovered on Vulkan and DX12 under `target/gpu-benchmark/46zf/`. The single view reached 16 px and the grid reached 8 px. Eight glow-off controls matched 6A. Strict application Clippy remains blocked by warnings in unchanged files.
+- [x] **4–16 px trial** — The user found 8 px too large at range. Lower only the distant default to 4 px. Keep the 1–6 px per unit smoothstep, 16 px close radius and seven-tap blur. At 2.5 px per unit, the radius drops from 9.73 to 6.59 px. At the midpoint it drops from 12 to 10 px.
+- [x] **4–16 px verification** — Repeat the Option B checks under `target/gpu-benchmark/46zg/`. All four supervised runs passed and recovered. At 800 × 600, count changed RGBA pixels between dark-background cyan and off. High fell from 891 to 593 and Ultra from 888 to 591 on both APIs. Single, returned and glow-off images matched Option B exactly. The library suite passed 222 tests with 34 ignored. Formatting passed and Clippy reported warnings only in unchanged files.
+- [x] **Viewer review** — The user accepted the 4–16 px scaling after reviewing the distant glow. The [Stage 5 controls review](#stage-5-viewer-checks) and automated grid, return and F12 checks above cover the remaining interactions. The user reported intermittent Ultra grid popping during close approaches. [Plan 41](../plan_00041_smooth_gpu_indirect_and_model_fades.md#high-versus-ultra-near-camera-pop) tracks the reproduction separately.
+
+**Checkpoint C approved** — Adopt Enhanced as an opt-in selection effect on High and Ultra. Keep Standard as the default.
 
 ## Future work
 
@@ -779,4 +785,4 @@ Use the 6C.1 supervisor settings with the workspace debug test binaries and `car
 | Stage 5 · Radius and controls | [Seven-position comparison](#stage-5-range-comparison) checked in headless Edge at native size, in greyscale and during zoom. User approved 5 px, both steady choices, preview and reset, and tracking the active model in the interactive grid. [Interactive review](#stage-5-viewer-checks) passed. |
 | Stage 5 · Adjustable radii | User approved configurable limits with 5–15 px defaults. [Verification](#adjustable-viewer-radii) passed for the viewer and unchanged grid. |
 | Stage 6C.1 · Resolve | User approved the [deferred resolve](#6c1d-results) for High and Ultra. Integrated and checked in 6D. |
-| C · Adoption | Pending |
+| C · Adoption | User approved the [4–16 px viewer trial](#viewer-glow-scaling-trial) on top of `74d0e41`. Retain wide C2 blending, the seven-tap blur and deferred MSAA resolves. |

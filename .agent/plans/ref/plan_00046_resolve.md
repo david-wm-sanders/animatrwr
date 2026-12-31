@@ -1,6 +1,6 @@
 # Plan 46 · Deferred MSAA resolve timings
 
-[Method and decision](../plan_00046_enhanced_outlines.md#6c1-method) · [Instrumentation](plan_00046_resolve.patch)
+[Method and decision](../archive/plan_00046_enhanced_outlines.md#6c1-method) · [Instrumentation](plan_00046_resolve.patch)
 
 Paused 274-model vanilla roster on a GeForce RTX 5070 Ti, driver 617.42. Close, full and partial reported 2, 274 and 211 actors. Both glows were active. Each cell averages two 120-frame medians / p95s, computed per interval before rounding. The GPU scope starts immediately before opaque Standard presentation and ends after the glow pass. Host times cover complete serial app updates in separate runs.
 

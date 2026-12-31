@@ -62,7 +62,7 @@ pub struct GlowRange([f32; 2]);
 
 impl Default for GlowRange {
     fn default() -> Self {
-        Self([5., 15.])
+        Self([4., 16.])
     }
 }
 

@@ -649,7 +649,10 @@ fn selection_glow_follows_the_grid() {
     app.insert_resource(SelectionGlow::Cyan);
     let _ = frame(&mut app, cam, "single", 1);
     let (original, radius) = selected(&mut app);
-    assert!((radius - 15.).abs() < f32::EPSILON);
+    assert!(
+        (radius - 16.).abs() < f32::EPSILON,
+        "single radius {radius}"
+    );
     app.world_mut().write_message(ToggleGrid);
     let count = app.world().resource::<LoadedCatalog>().models.len();
     for _ in 0..20 {
@@ -671,7 +674,7 @@ fn selection_glow_follows_the_grid() {
         let cyan = frame(&mut app, cam, &format!("{name}-cyan"), count);
         let (grid, radius) = selected(&mut app);
         assert_ne!(grid, original);
-        assert!((radius - 5.).abs() < f32::EPSILON);
+        assert!((radius - 4.).abs() < f32::EPSILON, "grid radius {radius}");
         app.insert_resource(SelectionGlow::Dark);
         let dark = frame(&mut app, cam, &format!("{name}-contrast"), count);
         app.insert_resource(SelectionGlow::Off);
