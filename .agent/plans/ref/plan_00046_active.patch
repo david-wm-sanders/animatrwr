@@ -1,0 +1,87 @@
+--- a/crates/bevy_voxel_anim/src/lib.rs
++++ b/crates/bevy_voxel_anim/src/lib.rs
+@@ -85,2 +85,4 @@
+ pub use render::glow::VoxelSelectionGlow;
++/// Number of selection draws encoded for this fixture’s single camera.
++pub static GLOW_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+ pub use render::indirect::standard::VoxelStandardCamera;
+--- a/crates/bevy_voxel_anim/src/render/glow.rs
++++ b/crates/bevy_voxel_anim/src/render/glow.rs
+@@ -26,2 +26,3 @@
+ use std::sync::OnceLock;
++use bevy::render::diagnostic::RecordDiagnostics;
+
+@@ -506,3 +507,6 @@
+         source: Source,
++        owner: usize,
+     ) {
++        let recorder = ctx.diagnostic_recorder();
++        let diag = recorder.as_deref();
+         let z = match source {
+@@ -530,5 +534,7 @@
+             pass.set_bind_group(0, &*group, &[]);
+-            for step in &self.compute {
++            for (index, step) in self.compute.iter().enumerate() {
++                let span = diag.map(|r| r.time_span(&mut pass, format!("glow{owner}_{index}")));
+                 pass.set_pipeline(step);
+                 pass.dispatch_workgroups(size.x.div_ceil(16), size.y.div_ceil(16), 1);
++                if let Some(span) = span { span.end(&mut pass); }
+             }
+@@ -551,4 +557,4 @@
+         let mut fields = std::iter::once(&self.first).chain(&self.second);
+-        for field in fields.clone().filter(|field| field.private == private) {
+-            field.compute(ctx, device, ink, source);
++        for (owner, field) in fields.clone().enumerate().filter(|(_, field)| field.private == private) {
++            field.compute(ctx, device, ink, source, owner);
+         }
+@@ -586,2 +592,5 @@
+         }
++        let recorder = ctx.diagnostic_recorder();
++        let diag = recorder.as_deref();
++        let span = diag.time_span(ctx.command_encoder(), "glow_present");
+         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+@@ -601,2 +610,9 @@
+         }
++        drop(pass);
++        span.end(ctx.command_encoder());
++        if let Some(second) = &self.second {
++            let overlap = self.first.rect.intersect(second.rect);
++            assert!(!overlap.is_empty());
++        }
++        crate::GLOW_COUNT.store(1 + u32::from(self.second.is_some()), std::sync::atomic::Ordering::Relaxed);
+     }
+--- a/src/plugins/viewer/glow.rs
++++ b/src/plugins/viewer/glow.rs
+@@ -26,3 +26,3 @@
+ // make the radius pulse as the character runs, even with a fixed camera.
+-fn radius(range: GlowRange, pixels_per_unit: f32) -> f32 {
++pub(super) fn radius(range: GlowRange, pixels_per_unit: f32) -> f32 {
+     let [far, near] = range.radii();
+--- a/src/plugins/viewer/tests/offscreen/colour/raster.rs
++++ b/src/plugins/viewer/tests/offscreen/colour/raster.rs
+@@ -3,2 +3,3 @@
+ mod sweep;
++include!("active.rs");
+
+@@ -65,3 +66,20 @@
+     assert!(env::var_os("RWR_GPU_GUARD").is_some());
+-    gpu_benchmark::install(&mut app, false);
++    let gpu = env::var_os("RWR_46_GPU").is_some();
++    if gpu { app.add_plugins(RenderDiagnosticsPlugin); }
++    if env::var_os("RWR_46_ORDERED").is_some() {
++        // Retain the same allocations and bind groups, bypass only the
++        // unblurred mask write and the joint resolve for two visible owners.
++        let mut shader = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
++            "/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl")).to_owned();
++        for (begin, end) in [("        if cfg.paired", "        best.x = bitcast"),
++                             ("    if a.colour.a > 0.", "    // Reverse Z.")] {
++            let i = shader.find(begin).unwrap();
++            let j = i + shader[i..].find(end).unwrap();
++            shader.replace_range(i..j, "");
++        }
++        let path = std::path::Path::new("bevy_voxel_anim/shaders/raster/selection.wesl");
++        app.world().resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
++            .insert_asset(path.to_owned(), path, shader.into_bytes());
++    }
++    gpu_benchmark::install(&mut app, gpu);
+     while app.plugins_state() == PluginsState::Adding {

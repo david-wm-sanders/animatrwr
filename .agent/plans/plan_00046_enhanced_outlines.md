@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [6A](#6a-evidence) complete on `3df6605` plus the production wide C2 changes. Review disabled timings before [6B](#6b--active-effects). Use the integrated build as its own off control. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
+**Handover** — [6B](#6b-results) complete at `832553c`. Review the [measurements](ref/plan_00046_active.md) before [6C](#6c--optimisation-and-recovery). Recommend retaining wide C2 and investigating 4K composition first. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -13,8 +13,8 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Complete · Checkpoint B approved |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Complete · Ready for review |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Complete · Viewer review passed |
-| 6A | [Production blending and disabled baseline](#6a--production-blending-and-disabled-baseline) | Complete · Review before 6B |
-| 6B | [Active effects](#6b--active-effects) | Pending |
+| 6A | [Production blending and disabled baseline](#6a--production-blending-and-disabled-baseline) | Complete · Proceed to 6B |
+| 6B | [Active effects](#6b--active-effects) | Complete · [Review](#6b-results) |
 | 6C | [Optimisation and recovery](#6c--optimisation-and-recovery) | Pending |
 | 6D | [Regression checks and adoption](#6d--regression-checks-and-adoption) | Pending · Checkpoint C |
 
@@ -570,12 +570,53 @@ Thirty of 32 median changes and 31 of 32 p95 changes were within the repeat spre
 
 ### 6B — Active effects
 
-- [ ] Compare off, one glow and two overlapping glows. Include close-ups, a full grid and a crowded partial view. Use the 5–15 px defaults and a 16 px stress case. Verify active owners and match conditions within each pair.
-- [ ] Repeat the Vulkan High 1080p grid and Ultra 4K paused single controls. Separate any repeatable disabled regression from the incremental active cost.
-- [ ] Record median and p95, allocation per view, peak memory and separate GPU timings for seeding, jumps, horizontal and vertical blur and composition. Report the extra cost of the second owner and wide C2.
+- [x] Compare off, one glow and two overlapping glows. Include close-ups, a full grid and a crowded partial view. Use the 5–15 px defaults and a 16 px stress case. Verify active owners and match conditions within each pair.
+- [x] Repeat the Vulkan High 1080p grid and Ultra 4K paused single controls. Separate any repeatable disabled regression from the incremental active cost.
+- [x] Record median and p95, allocation per view, peak memory and separate GPU timings for seeding, jumps, horizontal and vertical blur and composition. Report the extra cost of the second owner and wide C2.
+
+**Disabled repeat** — Reversed 6A order to BA, AB, BA, AB with the same binaries. All 16 processes under `target/gpu-benchmark/46za/` recovered with zero selection storage. High 1080p grid median changes were −0.075 ms playing and +0.014 ms paused. Ultra 4K paused single p95 changed by +0.054 ms. All changes fell within their respective A spreads. The earlier outliers did not repeat consistently.
+
+#### 6B method
+
+Use a clean disposable archive of `832553c`. Apply the [measurement patch](ref/plan_00046_active.patch) there and copy the [active fixture](ref/plan_00046_active.rs) to `src/plugins/viewer/tests/offscreen/colour/active.rs`. Build with the 6A release command, checking that Cargo recompiles both the renderer and the app. Run `selection_active_cost --ignored --nocapture --test-threads=1` under the same supervisor. Use a separate process for each combination of backend, profile, resolution and pass.
+
+Freeze `running` at 0.2 s. Put the pink cowboy and panda 50 units apart in depth. Use a close pair, the full grid with the pair moved in front and the same grid at 30% camera distance. Keep the remaining actors in place. Use the viewer’s radius curve for each selected actor independently. The host fixture installs the second selection directly. Both colours have 75% strength. Clear previous allocations before each case, wait for 16 consecutive ready updates and require the correct owner count, intersecting pair rectangles and stable camera reports.
+
+| Pass | Environment in addition to 6A | Observation |
+| --- | --- | --- |
+| Images | `RWR_46_IMAGES=1` and a fresh `RWR_CAMERA_OUTPUT` | Count pixels changed from off by each individual glow at the same location. |
+| Host | No extra flags, then `RWR_46_REVERSE=1` | Serial update intervals, off → one → pair → 16 px pair and the reverse order. |
+| GPU | `RWR_46_GPU=1` | Per-frame timestamp sums across owners for seed, four jumps, horizontal blur, vertical blur and composition. |
+| Ordered control | GPU plus `RWR_46_ORDERED=1` | Skip the silhouette write and joint blend, retaining the pair buffers and bindings. Compare the incremental shader cost with the same draw layout. |
+
+Use separate output directories under `target/gpu-benchmark/46zb/`. Run the image check first, then host, both GPU variants and finally host in reverse. Run wide C2 first on Vulkan and ordered first on DX12. Keep 120 samples per interval. Use the benchmark frame tag to reject missing, stale or duplicate GPU measurements and allow eight updates for delayed results. Exclude the two ten-sample Vulkan High pilots. Keep this instrumentation out of the shipping renderer.
+
+**Matching checks** — The three views consistently reported 2, 274 and 211 actors. At 1080p the cowboy and panda radii were 15 / 15 px close, 5.06 / 5.05 px full and 14.90 / 14.33 px partial. At 4K the full grid used 7.73 / 7.55 px and both other scenes reached 15 px. Individual glows affected 2,536, 339–340 and 1,155 shared pixels respectively at 1080p, then 3,250, 444 and 1,661–1,662 at 4K. Counts matched across APIs within each profile. This confirms overlapping influence, without assuming that every affected pixel blends both colours at every MSAA sample.
+
+#### 6B results
+
+All 40 main processes, two GPU pilots and two reverse-order GPU repeats recovered. The [full tables](ref/plan_00046_active.md) cover 23,040 measured host updates and 14,400 complete GPU samples in the main series. Measurements are for paused scenes on one RTX 5070 Ti. GPU sums include the glow passes only. They exclude host preparation and any work elsewhere in Standard.
+
+| Scene | One glow | Two glows | Additional second owner | Wide C2 over ordered |
+| --- | ---: | ---: | ---: | ---: |
+| 1080p close | 87–94 µs | 138–145 µs | 51–52 µs | 3–4 µs |
+| 1080p full | 43–61 µs | 64–97 µs | 21–36 µs | <1 µs |
+| 1080p partial | 42–62 µs | 67–98 µs | 24–36 µs | 0.5–1.1 µs |
+| 4K close | 225–271 µs | 327–389 µs | 97–118 µs | 5–11 µs |
+| 4K full | 105–129 µs | 128–165 µs | 23–36 µs | Within ±1.3 µs |
+| 4K partial | 116–141 µs | 153–181 µs | 31–40 µs | 0.3–1.7 µs |
+
+Ranges span High and Ultra on Vulkan and DX12. The second-owner column already includes wide C2. The final column isolates its shader work with both owners present. Sub-microsecond differences need more repeats to distinguish from noise. The 16 px stress pair stayed within 5 µs of the default pair median in every scene.
+
+**Cost drivers** — Composition was the largest measured stage in all 12 default 4K pair cases, reaching 178–189 µs close up and 95–112 µs even for small grid selections. The four jumps together led in the Vulkan 1080p grids. Peak pair scratch was 12.44 MiB close up at 4K, compared with at most 0.25 MiB in the full grid. Off allocated no selection storage. Maximum sampled board growth was 2,650 MiB during profiling, including unrelated allocations.
+
+**Outliers** — Vulkan High 4K close pair p95 measured 1.282 ms. Reversing both process and case order yielded 0.384 ms. The medians were 0.381 and 0.379 ms and the incremental C2 difference was 5.4 µs both times. DX12 High 4K partial host medians averaged 16.93 ms off and 18.00 ms paired. The paired increase was 1.01 and 1.12 ms across the two orders, much more than the 0.155 ms GPU sum. The isolated stage timings alone cannot explain this. Ultra on the same backend averaged 9.49 and 9.38 ms.
+
+**Recommendation** — Keep wide C2. Measure the cost of opening and closing the composition pass with identical attachments and zero draws, then compare current scissors against tighter occupied bounds. Check the separate DX12 High partial-grid host cost before assuming that shader tuning will address it.
 
 ### 6C — Optimisation and recovery
 
+- [ ] Isolate 4K composition pass overhead from fragment work. Repeat the DX12 High partial scene with more interleaved off and pair controls. Keep wide C2 as the visual reference.
 - [ ] Prioritise measured costs. Check bounded dispatch and reuse during movement, resizing and selection churn. Recheck the images and timings for any retained change.
 - [ ] Exercise concurrent F12 capture, allocation failure, unsupported profiles, automatic fallback and explicit export errors. Check resource release after deselection and camera removal.
 
