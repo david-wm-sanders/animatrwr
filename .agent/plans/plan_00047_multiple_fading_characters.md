@@ -1,13 +1,13 @@
 # animatrwr — Multiple fading characters on High and Ultra
 
-**Status** — Proposed · Build on the existing 4× MSAA order-independent transparency (OIT) compositor · Baseline `f552bce`
+**Status** — Checkpoint A approved · Stage 2 next · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Start with [Stage 1](#stage-1--qualify-the-existing-two-ghost-reference). The two-ghost experiment survived renderer cleanup. Reproduce it alongside [Plan 41’s viewer fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) before changing dependencies. Keep the existing zero- and one-fade paths. No production changes yet.
+**Handover** — Start [Stage 2](#stage-2--integrate-the-compositor) with the [approved two-character integration](#checkpoint-a-recommendation). The two-ghost controls passed and [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) reproduced on both APIs. Keep zero and one fade on their current paths when no mesh requires shared ordering. Only the mixed camera test has changed. No production or dependency changes yet.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Qualify the existing two-ghost reference](#stage-1--qualify-the-existing-two-ghost-reference) | Next · Checkpoint A |
-| 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | Proposed |
+| 1 | [Qualify the existing two-ghost reference](#stage-1--qualify-the-existing-two-ghost-reference) | Complete · Checkpoint A approved |
+| 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | Next |
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Proposed · Checkpoint B |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Proposed · Checkpoint C |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Proposed · Checkpoint D |
@@ -29,12 +29,73 @@ Today [`bevy_msaa_oit`](../../crates/bevy_voxel_anim/Cargo.toml) is a developmen
 
 ## Stage 1 — Qualify the existing two-ghost reference
 
-- [ ] Run [`verify_bevy_ghosts`](../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts/check.rs) alongside the hardware [`native_winners`](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit.rs) and [`intersections`](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit/live.rs) controls on Vulkan and DX12. Trace standalone and mixed routing separately. Check moving glass, opaque occlusion, coincident depths, crossing limbs and camera reversal against the CPU blend and analytical probes.
-- [ ] Compare approved hashes first. Preserve [Plan 42’s unresolved historical discrepancy](archive/plan_00042_renderer_research_cleanup.md#stage-3u--sparse-surface-controls) separately. Twelve older two-character captures differed from `b197176` before cleanup. Keep those references alongside the later passing controls.
-- [ ] Reproduce the [mixed camera test](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs) on High and Ultra. Place the snowman and panda 65 units apart at 115° vertical field of view. Move from the midpoint to X +6 at Z +10 and back. Compare automatic 20–40 and 15–30 with fixed 15–30 and disabled fading. Record admission, opacity, fallback and recovery.
-- [ ] Inventory the adapter’s fixed pair assumptions, shader bindings, view ownership, allocation lifetime and error paths. Record which checks use a full-frame CPU reference and which independently verify the winning geometry.
+- [x] Run [`verify_bevy_ghosts`](../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts/check.rs) alongside the hardware [`native_winners`](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit.rs) and [`intersections`](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit/live.rs) controls on Vulkan and DX12. Trace standalone and mixed routing separately. Check moving glass, opaque occlusion, coincident depths, crossing limbs and camera reversal against the CPU blend and analytical probes.
+- [x] Compare approved hashes first. Preserve [Plan 42’s unresolved historical discrepancy](archive/plan_00042_renderer_research_cleanup.md#stage-3u--sparse-surface-controls) separately. Twelve older two-character captures differed from `b197176` before cleanup. Keep those references alongside the later passing controls.
+- [x] Reproduce the [mixed camera test](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs) on High and Ultra. Place the snowman and panda 65 units apart at 115° vertical field of view. Move from the midpoint to X +6 at Z +10 and back. Compare automatic 20–40 and 15–30 with fixed 15–30 and disabled fading. Record admission, opacity, fallback and recovery.
+- [x] Inventory the adapter’s fixed pair assumptions, shader bindings, view ownership, allocation lifetime and error paths. Record which checks use a full-frame CPU reference and which independently verify the winning geometry.
 
 **Checkpoint A** — Confirm the reference and agree on the smallest provider interface to promote. Review any unexplained mismatches before changing the viewer.
+
+### Stage 1 evidence · `2bbd2ae`
+
+**Reference checks.** Untimed release runs on the RTX 5070 Ti, driver 617.42, 4× MSAA, linear HDR. Results below are per backend unless stated otherwise. The historical comparisons use [Plan 42 Stage 5](archive/plan_00042_renderer_research_cleanup.md#stage-5-results) logs from `target/renderer-cleanup/c4c7e11/runs/`.
+
+| Check | Vulkan and DX12 outcome | Scope of the evidence |
+| --- | --- | --- |
+| Sparse surfaces and controls | All 40 captures across both backends matched the approved `9d93870` manifest, declared settings and input hashes. | Includes packed samples and resolved colours. Against the older `b197176` hashes, 12/12 single-character cases matched and 0/12 two-character cases matched. Leave that separate historical discrepancy open. |
+| Compute pair · `ghosts` | All 15 full-frame comparisons passed within one 8-bit channel step. All 31 logged comparison records matched Plan 42. | The CPU reads both GPU winner pages. It independently checks ordering, opacity and blending, including ink. It cannot prove that each page chose the right voxel. |
+| Crossing pane · `oit-wall` | All 12 RGBA8 probes exactly matched the compute pair, covering three positions, both camera directions and opaque or blended glass. | The compute test predicts the colours from the arm geometry. The hardware reference intersects the camera ray with the pane at each sample using captured cloud winners. This is not a full-frame comparison of tilted glass. |
+| Hardware winners · `oit-native` | Both APIs matched the pinned BLAKE3 image hash `a1969f546e17edbff89f2583d513b710e12142c725979a77fe102589a80c8469`. | Includes outlines, instanced versus ordinary capture, interleaved depths, empty mesh bins, switching routes, overflow and recovery. |
+
+The compute fixture checked three standalone frames (opposite views and a tie), eight mixed frames with moving glass or arms and four mixed character frames. Mixed images also matched the unrestricted dispatch. In the first cowboy/agent frame, 10,847 samples had one character nearer and 10,023 had the other nearer, with 615 ties. A single actor order fails within this frame.
+
+The hardware reference logged the two cloud ordinals in reverse relative to Plan 42 on both APIs. Exchanging `Cloud(0)` and `Cloud(1)` in the comparison accounted for **all 48 lane records per backend**. Colours, depths and probe pixels were unchanged. [The reference](../../crates/bevy_voxel_anim/src/render/surface/tests/transparency.rs) enumerates region slots. Do not use those transient indices to break equal-depth ties in production. This observation does not explain the older sparse hash difference.
+
+### Provider inventory
+
+| Boundary | Existing behaviour | Implication for Stage 2 |
+| --- | --- | --- |
+| [Registration](../../crates/bevy_msaa_oit/src/experimental.rs) | One `ProviderView` per render view. The provider type supplies its shader, binding limits, mixed gather and standalone callback. The compositor owns group 0 and three storage bindings. | One provider can represent many actors. Register per view, never per actor. Keep the shader and layout stable and the data view-local. |
+| [Compute pair](../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts.rs) | Two `CameraPass` allocations, each with its own point and pose buffers. Both rasterise after opaque rendering. The provider bounds are the union of projected rectangles padded for ink. | Reuse existing production geometry and poses. Keep the two full-view buffers as a small correctness reference only. |
+| [Pair shader](../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts/provider.wgsl) | Group 1 bindings 0 and 1 read 8-byte depth and packed-colour winners in 8 × 8 tiles. The cursor visits exactly two surfaces before mesh fragments. Uniform opacity is fixed at 0.5. | Replace pair indices, hard-coded mesh offset and opacity with stable descriptors. Preserve per-lane opaque depth rejection and identical ties on both routes. |
+| [Hardware adapter](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit.rs) | Already gathers a variable list of draws once per attempt, with per-draw fades, pooled scratch and a lazy standalone output. Mixed group 1 uses five storage buffers through binding 13. The fixture assumes one route and one point page. | Reuse its list and gather design. Check page boundaries and device limits before taking ownership. Move frame state off the global test route. |
+| [Compositor routing](../../crates/bevy_msaa_oit/src/render.rs) | Retains output for consecutive mixed frames at matching size. Releases unused outputs. With no participating mesh, only standalone runs. Recoverable preparation errors can leave ordinary meshes plus separately blended clouds. Missing providers or invalid attachments can skip the overlay. Pool overflow suppresses the participant overlay. | Decide fallback before excluding actors. Report failed frames and verify recovery. Delayed diagnostics cannot establish success for the current frame. |
+
+### Viewer fallback and recovery
+
+The extended [mixed camera test](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs) ran 24 stops per profile and API on the same warmed camera. A temporary trace after the distance calculation in [surface extraction](../../crates/bevy_voxel_anim/src/render/surface.rs) recorded both actors’ factors before routing. All four release runs agreed. These are extracted opacity values and submission reports, not pixel measurements. The trace was removed. The test retains the three camera policies and route assertions.
+
+| Policy | Midpoint · snowman / panda | X +6 · snowman / panda | Route at +6 → return |
+| --- | --- | --- | --- |
+| Automatic reach | 78.423% / 100% | 99.963% / 96.534% | Two compute-direct draws → native with one partial |
+| Fixed 15–30 | 100% / 100% | 100% / 96.534% | Native with one partial → native opaque |
+| Disabled | Both opaque | Both opaque | Native opaque throughout |
+
+Both actors remained admitted. At X +6, their axes were 39.778 and 28.324 units away. Even a nearly opaque snowman triggers the second-partial rule. High lost Standard and compaction with no draw error. Ultra reported `Subject`, zero composed actors and two billboards. Both recovered at the midpoint without rebuilding the camera. Preserve the actual fade curve when removing this restriction.
+
+**Build qualification.** The default debug viewer passed Vulkan High and Ultra and DX12 High. DX12 Ultra reported `Device` before reaching the test and the supervisor recovered. The [device gate](../../crates/bevy_voxel_anim/src/render/raster.rs) checks multiple features and limits, so this report alone cannot identify the missing capability. Rebuilt with static DXC and repeated all four combinations in release. All 96 stops passed. Use this configuration for the matched matrix.
+
+### Reproduction
+
+Use the [GPU supervisor](../skills/benchmark-lab-bench/SKILL.md) with the installed vanilla `RWR_DIR`, `RWR_CAMERA_HDR=1`, and process-local [ATL setup](archive/plan_00025_compute_rasterisation.md) where needed. Build each suite separately.
+
+```powershell
+cargo test --locked -p bevy_voxel_anim --lib --release --features bevy/statically-linked-dxc --no-run
+cargo test --locked -p animatrwr --lib --release --features static-dxc --no-run
+python -B tools/gpu-benchmark/supervise.py --case $case --backend $api --output $freshDir --peak-mib 4864 --resize-mib 1024 --reserve-mib 2048 --deadline 300 -- $testExe --ignored --exact --nocapture --test-threads=1 $fullTestName
+```
+
+Use `--list --ignored` on each executable to find the full names. Run each case separately on Vulkan and DX12. Local logs are under `target/gpu-benchmark/47-1-2bbd2ae/` for renderer and debug viewer checks and `47-1-2bbd2ae-release/` for the release viewer. All 22 release processes passed and recovered. Peak sampled board growth was 477 MiB. No performance claim.
+
+- First run `sparse_surfaces_match_hardware` with `single,256,256,8` and `overlap,513,387,8`. Run `surface_controls` with `single,odd,MODE,check` for region, compacted-region, masked and compacted-masked. Use `API/FILTER/CASE` directories with commas replaced by hyphens in the directory name only.
+- Compare with `experiments/renderer-cleanup/9d93870/baseline.json` using the [capture helper](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures), `experiments/plan47/2bbd2ae/sparse-settings.json` and vanilla `clips=soldier_animations.xml` and `cowboy=soldier_cowboy_pink.xml` inputs. The initial bytes-only check omitted the inputs. Use `sparse-verified.json` for the complete comparison. Check older per-pass hashes separately under `experiments/gpu-benchmark/parity-small-b197176/`.
+- Run `verify_bevy_ghosts` as `ghosts`, `native_winners` as `oit-native` and `intersections` as `oit-wall`. For `mixed_model_fade`, set `RWR_VIEW_PROFILE` to `high` or `ultra` with case `camera-high` or `camera-ultra`.
+
+After removing the temporary trace, the locked viewer, CLI and renderer suites passed 564 tests with 178 ignored by default. Both supervised Vulkan debug camera cases passed again under `target/gpu-benchmark/47-1-2bbd2ae-clean/`. Formatting passed. Viewer Clippy reported existing warnings and none in the changed sweep.
+
+### Checkpoint A recommendation
+
+Keep the existing `FragmentProvider` and `ProviderView` boundary private to this workspace. Start with a viewer opt-in for two actors, using one voxel provider per view and the existing standalone and mixed callbacks. Let the voxel renderer own actor identity, opacity, coverage and winner buffers. Let the compositor own mesh capture, ordering and replay. Keep the test pair independent as the reference. Verify stable ties under reordered inputs before generalising the adapter. Defer public API changes and the wider rollout until the integration checks pass.
 
 ## Stage 2 — Integrate the compositor
 
@@ -73,7 +134,7 @@ Today [`bevy_msaa_oit`](../../crates/bevy_voxel_anim/Cargo.toml) is a developmen
 
 | Checkpoint | Evidence | Decision |
 | --- | --- | --- |
-| A · Reference and interface | | |
+| A · Reference and interface | [Stage 1 evidence](#stage-1-evidence--2bbd2ae) · [Viewer recovery](#viewer-fallback-and-recovery) | Approved 31 December 2026. Retain `FragmentProvider` and `ProviderView`, use one voxel provider per eligible view and start with two actors behind an opt-in. Preserve the zero- and single-fade fast paths and the independent two-ghost reference. |
 | B · Native composition | | |
 | C · Capacity and replay | | |
 | D · Adoption | | |

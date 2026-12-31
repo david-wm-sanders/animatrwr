@@ -181,61 +181,73 @@ fn mixed_model_fade() {
             "private fade pending"
         );
     }
-    for fixed in [false, true] {
-        if fixed {
+    // At +6 the snowman is 39.78 units away and the panda 28.32.
+    // Only automatic reach makes both partial. Enter and leave that
+    // position on the same view with each policy, including fade off.
+    for (mode, centre, crossing) in [("automatic", 1, 2), ("fixed", 0, 1), ("disabled", 0, 0)] {
+        if mode == "fixed" {
             app.world_mut()
                 .entity_mut(cam)
                 .insert(VoxelCameraFadeRange::default());
-        }
-        // At +6 the snowman is 39.78 units away and the panda 28.32.
-        // Both automatic ranges overlap, so check fallback and then
-        // recovery at the centre without recreating the view.
-        if !fixed {
+        } else if mode == "disabled" {
             app.world_mut()
                 .entity_mut(cam)
-                .insert(Transform::from_xyz(6.5, 28., 10.5));
-            for _ in 0..20 {
-                app.update();
-            }
-            let status = app.world().resource::<VoxelRenderStatus>();
-            let view = status.view(cam).unwrap();
-            assert_eq!(
-                (view.expected, view.compute, view.indirect),
-                (2, 2, 0),
-                "{view:?}"
-            );
-            assert!(!status.standard(cam));
-            if let Some(r) = status.raster(cam) {
-                assert_eq!(r.fallback, Some(VoxelPath::ComputeDirect));
-                assert!(r.issue.is_some(), "{r:?}");
-            }
+                .remove::<(VoxelCameraFade, VoxelCameraFadeRange)>();
         }
-        let auto = usize::from(!fixed);
+        let near = usize::from(mode != "disabled");
         for (dx, partial) in [
-            (0., auto),
-            (-3., auto),
-            (3., auto),
-            (-6., 1),
-            (8., 1),
-            (0., auto),
+            (0., centre),
+            (6., crossing),
+            (0., centre),
+            (-3., centre),
+            (3., centre),
+            (-6., near),
+            (8., near),
+            (0., centre),
         ] {
             app.world_mut()
                 .entity_mut(cam)
                 .insert(Transform::from_xyz(0.5 + dx, 28., 10.5));
-            settle(&mut app, cam, 2..=2);
-            let status = app.world().resource::<VoxelRenderStatus>();
-            if let Some(r) = status.raster(cam) {
-                assert!(r.matches_request());
-                assert_eq!(r.partial, partial, "{fixed} {dx}: {r:?}");
-            } else {
-                assert!(status.standard(cam));
-                let r = status.view(cam).unwrap();
-                assert!(r.issue.is_none(), "{r:?}");
-                assert_eq!(r.compute as usize, partial, "{fixed} {dx}: {r:?}");
-            }
+            check_pair_route(&mut app, cam, mode, dx, partial);
         }
     }
     gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+fn check_pair_route(app: &mut App, cam: Entity, mode: &str, dx: f32, partial: usize) {
+    if partial == 2 {
+        // The ordinary fallback cannot satisfy settle's native path check.
+        for _ in 0..20 {
+            app.update();
+        }
+    } else {
+        settle(app, cam, 2..=2);
+    }
+    let status = app.world().resource::<VoxelRenderStatus>();
+    let raster = status.raster(cam);
+    let view = status.view(cam);
+    eprintln!(
+        "pair,{mode},{dx},expected_partial={partial},standard={},view={view:?},raster={raster:?}",
+        status.standard(cam)
+    );
+    assert_eq!(raster.is_some(), profile() == "ultra");
+    if partial == 2 {
+        let r = view.unwrap();
+        assert_eq!((r.expected, r.compute, r.indirect), (2, 2, 0), "{r:?}");
+        assert!(!status.standard(cam));
+        if let Some(r) = raster {
+            assert_eq!(r.fallback, Some(VoxelPath::ComputeDirect));
+            assert!(r.issue.is_some(), "{r:?}");
+        }
+    } else if let Some(r) = raster {
+        assert!(r.matches_request());
+        assert_eq!(r.partial, partial, "{mode} {dx}: {r:?}");
+    } else {
+        assert!(status.standard(cam));
+        let r = view.unwrap();
+        assert!(r.issue.is_none(), "{r:?}");
+        assert_eq!(r.compute as usize, partial, "{mode} {dx}: {r:?}");
+    }
 }
 
 fn bind_axis(model: &VoxelModelAsset) -> (Vec3, f32) {
