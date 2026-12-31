@@ -78,6 +78,10 @@ fn viewer_shot(world: &mut World) -> Screenshot {
 }
 
 fn camera_shot(world: &mut World) -> Screenshot {
+    camera_shot_at(world, SIZE)
+}
+
+fn camera_shot_at(world: &mut World, size: UVec2) -> Screenshot {
     assert_eq!(super::count::<Camera3d>(world), 1);
     let (camera, target, msaa) = world
         .query_filtered::<
@@ -86,8 +90,8 @@ fn camera_shot(world: &mut World) -> Screenshot {
         >()
         .single(world)
         .unwrap();
-    assert_eq!(camera.physical_viewport_size(), Some(SIZE));
-    assert_eq!(camera.logical_viewport_size(), Some(SIZE.as_vec2()));
+    assert_eq!(camera.physical_viewport_size(), Some(size));
+    assert_eq!(camera.logical_viewport_size(), Some(size.as_vec2()));
     assert_eq!(camera.target_scaling_factor(), Some(1.));
     assert_eq!(*msaa, Msaa::Sample4);
     Screenshot::image(target.as_image().unwrap().clone())

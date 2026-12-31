@@ -137,7 +137,7 @@ fn cost() {
     let first = allocated(&app);
     // Render status reaches the main world one update after submission.
     app.update();
-    if trial && partial >= 2 {
+    if (mode == "ultra" && partial == 1) || (trial && partial >= 2) {
         route(&app, cam, partial, trial);
     }
     for _ in 1..30 {
@@ -164,6 +164,39 @@ fn cost() {
         "timing,{label},{entry:.4},{:.4},{:.4},{base},{first},{steady}",
         times[60], times[114]
     );
+}
+
+#[test]
+#[ignore = "supervised Ultra 4K single-fade entry, reversal and capture"]
+fn solo() {
+    assert_eq!(profile(), "ultra");
+    let trial = match env::var("RWR_GPU_CASE").unwrap().as_str() {
+        "ultra-solo-control" => false,
+        "ultra-solo-trial" => true,
+        _ => panic!("unknown single-fade case"),
+    };
+    let (mut app, cam, actors) = scene(HD * 2, trial);
+    app.world_mut()
+        .entity_mut(actors[0])
+        .insert(bevy_voxel_anim::VoxelSelectionGlow::default());
+    for _ in 0..20 {
+        app.update();
+    }
+    supervision::admit_timing(&mut app, "solo").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    let transitions = [(1, 115.), (0, 60.), (1, 115.)];
+    let overlap = trial.then_some([(2, 145.), (1, 115.)]);
+    for (partial, end) in transitions.into_iter().chain(overlap.into_iter().flatten()) {
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(VoxelCameraFadeRange::new(0., end).unwrap());
+        app.update();
+        // Status for the entry frame is published on the next update.
+        app.update();
+        route(&app, cam, partial, trial);
+    }
+    frame_at(&mut app, cam, "solo", ACTORS, HD * 2);
+    supervision::boundary(&mut app, "after").unwrap();
 }
 
 #[test]

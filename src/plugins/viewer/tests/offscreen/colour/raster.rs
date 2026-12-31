@@ -225,11 +225,15 @@ fn settle(app: &mut App, camera: Entity, expected: std::ops::RangeInclusive<usiz
 }
 
 fn frame(app: &mut App, camera: Entity, name: &str, expected: usize) -> Vec<u8> {
+    frame_at(app, camera, name, expected, SIZE)
+}
+
+fn frame_at(app: &mut App, camera: Entity, name: &str, expected: usize, size: UVec2) -> Vec<u8> {
     let mut r = settle(app, camera, expected..=expected);
     let mut peak = allocated(app);
     for i in 0..180 {
         if i == 40 {
-            let shot = camera_shot(app.world_mut());
+            let shot = camera_shot_at(app.world_mut(), size);
             app.world_mut().spawn(shot).observe(
                 |event: On<ScreenshotCaptured>, mut commands: Commands| {
                     commands.insert_resource(Pixels(event.image.data.clone().unwrap()));
@@ -255,7 +259,7 @@ fn frame(app: &mut App, camera: Entity, name: &str, expected: usize) -> Vec<u8> 
             assert!(!path.exists());
             std::fs::write(path, &bytes).unwrap();
             let (pixels, tail) = bytes.as_chunks::<4>();
-            assert!(tail.is_empty() && pixels.len() == 800 * 600);
+            assert!(tail.is_empty() && pixels.len() == size.element_product() as usize);
             assert!(pixels.iter().filter(|p| **p != pixels[0]).count() > 500);
             return bytes;
         }

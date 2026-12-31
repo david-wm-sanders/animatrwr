@@ -129,19 +129,29 @@ fn preflight() {
         .with_feedback()
         .admit(Some(grid), true, &[grid], BUDGET)
         .unwrap();
+        // A grid change can hold the outgoing and replacement opaque passes
+        // through admission. A private draw borrows its view's screen planes.
+        let follower = private.follower();
+        let held = [grid, grid];
+        let peak = charge(held.into_iter().chain([follower]), ULTRA_BUDGET).unwrap();
+        assert_eq!(follower.admit(None, true, &held, peak), Ok(follower));
+        assert_eq!(
+            follower.admit(None, true, &held, peak - 1),
+            Err(Issue::Budget)
+        );
         let mut totals = Vec::new();
         for views in [
             vec![grid],
             vec![grid, replacement],
-            vec![grid, private],
+            vec![grid, follower],
             vec![grid, grid],
-            vec![grid, grid, private],
+            vec![grid, grid, private], // Previous independent-plane estimate.
         ] {
             let bytes = charge(views.iter().copied(), u64::MAX).unwrap();
             assert_eq!(charge(views.into_iter(), BUDGET).is_ok(), bytes <= BUDGET);
             totals.push(bytes);
         }
-        assert_eq!(totals[2] > BUDGET, size.x == 3840);
+        assert!(totals[2] <= BUDGET);
         assert_eq!(totals[3] > BUDGET, size.x == 3840);
         assert!(totals[..4].iter().all(|&bytes| bytes <= ULTRA_BUDGET));
         assert_eq!(totals[4] > ULTRA_BUDGET, size.x == 3840);

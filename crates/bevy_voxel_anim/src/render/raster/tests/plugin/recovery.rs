@@ -276,6 +276,10 @@ fn recovery() {
     activate(&mut app, cam);
     let fade = frame(&mut app, cam, "fixed-fade");
     assert_eq!(fade.len(), 2);
+    // The last pass overwrites the shared sample planes. Also compare the
+    // displayed image so the opaque pass remains covered on an ID overflow.
+    assert_eq!(fade[0].output, fade[1].output);
+    let composited = lifetime::capture(&mut app, cam);
 
     scene(&mut app, cam, 250., false);
     force(&mut app, None);
@@ -313,6 +317,7 @@ fn recovery() {
     let short = frame(&mut app, cam, "short-fade");
     assert!(short.iter().all(|pass| pass.demand > pass.ids));
     compare(&short, &fade);
+    assert!(lifetime::capture(&mut app, cam) == composited);
     force(&mut app, None);
     compare(&frame(&mut app, cam, "auto-fade"), &fade);
     let views = app.sub_app(RenderApp).world().resource::<Views>();

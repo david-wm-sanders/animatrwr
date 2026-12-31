@@ -2,7 +2,7 @@
 
 **Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — [6A](#6a--pipeline-prewarming) verified over `cff3698`. Next, trace [6B](#stage-6--address-entry-and-overlap-costs), the Ultra 4K single-fade budget refusal seen in [Stage 5](#stage-5-review). Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
+**Handover** — [6B](#6b--ultra-single-fade-admission) verified over `d41b56f`. Review screen buffer sharing, then resume [6C](#stage-6--address-entry-and-overlap-costs) with High contour coverage and Ultra pass profiling. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A verified · 6B next |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A approved · 6B verified · 6C next |
 
 ## What we already have
 
@@ -330,7 +330,7 @@ Live allocations come from the wgpu allocator after settling. Sampled board grow
 ## Stage 6 — Address entry and overlap costs
 
 - [x] **6A · First overlap** — Test prewarming the shared ordering pipeline on DX12. Measure startup and first overlap separately for both profiles. Keep winner allocations lazy and cross-check Vulkan.
-- [ ] **6B · Ultra admission** — Trace the one-frame 4K budget refusal with and without OIT. Try reusing screen planes for one fade within the existing 3 GiB allowance.
+- [x] **6B · Ultra admission** — Trace the one-frame 4K budget refusal with and without OIT. Try reusing screen planes for one fade within the existing 3 GiB allowance.
 - [ ] **6C · Per-actor work** — Restrict High contour dispatch to padded coverage. Profile Ultra’s private passes before deciding where to reduce work. Preserve ink and glow at the edges.
 - [ ] Repeat affected Stage 5 comparisons, image checks and forced failures. Review default adoption separately for High and Ultra.
 
@@ -373,6 +373,44 @@ DX12 startup medians rose by 8–79 ms, with the largest change on Ultra 4K. Its
 **Verification.** All 64 supervised processes passed both timing boundaries and process recovery. Maximum sampled board growth was 2,529 MiB. Every timed pair used the ordered route on entry. The 20 overlap captures matched their respective Stage 5 hashes. Automatic and fixed camera reversal, 4K pressure with glow, forced binding rejection and recovery passed on both profiles and APIs. High retained opaque-only F7 counts. See the `-lifetime`, `-ab`, `-ba`, `-ab2`, `-viewer` and `-pressure` run directories.
 
 `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict renderer Clippy with and without `bevy/multi_threaded` passed. `cargo test --locked --workspace` passed 718 tests with 197 ignored by default. The supervised checks above ran separately.
+
+### 6B — Ultra single-fade admission
+
+- [x] Trace the held and incoming 4K reservations for the first private surface, reversal and re-entry. Compare the ordinary Ultra camera with `--oit-fades` on both APIs.
+- [x] Reuse the screen planes within a view while preserving per-pass inputs, feedback, independent views and the 3 GiB ceiling. Check the exact budget boundary.
+- [x] Verify first-frame submission, settled image hashes with glow, multi-fade transitions, memory and pressure recovery. Compare against `d41b56f`.
+
+**Diagnosis.** With ten actors at 3840 × 2160, entering the first fade changes the opaque roster from ten to nine. Budget checks retain the previous roster through admission. The [old code](https://github.com/david-wm-sanders/animatrwr/blob/d41b56f/crates/bevy_voxel_anim/src/render/raster.rs#L501-L509) then charged both the replacement roster and the private actor as independent full-screen passes. The first request totalled **3,532 MiB** (1,187 held + 1,172 replacement + 1,173 private) against 3,072 MiB. All ten actors used ordinary billboards for one frame. The next update could admit both passes after the old allocations retired. Leaving and re-entering the fade each requested 3,524 MiB and hit the same refusal. All three transitions reproduced with OIT off and on, on Vulkan and DX12.
+
+**Change.** The first pass in each view owns the scene depth snapshot, raw winners and filtered output. The [composition loop](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) finishes presentation, glow or the winner copy before the next pass overwrites them. Keep inputs, tile lists and feedback separate per pass. At 4K the [follower reservation](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) saves 632.8 MiB of GPU buffers and omits 537.9 MiB of duplicate camera target accounting. The first request now budgets about 2,362 MiB, including the conservative outgoing reservation. A single fading actor with no opaque neighbours owns the planes itself. Other cameras stay independent.
+
+**Boundary.** The [CPU preflight](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/qualification.rs) uses a larger 274-actor grid estimate. Its conservative replacement peak fell from 3,593 to 2,422 MiB at 4K. Admission succeeds with the exact allowance and fails one byte below it at 1080p, 1440p and 4K.
+
+**Viewer checks.** With the [Stage 1 setup](#reproduction), set `RWR_VIEW_PROFILE=ultra` and run [`raster::fades::solo`](../../src/plugins/viewer/tests/offscreen/colour/raster/fades.rs) as `ultra-solo-control` and `ultra-solo-trial` on both APIs. Use the 4K pressure guard (6,144 MiB peak and 2,048 MiB resize). For the original trace on `d41b56f`, log held and proposed `layout::charge` and `extra.private` inside `Reservation::admit`. Record status one update after changing the range and allow recovery before capturing. The retained regression requires native submission immediately on all three transitions and also goes from one to two fades and back on the trial. The temporary allocation logging has been removed.
+
+Four 4K captures with glow matched the original settled image on the corresponding API. Both settings produced the same SHA-256 per backend. The ten Ultra `oit_pair_overlap` images also matched Stage 5. Automatic and fixed reversal checks passed with and without OIT. The 4K nine-fade zoom still hit the intended `Binding` limit at 10 units and recovered at 100 units.
+
+| Backend | 4K single fade with glow · RGBA8 SHA-256 |
+| --- | --- |
+| Vulkan | `2BF4AABF4F772FFCD3E1EAD3AB3216CCB0F0D77768AAF79258CCD409AA6B5948` |
+| DX12 | `3330B35D3FB1F1040233CC2B6B37941233BF02A9306CC9D61904022DF64B527E` |
+
+**Separate cost check.** Repeat Stage 5 `cost` as `ultra-2160-control-1` and `ultra-2160-trial-1` without screenshots or tracing. One process per cell and 121 settled updates per process. Values are before → after. The first update changed rendering paths, so its times are for context only. The old build briefly dropped to billboards and retried the next frame.
+
+| API · OIT | Settled wgpu allocation (MiB) | First update (ms) | Steady median (ms) | Steady p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan · off | 2,137 → 1,512 | 13.88 → 16.56 | 12.93 → 12.94 | 13.65 → 13.60 |
+| Vulkan · on | 2,137 → 1,512 | 13.70 → 17.35 | 12.69 → 12.95 | 13.50 → 13.70 |
+| DX12 · off | 2,151 → 1,526 | 11.33 → 17.06 | 12.92 → 12.98 | 13.67 → 13.71 |
+| DX12 · on | 2,151 → 1,526 | 11.69 → 17.16 | 13.36 → 13.06 | 14.21 → 13.90 |
+
+Steady GPU allocation fell by about **625 MiB**. The new path can keep its existing adaptive tile capacity across entry, whereas the previous retry started with a fresh pool. Timing differences at steady state need more repetitions before drawing performance conclusions. Logs are under `target/gpu-benchmark/47-6b-d41b56f-*`.
+
+**Renderer checks.** All 30 supervised processes passed both boundaries and process recovery. The [15-position sweep](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery.rs) reproduced the Stage 5 hashes on each API. The [allocation audit](../../crates/bevy_voxel_anim/src/render/raster/audit.rs) checks all three buffer IDs and counts them once. Repeat `camera_fade_recovery` as `fade-ultra` and `verify_capacity` with `RWR_VIEW_PROFILE=ultra`. The [tile recovery test](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/recovery.rs) also checks the final composite when both passes overflow, since only the last pass remains in the sample buffers. Run `render::raster::tests::plugin::recovery::recovery` with `RWR_VIEW_WIDTH=320` and `RWR_VIEW_HDR=1` for this pilot. Use the threaded static DXC build from 6A.
+
+**Build checks.** `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict renderer Clippy passed. Concurrent release and test builds exhausted Windows commit space. Separate builds succeeded. `cargo test --locked --workspace -j 1` passed 718 tests with 198 ignored by default. The supervised GPU checks ran separately.
+
+**Recommendation.** Keep per-view plane sharing on Ultra with and without OIT. Retain the 3 GiB budget, the independent capture camera and the existing overflow fallback.
 
 ## Review log
 

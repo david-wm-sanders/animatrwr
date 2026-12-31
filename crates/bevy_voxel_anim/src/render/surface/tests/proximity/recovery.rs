@@ -350,6 +350,7 @@ impl Scene {
         let baseline = screenshot(&mut self.app, self.view);
         self.check(2, 0, 1);
         if self.ultra {
+            crate::render::raster::audit::inspect(&self.app, "one-fade");
             self.app.insert_resource(VoxelRasterBudget(0));
             let refused = screenshot(&mut self.app, self.view);
             self.fallback(VoxelRasterIssue::Budget, 1);
