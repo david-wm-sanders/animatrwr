@@ -1,0 +1,150 @@
+--- a/crates/bevy_voxel_anim/src/lib.rs
++++ b/crates/bevy_voxel_anim/src/lib.rs
+@@ -86,4 +86,14 @@
+ /// Number of selection draws encoded for this fixture’s single camera.
+ pub static GLOW_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++/// Controls for a synchronous single-camera benchmark. Never install in a live app.
++#[allow(missing_docs)]
++pub mod probe46 {
++    use std::sync::atomic::{AtomicU32, AtomicU64};
++    pub static MODE: AtomicU32 = AtomicU32::new(0);
++    pub static RECT: AtomicU64 = AtomicU64::new(0);
++    pub static AREA: AtomicU32 = AtomicU32::new(0);
++    pub static GROUPS: AtomicU32 = AtomicU32::new(0);
++    pub static ALLOCS: AtomicU32 = AtomicU32::new(0);
++}
+ pub use render::indirect::standard::VoxelStandardCamera;
+ pub use render::raster::{
+--- a/crates/bevy_voxel_anim/src/render/glow.rs
++++ b/crates/bevy_voxel_anim/src/render/glow.rs
+@@ -26,4 +26,6 @@
+ use std::sync::OnceLock;
+ use bevy::render::diagnostic::RecordDiagnostics;
++use crate::probe46::*;
++use std::sync::atomic::Ordering::Relaxed;
+
+ /// Opt into a halo on an actor root. It follows the camera fade. Each view
+@@ -328,5 +330,6 @@
+         let stride = if settings.paired { 24 } else { 16 };
+         let bytes = u64::from(extent.x) * u64::from(extent.y) * stride;
+-        if bytes > device.limits().max_storage_buffer_binding_size {
++        let limit = if MODE.load(Relaxed) == 3 { 0 } else { device.limits().max_storage_buffer_binding_size };
++        if bytes > limit {
+             return None;
+         }
+@@ -336,4 +339,7 @@
+             .map(|id| cache.get_compute_pipeline(*id).cloned())
+             .collect::<Option<Vec<_>>>()?;
++        if previous.as_ref().is_none_or(|p| p.pages.size() < bytes) {
++            ALLOCS.fetch_add(1, Relaxed);
++        }
+         let mut pass = previous
+             .filter(|p| p.pages.size() >= bytes)
+@@ -525,4 +531,5 @@
+         );
+         let size = self.rect.size();
++        GROUPS.fetch_add(size.x.div_ceil(16)*size.y.div_ceil(16), Relaxed);
+         {
+             let mut pass = ctx
+@@ -605,5 +612,16 @@
+         // depth the second draw emits their joint contribution once.
+         for (index, field) in (0_u32..).zip(std::iter::once(&self.first).chain(&self.second)) {
+-            let rect = field.rect;
++            let mut rect = field.rect;
++            match MODE.load(Relaxed) {
++                1 => continue, // unchanged bindings and attachments, no draws
++                2 => {
++                    let v = RECT.load(Relaxed);
++                    let lane = |i: u32| ((v >> (16*i)) & 65535) as u32;
++                    rect = rect.intersect(URect::new(lane(0),lane(1),lane(2),lane(3)));
++                    assert!(!rect.is_empty());
++                }
++                _ => {}
++            }
++            AREA.fetch_add(rect.width()*rect.height(), Relaxed);
+             pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+             pass.draw(0..3, index..index + 1);
+--- a/src/plugins/viewer/tests/offscreen/colour/raster.rs
++++ b/src/plugins/viewer/tests/offscreen/colour/raster.rs
+@@ -3,4 +3,5 @@
+ mod sweep;
+ include!("active.rs");
++include!("recovery.rs");
+
+ use super::*;
+--- a/src/plugins/viewer/tests/offscreen/colour/active.rs
++++ b/src/plugins/viewer/tests/offscreen/colour/active.rs
+@@ -13,5 +13,5 @@
+     let gpu = env::var_os("RWR_46_GPU").is_some();
+     let images = env::var_os("RWR_46_IMAGES").is_some();
+-    let ordered = env::var_os("RWR_46_ORDERED").is_some();
++    let host = !gpu && !images;
+     let reverse = env::var_os("RWR_46_REVERSE").is_some();
+     let samples = if env::var_os("RWR_46_PILOT").is_some() {
+@@ -104,18 +104,16 @@
+             radius(GlowRange::default(), scale)
+         });
+-        let mut modes = if images {
+-            vec!["off", "one", "rear", "pair", "stress"]
+-        } else if ordered {
+-            vec!["pair", "stress"]
+-        } else if gpu {
+-            vec!["one", "pair", "stress"]
+-        } else {
+-            vec!["off", "one", "pair", "stress"]
+-        };
++        if host && scene != "partial" {continue;}
++        let mut modes = if host {
++            ["off","pair","pair","off"].repeat(3)
++        } else if images { vec!["pair","tight","empty"] }
++        else { vec!["pair","tight","empty","empty","tight","pair"] };
++        let baseline = if host {None} else {Some(bounds46(scene,size))};
+         if reverse {
+             modes.reverse();
+         }
+-        let mut controls = Vec::new();
+         for mode in modes {
++            use bevy_voxel_anim::probe46::*;
++            MODE.store(match mode {"tight"=>2,"empty"=>1,_=>0},Ordering::Relaxed);
+             let owners = match mode {
+                 "off" => 0,
+@@ -153,4 +151,6 @@
+             let mut warm = 0;
+             for _ in 0..240 {
++                GROUPS.store(0,Ordering::Relaxed);
++                AREA.store(0,Ordering::Relaxed);
+                 GLOW_COUNT.store(0, Ordering::Relaxed);
+                 app.update();
+@@ -166,4 +166,5 @@
+             }
+             assert_eq!(warm, 16, "missing {label}");
++            eprintln!("area,{label},{},{}",AREA.load(Ordering::Relaxed),GROUPS.load(Ordering::Relaxed));
+             let memory = app
+                 .world()
+@@ -193,5 +194,7 @@
+                 .unwrap();
+                 assert_eq!(bytes.len(), size.x as usize * size.y as usize * 4);
+-                controls.push(bytes);
++                let (plain,wide)=baseline.as_ref().unwrap();
++                let reference=if mode=="empty"{plain}else{wide};
++                assert!(bytes==*reference,"image mismatch {label}");
+                 continue;
+             }
+@@ -257,17 +260,4 @@
+             }
+         }
+-        if images {
+-            let count = (0..controls[0].len())
+-                .step_by(4)
+-                .filter(|&i| {
+-                    let base = &controls[0][i..i + 3];
+-                    [&controls[1], &controls[2]]
+-                        .iter()
+-                        .all(|img| &img[i..i + 3] != base)
+-                })
+-                .count();
+-            assert!(count > 0, "no shared influence {scene}");
+-            eprintln!("overlap,{scene},{count}");
+-        }
+     }
+     gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();

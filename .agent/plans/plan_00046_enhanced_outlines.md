@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [6B](#6b-results) complete at `832553c`. Review the [measurements](ref/plan_00046_active.md) before [6C](#6c--optimisation-and-recovery). Recommend retaining wide C2 and investigating 4K composition first. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
+**Handover** — [6C](#6c-results) complete at `12c8f8f`. Recommend keeping the current scissors and wide C2. Review before [6D](#6d--regression-checks-and-adoption). The cost of an empty 4K pass warrants a separate MSAA resolve experiment. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -14,8 +14,8 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Complete · Ready for review |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Complete · Viewer review passed |
 | 6A | [Production blending and disabled baseline](#6a--production-blending-and-disabled-baseline) | Complete · Proceed to 6B |
-| 6B | [Active effects](#6b--active-effects) | Complete · [Review](#6b-results) |
-| 6C | [Optimisation and recovery](#6c--optimisation-and-recovery) | Pending |
+| 6B | [Active effects](#6b--active-effects) | Complete · [Results](#6b-results) |
+| 6C | [Optimisation and recovery](#6c--optimisation-and-recovery) | Complete · [Results](#6c-results) |
 | 6D | [Regression checks and adoption](#6d--regression-checks-and-adoption) | Pending · Checkpoint C |
 
 ## Stage 1 — Recover the visual reference
@@ -616,9 +616,48 @@ Ranges span High and Ultra on Vulkan and DX12. The second-owner column already i
 
 ### 6C — Optimisation and recovery
 
-- [ ] Isolate 4K composition pass overhead from fragment work. Repeat the DX12 High partial scene with more interleaved off and pair controls. Keep wide C2 as the visual reference.
-- [ ] Prioritise measured costs. Check bounded dispatch and reuse during movement, resizing and selection churn. Recheck the images and timings for any retained change.
-- [ ] Exercise concurrent F12 capture, allocation failure, unsupported profiles, automatic fallback and explicit export errors. Check resource release after deselection and camera removal.
+- [x] Isolate 4K composition pass overhead from fragment work. Repeat the DX12 High partial scene with more interleaved off and pair controls. Keep wide C2 as the visual reference.
+- [x] Prioritise measured costs. Check bounded dispatch and reuse during movement, resizing and selection churn. Recheck the images and timings for any retained change.
+- [x] Exercise concurrent F12 capture, allocation failure, unsupported profiles, automatic fallback and explicit export errors. Check resource release after deselection and camera removal.
+
+#### 6C method
+
+In a disposable archive of `12c8f8f`, prepare the [6B fixture](#6b-method) without building it. Apply the [recovery patch](ref/plan_00046_recovery.patch) next, copy the [extra fixture](ref/plan_00046_recovery.rs) alongside `active.rs` as `recovery.rs`, then build the release tests. Use the same GPU supervisor and settings as 6B, with 512 MiB resize allowance for lifetime and fallback runs. Keep all instrumentation outside production.
+
+- For `selection_active_cost`, use `RWR_46_SIZE=uhd` and point `RWR_46_REFERENCE` at the matching 6B image directory. The image and GPU variants use the same two actors, attachments, bindings and compute work throughout. The empty variant skips both draws. Tight scissors intersect each original rectangle with the bounding box of the final pixels changed by the pair, plus 4 px. The box comes from the frozen controls outside the timed updates. It estimates potential savings for these poses only. A moving character would require a fresh conservative bound.
+- Compare current and tight with the 6B pair and empty with off. Then profile current, tight, empty and the reverse order using 120 frames per case. Interpret empty as a control for pass costs, including any work the driver can elide without draws.
+- With neither flag, time only the DX12 High partial grid. Alternate off, pair, pair, off three times per process. Reverse the second process. Keep the same 16 ready updates and 120 measured host updates per interval.
+- Run `selection_lifetime` on the pink cowboy. Compare opaque Standard, a glowing capture, the same pose after a 48-update camera sweep and after 641 × 479 → 1280 × 720 → 800 × 600. Force the selection storage limit to zero, restore it, cycle selection four times and remove the camera. Count page allocations and check the live storage after each change. This exercises admission failure without inducing a device out-of-memory error.
+- Run `f12_glow_reference` and `raster_recovery` separately. Compare F12 with the [Stage 4 hash](#stage-4-evidence). Use the existing zero-budget Ultra test to exercise the normal billboard fallback. Logs and captures are local under `target/gpu-benchmark/46zc/`.
+
+**DX12 High partial grid** — All 12 matched pairs were slower with glows enabled. The median paired change was +0.355 ms for the host median (range +0.236 to +0.495 ms) and +0.341 ms for p95. The unpaired median across intervals was 15.78 ms off and 16.10 ms with the pair. The two original 6B increases above 1 ms did not repeat. A host interval includes more work than the instrumented GPU stages. These measurements leave the remaining difference unattributed.
+
+#### 6C results
+
+**4K composition** — RTX 5070 Ti, driver 617.42. Each figure averages two GPU medians in µs, with differences calculated before rounding. Only the presentation pass is timed here. Both fields still run in the empty control. All 36 RGBA frames matched their 6B controls byte for byte. Current and tight matched the pair, empty matched off.
+
+| Profile | Scene | Current | Tight | Empty | Saved by tightening |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Vulkan High | close | 179.2 | 151.2 | 95.0 | 28.0 |
+| Vulkan High | full | 95.4 | 95.6 | 90.9 | -0.3 |
+| Vulkan High | partial | 110.3 | 107.1 | 100.2 | 3.3 |
+| Vulkan Ultra | close | 191.4 | 161.2 | 106.4 | 30.2 |
+| Vulkan Ultra | full | 95.9 | 95.7 | 92.4 | 0.2 |
+| Vulkan Ultra | partial | 110.8 | 107.3 | 100.8 | 3.6 |
+| DX12 High | close | 187.1 | 158.1 | 102.1 | 29.1 |
+| DX12 High | full | 92.2 | 92.0 | 86.1 | 0.1 |
+| DX12 High | partial | 106.4 | 102.9 | 94.1 | 3.5 |
+| DX12 Ultra | close | 187.6 | 158.5 | 100.9 | 29.2 |
+| DX12 Ultra | full | 91.5 | 91.5 | 86.4 | 0.0 |
+| DX12 Ultra | partial | 106.2 | 102.8 | 94.2 | 3.5 |
+
+The two scissor areas together decreased by 29% close up, 46% in the full grid and 54% in partial. Overlap counts twice. Compute dispatch stayed fixed across variants at 8,439, 96 and 760 workgroups respectively per field generation step summed over the pair. The empty control still took 86–92 µs in the full grid. Smaller scissors saved at most 0.2 µs there and about 3.5 µs in partial. Even the 28–30 µs close-up saving excludes the cost of computing a live bound.
+
+**Recovery** — All 22 supervised processes recovered with peak observed board growth of 2,640 MiB. On each backend and profile the 48-update movement sweep used at most 450 workgroups per step with no new allocation. Shrinking reused the pages. Growing to 1280 × 720 replaced them once. Returning to 800 × 600 kept that larger allocation until the next release. The original pixels returned after motion, resizing and simulated storage denial. During denial the plain image matched exactly. Four deselect/reselect cycles released and recreated both buffers each time. Removing the camera released all selection storage.
+
+All four concurrent `f12_glow_reference` tests kept the live viewer active while the frozen shot retained its original colour. Compare **decoded RGBA** by running `ffmpeg -v error -i FILE.png -pix_fmt rgba -f hash -hash sha256 -`. All four matched the Stage 4 pixel hash. The initial file-byte comparison used the wrong hash domain. The original and new Vulkan High PNG files were also identical. All four `raster_recovery` runs passed, including Ultra’s forced zero-budget billboard route. The focused CLI and capture tests for opt-in glow, unsupported profiles, automatic fallback and strict capture requests passed (four tests).
+
+**Recommendation** — Keep the existing per-owner rectangles and wide C2. No production change was needed for this stage. The empty-pass control measures a substantial fixed cost but does not identify its cause.
 
 ### 6D — Regression checks and adoption
 
@@ -628,6 +667,8 @@ Ranges span High and Ultra on Vulkan and DX12. The second-owner column already i
 **Checkpoint C** — Choose whether to ship, refine or retire Enhanced. Review defaults and documentation separately.
 
 ## Future work
+
+**MSAA resolve timing** — Bevy 0.20.1’s `ViewTarget::get_color_attachment` supplies a resolve target for MSAA. Inspect [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) and [glow presentation](../../crates/bevy_voxel_anim/src/render/glow.rs) together. Test omitting an intermediate colour resolve only when a later pass is guaranteed to resolve the same attachment before any consumer needs it. Keep the final resolve. Time the whole sequence and check private fades, no glow, fallback, F12 and multiple views before considering adoption. The empty-pass result alone cannot attribute the cost to MSAA.
 
 **Larger effects** — Compare physical versus resolution-relative widths at 1080p, 1440p and 4K. Before raising the 16 px renderer limit, investigate jump distances, scratch bounds, blur support and cost for 32 and 64 px radii.
 
