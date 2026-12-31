@@ -135,6 +135,7 @@ struct Scene<'w, 's> {
     selection: Res<'w, ViewerSelection>,
     catalog: Res<'w, LoadedCatalog>,
     camera: Query<'w, 's, PhotoCamera, With<ViewerCamera>>,
+    glows: Query<'w, 's, &'static bevy_voxel_anim::VoxelSelectionGlow>,
     characters: Query<
         'w,
         's,
@@ -176,7 +177,7 @@ impl Scene<'_, '_> {
             .physical_viewport_size()
             .filter(|size| size.min_element() > 0)
             .ok_or(Failure::Viewport)?;
-        let (_, player, model, children, demo) = self
+        let (subject, player, model, children, demo) = self
             .characters
             .iter()
             .find(|(id, .., demo)| {
@@ -234,6 +235,11 @@ impl Scene<'_, '_> {
         } else {
             capture::Route::Classic
         };
+        // Freeze the evaluated style, including any animated radius and strength.
+        // The live selection can change or despawn before the readback completes.
+        let glow = self.glows.get(subject).ok().copied().filter(|style| {
+            matches!(route, capture::Route::High | capture::Route::Ultra) && style.is_active()
+        });
         let points = snapshot.points();
         let point_count = snapshot.point_count();
         let billboard = snapshot.spawn_frozen(commands, capture::CAPTURE_LAYER);
@@ -244,6 +250,7 @@ impl Scene<'_, '_> {
         commands.insert_resource(Snapshot(self.directory.0.join(stem)));
         commands.insert_resource(PhotoDraws {
             point_count,
+            glow,
             frozen: Some(capture::Frozen {
                 path: frozen_path,
                 route,
@@ -421,7 +428,13 @@ mod tests {
     #[test]
     #[ignore = "supervised F12 and Photographrwr comparison with vanilla assets"]
     fn f12_standard_reference() {
-        check_standard_reference(REFERENCE_SIZE);
+        check_standard_reference(REFERENCE_SIZE, false);
+    }
+
+    #[test]
+    #[ignore = "supervised F12 and Photographrwr --glow comparison with vanilla assets"]
+    fn f12_glow_reference() {
+        check_standard_reference(REFERENCE_SIZE, true);
     }
 
     #[test]
@@ -429,11 +442,11 @@ mod tests {
     fn f12_ultra_4k_reference() {
         assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
         assert_eq!(std::env::var("RWR_VIEW_PROFILE").unwrap(), "ultra");
-        check_standard_reference(UVec2::new(3840, 2160));
+        check_standard_reference(UVec2::new(3840, 2160), false);
     }
 
-    fn check_standard_reference(size: UVec2) {
-        use bevy_voxel_anim::{VoxelRenderPreferences, VoxelRenderStatus};
+    fn check_standard_reference(size: UVec2, glow: bool) {
+        use bevy_voxel_anim::{VoxelRenderPreferences, VoxelRenderStatus, VoxelSelectionGlow};
         let mut app = App::new();
         let root = PathBuf::from(std::env::var_os("RWR_DIR").unwrap());
         let output = PathBuf::from(std::env::var_os("RWR_CAMERA_OUTPUT").unwrap());
@@ -469,6 +482,7 @@ mod tests {
         let start = Instant::now();
         let mut sent = false;
         let mut composed = false;
+        let mut changed = false;
         app.add_systems(PostUpdate, move |world: &mut World| {
             assert!(start.elapsed() < Duration::from_secs(45));
             let live = world
@@ -490,9 +504,19 @@ mod tests {
                 composed |= world
                     .get_resource::<CaptureView>()
                     .is_some_and(|view| ready(view.camera));
+                if glow && !changed && world.contains_resource::<Snapshot>() {
+                    let subject = world.resource::<ViewerSelection>().character.unwrap();
+                    world.entity_mut(subject).insert(VoxelSelectionGlow {
+                        radius: 4.,
+                        colour: LinearRgba::new(1., 0., 0., 0.25),
+                        ..default()
+                    });
+                    changed = true;
+                }
                 if let Some(notice) = world.remove_resource::<Notice>() {
                     assert!(notice.result.is_ok(), "{:?}", notice.result);
                     assert!(composed);
+                    assert_eq!(changed, glow);
                     world.write_message(AppExit::Success);
                 }
             } else if ready(live) {
@@ -500,6 +524,12 @@ mod tests {
                     world.get::<Camera>(live).unwrap().physical_viewport_size(),
                     Some(size)
                 );
+                if glow {
+                    let subject = world.resource::<ViewerSelection>().character.unwrap();
+                    world
+                        .entity_mut(subject)
+                        .insert(VoxelSelectionGlow::default());
+                }
                 tap(world, KeyCode::F12);
                 sent = true;
             }

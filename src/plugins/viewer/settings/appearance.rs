@@ -12,6 +12,8 @@ pub(super) struct Background {
 #[derive(Deserialize)]
 pub(super) struct Outlines {
     enabled: bool,
+    selection_glow: SelectionGlow,
+    glow_range: [f32; 2],
     colour: String,
     thickness_percent: f32,
     standard: Widths,
@@ -23,6 +25,62 @@ struct Widths {
     maximum_width: f32,
 }
 
+/// Steady viewer-only selection marker, independent of outline ink.
+#[derive(Resource, Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SelectionGlow {
+    /// Leave the actor unmarked.
+    #[default]
+    Off,
+    /// Bright contrast on dark backgrounds.
+    Cyan,
+    /// Dark contrast on light backgrounds.
+    Dark,
+}
+
+impl SelectionGlow {
+    pub(crate) const fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Cyan,
+            Self::Cyan => Self::Dark,
+            Self::Dark => Self::Off,
+        }
+    }
+
+    pub(super) const fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Cyan => "cyan",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+/// Distant and close selection radii in physical pixels. Equal radii disable scaling.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct GlowRange([f32; 2]);
+
+impl Default for GlowRange {
+    fn default() -> Self {
+        Self([4., 16.])
+    }
+}
+
+impl GlowRange {
+    pub(crate) const MIN: f32 = 1.;
+    pub(crate) const MAX: f32 = 16.;
+
+    /// Reject reversed, non-finite or unsupported radii.
+    pub fn new(far: f32, near: f32) -> Option<Self> {
+        (Self::MIN <= far && far <= near && near <= Self::MAX).then_some(Self([far, near]))
+    }
+
+    /// Return the minimum and maximum radius in that order.
+    pub const fn radii(self) -> [f32; 2] {
+        self.0
+    }
+}
+
 /// Viewer colours are stored in sRGB bytes. None preserves the exact original clear colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Appearance {
@@ -30,6 +88,10 @@ pub struct Appearance {
     pub background: Option<[u8; 3]>,
     /// Draw outlines in either renderer.
     pub enabled: bool,
+    /// Highlight the active model in single view and the interactive grid.
+    pub selection_glow: SelectionGlow,
+    /// Screen-space limits for the selection glow.
+    pub glow_range: GlowRange,
     /// Default sRGB outline colour.
     pub ink: [u8; 3],
     /// Scale the original outline width before clamping.
@@ -45,6 +107,8 @@ impl Default for Appearance {
         Self {
             background: None,
             enabled: true,
+            selection_glow: SelectionGlow::Off,
+            glow_range: GlowRange::default(),
             ink: [0; 3],
             thickness_percent: 100.,
             minimum_width: 1.,
@@ -171,6 +235,16 @@ fn rgb(key: &'static str, value: &str) -> Result<[u8; 3], SettingsIssue> {
 
 impl Outlines {
     pub(super) fn validate(self, background: Background) -> Result<Appearance, SettingsIssue> {
+        let [far, near] = self.glow_range;
+        let glow_range = GlowRange::new(far, near).ok_or_else(|| SettingsIssue::Appearance {
+            key: "outlines.glow_range",
+            value: format!("{:?}", self.glow_range),
+            expected: format!(
+                "{} <= minimum <= maximum <= {} pixels",
+                GlowRange::MIN,
+                GlowRange::MAX
+            ),
+        })?;
         let appearance = Appearance {
             background: match background.background_colour.as_str() {
                 "default" => None,
@@ -178,6 +252,8 @@ impl Outlines {
             },
             enabled: self.enabled,
             ink: rgb("outlines.colour", &self.colour)?,
+            selection_glow: self.selection_glow,
+            glow_range,
             thickness_percent: self.thickness_percent,
             minimum_width: self.standard.minimum_width,
             maximum_width: self.standard.maximum_width,

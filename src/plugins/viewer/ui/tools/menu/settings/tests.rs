@@ -58,6 +58,88 @@ fn press(app: &mut App, action: Action) {
     app.update();
 }
 
+#[test]
+fn glow_sliders_preview_clamp_save_and_reset_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let mut app = viewer(load(&path), false);
+    let live = |app: &App| *app.world().resource::<GlowRange>();
+    let change = |app: &mut App, field, value: f32| {
+        let source = find(app, field);
+        app.world_mut().trigger(ValueChange {
+            source,
+            value,
+            is_final: true,
+        });
+        app.update();
+    };
+    let open = |app: &mut App| {
+        hotkey(app);
+        press(app, Action::Tab(Category::Appearance));
+    };
+    let defaults = GlowRange::new(4., 16.).unwrap();
+    assert_eq!(live(&app), defaults);
+    open(&mut app);
+    change(&mut app, SliderField::GlowMaximum, 15.);
+    change(&mut app, SliderField::GlowMinimum, 16.);
+    assert_eq!(live(&app), GlowRange::new(15., 15.).unwrap());
+    press(&mut app, Action::Cancel);
+    assert_eq!(live(&app), defaults);
+    assert!(!path.exists());
+    open(&mut app);
+    change(&mut app, SliderField::GlowMaximum, 1.);
+    assert_eq!(live(&app), GlowRange::new(4., 4.).unwrap());
+    change(&mut app, SliderField::GlowMaximum, 16.);
+    change(&mut app, SliderField::GlowMinimum, 6.4);
+    let expected = GlowRange::new(6.5, 16.).unwrap();
+    assert_eq!(live(&app), expected);
+    press(&mut app, Action::Apply);
+    let mut app = viewer(load(&path), false);
+    assert_eq!(live(&app), expected);
+    open(&mut app);
+    press(&mut app, Action::Reset(Field::GlowRange));
+    assert_eq!(live(&app), defaults);
+    press(&mut app, Action::Apply);
+    assert_eq!(load(&path).pinned().glow_range, Edit::Keep);
+}
+
+#[test]
+fn selection_glow_previews_cancels_and_survives_restart_and_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let mut app = viewer(load(&path), false);
+    let live = |app: &App| *app.world().resource::<SelectionGlow>();
+    assert_eq!(live(&app), SelectionGlow::Off);
+    hotkey(&mut app);
+    press(&mut app, Action::Tab(Category::Appearance));
+    press(&mut app, Action::CycleGlow);
+    assert_eq!(live(&app), SelectionGlow::Cyan);
+    press(&mut app, Action::Cancel);
+    assert_eq!(live(&app), SelectionGlow::Off);
+    assert!(!path.exists());
+    hotkey(&mut app);
+    press(&mut app, Action::Tab(Category::Appearance));
+    press(&mut app, Action::CycleGlow);
+    press(&mut app, Action::CycleGlow);
+    assert_eq!(live(&app), SelectionGlow::Dark);
+    press(&mut app, Action::Apply);
+    assert_eq!(
+        load(&path).pinned().selection_glow,
+        Edit::Set(SelectionGlow::Dark)
+    );
+    let mut app = viewer(load(&path), false);
+    assert_eq!(live(&app), SelectionGlow::Dark);
+    hotkey(&mut app);
+    press(&mut app, Action::Tab(Category::Appearance));
+    press(&mut app, Action::Reset(Field::Glow));
+    assert_eq!(live(&app), SelectionGlow::Off);
+    press(&mut app, Action::CycleGlow);
+    press(&mut app, Action::ResetAppearance);
+    assert_eq!(live(&app), SelectionGlow::Off);
+    press(&mut app, Action::Apply);
+    assert_eq!(load(&path).pinned().selection_glow, Edit::default());
+}
+
 fn gear(app: &mut App) -> Entity {
     let world = app.world_mut();
     world

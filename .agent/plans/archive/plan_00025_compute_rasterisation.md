@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Handover** — Archived after [Checkpoint E](#checkpoint-e--integration-and-reuse) approval on `main` at `4177740`. Ultra ships in the ordinary build. [9.7G](#97g4--production-verification) and [9.7H.6](#97h6e--qualify-and-review) are complete. Next up is [Enhanced outlines](../plan_00046_enhanced_outlines.md#stage-1--recover-the-visual-reference).
+**Handover** — Archived after [Checkpoint E](#checkpoint-e--integration-and-reuse) approval on `main` at `4177740`. Ultra ships in the ordinary build. [9.7G](#97g4--production-verification) and [9.7H.6](#97h6e--qualify-and-review) are complete. Next up is [Enhanced outlines](plan_00046_enhanced_outlines.md#stage-1--recover-the-visual-reference).
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](../ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](../ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
@@ -4222,7 +4222,7 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 ##### Enhanced glow follow-up
 
-Track the visual target, capture policy and per-camera cost in [Plan 46](../plan_00046_enhanced_outlines.md). [Plan 33](plan_00033_screen_space_outlines.md#stage-10-results) retains the original research.
+Track the visual target, capture policy and per-camera cost in [Plan 46](plan_00046_enhanced_outlines.md). [Plan 33](plan_00033_screen_space_outlines.md#stage-10-results) retains the original research.
 
 ##### 9.6C results
 
@@ -5585,7 +5585,7 @@ The [threading investigation](#bevy-threading-overhead) is deferred and no longe
 
 **Review method.** Compared the recorded results with the merged CLI, app budget and capacity policy. `git diff 5282142 e1b9ba5 -- crates/bevy_voxel_anim src Cargo.toml Cargo.lock` was empty. The research tip is tagged `renderer-research-5282142`. No new GPU timings or image captures were taken.
 
-**Next** — Continue with [Plan 46](../plan_00046_enhanced_outlines.md#stage-1--recover-the-visual-reference), then revisit [High visibility](../plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) before the reusable renderer fixtures.
+**Next** — Continue with [Plan 46](plan_00046_enhanced_outlines.md#stage-1--recover-the-visual-reference), then revisit [High visibility](../plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) before the reusable renderer fixtures.
 
 ## Research references
 

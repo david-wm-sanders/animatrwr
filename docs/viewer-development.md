@@ -43,7 +43,7 @@ Use the same bounds for sliders, TOML validation and saving. The [Interface cont
 
 Keep [Playback](../src/plugins/viewer/settings/playback.rs) edits in the draft until Apply. Set the rate on existing and newly spawned players. Leave the requested startup timestamp and paused frame steps in their original units. Both clip shortcuts and search use [the same transition duration](../src/plugins/viewer/controls.rs). Restore looping and start paused once at launch because enabling looping can restart a finished clip.
 
-The [Appearance tab](../src/plugins/viewer/settings/appearance.rs) previews the clear colour and shared outline settings. Keep Standard pixel limits stored when Classic is active. F12 freezes ink, thickness and Standard pixel limits with a transparent background. Keep CLI exports independent of the interactive snapshot.
+The [Appearance tab](../src/plugins/viewer/settings/appearance.rs) previews the clear colour, selection glow and shared outline settings. Keep Standard pixel limits and glow preferences stored when Classic is active. The [viewer glow](../src/plugins/viewer/glow.rs) follows the current actor or its catalogue index in interactive LAB BENCH. Evaluate the radius after camera and transform updates so F12 can freeze the style with the ink, thickness and pixel limits in `Last`. Keep timed benchmarks and CLI exports independent of viewer preferences.
 
 ### Add a preference safely
 

@@ -16,10 +16,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// A queued draw can still be skipped if its buffers or bindings are missing.
 #[derive(Component)]
 pub struct BillboardCapture {
-    entity: Entity,
+    pub(crate) entity: Entity,
     submitted: AtomicBool,
     pub(crate) vertex_only: bool,
     pub(crate) outlines: Option<crate::VoxelOutlineSettings>,
+    pub(crate) glow: Option<crate::VoxelSelectionGlow>,
 }
 
 impl BillboardCapture {
@@ -30,11 +31,12 @@ impl BillboardCapture {
             submitted: AtomicBool::new(false),
             vertex_only: false,
             outlines: None,
+            glow: None,
         }
     }
 
     pub(super) fn record(&self, entity: Entity) {
-        if self.entity == entity {
+        if self.glow.is_none() && self.entity == entity {
             self.submitted.store(true, Ordering::Relaxed);
         }
     }
@@ -53,14 +55,28 @@ impl BillboardCapture {
         self
     }
 
+    /// Freeze the single subject's glow. A plain draw cannot acknowledge a
+    /// requested effect while its compute or presentation pipeline warms up.
+    #[must_use]
+    pub fn with_glow(mut self, style: crate::VoxelSelectionGlow) -> Self {
+        self.glow = style.is_active().then_some(style);
+        self
+    }
+
     /// Surface photographs have exactly one subject. A stale catalogue member
     /// or an unrelated camera must never acknowledge the next photograph.
-    pub(crate) fn record_surface(&self, visible: &bevy::render::view::RenderVisibleEntities) {
+    pub(crate) fn record_surface(
+        &self,
+        visible: &bevy::render::view::RenderVisibleEntities,
+        glow: bool,
+    ) {
         if let Some(draws) = visible.get::<BillboardDraw>()
             && let [(_, main)] = draws.entities_cpu_culling.as_slice()
             && draws.entities_gpu_culling.is_empty()
+            && self.entity == main.id()
+            && self.glow.is_some() == glow
         {
-            self.record(main.id());
+            self.submitted.store(true, Ordering::Relaxed);
         }
     }
 
@@ -83,6 +99,9 @@ fn capture_is_specific_to_the_camera_entity_and_frame() {
     assert!(photo.submitted(entity));
     assert!(!photo.submitted(other));
     assert!(!BillboardCapture::new(entity).submitted(entity));
+    let glowing = BillboardCapture::new(entity).with_glow(default());
+    glowing.record(entity);
+    assert!(!glowing.submitted(entity));
 }
 
 type LiveDraw = (

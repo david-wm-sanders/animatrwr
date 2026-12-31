@@ -1,6 +1,7 @@
 //! Optional selection halo shared by the two Standard producers.
 use bevy::{
     camera::primitives::Aabb,
+    ecs::entity::EntityHashMap,
     prelude::*,
     render::{
         Extract,
@@ -10,23 +11,24 @@ use bevy::{
             CachedRenderPipelineId, ColorTargetState, CompareFunction, ComputePassDescriptor,
             ComputePipeline, ComputePipelineDescriptor, DepthStencilState, FragmentState,
             MultisampleState, PipelineCache, RenderPassDescriptor, RenderPipeline,
-            RenderPipelineDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType,
-            TextureView, VertexState,
+            RenderPipelineDescriptor, ShaderStages, StoreOp, TextureFormat, TextureView,
+            VertexState,
             binding_types::{
-                storage_buffer, storage_buffer_read_only, texture_2d_multisampled,
-                texture_depth_2d_multisampled, uniform_buffer,
+                storage_buffer, storage_buffer_read_only, texture_depth_2d_multisampled,
+                uniform_buffer,
             },
         },
         renderer::{RenderContext, RenderDevice, RenderQueue},
         sync_world::RenderEntity,
-        view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
+        view::{ExtractedView, ViewDepthStencilTexture},
     },
 };
 use std::sync::OnceLock;
 
-/// Opt into a steady halo on one opaque actor root. Multiple selections
-/// disable this first prototype. Captures keep their original outlines.
-#[derive(Component, Clone, Copy)]
+/// Opt into a halo on an actor root. It follows the camera fade. Each view
+/// admits up to two eligible roots in entity order. A photograph can opt
+/// into a frozen copy with [`crate::BillboardCapture::with_glow`].
+#[derive(Component, Clone, Copy, Debug)]
 pub struct VoxelSelectionGlow {
     /// Radius in physical pixels, limited to 16. Zero disables the effect.
     pub radius: f32,
@@ -34,6 +36,22 @@ pub struct VoxelSelectionGlow {
     pub colour: LinearRgba,
     /// Disable to compare the distance falloff before smoothing.
     pub blur: bool,
+}
+
+impl VoxelSelectionGlow {
+    /// A single frozen subject uses two 8-byte pages per half-resolution cell.
+    pub fn supports_capture(device: &RenderDevice, size: UVec2) -> bool {
+        let [w, h] = size.to_array().map(|n| u64::from(n.div_ceil(2)));
+        w * h <= device.limits().max_storage_buffer_binding_size / 16
+    }
+
+    /// Whether this style requests a visible effect.
+    pub fn is_active(self) -> bool {
+        self.radius.is_finite()
+            && self.radius > 0.
+            && self.colour.alpha > 0.
+            && self.colour.to_vec4().is_finite()
+    }
 }
 
 impl Default for VoxelSelectionGlow {
@@ -47,7 +65,7 @@ impl Default for VoxelSelectionGlow {
 }
 
 struct Actor {
-    draw: Entity,
+    root: Entity,
     style: VoxelSelectionGlow,
     world: Mat4,
     bounds: Option<Aabb>,
@@ -55,7 +73,7 @@ struct Actor {
 
 #[derive(Resource, Default)]
 pub(super) struct Selection {
-    actor: Option<Actor>,
+    actors: EntityHashMap<Actor>,
     pipelines: [OnceLock<Pipelines>; 2],
 }
 
@@ -66,33 +84,99 @@ type SelectedDraw = (
 );
 
 pub(super) fn extract(
-    roots: Extract<Query<(&VoxelSelectionGlow, &Children)>>,
+    roots: Extract<Query<(Entity, &VoxelSelectionGlow, &Children)>>,
     draws: Extract<Query<SelectedDraw, With<super::BillboardDraw>>>,
     mut selection: ResMut<Selection>,
 ) {
-    selection.actor = None;
-    let Ok((&style, children)) = roots.single() else {
-        return;
-    };
-    if !style.radius.is_finite()
-        || style.radius <= 0.
-        || style.colour.alpha <= 0.
-        || !style.colour.to_vec4().is_finite()
-    {
-        return;
-    }
-    if let Some((draw, transform, bounds)) = children.iter().find_map(|e| draws.get(e).ok()) {
-        selection.actor = Some(Actor {
-            draw,
-            style,
-            world: transform.to_matrix(),
-            bounds: bounds.copied(),
-        });
+    selection.actors.clear();
+    for (root, &style, children) in &roots {
+        if !style.is_active() {
+            continue;
+        }
+        if let Some((draw, transform, bounds)) = children.iter().find_map(|e| draws.get(e).ok()) {
+            selection.actors.insert(
+                draw,
+                Actor {
+                    root,
+                    style,
+                    world: transform.to_matrix(),
+                    bounds: bounds.copied(),
+                },
+            );
+        }
     }
 }
 
-// Keep the half-resolution grid locked to the viewport. Add two half
-// texels for blur, one for interpolation and the seed's 2x2 footprint.
+#[derive(Clone, Copy)]
+pub(super) enum Surface {
+    Opaque(u32),
+    // The private pass has exactly one owner, independent of opaque slots.
+    Fading(f32),
+}
+
+#[derive(Clone, Copy)]
+struct Owner {
+    root: Entity,
+    source: Subject,
+    surface: Surface,
+}
+
+#[derive(Clone, Copy)]
+enum Subject {
+    Live(Entity),
+    Frozen(VoxelSelectionGlow),
+}
+
+/// Choose after per-view culling and fade routing. Hardware slots and raster
+/// draw ranks can change from frame to frame and must never decide priority.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Owners([Option<Owner>; 2]);
+
+impl Owners {
+    // Match the two high bits of the Standard depth word. Assign these
+    // before clipping fields so a surviving second owner keeps its tag.
+    const TAGS: [u32; 2] = [1 << 30, 2 << 30];
+
+    // High indexes the shared character table. Ultra numbers the single
+    // photograph from zero. Neither may consult the live root after F12.
+    pub(super) fn photograph(capture: &crate::BillboardCapture, slot: u32) -> Self {
+        let owner = capture.glow.map(|style| Owner {
+            root: capture.entity,
+            source: Subject::Frozen(style),
+            surface: Surface::Opaque(slot),
+        });
+        Self([owner, None])
+    }
+
+    pub(super) fn mark(self, paints: &mut [[u32; 5]]) {
+        for (owner, tag) in self.0.into_iter().zip(Self::TAGS) {
+            if let Some(Owner {
+                surface: Surface::Opaque(slot),
+                ..
+            }) = owner
+            {
+                paints[slot as usize][4] |= tag;
+            }
+        }
+    }
+
+    fn insert(&mut self, mut candidate: Owner) {
+        for entry in &mut self.0 {
+            match entry {
+                None => {
+                    *entry = Some(candidate);
+                    return;
+                }
+                Some(owner) if owner.root == candidate.root => return,
+                Some(owner) if candidate.root < owner.root => std::mem::swap(owner, &mut candidate),
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+// Keep the half-resolution grid locked to the viewport. Allow three half-resolution
+// texels either side for the seven-tap blur, then 4 px for interpolation and seeding.
 fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<URect> {
     let full = URect::from_corners(UVec2::ZERO, size);
     let Some(bounds) = bounds else {
@@ -115,7 +199,7 @@ fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<
         lo = lo.min(pixel);
         hi = hi.max(pixel);
     }
-    let padding = radius.ceil() + 8.;
+    let padding = radius.ceil() + 10.;
     let min = (lo - padding).floor().as_uvec2() / 2 * 2;
     let max = (hi + padding).ceil().as_uvec2().min(size);
     min.cmplt(max).all().then_some(URect { min, max })
@@ -123,69 +207,151 @@ fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<
 
 #[derive(Clone, Copy)]
 pub(super) enum Source<'a> {
-    Hardware(&'a TextureView, &'a TextureView),
-    Raster(&'a Buffer, &'a Buffer),
+    Hardware(&'a TextureView),
+    Raster(&'a Buffer),
 }
 
 pub(super) struct Pass {
-    rect: URect,
-    params: Buffer,
-    field: Buffer,
-    compute: Vec<ComputePipeline>,
+    first: Field,
+    second: Option<Field>,
     present: RenderPipeline,
 }
 
+struct Field {
+    private: bool,
+    rect: URect,
+    params: Buffer,
+    pages: Buffer,
+    compute: Vec<ComputePipeline>,
+}
+
 impl Selection {
-    pub(super) fn matches(&self, entity: Entity) -> bool {
-        self.actor.as_ref().is_some_and(|a| a.draw == entity)
+    pub(super) fn consider(&self, owners: &mut Owners, draw: Entity, surface: Surface) {
+        if let Some(actor) = self.actors.get(&draw) {
+            owners.insert(Owner {
+                root: actor.root,
+                source: Subject::Live(draw),
+                surface,
+            });
+        }
     }
 
     pub(super) fn prepare(
         &self,
         previous: Option<Pass>,
         view: &ExtractedView,
-        owner: Option<u32>,
+        owners: Owners,
         hardware: bool,
         (device, queue, server, cache): (&RenderDevice, &RenderQueue, &AssetServer, &PipelineCache),
     ) -> Option<Pass> {
-        let actor = self.actor.as_ref()?;
-        let slot = owner?;
-        let style = actor.style;
+        let [Some(first), second] = owners.0 else {
+            return None;
+        };
+        let pipelines = self.pipelines[usize::from(hardware)]
+            .get_or_init(|| Pipelines::new(cache, server, hardware));
+        let (old_first, old_second) = previous.map_or((None, None), |p| (Some(p.first), p.second));
+        let mixed = owners
+            .0
+            .iter()
+            .flatten()
+            .any(|o| matches!(o.surface, Surface::Fading(_)));
+        let prepare = |owner: Owner, tag, old| {
+            let frozen;
+            let actor = match owner.source {
+                Subject::Live(draw) => self.actors.get(&draw)?,
+                Subject::Frozen(style) => {
+                    // Frozen draws have no live bounds. Use the capture viewport
+                    // so a deliberately cropped halo reaches the image edge.
+                    frozen = Actor {
+                        root: owner.root,
+                        style,
+                        world: Mat4::IDENTITY,
+                        bounds: None,
+                    };
+                    &frozen
+                }
+            };
+            let opacity = match owner.surface {
+                Surface::Opaque(_) => None,
+                Surface::Fading(alpha) => Some(alpha),
+            };
+            let settings = FieldSettings {
+                tag,
+                opacity,
+                save_ink: mixed && opacity.is_none(),
+                paired: second.is_some(),
+            };
+            actor.prepare_field(old, view, settings, pipelines, (device, queue, cache))
+        };
+        let first = prepare(first, Owners::TAGS[0], old_first);
+        let second = second.and_then(|s| prepare(s, Owners::TAGS[1], old_second));
+        let (first, second) = match (first, second) {
+            (Some(a), b) => (a, b),
+            (None, b) => (b?, None),
+        };
+        let present = cache
+            .get_render_pipeline(pipelines.present[usize::from(second.is_some())])?
+            .clone();
+        Some(Pass {
+            first,
+            second,
+            present,
+        })
+    }
+}
+
+struct FieldSettings {
+    tag: u32,
+    opacity: Option<f32>,
+    save_ink: bool,
+    paired: bool,
+}
+
+impl Actor {
+    fn prepare_field(
+        &self,
+        previous: Option<Field>,
+        view: &ExtractedView,
+        settings: FieldSettings,
+        pipelines: &Pipelines,
+        (device, queue, cache): (&RenderDevice, &RenderQueue, &PipelineCache),
+    ) -> Option<Field> {
+        let style = self.style;
         let radius = style.radius.min(16.);
-        let clip = view.clip_from_view * view.world_from_view.to_matrix().inverse() * actor.world;
+        let clip = view.clip_from_view * view.world_from_view.to_matrix().inverse() * self.world;
         let size = view.viewport.zw();
-        let rect = region(size, clip, actor.bounds, radius)?;
+        let rect = region(size, clip, self.bounds, radius)?;
         let extent = (rect.size() + 1) / 2;
-        let bytes = u64::from(extent.x) * u64::from(extent.y) * 16;
+        // Pairs preserve an unblurred silhouette in page 2.x. Its other
+        // word holds the opaque sample mask when a partner fades.
+        let stride = if settings.paired { 24 } else { 16 };
+        let bytes = u64::from(extent.x) * u64::from(extent.y) * stride;
         if bytes > device.limits().max_storage_buffer_binding_size {
             return None;
         }
-        let pipelines = self.pipelines[usize::from(hardware)]
-            .get_or_init(|| Pipelines::new(cache, server, hardware));
-        let present = cache.get_render_pipeline(pipelines.present)?.clone();
         let steps = if style.blur { 7 } else { 5 };
         let compute = pipelines.compute[..steps]
             .iter()
             .map(|id| cache.get_compute_pipeline(*id).cloned())
             .collect::<Option<Vec<_>>>()?;
         let mut pass = previous
-            .filter(|p| p.field.size() >= bytes)
-            .unwrap_or_else(|| Pass {
+            .filter(|p| p.pages.size() >= bytes)
+            .unwrap_or_else(|| Field {
+                private: false,
                 rect,
                 params: device.create_buffer(&BufferDescriptor {
                     label: Some("Selection parameters"),
-                    size: 64,
+                    size: 80,
                     usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
-                field: device.create_buffer(&BufferDescriptor {
+                pages: device.create_buffer(&BufferDescriptor {
                     label: Some("Half-resolution selection pages"),
                     size: bytes,
                     usage: BufferUsages::STORAGE,
                     mapped_at_creation: false,
                 }),
                 compute: Vec::new(),
-                present: present.clone(),
             });
         let c = style.colour;
         let a = c.alpha.clamp(0., 1.);
@@ -196,7 +362,7 @@ impl Selection {
             extent.y,
             size.x,
             size.y,
-            slot + 1,
+            settings.tag,
             radius.to_bits(),
             (c.red * a).to_bits(),
             (c.green * a).to_bits(),
@@ -204,46 +370,43 @@ impl Selection {
             a.to_bits(),
             view.viewport.x,
             view.viewport.y,
-            0,
-            0,
+            rect.max.x,
+            rect.max.y,
+            settings.opacity.unwrap_or_default().to_bits(),
+            u32::from(settings.save_ink),
+            view.clip_from_view.w_axis.z.to_bits(),
+            u32::from(settings.paired),
         ];
         queue.write_buffer(&pass.params, 0, bytemuck::cast_slice(&words));
         pass.rect = URect {
             min: rect.min + view.viewport.xy(),
             max: rect.max + view.viewport.xy(),
         };
+        pass.private = settings.opacity.is_some();
         pass.compute = compute;
-        pass.present = present;
         Some(pass)
     }
 }
 
 struct Pipelines {
     compute: [CachedComputePipelineId; 7],
-    present: CachedRenderPipelineId,
+    present: [CachedRenderPipelineId; 2],
 }
 
 impl Pipelines {
     fn new(cache: &PipelineCache, server: &AssetServer, hardware: bool) -> Self {
         let shader = server.load("embedded://bevy_voxel_anim/shaders/raster/selection.wesl");
-        let (owner, depth) = if hardware {
-            (
-                texture_2d_multisampled(TextureSampleType::Uint),
-                texture_depth_2d_multisampled(),
-            )
+        let depth = if hardware {
+            texture_depth_2d_multisampled()
         } else {
-            (
-                storage_buffer_read_only::<UVec2>(false),
-                storage_buffer_read_only::<UVec2>(false),
-            )
+            storage_buffer_read_only::<UVec2>(false)
         };
         let entries = BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
-                uniform_buffer::<[UVec4; 4]>(false),
+                uniform_buffer::<[UVec4; 5]>(false),
                 storage_buffer_read_only::<UVec2>(false),
                 storage_buffer::<UVec2>(false),
-                owner,
                 depth,
             ),
         );
@@ -271,15 +434,35 @@ impl Pipelines {
                 ..default()
             })
         });
-        let entries = BindGroupLayoutEntries::with_indices(
+        let present = [false, true].map(|pair| Self::present(cache, shader.clone(), pair));
+        Self { compute, present }
+    }
+
+    fn present(
+        cache: &PipelineCache,
+        shader: Handle<Shader>,
+        pair: bool,
+    ) -> CachedRenderPipelineId {
+        let mut entries = BindGroupLayoutEntries::with_indices(
             ShaderStages::FRAGMENT,
             (
-                (0, uniform_buffer::<[UVec4; 4]>(false)),
+                (0, uniform_buffer::<[UVec4; 5]>(false)),
                 (1, storage_buffer_read_only::<UVec2>(false)),
                 (5, storage_buffer_read_only::<UVec2>(false)),
             ),
-        );
-        let present = cache.queue_render_pipeline(RenderPipelineDescriptor {
+        )
+        .to_vec();
+        if pair {
+            entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
+                ShaderStages::FRAGMENT,
+                (
+                    (6, uniform_buffer::<[UVec4; 5]>(false)),
+                    (7, storage_buffer_read_only::<UVec2>(false)),
+                    (8, texture_depth_2d_multisampled()),
+                ),
+            ));
+        }
+        cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("Selection halo".into()),
             layout: vec![BindGroupLayoutDescriptor::new("Selection halo", &entries)],
             vertex: VertexState {
@@ -290,6 +473,7 @@ impl Pipelines {
             fragment: Some(FragmentState {
                 shader,
                 entry_point: Some("halo".into()),
+                shader_defs: if pair { vec!["PAIR".into()] } else { vec![] },
                 targets: vec![Some(ColorTargetState {
                     format: TextureFormat::Rgba16Float,
                     blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
@@ -309,27 +493,21 @@ impl Pipelines {
                 ..default()
             },
             ..default()
-        });
-        Self { compute, present }
+        })
     }
 }
 
-impl Pass {
-    pub(super) fn record(
+impl Field {
+    fn compute(
         &self,
         ctx: &mut RenderContext,
         device: &RenderDevice,
-        target: &ViewTarget,
-        depth: &ViewDepthStencilTexture,
         ink: &Buffer,
         source: Source,
     ) {
-        let (owner, z) = match source {
-            Source::Hardware(a, b) => (
-                BindingResource::TextureView(a),
-                BindingResource::TextureView(b),
-            ),
-            Source::Raster(a, b) => (a.as_entire_binding(), b.as_entire_binding()),
+        let z = match source {
+            Source::Hardware(depth) => BindingResource::TextureView(depth),
+            Source::Raster(hits) => hits.as_entire_binding(),
         };
         let group = device.create_bind_group(
             "Selection field",
@@ -337,8 +515,7 @@ impl Pass {
             &BindGroupEntries::sequential((
                 self.params.as_entire_binding(),
                 ink.as_entire_binding(),
-                self.field.as_entire_binding(),
-                owner,
+                self.pages.as_entire_binding(),
                 z,
             )),
         );
@@ -356,25 +533,72 @@ impl Pass {
                 pass.dispatch_workgroups(size.x.div_ceil(16), size.y.div_ceil(16), 1);
             }
         }
-        let group = device.create_bind_group(
-            "Selection halo",
-            &self.present.get_bind_group_layout(0).into(),
-            &BindGroupEntries::with_indices((
-                (0, self.params.as_entire_binding()),
-                (1, ink.as_entire_binding()),
-                (5, self.field.as_entire_binding()),
-            )),
-        );
+    }
+}
+
+impl Pass {
+    /// Save the opaque field before High reuses its attachments. Finish the
+    /// pair only once the private contours exist, before blending that surface.
+    pub(super) fn record(
+        &self,
+        ctx: &mut RenderContext,
+        device: &RenderDevice,
+        colour: &super::standard::ViewColour,
+        depth: &ViewDepthStencilTexture,
+        (ink, source): (&Buffer, Source),
+        private: bool,
+    ) {
+        let mut fields = std::iter::once(&self.first).chain(&self.second);
+        for field in fields.clone().filter(|field| field.private == private) {
+            field.compute(ctx, device, ink, source);
+        }
+        if fields.any(|field| field.private) != private {
+            return;
+        }
+        let layout = self.present.get_bind_group_layout(0).into();
+        let a = (0, self.first.params.as_entire_binding());
+        let image = (1, ink.as_entire_binding());
+        let field = (5, self.first.pages.as_entire_binding());
+        let group = if let Some(second) = &self.second {
+            device.create_bind_group(
+                "Selection pair",
+                &layout,
+                &BindGroupEntries::with_indices((
+                    a,
+                    image,
+                    field,
+                    (6, second.params.as_entire_binding()),
+                    (7, second.pages.as_entire_binding()),
+                    (8, &depth.attachment.texture.default_view),
+                )),
+            )
+        } else {
+            device.create_bind_group(
+                "Selection halo",
+                &layout,
+                &BindGroupEntries::with_indices((a, image, field)),
+            )
+        };
+        let mut attachment = depth.get_attachment(StoreOp::Store);
+        if self.second.is_some() {
+            // Test both owners against the same read-only scene sample.
+            attachment.depth_ops = None;
+        }
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Selection halo"),
-            color_attachments: &[Some(target.get_color_attachment())],
-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            color_attachments: &[Some(colour.glow())],
+            depth_stencil_attachment: Some(attachment),
             ..default()
         });
-        pass.set_scissor_rect(self.rect.min.x, self.rect.min.y, size.x, size.y);
         pass.set_render_pipeline(&self.present);
         pass.set_bind_group(0, &group, &[]);
-        pass.draw(0..3, 0..1);
+        // Only the intersection gets two draws. When both glows pass
+        // depth the second draw emits their joint contribution once.
+        for (index, field) in (0_u32..).zip(std::iter::once(&self.first).chain(&self.second)) {
+            let rect = field.rect;
+            pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+            pass.draw(0..3, index..index + 1);
+        }
     }
 }
 
@@ -387,11 +611,85 @@ mod tests {
     fn selection_reads_standard_and_only_writes_its_own_pages() {
         for flags in [None, Some("HARDWARE")] {
             let module = validate(include_str!("../shaders/raster/selection.wesl"), flags).unwrap();
-            assert_eq!(kernel_bindings(&module, "seed"), [0, 1, 2, 3, 4]);
+            assert_eq!(kernel_bindings(&module, "seed"), [0, 1, 2, 3]);
             for step in ["jump8", "jump4", "jump2", "jump1", "horizontal", "vertical"] {
                 assert_eq!(kernel_bindings(&module, step), [0, 2]);
             }
             assert_eq!(kernel_bindings(&module, "halo"), [0, 1, 5]);
+        }
+        let pair = validate(
+            include_str!("../shaders/raster/selection.wesl"),
+            Some("PAIR"),
+        )
+        .unwrap();
+        // Only the two-owner variant samples the scene depth attachment.
+        assert_eq!(kernel_bindings(&pair, "halo"), [0, 1, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn two_owners_are_stable_across_draw_order_and_slot_changes() {
+        let mut roots = [
+            Entity::from_bits(1),
+            Entity::from_bits(2),
+            Entity::from_bits(3),
+        ];
+        roots.sort_unstable();
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 0, 1]] {
+            let mut owners = Owners::default();
+            for (index, slot) in order.into_iter().zip(17..) {
+                let root = roots[index];
+                owners.insert(Owner {
+                    root,
+                    source: Subject::Live(root),
+                    surface: Surface::Opaque(slot),
+                });
+            }
+            let [Some(first), Some(second)] = owners.0 else {
+                panic!("missing owner")
+            };
+            assert_eq!([first.root, second.root], [roots[0], roots[1]]);
+            let mut paints = [[0; 5]; 20];
+            owners.mark(&mut paints);
+            assert_eq!(paints.iter().filter(|p| p[4] != 0).count(), 2);
+            for (owner, tag) in [first, second].into_iter().zip(Owners::TAGS) {
+                let Surface::Opaque(slot) = owner.surface else {
+                    panic!("expected opaque")
+                };
+                assert_eq!(paints[slot as usize][4], tag);
+                assert_eq!(roots[order[(slot - 17) as usize]], owner.root);
+            }
+        }
+    }
+
+    #[test]
+    fn private_owner_keeps_priority_without_tagging_opaque_slot_zero() {
+        let mut roots = [
+            Entity::from_bits(1),
+            Entity::from_bits(2),
+            Entity::from_bits(3),
+        ];
+        roots.sort_unstable();
+        for private in 0..2 {
+            let mut owners = Owners::default();
+            for i in [2, 1, 0] {
+                let surface = if i == private {
+                    Surface::Fading(0.5)
+                } else {
+                    Surface::Opaque(0)
+                };
+                owners.insert(Owner {
+                    root: roots[i],
+                    source: Subject::Live(roots[i]),
+                    surface,
+                });
+            }
+            let mut paints = [[0; 5]];
+            owners.mark(&mut paints);
+            assert_eq!(paints[0][4], Owners::TAGS[1 - private]);
+            assert!(matches!(
+                owners.0[private].unwrap().surface,
+                Surface::Fading(_)
+            ));
         }
     }
 
@@ -400,8 +698,8 @@ mod tests {
         let size = UVec2::new(801, 601);
         let bounds = Some(Aabb::default());
         let centre = region(size, Mat4::IDENTITY, bounds, 12.).unwrap();
-        assert_eq!(centre.min, UVec2::new(380, 280));
-        assert_eq!(centre.max, UVec2::new(421, 321));
+        assert_eq!(centre.min, UVec2::new(378, 278));
+        assert_eq!(centre.max, UVec2::new(423, 323));
         let edge = Mat4::from_translation(Vec3::new(1., -1., 0.));
         assert_eq!(region(size, edge, bounds, 6.).unwrap().max, size);
         let outside = Mat4::from_translation(Vec3::X * 2.);

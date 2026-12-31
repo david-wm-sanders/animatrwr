@@ -39,6 +39,8 @@ Record both keys and the reported origin. Each export uses only the selected pac
 
 Omitted graphics flags and `--graphics auto` prefer High with Standard outlines. Check stderr for Classic fallback on unsupported devices, image sizes or models. A sequence keeps one renderer. A catalogue can change renderer between subjects. Pin an explicit profile for hash comparisons.
 
+Use `--glow` only when the user wants a steady cyan selection halo. Shots, sequences and catalogues require High or Ultra for this effect. Auto requires High when the flag is present. Skeleton overlay is compatible. Check the transparent margins at the requested size because the 12 px radius and blur do not change camera fitting. For a matched F12 check, the live actor must have the same glow at keypress.
+
 For Classic outlines use `--graphics low` for vertex/direct. Use `--graphics medium` for compute/direct and add `--submission indirect` for CPU-built multi-draw. These three paths also work in `outline_references`. Skeleton-only shots have no voxel submission.
 
 For Standard outlines choose `--graphics high` for hardware coverage or `--graphics ultra` for compute rasterisation. Leave submission on auto. Both require 4× MSAA and linear RGBA16F. Ultra also needs subgroups and 64-bit shader atomics. Require the selected route on every voxel frame. Check the saved image against F12 with default appearance, a paused pose and matching camera. F12 freezes custom ink and excludes F7 previews and proximity. High photographs draw every point directly. Use the [live visibility checks](../../../tools/voxel-visibility/README.md#try-high-in-the-viewer) to test compaction. GPU-built indirect remains exclusive to the viewer and LAB BENCH.

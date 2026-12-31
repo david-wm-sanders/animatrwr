@@ -238,7 +238,7 @@ struct Inputs<'w, 's> {
 }
 #[derive(Default)]
 struct Partition {
-    selection: Option<u32>,
+    selection: super::glow::Owners,
     rows: Vec<Character>,
     counts: Vec<u32>,
     private: Option<(Character, u32, f32)>,
@@ -265,7 +265,7 @@ impl Inputs<'_, '_> {
             .collect();
         let mut hidden = 0;
         let mut private = None;
-        let mut selection = None;
+        let mut selection = default();
         let mut rows = Vec::with_capacity(members.len());
         let mut counts = Vec::with_capacity(members.len());
         for (entity, _) in members {
@@ -294,11 +294,19 @@ impl Inputs<'_, '_> {
                     if private.replace((row, count, alpha)).is_some() {
                         return Err(Issue::Subject);
                     }
+                    self.selection.consider(
+                        &mut selection,
+                        entity,
+                        super::glow::Surface::Fading(alpha),
+                    );
                 }
                 _ => {
-                    if self.selection.matches(entity) {
-                        selection = u32::try_from(rows.len()).ok();
-                    }
+                    let slot = u32::try_from(rows.len()).map_err(|_| Issue::Extent)?;
+                    self.selection.consider(
+                        &mut selection,
+                        entity,
+                        super::glow::Surface::Opaque(slot),
+                    );
                     counts.push(count);
                     rows.push(row);
                 }
@@ -455,23 +463,23 @@ impl Views {
             .get(&buffers.poses)
             .ok_or(Issue::Pending)?
             .buffer;
-        let Partition {
-            selection,
-            rows,
-            counts,
-            private,
-            hidden,
-        } = inputs.partition(id, visible, buffers, poses.size())?;
+        let batch = inputs.partition(id, visible, buffers, poses.size())?;
+        let selection = capture.map_or(batch.selection, |photo| {
+            super::glow::Owners::photograph(photo, 0)
+        });
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
         let layers = self.states.entry(id).or_default();
-        if adaptive && rows.is_empty() && private.is_some() && layers.passes.len() == 2 {
+        if adaptive && batch.rows.is_empty() && batch.private.is_some() && layers.passes.len() == 2
+        {
             layers.passes.swap(0, 1);
         }
-        layers.hidden = hidden;
-        layers.partial = usize::from(private.is_some());
-        let opaque = (!rows.is_empty()).then_some((rows, counts, None));
-        let fading = private.map(|(row, count, alpha)| (vec![row], vec![count], Some(alpha)));
+        layers.hidden = batch.hidden;
+        layers.partial = usize::from(batch.private.is_some());
+        let opaque = (!batch.rows.is_empty()).then_some((batch.rows, batch.counts, None));
+        let fading = batch
+            .private
+            .map(|(row, count, alpha)| (vec![row], vec![count], Some(alpha)));
         let mut used = 0;
         for (i, (rows, counts, alpha)) in opaque.into_iter().chain(fading).enumerate() {
             let fade = alpha.is_some();
@@ -521,17 +529,23 @@ impl Views {
             }
             let outlines = capture.and_then(|c| c.outlines).unwrap_or(*inputs.outlines);
             pass.prepare_opacity(&inputs.queue, alpha);
-            pass.update(&inputs.queue, view, &rows, &counts, outlines);
+            let owners = (!fade).then_some(selection);
+            pass.update(&inputs.queue, view, &rows, &counts, outlines, owners);
             used += 1;
         }
         layers.passes.truncate(used);
-        layers.select_glow(inputs, view, selection.filter(|_| capture.is_none()));
+        layers.select_glow(inputs, view, selection);
         Ok(())
     }
 }
 
 impl Layers {
-    fn select_glow(&mut self, inputs: &Inputs, view: &ExtractedView, selection: Option<u32>) {
+    fn select_glow(
+        &mut self,
+        inputs: &Inputs,
+        view: &ExtractedView,
+        selection: super::glow::Owners,
+    ) {
         self.glow = inputs.selection.prepare(
             self.glow.take(),
             view,

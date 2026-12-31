@@ -3,8 +3,8 @@
 mod filter;
 use super::{DrawGroups, DrawState, hybrid::Hybrid};
 use crate::render::{
-    BillboardDraw, characters::CharacterTable, shared_index_buffer::SharedIndexBuffer,
-    status::Audit, surface::Surfaces,
+    BillboardDraw, characters::CharacterTable, glow::Surface,
+    shared_index_buffer::SharedIndexBuffer, standard::ViewColour, status::Audit, surface::Surfaces,
 };
 use bevy::{
     core_pipeline::{
@@ -77,7 +77,7 @@ struct Draw {
 }
 
 struct Frame {
-    selection: Option<u32>,
+    selection: crate::render::glow::Owners,
     direct: bool,
     opaque: Vec<Draw>,
     private: Vec<(Draw, Buffer)>,
@@ -189,7 +189,7 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
         camera.glow = input.selection.prepare(
             camera.glow.take(),
             extracted,
-            camera.frame.as_ref().and_then(|f| f.selection),
+            camera.frame.as_ref().map_or_default(|f| f.selection),
             true,
             (&input.device, &input.queue, &input.server, &input.cache),
         );
@@ -292,7 +292,7 @@ impl Standard {
         // incomplete phase cannot take ownership of the camera.
         let mut by_main = bevy::platform::collections::HashMap::<_, Draw>::default();
         let mut styles = vec![];
-        let mut selection = None;
+        let mut selection = default();
         let mut private = Vec::new();
         let mut hidden = 0;
         for &(entity, main) in &draws.entities_cpu_culling {
@@ -320,13 +320,18 @@ impl Standard {
                 styles.resize(slot as usize + 1, style);
             }
             styles[slot as usize] = style;
-            if let Some((order, alpha)) = fade {
-                private.push((order, draw, alpha?));
+            let surface = if let Some((order, alpha)) = fade {
+                let alpha = alpha?;
+                private.push((order, draw, alpha));
+                Surface::Fading(alpha)
             } else {
-                if capture.is_none() && input.selection.matches(entity) {
-                    selection = Some(slot);
-                }
                 by_main.insert(main, draw);
+                Surface::Opaque(slot)
+            };
+            if let Some(photo) = capture {
+                selection = crate::render::glow::Owners::photograph(photo, slot);
+            } else {
+                input.selection.consider(&mut selection, entity, surface);
             }
         }
         if private.len() > 1
@@ -354,6 +359,7 @@ impl Standard {
             .into_iter()
             .map(|(_, d, alpha)| (d, filter::opacity(&input.device, alpha)))
             .collect();
+        selection.mark(&mut styles);
         Self::scratch(scratch, size, &input.device).upload(&input.device, &input.queue, &styles);
         Some(Frame {
             selection,
@@ -392,6 +398,20 @@ fn compose(
         return;
     };
     let counts = audit.view(id);
+    let colour = ViewColour::new(target, state.glow.as_ref(), !frame.private.is_empty());
+    let halos = |ctx: &mut RenderContext, private| {
+        if let Some(glow) = &state.glow {
+            let source = crate::render::glow::Source::Hardware(&scratch.depth);
+            glow.record(
+                ctx,
+                &device,
+                &colour,
+                depth,
+                (&scratch.output, source),
+                private,
+            );
+        }
+    };
     if !frame.opaque.is_empty() {
         let mut pass = scratch.begin(&mut ctx);
         if let Some(ready) = groups.compact.as_ref().filter(|_| !frame.direct) {
@@ -418,30 +438,31 @@ fn compose(
             }
         }
         drop(pass);
-        scratch.present(&mut ctx, &device, target, depth, &frame.filter, None);
-        if let Some(glow) = &state.glow {
-            glow.record(
-                &mut ctx,
-                &device,
-                target,
-                depth,
-                &scratch.output,
-                crate::render::glow::Source::Hardware(&scratch.owner, &scratch.depth),
-            );
-        }
+        scratch.filter(&mut ctx, &device, depth, &frame.filter);
+        scratch.present(&mut ctx, &device, &colour, depth, &frame.filter, None);
+        halos(&mut ctx, false);
     }
     for (draw, alpha) in &frame.private {
         let mut pass = scratch.begin(&mut ctx);
         draw.direct(&mut pass, mesh, &frame.ordinary);
         drop(pass);
-        scratch.present(&mut ctx, &device, target, depth, &frame.filter, Some(alpha));
+        scratch.filter(&mut ctx, &device, depth, &frame.filter);
+        halos(&mut ctx, true);
+        scratch.present(
+            &mut ctx,
+            &device,
+            &colour,
+            depth,
+            &frame.filter,
+            Some(alpha),
+        );
         if let Some(c) = counts {
             c.record(crate::VoxelPath::ComputeDirect, 1);
         }
     }
     state.presented.store(true, Relaxed);
     if let Some(capture) = capture {
-        capture.record_surface(visible);
+        capture.record_surface(visible, state.glow.is_some());
     }
 }
 

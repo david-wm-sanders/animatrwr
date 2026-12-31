@@ -1,0 +1,210 @@
+diff --git a/.agent/plans/ref/plan_00046_capture.rs b/.agent/plans/ref/plan_00046_capture.rs
+index e462869..38e1f99 100644
+--- a/.agent/plans/ref/plan_00046_capture.rs
++++ b/.agent/plans/ref/plan_00046_capture.rs
+@@ -89,3 +89,15 @@ fn outline_selection_reference() {
+         }
+-        selection_pair(&mut app, cam, cowboy, panda);
++        if env::var_os("RWR_46_MOTION").is_some() {
++            selection_motion(&mut app, cam, cowboy, panda);
++        } else if env::var_os("RWR_46_FADE").is_some() {
++            selection_fade(&mut app, cam, cowboy, panda);
++        } else if env::var_os("RWR_46_REVIEW").is_some() {
++            selection_review(&mut app, cam, cowboy, panda);
++        } else if env::var_os("RWR_46_DEPTH").is_some() {
++            selection_depth(&mut app, cam, cowboy, panda);
++        } else if env::var_os("RWR_46_BLEND").is_some() {
++            selection_blends(&mut app, cam, cowboy, panda);
++        } else {
++            selection_pair(&mut app, cam, cowboy, panda);
++        }
+         gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+diff --git a/crates/bevy_voxel_anim/src/lib.rs b/crates/bevy_voxel_anim/src/lib.rs
+index 194f652..448e4dd 100644
+--- a/crates/bevy_voxel_anim/src/lib.rs
++++ b/crates/bevy_voxel_anim/src/lib.rs
+@@ -85,2 +85,5 @@ pub use render::diagnostics;
+ pub use render::glow::VoxelSelectionGlow;
++pub use render::glow::sample46;
++/// Plan 46 supervised blend fixture. Set before settling each frozen frame.
++pub static GLOW_TRIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+ pub use render::indirect::standard::VoxelStandardCamera;
+diff --git a/crates/bevy_voxel_anim/src/render/glow.rs b/crates/bevy_voxel_anim/src/render/glow.rs
+--- a/crates/bevy_voxel_anim/src/render/glow.rs
++++ b/crates/bevy_voxel_anim/src/render/glow.rs
+@@ -277,5 +277,5 @@
+         let rect = region(size, clip, self.bounds, radius)?;
+         let extent = (rect.size() + 1) / 2;
+-        let stride = if settings.save_ink { 24 } else { 16 };
++        let stride = 24;
+         let bytes = u64::from(extent.x) * u64::from(extent.y) * stride;
+         if bytes > device.limits().max_storage_buffer_binding_size {
+@@ -327,6 +327,6 @@
+             settings.opacity.unwrap_or_default().to_bits(),
+             u32::from(settings.save_ink),
+-            0,
+-            0,
++            view.clip_from_view.w_axis.z.to_bits(),
++            crate::GLOW_TRIAL.load(std::sync::atomic::Ordering::Relaxed),
+         ];
+         queue.write_buffer(&pass.params, 0, bytemuck::cast_slice(&words));
+@@ -411,4 +411,5 @@
+                     (6, uniform_buffer::<[UVec4; 5]>(false)),
+                     (7, storage_buffer_read_only::<UVec2>(false)),
++                    (8, texture_depth_2d_multisampled()),
+                 ),
+             ));
+@@ -488,4 +489,9 @@
+ }
+
++/// Plan 46 per-sample readback, armed by the offscreen fixture only.
++pub mod sample46 {
++    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.agent/plans/ref/plan_00046_samples.rs"));
++}
++
+ impl Pass {
+     /// Save the opaque field before High reuses its attachments. Finish the
+@@ -521,4 +527,5 @@
+                     (6, second.params.as_entire_binding()),
+                     (7, second.pages.as_entire_binding()),
++                    (8, &depth.attachment.texture.default_view),
+                 )),
+             )
+@@ -533,5 +540,9 @@
+             label: Some("Selection halo"),
+             color_attachments: &[Some(target.get_color_attachment())],
+-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
++            depth_stencil_attachment: Some({
++                let mut attachment = depth.get_attachment(StoreOp::Store);
++                attachment.depth_ops = None;
++                attachment
++            }),
+             ..default()
+         });
+@@ -545,4 +556,6 @@
+             pass.draw(0..3, index..index + 1);
+         }
++        drop(pass);
++        sample46::record(self, ctx, device, depth, ink, &group);
+     }
+ }
+diff --git a/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl b/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl
+--- a/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl
++++ b/crates/bevy_voxel_anim/src/shaders/raster/selection.wesl
+@@ -12,4 +12,6 @@
+     fade: f32, // positive only for the selected private surface
+     save_ink: u32, // opaque partner of a selected fading actor
++    near_plane: f32,
++    trial: u32,
+ }
+ @group(0) @binding(0) var<uniform> cfg: Settings;
+@@ -86,4 +88,12 @@
+     if stride == 1 {
+         let t = 4.0 * least / (cfg.radius * cfg.radius);
++        if cfg.trial >= 6u {
++            // Save a separate, colour-independent mask before the blur replaces
++            // both pages. The final jump already measured silhouette distance.
++            let wide = (cfg.trial & 15u) >= 8u;
++            let falloff = select(vec2<f32>(0.4, 1.2), vec2<f32>(0.8, 1.5), wide);
++            let mask = 1. - smoothstep(falloff.x, falloff.y, sqrt(t));
++            field[index_of(p, 2u)].x = bitcast<u32>(mask);
++        }
+         best.x = bitcast<u32>(select(0., exp(-3.2 * t), t <= 1.));
+     }
+@@ -125,4 +135,5 @@
+ @if(PAIR) @group(0) @binding(6) var<uniform> other: Settings;
+ @if(PAIR) @group(0) @binding(7) var<storage, read> second_field: array<vec2<u32>>;
++@if(PAIR) @group(0) @binding(8) var scene: texture_depth_multisampled_2d;
+ struct Triangle {
+     @builtin(position) pos: vec4<f32>,
+@@ -183,4 +194,25 @@
+ }
+
++// Only the nearer owner's footprint can attenuate the rear halo. Reconstruct
++// on the same half-resolution grid as contribution(), without blurring it.
++@if(PAIR)
++fn footprint(p: vec2<u32>, style: Settings, second: bool) -> f32 {
++    let uv = (vec2<f32>(p - style.origin) + 0.5) * 0.5 - 0.5;
++    let f = fract(uv);
++    var mask = 0.;
++    for (var i = 0u; i < 4u; i++) {
++        let d = vec2<u32>(i & 1u, i >> 1u);
++        let q = vec2<u32>(clamp(floor(uv) + vec2<f32>(d), vec2<f32>(0.), vec2<f32>(style.extent)-1.));
++        let index = (2u * style.extent.y + q.y) * style.extent.x + q.x;
++        var v: u32;
++        if second { v = second_field[index].x; } else { v = filtered[index].x; }
++        let weight = select(1.-f, f, d != vec2<u32>(0u));
++        mask += bitcast<f32>(v) * weight.x * weight.y;
++    }
++    // Keep normal strength changes independent. Release the mask before
++    // a fading selection reaches zero and leaves the pair.
++    return clamp(mask, 0., 1.) * smoothstep(0., 0.1, style.tint.a);
++}
++
+ // Each draw is clipped to its own field. In the intersection the two
+ // draws trade places per pixel so hardware depth still tests both layers.
+@@ -191,4 +223,50 @@
+     let a = contribution(p, cfg, false, surface, lane);
+     let b = contribution(p, other, true, surface, lane);
++    if cfg.trial != 0u && a.colour.a > 0. && b.colour.a > 0. {
++        // Keep the original two draws if either halo fails opaque depth.
++        let z = textureLoad(scene, vec2<i32>(p + cfg.viewport), i32(lane));
++        if min(a.depth, b.depth) >= z {
++            if layer == 0u { return Halo(); }
++            var ca = a.colour;
++            var cb = b.colour;
++            var weights = vec2<f32>(1.);
++            if cfg.trial == 1u {
++                // Strongest individual coverage. Preserve symmetry at an exact tie.
++                weights = vec2<f32>(select(0., 1., ca.a >= cb.a), select(0., 1., cb.a >= ca.a));
++            } else {
++                // This camera uses infinite reverse-Z perspective. Positive gap
++                // means A is closer. Bound the odds boost at four to one.
++                var gap = cfg.near_plane / b.depth - cfg.near_plane / a.depth;
++                if cfg.trial >= 3u && cfg.trial <= 5u {
++                    // Controlled depth perturbation after both visibility tests.
++                    gap = (f32(cfg.trial) - 4.) * 0.1;
++                }
++                if cfg.trial >= 6u {
++                    if cfg.trial >= 16u {
++                        gap = (f32(cfg.trial >> 4u) - 2.) * 0.1;
++                    }
++                    let confidence = smoothstep(0., 5., abs(gap));
++                    if gap > 0. {
++                        cb *= 1. - confidence * footprint(p, cfg, false);
++                    } else if gap < 0. {
++                        ca *= 1. - confidence * footprint(p, other, true);
++                    }
++                }
++                if cfg.trial < 6u || (cfg.trial & 1u) == 1u {
++                    let bias = 0.6 * sign(gap) * smoothstep(0., 50., abs(gap));
++                    weights = vec2<f32>(1. + bias, 1. - bias);
++                }
++            }
++            let alpha = ca.a + cb.a - ca.a * cb.a;
++            let mix_colour = ca * weights.x + cb * weights.y;
++            // Interpolate premultiplied contributions, including suppression.
++            // Body samples already take the isolated rear path before the
++            // private surface blends, so they never get a second fade here.
++            var joined = vec4<f32>(mix_colour.rgb * (alpha / mix_colour.a), alpha);
++            if cfg.fade > 0. { joined = mix(b.colour, joined, cfg.fade); }
++            if other.fade > 0. { joined = mix(a.colour, joined, other.fade); }
++            return Halo(joined, max(a.depth, b.depth));
++        }
++    }
+     // Reverse Z. At equal depth the later root draws last.
+     if (a.depth > b.depth) == (layer == 0u) { return attenuate(b, other); }
+diff --git a/src/plugins/viewer/tests/offscreen/colour/raster.rs b/src/plugins/viewer/tests/offscreen/colour/raster.rs
+index 53c2762..ed68cb1 100644
+--- a/src/plugins/viewer/tests/offscreen/colour/raster.rs
++++ b/src/plugins/viewer/tests/offscreen/colour/raster.rs
+@@ -3,3 +3,9 @@
+ mod sweep;
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_capture.rs"));
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_blend.rs"));
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_depth.rs"));
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_occlusion.rs"));
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_fade.rs"));
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_motion.rs"));
+
+ use super::*;

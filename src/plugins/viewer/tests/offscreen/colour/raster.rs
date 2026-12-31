@@ -627,6 +627,141 @@ fn raster_fade_visibility() {
 }
 
 #[test]
+#[ignore = "supervised High and Ultra selection across interactive viewer modes"]
+fn selection_glow_follows_the_grid() {
+    use crate::plugins::viewer::{catalog::ViewerSelection, settings::SelectionGlow};
+    use bevy_voxel_anim::VoxelSelectionGlow;
+    let (mut app, cam) = host(true);
+    app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
+    let selected = |app: &mut App| {
+        let world = app.world_mut();
+        let (entity, model, glow) = world
+            .query::<(Entity, &VoxelModelRef, &VoxelSelectionGlow)>()
+            .single(world)
+            .unwrap();
+        let index = world.resource::<ViewerSelection>().active;
+        assert_eq!(
+            model.0.id(),
+            world.resource::<LoadedCatalog>().models[index].1.id()
+        );
+        (entity, glow.radius)
+    };
+    app.insert_resource(SelectionGlow::Cyan);
+    let _ = frame(&mut app, cam, "single", 1);
+    let (original, radius) = selected(&mut app);
+    assert!(
+        (radius - 16.).abs() < f32::EPSILON,
+        "single radius {radius}"
+    );
+    app.world_mut().write_message(ToggleGrid);
+    let count = app.world().resource::<LoadedCatalog>().models.len();
+    for _ in 0..20 {
+        app.update();
+    }
+    // Match the range reference independently of grid spawn timing.
+    let world = app.world_mut();
+    for mut player in world.query::<&mut AnimationPlayer>().iter_mut(world) {
+        player.playing = false;
+        player.clip_name = "running".into();
+        player.time = 0.2;
+    }
+    for (name, clear) in [
+        ("dark", Color::srgb_u8(33, 35, 44)),
+        ("light", Color::srgb_u8(239, 235, 222)),
+    ] {
+        app.world_mut().resource_mut::<ClearColor>().0 = clear;
+        app.insert_resource(SelectionGlow::Cyan);
+        let cyan = frame(&mut app, cam, &format!("{name}-cyan"), count);
+        let (grid, radius) = selected(&mut app);
+        assert_ne!(grid, original);
+        assert!((radius - 4.).abs() < f32::EPSILON, "grid radius {radius}");
+        app.insert_resource(SelectionGlow::Dark);
+        let dark = frame(&mut app, cam, &format!("{name}-contrast"), count);
+        app.insert_resource(SelectionGlow::Off);
+        let plain = frame(&mut app, cam, &format!("{name}-off"), count);
+        assert!(cyan != plain && dark != plain && cyan != dark);
+        assert!(app.world().get::<VoxelSelectionGlow>(grid).is_none());
+    }
+    app.insert_resource(SelectionGlow::Dark);
+    app.world_mut().write_message(ToggleGrid);
+    let _ = frame(&mut app, cam, "returned", 1);
+    let (returned, _) = selected(&mut app);
+    assert_ne!(returned, original);
+    // A host override survives both a preview change and switching off.
+    app.world_mut()
+        .get_mut::<VoxelSelectionGlow>(returned)
+        .unwrap()
+        .radius = 9.;
+    app.insert_resource(SelectionGlow::Cyan);
+    app.update();
+    app.insert_resource(SelectionGlow::Off);
+    app.update();
+    assert!((selected(&mut app).1 - 9.).abs() < f32::EPSILON);
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
+#[ignore = "supervised High and Ultra selection through camera fade"]
+fn raster_selection_fade() {
+    use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelSelectionGlow};
+    let (mut app, cam, front, back) = pair();
+    let world = app.world_mut();
+    // Vary only the fade range so the same pixels show the effect at each step.
+    world.entity_mut(cam).insert((
+        Transform::from_xyz(0., 27.5, 102.),
+        VoxelCameraFade,
+        VoxelCameraFadeRange::new(94., 109.).unwrap(),
+    ));
+    for (actor, x, z) in [(front, -9., 0.), (back, 9., -50.)] {
+        world
+            .entity_mut(actor)
+            .insert((Visibility::Inherited, Transform::from_xyz(x, 0., z)));
+        let mut player = world.get_mut::<AnimationPlayer>(actor).unwrap();
+        player.playing = false;
+        player.clip_name = "running".into();
+        player.time = 0.2;
+    }
+    let plain = frame(&mut app, cam, "plain", 2);
+    let status = app.world().resource::<VoxelRenderStatus>();
+    if let Some(r) = status.raster(cam) {
+        assert_eq!(r.partial, 1);
+    } else {
+        assert_eq!(status.view(cam).unwrap().compute, 1);
+    }
+    app.world_mut()
+        .entity_mut(back)
+        .insert(VoxelSelectionGlow::default());
+    // The single-owner and paired pipelines compile lazily.
+    let changed = |app: &mut App, label: &str, previous: &[u8]| {
+        (0..12)
+            .map(|i| frame(app, cam, &format!("{label}-{i}"), 2))
+            .find(|pixels| pixels != previous)
+            .unwrap_or_else(|| panic!("missing glow on {label}"))
+    };
+    let rear = changed(&mut app, "rear", &plain);
+    app.world_mut()
+        .entity_mut(front)
+        .insert(VoxelSelectionGlow {
+            colour: LinearRgba::new(1., 0., 0., 0.75),
+            ..default()
+        });
+    let both = changed(&mut app, "both", &rear);
+    app.world_mut().entity_mut(back).insert(Visibility::Hidden);
+    let solo = frame(&mut app, cam, "solo", 1);
+    app.world_mut()
+        .entity_mut(back)
+        .insert(Visibility::Inherited);
+    assert!(frame(&mut app, cam, "restored", 2) == both);
+    app.world_mut()
+        .entity_mut(front)
+        .remove::<VoxelSelectionGlow>();
+    assert!(frame(&mut app, cam, "rear-again", 2) == rear);
+    app.world_mut().entity_mut(back).insert(Visibility::Hidden);
+    assert!(frame(&mut app, cam, "solo-plain", 1) != solo);
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
 #[ignore = "supervised camera-proximity comparison on the vanilla pair"]
 fn raster_fade() {
     let (mut app, cam, front, back) = pair();

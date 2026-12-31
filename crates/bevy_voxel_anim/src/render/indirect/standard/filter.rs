@@ -19,7 +19,7 @@ use bevy::{
             TextureView,
         },
         renderer::{RenderAdapter, RenderContext, RenderDevice, RenderQueue},
-        view::{ViewDepthStencilTexture, ViewTarget},
+        view::ViewDepthStencilTexture,
     },
 };
 
@@ -114,7 +114,7 @@ pub(super) struct Scratch {
     pub size: UVec2,
     extent: Buffer,
     rect: Buffer,
-    pub(super) owner: TextureView,
+    owner: TextureView,
     colour: TextureView,
     pub(super) depth: TextureView,
     paint: Buffer,
@@ -195,14 +195,12 @@ impl Scratch {
             ..default()
         })
     }
-    pub fn present(
+    pub fn filter(
         &self,
         ctx: &mut RenderContext,
         device: &RenderDevice,
-        target: &ViewTarget,
         depth: &ViewDepthStencilTexture,
         ready: &Ready,
-        fade: Option<&Buffer>,
     ) {
         let filter = &ready.filter;
         let group = device.create_bind_group(
@@ -229,6 +227,16 @@ impl Scratch {
             pass.set_bind_group(0, &*group, &[]);
             pass.dispatch_workgroups(self.size.x.div_ceil(16), self.size.y.div_ceil(16), 4);
         }
+    }
+    pub fn present(
+        &self,
+        ctx: &mut RenderContext,
+        device: &RenderDevice,
+        colour: &crate::render::standard::ViewColour,
+        depth: &ViewDepthStencilTexture,
+        ready: &Ready,
+        fade: Option<&Buffer>,
+    ) {
         let pipeline = if fade.is_some() {
             &ready.fade
         } else {
@@ -257,7 +265,7 @@ impl Scratch {
         );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Present Standard"),
-            color_attachments: &[Some(target.get_color_attachment())],
+            color_attachments: &[Some(colour.surface(fade.is_some()))],
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });

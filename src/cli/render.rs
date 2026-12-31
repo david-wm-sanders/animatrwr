@@ -81,6 +81,10 @@ pub(super) struct RenderArgs {
     #[arg(long)]
     pub overwrite: bool,
 
+    /// Include a steady cyan selection glow. Requires a voxel model and High or Ultra.
+    #[arg(long)]
+    pub glow: bool,
+
     /// Include the bone-coloured skeleton.
     #[arg(long, value_enum, default_value_t = Skeleton::Off)]
     pub skeleton: Skeleton,
@@ -227,6 +231,14 @@ impl Render {
         };
         let preferences = options.character.graphics.resolve_capture()?;
         let ultra = options.character.graphics.ultra();
+        if options.glow
+            && (skeleton == SkeletonMode::Only || !(ultra || preferences.compacts_voxels()))
+        {
+            return Err(clap::Error::raw(
+                ErrorKind::ArgumentConflict,
+                "--glow requires a voxel model and --graphics auto, high or ultra",
+            ));
+        }
         let single_file = model.is_some() && matches!(sampling, Sampling::Pose(_));
         validate_output(&output, single_file, options.overwrite)
             .map_err(|error| clap::Error::raw(ErrorKind::ValueValidation, error))?;
@@ -234,6 +246,7 @@ impl Render {
         let camera = options.camera;
         let (yaw, pitch) = camera.preset.yaw_pitch();
         let photo = PhotoRequest {
+            glow: options.glow,
             model,
             animation: options.animation,
             sampling,

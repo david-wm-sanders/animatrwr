@@ -11,7 +11,7 @@ mod save;
 
 use super::{ViewerLanguage, stress_test::Grid};
 pub(crate) use appearance::hex;
-pub use appearance::{Appearance, OutlineSlider};
+pub use appearance::{Appearance, GlowRange, OutlineSlider, SelectionGlow};
 use bevy::prelude::Resource;
 use bevy_voxel_anim::VoxelCameraFadeRange;
 pub use edit::{Edit, SettingsEdits};
@@ -395,6 +395,12 @@ impl ViewerSettings {
         }
         if has("outlines", "enabled") {
             pins.outlines = Edit::Set(appearance.enabled);
+        }
+        if has("outlines", "selection_glow") {
+            pins.selection_glow = Edit::Set(appearance.selection_glow);
+        }
+        if has("outlines", "glow_range") {
+            pins.glow_range = Edit::Set(appearance.glow_range);
         }
         if has("outlines", "colour") {
             pins.ink = Edit::Set(appearance.ink);

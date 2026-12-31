@@ -6,6 +6,7 @@ use super::{
     layout::{CHUNK, Reservation},
     pipelines::{Entry, Ready, Slot},
 };
+use crate::render::standard::ViewColour;
 use bevy::{
     platform::collections::HashMap,
     prelude::*,
@@ -152,6 +153,7 @@ impl CameraPass {
         rows: &[Character],
         counts: &[u32],
         outlines: crate::VoxelOutlineSettings,
+        selection: Option<crate::render::glow::Owners>,
     ) {
         self.rect = view.viewport;
         let layout = self.reservation.layout;
@@ -210,6 +212,9 @@ impl CameraPass {
         write(Slot::Draw, bytemuck::bytes_of(&table[0]));
         write(Slot::Table, bytemuck::cast_slice(&table));
         write(Slot::Ranges, bytemuck::cast_slice(&ranges));
+        if let Some(owners) = selection {
+            owners.mark(&mut paints);
+        }
         write(Slot::Paint, bytemuck::cast_slice(&paints));
         write(Slot::Region, bytemuck::bytes_of(&region));
         write(Slot::Jobs, bytemuck::cast_slice(&jobs));
@@ -308,8 +313,27 @@ pub(super) fn compose(
     let Some(layers) = views.active(id) else {
         return;
     };
+    let colour = ViewColour::new(target, layers.glow.as_ref(), layers.partial != 0);
     for (index, camera) in layers.passes.iter().enumerate() {
         camera.rasterise(&device, depth, &mut ctx);
+        // A lone private surface is pass zero. Use the partition, not the index alone.
+        let private = index >= layers.passes.len() - layers.partial;
+        let halos = |ctx: &mut RenderContext| {
+            if let Some(glow) = &layers.glow {
+                let source = crate::render::glow::Source::Raster(&camera.buffers[&Slot::Raw]);
+                glow.record(
+                    ctx,
+                    &device,
+                    &colour,
+                    depth,
+                    (&camera.buffers[&Slot::Output], source),
+                    private,
+                );
+            }
+        };
+        if private {
+            halos(&mut ctx);
+        }
         let pipeline = &camera.ready.present;
         let group = camera.bind(
             &device,
@@ -319,7 +343,7 @@ pub(super) fn compose(
         );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Composite opaque Standard samples"),
-            color_attachments: &[Some(target.get_color_attachment())],
+            color_attachments: &[Some(colour.surface(private))],
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });
@@ -329,20 +353,8 @@ pub(super) fn compose(
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);
-        if index == 0
-            && let Some(glow) = &layers.glow
-        {
-            glow.record(
-                &mut ctx,
-                &device,
-                target,
-                depth,
-                &camera.buffers[&Slot::Output],
-                crate::render::glow::Source::Raster(
-                    &camera.buffers[&Slot::Raw],
-                    &camera.buffers[&Slot::Sources],
-                ),
-            );
+        if !private {
+            halos(&mut ctx);
         }
         camera
             .composed
@@ -351,6 +363,6 @@ pub(super) fn compose(
     if let Some(capture) = capture
         && !layers.passes.is_empty()
     {
-        capture.record_surface(visible);
+        capture.record_surface(visible, layers.glow.is_some());
     }
 }

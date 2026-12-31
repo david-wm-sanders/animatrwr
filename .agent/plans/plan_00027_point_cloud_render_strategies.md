@@ -164,13 +164,14 @@ cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a runnin
 
 ### 2.5D — Review promotion
 
-[Plan 46 Checkpoint A](plan_00046_enhanced_outlines.md#visual-comparison) approved prototyping an optional per-actor selection glow shared by High and Ultra. Each profile retains its own Standard image reference. Graphics selection, Auto and capture defaults stay unchanged.
+[Plan 46 Checkpoint A](archive/plan_00046_enhanced_outlines.md#visual-comparison) approved prototyping an optional per-actor selection glow shared by High and Ultra. Each profile retains its own Standard image reference. Graphics selection, Auto and capture defaults stay unchanged.
 
 - [x] Compare Medium, High and Ultra in the same build on Vulkan and DX12. Use the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) with matched poses, cameras and 4× MSAA. Include a close character, distant and partial grids, overlapping actors, motion, pauses, resizing and fallback. Compare hashes before timing. Report median, p95, memory and actual route separately for each workload.
 - [x] Retain the Ultra build gate and the current Auto behaviour for this qualification build.
 - [ ] Before promotion, review [same-frame recovery](archive/plan_00025_compute_rasterisation.md#97c--recover-overflow-in-the-same-frame) and [qualification](archive/plan_00025_compute_rasterisation.md#97d--retest-ten-million-points) of the 4× ID pool with a 1 MiB floor capped at worst case. Keep the 64-tile cutoff while qualifying allocation. Assess [selective regional lists](archive/plan_00025_compute_rasterisation.md#97e--bin-oversized-voxels-by-region) separately for close-ups and mixed distances. The [moving proximity review](archive/plan_00039_compute_camera_fade.md#review-log) is complete.
 - [ ] At promotion, prefer Ultra for interactive Auto when the device supports the required features and the view fits the resource budget. Respect explicit profiles and provide a supported fallback with a reported reason. Check both capable and constrained devices, including resize and a second proximity surface. Keep capture and benchmark selection independent.
-- [ ] Consider [Enhanced glow](plan_00046_enhanced_outlines.md) and live profile switching independently afterwards. A live switch must preserve pose, camera and selection, account for overlapping allocations and wait for a complete replacement route.
+- [x] Adopt [Enhanced glow](archive/plan_00046_enhanced_outlines.md#review-log) as an opt-in effect on High and Ultra.
+- [ ] Consider live profile switching separately. A live switch must preserve pose, camera and selection, account for overlapping allocations and wait for a complete replacement route.
 
 **Review D** — Record supported profiles, outstanding limitations and measured trade-offs. This rollout uses the current point format. Generic layouts and crate extraction can proceed separately.
 

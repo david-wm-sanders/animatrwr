@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en-GB"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glow at range · animatrwr</title>
+<style>
+*{box-sizing:border-box}body{background:#101218;color:#edf1f8;font:15px/1.4 system-ui;margin:0}
+main{max-width:1150px;margin:auto;padding:18px}
+header,nav,label,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header,footer{justify-content:space-between}h1{margin:0;font-size:25px}
+small,output{color:#9debd8;font:600 13px/1.5 Consolas,monospace}
+nav{margin:13px 0}select,button{font:inherit;color:inherit;padding:6px 12px;background:#242a36;border:1px solid #485062;border-radius:6px;cursor:pointer}
+button[aria-pressed=true]{background:#9debd8;color:#112530}input{accent-color:#9debd8}input[type=range]{width:195px}
+section{display:flex;gap:14px;flex-wrap:wrap}canvas{display:block;image-rendering:pixelated}
+#full{width:800px;height:600px}article{max-width:100%;overflow:auto}
+aside{display:flex;gap:9px;flex-wrap:wrap;flex-direction:column}
+figure{margin:0;background:#202531;position:relative}figcaption{position:absolute;top:5px;left:5px;padding:3px 6px;border-radius:4px;background:#101218e0;font-size:13px}
+.gray canvas{filter:grayscale(1)}footer{margin-top:10px;color:#bfc7d8;font-size:14px}
+@media(max-width:1145px){aside{flex-direction:row}}
+</style>
+<main>
+<header><div><small>ANIMATRWR &nbsp; / &nbsp; 46 · 05</small><h1>Selection glow at range</h1></div>
+<nav aria-label="Scene">
+<select id="api" aria-label="Backend"><option value="vulkan">Vulkan</option><option value="dx12">DX12</option></select>
+<select id="profile" aria-label="Graphics"><option value="high">High</option><option value="ultra">Ultra</option></select>
+<select id="bg" aria-label="Background"><option value="dark">Dark</option><option value="light">Light</option></select>
+<label><input type="checkbox" id="mono">Greyscale</label>
+</nav></header>
+<nav aria-label="Radius">Distant radius
+<button data-r="off">Off</button><button data-r="4">4 px</button><button data-r="5">5 px</button><button data-r="6">6 px</button>
+<button id="contrast" data-r="contrast" hidden>Dark contrast · 5 px</button>
+<label style="margin-left:auto">Camera zoom <input id="zoom" type="range" min="0" max="6" step="1" value="0"></label>
+<output id="step"></output>
+</nav>
+<section><article><canvas id="full" width="800" height="600" aria-label="Native 800 by 600 grid"></canvas></article><aside></aside></section>
+<footer><span id="status">Loading captures…</span><span>Arrow keys move the camera · 0 / 4 / 5 / 6 change the full view</span></footer>
+</main>
+<script>
+const {keys,frames,centres,blend} = /*DATA*/;
+const $ = id => document.getElementById(id);
+const steps=[1,2,3,4,6,8,12], cache=new Map();
+let radius='5',serial=0;
+const crops = [4,5,6].map(r=>{
+  const fig=document.createElement('figure');
+  fig.innerHTML='<canvas width="288" height="194"></canvas><figcaption></figcaption>';
+  document.querySelector('aside').append(fig);
+  return fig;
+});
+async function unpack(hash){
+  const raw=Uint8Array.from(atob(frames[hash]),c=>c.charCodeAt(0));
+  const bytes=await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;
+  canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes),800,600),0,0);
+  return canvas;
+}
+async function draw(){
+  const n=++serial, zoom=steps[+$('zoom').value];
+  const key=[$('api').value,$('profile').value,$('bg').value,zoom].join('-');
+  $('contrast').hidden=!keys[key+'-contrast'];
+  if ($('contrast').hidden && radius==='contrast') radius='5';
+  const [x,y]=centres[key], scale=zoom<3?4:zoom<6?2:1;
+  const get=r=>{
+    const hash=keys[key+'-'+r];
+    if(!cache.has(hash))cache.set(hash,unpack(hash));
+    return cache.get(hash);
+  };
+  const colours=radius==='contrast';
+  const [full,...batch]=await Promise.all((colours?[radius,'off',5,'contrast']:[radius,4,5,6]).map(get));
+  if(n!==serial)return;
+  while(cache.size>16)cache.delete(cache.keys().next().value);
+  $('full').getContext('2d').drawImage(full,0,0);
+  $('step').textContent=zoom+'×';
+  for(const button of document.querySelectorAll('[data-r]')) button.setAttribute('aria-pressed',button.dataset.r===radius);
+  crops.forEach((fig,i)=>{
+    const r=4+i, ctx=fig.firstChild.getContext('2d');
+    ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(batch[i],144-x*scale,97-y*scale,800*scale,600*scale);
+    fig.lastChild.textContent=colours?['Off','Cyan','Dark contrast'][i]:r+' px → '+(r+(12-r)*blend[zoom]).toFixed(1)+' px';
+  });
+  $('status').textContent='Full view 1× · Crops '+scale+'× · Seven taps · 75% strength · 12 px near';
+}
+for(const button of document.querySelectorAll('[data-r]'))button.onclick=()=>{radius=button.dataset.r;draw()};
+for(const id of ['api','profile','bg','zoom'])$(id).oninput=draw;
+$('mono').onchange=()=>document.body.classList.toggle('gray',$('mono').checked);
+document.onkeydown=e=>{
+  if(e.target.tagName==='SELECT')return;
+  if(['0','4','5','6'].includes(e.key))radius=e.key==='0'?'off':e.key;
+  else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+    e.preventDefault();$('zoom').value=+$('zoom').value+(e.key==='ArrowRight'?1:-1);
+  }else return;
+  draw();
+};
+draw();
+</script></html>

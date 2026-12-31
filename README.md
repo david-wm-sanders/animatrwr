@@ -82,7 +82,11 @@ Choose `auto`, `low`, `medium`, `high` or `ultra`. All builds now honour a saved
 
 Explicit `--graphics` and `--window-size` override saved choices for one launch. A forced window size keeps the preview windowed. Use `--vsync` or `--near-camera-fade` to force either on, and `--vsync=false` or `--near-camera-fade=false` to force it off, including during previews. `--paused` always holds the starting pose and playback speed leaves `--time` unchanged.
 
-Timed benchmarks and CLI exports ignore viewer settings. F12 freezes the viewer’s outline colour, visibility, thickness and Standard pixel limits on a transparent background.
+In Appearance, **Selection glow** cycles between Off (default), Cyan and Dark contrast. On High and Ultra a steady halo follows the selected model into interactive LAB BENCH. Try Dark contrast against pale backgrounds. Other profiles remember the choice without drawing the halo.
+
+The glow grows from 4 px at range to 16 px up close. It eases between these radii as one world unit grows from 1 to 6 physical pixels on screen. Adjust both radii in half-pixel steps or set them equal for a fixed radius. **Reset glow radii** restores both defaults. In `[outlines]`, set `selection_glow` to `"off"`, `"cyan"` or `"dark"`. The default `glow_range = [4.0, 16.0]` lists the distant radius first. Both values must be between 1 and 16 px, with the distant radius no larger than the close one.
+
+Timed benchmarks and CLI exports ignore viewer settings. F12 freezes the viewer’s active selection glow, outline colour, visibility, thickness and Standard pixel limits on a transparent background.
 
 **Reset and recovery.** Reset a field, a tab or all tabs and choose Apply to inherit defaults again. To reset everything, close the app and rename the file as a backup. If the file is invalid or newer than supported, the viewer reports the problem, uses embedded defaults and blocks writes. Repair the file and restart. If another editor changed it during a session, restart to load those edits. Use `--no-settings` to skip the file and disable Apply and autosave for one run.
 
@@ -271,11 +275,14 @@ F12 saves files such as `screenshots/costume_panda_running_0001.png`. Packages o
 
 For repeatable output, choose `--graphics high` for hardware Standard, `--graphics ultra` for compute Standard or `--graphics low` for the original Classic output. Leave submission on auto. Explicit profiles fail if unavailable. Like F12, High photographs draw every point directly.
 
+Add `--glow` to a shot, sequence or catalogue for a steady cyan halo (12 px radius, 75% strength). It requires High or Ultra. Auto tries High and reports an error if the glow is unavailable. You can combine it with `--skeleton overlay`. Framing stays the same, so increase `--padding` or zoom out if the halo touches the image edge. F12 freezes an active selection glow at keypress. Without a glow, photographs retain their usual outlines.
+
 Headless capture needs a compatible package and a graphics adapter. Select a model by unique file stem or exact XML path relative to its `models/` folder, and an animation by name or numeric alias. Use separate output directories for different packages to avoid filename collisions. CLI exports use full-detail geometry. Both capture paths write straight-alpha RGBA PNGs with transparent backgrounds, black outlines and partially transparent edges.
 
 ```powershell
 cargo run --release -- render shot soldier_agent_female -a running -t 0.35 -s 1024x1024 -o ./renders/agent.png
 cargo run --release -- render shot soldier_cowboy_pink -a running -t 0.2 --graphics ultra -o ./renders/cowboy.png
+cargo run --release -- render shot soldier_cowboy_pink -a running -t 0.2 --glow -o ./renders/cowboy-glow.png
 cargo run --release -- render sequence costume_panda -a running --fps 30 --yaw 45 --pitch 30 --fov 15 -o ./renders/panda
 cargo run --release -- render catalogue -o ./renders/catalogue
 cargo run --release -- render shot soldier_a1 -p game/vanilla.winter --animations-from game/vanilla -o ./renders/winter.png

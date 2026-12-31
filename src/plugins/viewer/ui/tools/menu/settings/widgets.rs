@@ -27,6 +27,7 @@ use bevy::{
 enum Caption {
     Colour(Swatch),
     Standard,
+    GlowHint,
     Title,
     ActiveGraphics,
     Button(Action),
@@ -140,6 +141,9 @@ fn slider(field: SliderField) -> impl Scene {
             (min, max, slider.step(), precision)
         }
         SliderField::Distance(_) => (0., MAX_OPAQUE, 0.5, 1),
+        SliderField::GlowMinimum | SliderField::GlowMaximum => {
+            (GlowRange::MIN, GlowRange::MAX, 0.5, 1)
+        }
         SliderField::Playback(slider) => {
             let (min, max) = slider.limits();
             match slider {
@@ -165,7 +169,10 @@ fn slider(field: SliderField) -> impl Scene {
         }
     };
     let reset = match field {
-        SliderField::Channel(..) | SliderField::Distance(_) => None,
+        SliderField::Channel(..)
+        | SliderField::Distance(_)
+        | SliderField::GlowMinimum
+        | SliderField::GlowMaximum => None,
         SliderField::Playback(slider) => {
             Some(bsn_list! { @button(Action::Reset(Field::Playback(slider))) })
         }
@@ -294,6 +301,7 @@ fn colour(swatch: Swatch) -> impl Scene {
 
 fn appearance_controls() -> impl Scene {
     let caption = Caption::Standard;
+    let glow_hint = Caption::GlowHint;
     bsn! {
         Node {flex_direction:FlexDirection::Column,flex_shrink:0.,row_gap:px(6)}
         Children [
@@ -302,6 +310,20 @@ fn appearance_controls() -> impl Scene {
             @row(Action::ToggleOutlines, Field::Outlines)
             --
             @info(Field::Outlines)
+            --
+            @row(Action::CycleGlow, Field::Glow)
+            --
+            @info(Field::Glow)
+            --
+            @label("") glow_hint ThemeTextColor(tokens::TEXT_DIM) Node {flex_shrink:0.}
+            --
+            @slider(SliderField::GlowMinimum)
+            --
+            @slider(SliderField::GlowMaximum)
+            --
+            @info(Field::GlowRange)
+            --
+            @button(Action::Reset(Field::GlowRange))
             --
             @colour(Swatch::Ink)
             --
@@ -516,6 +538,14 @@ fn toggle(c: &Controls, on: bool) -> String {
     }
 }
 
+fn glow_label(c: &Controls, glow: SelectionGlow) -> String {
+    match glow {
+        SelectionGlow::Off => c.msg_toggle_disabled(),
+        SelectionGlow::Cyan => c.msg_settings_glow_cyan(),
+        SelectionGlow::Dark => c.msg_settings_glow_dark(),
+    }
+}
+
 fn size_label([width, height]: [u32; 2]) -> String {
     format!("{width} × {height}")
 }
@@ -601,6 +631,14 @@ fn pinned<T>(edit: &Edit<T>, initial: &Edit<T>) -> bool {
 }
 
 impl Draft {
+    fn colour_default(&self, swatch: Swatch) -> (bool, String, bool) {
+        let explicit = match swatch {
+            Swatch::Background => pinned(&self.edits.background, &self.pinned.background),
+            Swatch::Ink => pinned(&self.edits.ink, &self.pinned.ink),
+        };
+        (explicit, hex(swatch.rgb(self.defaults.appearance)), false)
+    }
+
     fn field_default(
         &self,
         c: &Controls,
@@ -612,15 +650,13 @@ impl Draft {
         let p = &self.pinned;
         let flag = |edit, pin, default| (pinned(edit, pin), toggle(c, default), false);
         match field {
-            Field::Colour(swatch) => (
-                match swatch {
-                    Swatch::Background => pinned(&e.background, &p.background),
-                    Swatch::Ink => pinned(&e.ink, &p.ink),
-                },
-                hex(swatch.rgb(d.appearance)),
+            Field::Colour(swatch) => self.colour_default(swatch),
+            Field::Outlines => flag(&e.outlines, &p.outlines, d.appearance.enabled),
+            Field::Glow => (
+                pinned(&e.selection_glow, &p.selection_glow),
+                glow_label(c, d.appearance.selection_glow),
                 false,
             ),
-            Field::Outlines => flag(&e.outlines, &p.outlines, d.appearance.enabled),
             Field::Width(slider) => {
                 let index = slider as usize;
                 let unit = slider.unit();
@@ -698,14 +734,16 @@ impl Draft {
                 toggle(c, d.near_camera_fade),
                 launch.near_camera_fade.is_some(),
             ),
-            Field::Range => {
-                let [start, end] = d.fade_range.distances();
-                (
-                    pinned(&e.fade_range, &p.fade_range),
-                    format!("{start}–{end}"),
-                    false,
-                )
-            }
+            Field::Range => range_default(
+                pinned(&e.fade_range, &p.fade_range),
+                d.fade_range.distances(),
+                "",
+            ),
+            Field::GlowRange => range_default(
+                pinned(&e.glow_range, &p.glow_range),
+                d.appearance.glow_range.radii(),
+                " px",
+            ),
         }
     }
 
@@ -747,6 +785,11 @@ impl Draft {
                 c.msg_settings_outlines(),
                 toggle(c, values.appearance.enabled)
             ),
+            Action::CycleGlow => format!(
+                "{}  ·  {}",
+                c.msg_settings_selection_glow(),
+                glow_label(c, values.appearance.selection_glow)
+            ),
             Action::ResetAppearance => c.msg_settings_reset_appearance(),
             Action::ToggleStatistics => format!(
                 "{}  ·  {}",
@@ -784,6 +827,7 @@ impl Draft {
                 toggle(c, values.near_camera_fade)
             ),
             Action::Reset(Field::Range) => c.msg_settings_reset_range(),
+            Action::Reset(Field::GlowRange) => c.msg_settings_reset_glow_range(),
             Action::Reset(_) => c.msg_settings_reset(),
             Action::ResetAll => c.msg_settings_reset_all(),
             Action::ResetCamera => c.msg_settings_reset_camera(),
@@ -811,6 +855,7 @@ fn reset_target(c: &Controls, field: Field) -> String {
         Field::Colour(Swatch::Background) => c.msg_settings_background(),
         Field::Colour(Swatch::Ink) => c.msg_settings_ink(),
         Field::Outlines => c.msg_settings_outlines(),
+        Field::Glow => c.msg_settings_selection_glow(),
         Field::Width(slider) => slider_name(c, SliderField::Width(slider)),
         Field::Fullscreen => c.msg_window_fullscreen(),
         Field::WindowSize => c.msg_settings_window_size(),
@@ -824,8 +869,12 @@ fn reset_target(c: &Controls, field: Field) -> String {
         Field::Fade => c.msg_settings_fade(),
         Field::Speed(speed) => slider_name(c, SliderField::Speed(speed)),
         Field::InvertDrag => c.msg_settings_invert_drag(),
-        Field::Range => String::new(),
+        Field::Range | Field::GlowRange => String::new(),
     }
+}
+
+fn range_default(pinned: bool, [start, end]: [f32; 2], unit: &str) -> (bool, String, bool) {
+    (pinned, format!("{start}–{end}{unit}"), false)
 }
 
 fn slider_name(c: &Controls, which: SliderField) -> String {
@@ -847,6 +896,8 @@ fn slider_name(c: &Controls, which: SliderField) -> String {
         SliderField::Playback(PlaybackSlider::Speed) => c.msg_settings_playback_speed(),
         SliderField::Playback(PlaybackSlider::Transition) => c.msg_settings_transition_seconds(),
         SliderField::Distance(Distance::Hidden) => c.msg_settings_hidden(),
+        SliderField::GlowMinimum => c.msg_settings_glow_minimum(),
+        SliderField::GlowMaximum => c.msg_settings_glow_maximum(),
         SliderField::Distance(Distance::Opaque) => c.msg_settings_opaque(),
         SliderField::Speed(CameraSpeed::Orbit) => c.msg_settings_orbit_speed(),
         SliderField::Speed(CameraSpeed::Zoom) => c.msg_settings_zoom_speed(),
@@ -968,6 +1019,7 @@ fn refresh(
         let text = match *caption {
             Caption::Title => c.msg_settings_title(),
             Caption::Standard => c.msg_settings_standard_widths(),
+            Caption::GlowHint => c.msg_settings_glow_hint(),
             Caption::Colour(swatch) => format!(
                 "{}  ·  {}",
                 reset_target(&c, Field::Colour(swatch)),
@@ -1016,12 +1068,15 @@ fn refresh(
         node.set_label(name);
     }
     let [hidden, opaque] = values.fade_range.distances();
+    let [far, near] = values.appearance.glow_range.radii();
     for (entity, &which, value, mut node) in &mut widgets.sliders {
         node.set_label(slider_name(&c, which));
         let next = SliderValue(match which {
             SliderField::Width(slider) => values.appearance.value(slider),
             SliderField::Channel(swatch, index) => f32::from(swatch.rgb(values.appearance)[index]),
             SliderField::Distance(Distance::Hidden) => hidden,
+            SliderField::GlowMinimum => far,
+            SliderField::GlowMaximum => near,
             SliderField::Distance(Distance::Opaque) => opaque,
             SliderField::Speed(speed) => values.movement.value(speed),
             SliderField::Interface(slider) => values.feedback.value(slider),

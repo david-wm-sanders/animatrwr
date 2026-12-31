@@ -24,15 +24,147 @@ p{color:#b6bfd1}#detail{max-width:802px;margin:auto}[hidden]{display:none!import
 <select id="layout" aria-label="View"><option value="all">Compare crops</option><option value="0">Full · Standard</option><option value="1">Full · Unblurred</option><option value="2">Full · Soft glow</option></select></nav>
 <section id="crops"></section><figure id="detail" hidden><canvas width="800" height="600"></canvas></figure>
 <p id="caption" aria-live="polite"></p>
-<p>Captured GPU output at 800 × 600 with 4× MSAA. Standard shows the same frame after removing the selection. The browser only crops and magnifies.</p>
+<p id="shortcuts" hidden>Compare at full size with keys <b>5</b>, <b>7</b> and <b>9</b>. Press <b>0</b> for Standard or <b>C</b> for crops.</p>
+<p>Captured GPU output at 800 × 600 with 4× MSAA. Standard shows the scene without glows. The browser only crops and scales.</p>
 </main>
 <script>
 const frames=/*FRAMES*/{};
 const $=id=>document.getElementById(id);
-let scene='cowboy', ticket=0;
-const canvases=['Standard','Unblurred','Soft glow'].map((title,i)=>{
+const kernels='vulkan-high-cowboy-dark-5' in frames;
+const pair='vulkan-high-cowboy-both' in frames;
+const palette='vulkan-high-cross-0-red-blue' in frames;
+const blend='vulkan-high-cross-1-cyan-weighted' in frames;
+const footprint='vulkan-high-level-cyan-combined' in frames;
+const review='vulkan-high-edge-cyan-wide-combined' in frames;
+const fade='vulkan-high-approach-0-off' in frames;
+const compareFade='old-vulkan-high-approach-3-red' in frames;
+const depth=fade||blend||palette||'vulkan-high-cross-0' in frames;
+const ownership='vulkan-high-previous-0' in frames;
+const labels=depth?['No wall','Wall · Standard','Wall · Both glows']:pair?['Cowboy','Panda','Both']:kernels?['5 taps','7 taps','9 taps']:['Standard','Unblurred','Soft glow'];
+const badges=depth?['BOTH GLOWS','OFF','4× MSAA']:pair?['RED · 12 PX','CYAN · 8 PX','DEPTH ORDER']:kernels?['BASELINE','SOFTER','WIDEST']:['OFF','DISTANCE','DISTANCE + BLUR'];
+if(depth){
+  $('bg').hidden=true;
+  document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C';
+  document.title=document.querySelector('h1').textContent='Occlusion at a wall edge';
+  document.querySelectorAll('nav button').forEach((b,i)=>{
+    if(i===3)return b.remove();
+    b.textContent=['Approach','Crossing','Exit'][i];
+    b.value=String(i);
+  });
+  $('shortcuts').textContent='Use 1, 2 and 3 for the full-size views. Press 0 for Standard or C for crops.';
+  if(blend){
+    document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.3';
+    document.title=document.querySelector('h1').textContent='Selection glow · Blending';
+    $('bg').hidden=false;
+    $('bg').setAttribute('aria-label','Palette');
+    $('bg').replaceChildren(new Option('Red + cyan','cyan'),new Option('Red + blue','blue'));
+    labels.splice(0,3,'Back to front','Strongest','Depth weighted');
+    badges.splice(0,3,'CURRENT','WINNER','UP TO 4×');
+    if(footprint){
+      document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.3B';
+      document.title=document.querySelector('h1').textContent='Foreground glow · Soft occlusion';
+      labels.splice(0,3,'Depth weighted','Footprint','Footprint + depth');
+      badges.splice(0,3,'REFERENCE','C1','C2');
+      const falloff=document.createElement('select');
+      falloff.id='falloff';
+      falloff.setAttribute('aria-label','Occlusion falloff');
+      falloff.add(new Option('Compare widths','compare'));
+      falloff.add(new Option('Narrow · 0.4–1.2×','narrow'));
+      falloff.add(new Option('Wide · 0.8–1.5×','wide'));
+      $('bg').after(' ',falloff);
+    }
+    if(review){
+      document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.4';
+      document.title=document.querySelector('h1').textContent='Selection glow · Occlusion review';
+      const compare=document.createElement('select');
+      compare.id='compare';
+      compare.setAttribute('aria-label','Comparison');
+      for(const [key,title] of [['history','Hand fix · red + cyan'],['rules','Blend rules'],['singles','Isolated glows'],['removal','Remove glows']]){
+        compare.add(new Option(title,key));
+      }
+      $('bg').before(compare,' ');
+      const wall=document.createElement('label');
+      wall.innerHTML='<input type="checkbox" id="wall"> Tilted wall';
+      $('layout').after(wall);
+    }
+    const scenes=review?[['level','Level'],['panda','Panda in front'],['edge','Clipped edge']]:
+      [['panda','Panda in front'],['far','−0.1'],['level','Level'],['near','+0.1']];
+    for(const [value,title] of scenes){
+      const button=document.createElement('button');
+      button.textContent=title;
+      button.value=value;
+      $('layout').before(button);
+    }
+    $('shortcuts').textContent='Press 1, 2 or 3 for full views, 0 for Standard or C for crops. Level aligns the roots. The ±0.1 views move the cowboy in depth.';
+    if(review)$('shortcuts').textContent='Press 1, 2 or 3 for full frames, 0 for Standard or C for crops. The hand fix uses the original red/cyan captures. Choose Blend rules to change palette.';
+  }
+  if(palette){
+    document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.2';
+    document.title=document.querySelector('h1').textContent='Selection glow · Palette comparison';
+    $('bg').hidden=false;
+    $('bg').setAttribute('aria-label','Glow comparison');
+    $('bg').replaceChildren(new Option('Both glows','both'),new Option('Isolated glows','solo'));
+    $('shortcuts').textContent='Press 1, 2 or 3 for a full view, 0 for Standard or C for crops. Magnify the hand on Approach and the legs at Crossing.';
+  }
+  if(ownership){
+    document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3C.1';
+    document.title=document.querySelector('h1').textContent='Foreground glow over a character';
+    labels.splice(0,3,'Previous','Owner and depth','Opaque wall');
+    badges.splice(0,3,'ALL BODIES BLOCK','NEARER GLOW WINS','4× MSAA');
+    $('shortcuts').textContent='Use 1, 2 and 3 for full-size views, 0 for the wall without glows and C for crops.';
+  }
+}
+if(fade){
+  document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE 3D.1';
+  document.title=document.querySelector('h1').textContent='Selection glow · Camera fade';
+  document.querySelectorAll('nav button').forEach((b,i)=>{
+    b.value=['approach','reverse','near'][i];
+    b.textContent=['Cowboy in front','Panda in front','Camera travel'][i];
+  });
+  $('bg').hidden=false;
+  $('bg').setAttribute('aria-label','Palette');
+  $('bg').replaceChildren(new Option('Red + cyan','cyan'),new Option('Red + blue','blue'));
+  const actor=document.createElement('select');
+  actor.id='actor';
+  actor.setAttribute('aria-label','Selection');
+  for(const name of ['Both selected','Rear only','Front only','Standard'])actor.add(new Option(name));
+  $('bg').before(actor,' ');
+  const slider=document.createElement('label');
+  slider.innerHTML='Opacity <input type="range" id="step" min="0" max="6" value="3" style="vertical-align:middle;accent-color:#8be5d5"> <output id="alpha" for="step"></output>';
+  $('layout').after(slider);
+  $('step').oninput=render;
+  labels.splice(0,3,compareFade?'Previous fade':'Fully opaque','Revised fade','Smooth reference');
+  badges.splice(0,3,compareFade?'3D · GPU':'GPU','3D.1 · GPU','LINEAR PREVIEW');
+  $('shortcuts').textContent='Compare 100% and 99.3% around the hat and glove. Select Rear only to check transmission. Press 1–3 for full frames, 0 for Standard or C for crops.';
+  document.querySelector('main > p:last-child').textContent='800 × 600 · 4× MSAA. The preview blends matched opaque and hidden GPU captures in linear colour. It illustrates a possible transition and is not a live shader.';
+}
+if(pair){
+  $('bg').hidden=true;
+  const scenes=[['cowboy','Cowboy in front'],['panda','Panda in front'],['apart','Separated'],['edge','Screen edge']];
+  document.querySelectorAll('nav button').forEach((b,i)=>[b.value,b.textContent]=scenes[i]);
+  $('shortcuts').textContent='Use 1, 2 and 3 for full-size cowboy, panda and combined glows. Press 0 for Standard or C for crops.';
+}
+if(kernels||pair){
+  document.querySelector('small').textContent='ANIMATRWR  /  PLAN 46  ·  STAGE '+(pair?'3B':'3A');
+  document.title=document.querySelector('h1').textContent=pair?'Two selection glows':'Selection glow · Blur comparison';
+}
+if(kernels||pair||depth){
+  labels.forEach((label,i)=>$('layout').options[i+1].text='Full · '+label);
+  if(!depth||ownership||palette||blend||fade)$('layout').add(new Option('Full · Standard','3'));
+  $('layout').add(new Option('Magnify crops','zoom'));
+  $('shortcuts').hidden=false;
+  document.addEventListener('keydown',event=>{
+    if(event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
+    const keys=kernels?{5:'0',7:'1',9:'2'}:{1:'0',2:'1',3:'2'};
+    const choice=({...keys,0:depth&&!ownership&&!palette&&!blend&&!fade?'1':'3',c:'all'})[event.key.toLowerCase()];
+    if(choice!==undefined){$('layout').value=choice;render()}
+  });
+}
+let scene=fade?'approach':review?'0':footprint?'level':palette||blend?'1':depth?'0':'cowboy', ticket=0;
+if(footprint||review)$('layout').value='zoom';
+const canvases=labels.map((title,i)=>{
   const item=document.createElement('figure');
-  item.innerHTML='<canvas width="400" height="500"></canvas><figcaption>'+title+'<b>'+(i===0?'OFF':i===1?'DISTANCE':'DISTANCE + BLUR')+'</b></figcaption>';
+  item.innerHTML='<canvas width="400" height="500"></canvas><figcaption>'+title+'<b>'+badges[i]+'</b></figcaption>';
   $('crops').append(item);
   return item.querySelector('canvas');
 });
@@ -41,35 +173,180 @@ async function load(key){
   const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   return new ImageData(new Uint8ClampedArray(raw),800,600);
 }
+function reviewFrames(prefix){
+  const path=['0','1','2'].includes(scene);
+  const wall=$('wall'),compare=$('compare');
+  wall.disabled=!path;
+  if(!path)wall.checked=false;
+  compare.options[0].disabled=!path||wall.checked;
+  if(compare.value==='history'&&compare.options[0].disabled)compare.value='rules';
+  $('bg').disabled=compare.value==='history';
+  if($('bg').disabled)$('bg').value='cyan';
+  const colour=$('bg').value;
+  const base=prefix+(path?(wall.checked?'wall-':'cross-')+scene:scene)+'-';
+  const selected=[colour+'-wide-combined','Wide + depth','C2'];
+  const current=[colour+'-over','Owner + depth','SOURCE OVER'];
+  const columns={
+    history:[['original','Before owner fix','STAGE 3C'],current,selected],
+    rules:[current,[colour+'-weighted','Depth weighted','NO MASK'],selected],
+    singles:[['red','Cowboy alone','RED'],[colour,'Panda alone',colour.toUpperCase()],selected],
+    removal:[['off','Standard','BEFORE'],selected,['restored','Standard','AFTER']]
+  }[compare.value];
+  columns.forEach(([,title,badge],i)=>{
+    const caption=canvases[i].nextElementSibling;
+    caption.firstChild.textContent=title;
+    caption.lastChild.textContent=badge;
+    $('layout').options[i+1].text='Full · '+title+' · '+badge;
+  });
+  return [...columns.map(([name])=>base+name),base+'off'];
+}
+function fadeFrames(prefix){
+  const i=6-Number($('step').value);
+  const t=[1,.95,.75,.5,.25,.05,0][i],alpha=t*t*(3-2*t);
+  const moving=scene==='near', key=prefix+scene+'-'+i;
+  const tint=$('bg').value, reverse=scene==='reverse';
+  const variant=['pair-'+tint,reverse?'red':tint,reverse?tint:'red','off'][$('actor').selectedIndex];
+  const solid=moving?(i===0||i===6?key:key+'-solid'):prefix+scene+'-0';
+  const gone=moving?(i===0||i===6?key:key+'-gone'):prefix+scene+'-6';
+  const title=compareFade?'Previous fade':moving&&i===6?'Fully hidden':'Fully opaque';
+  $('layout').options[1].text='Full · '+title;
+  canvases[0].nextElementSibling.firstChild.textContent=title;
+  $('alpha').value=Number((alpha*100).toFixed(1))+'%';
+  const current=key+'-'+variant;
+  const previous='old-'+current in frames?'old-'+current:current;
+  return {alpha,names:[compareFade?previous:solid+'-'+variant,current,gone+'-'+variant,key+'-off',solid+'-'+variant],
+    caption:moving?'Default fade · '+[30.25,29.25,26.25,22.5,18.75,15.75,14.75][i]+' units from the bind axis':'Fixed camera · changing only the fade range'};
+}
+// Reference only. Interpolate resolved opaque screenshots in linear light.
+function fadePreview(front,back,alpha){
+  if(alpha===0||alpha===1)return alpha===0?back:front;
+  const linear=Array.from({length:256},(_,i)=>{
+    const v=i/255;
+    return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+  });
+  const out=new ImageData(800,600);
+  for(let i=0;i<out.data.length;i++){
+    const a=front.data[i],b=back.data[i];
+    if(a===b){out.data[i]=a;continue}
+    const l=linear[a]*alpha+linear[b]*(1-alpha);
+    out.data[i]=255*(l<=.0031308?12.92*l:1.055*l**(1/2.4)-.055);
+  }
+  return out;
+}
 async function render(){
   const now=++ticket;
   for(const button of document.querySelectorAll('button'))button.setAttribute('aria-pressed',button.value===scene);
-  const key=[$('api').value,$('gfx').value,scene,$('bg').value].join('-');
-  const images=await Promise.all(['','-raw','-blur'].map(s=>load(key+s)));
+  const key=[$('api').value,$('gfx').value,scene].join('-')+(pair?'':'-'+$('bg').value);
+  const variants=pair?['-red','-cyan','-both','-off']:kernels?['-5','-7','-9','']:['','-raw','-blur'];
+  const prefix=[$('api').value,$('gfx').value,''].join('-');
+  const steps=ownership?['previous-'+scene,'cross-'+scene,'wall-'+scene+'-both','wall-'+scene+'-off']:['cross-'+scene,'wall-'+scene+'-off','wall-'+scene+'-both'];
+  const names=depth?steps.map(s=>prefix+s):variants.map(s=>key+s);
+  const sweep=fade?fadeFrames(prefix):null;
+  if(sweep){
+    names.splice(0,names.length,...sweep.names);
+  }else if(review){
+    names.splice(0,names.length,...reviewFrames(prefix));
+  }else if(blend){
+    const base=prefix+(['0','1','2'].includes(scene)?'cross-':'')+scene+'-';
+    names.length=0;
+    const rules=footprint ? {
+      compare:['weighted','combined','wide-combined'],
+      narrow:['weighted','mask','combined'],
+      wide:['weighted','wide','wide-combined']
+    }[$('falloff').value] : ['over','winner','weighted'];
+    if(footprint){
+      const compare=$('falloff').value==='compare';
+      const titles=compare?['Depth weighted','Narrow + depth','Wide + depth']:labels;
+      const tags=compare?['REFERENCE','0.4–1.2×','0.8–1.5×']:badges;
+      canvases.forEach((canvas,i)=>{
+        const caption=canvas.nextElementSibling;
+        caption.firstChild.textContent=titles[i];
+        caption.lastChild.textContent=tags[i];
+        $('layout').options[i+1].text='Full · '+titles[i];
+      });
+    }
+    for(const rule of rules)names.push(base+$('bg').value+'-'+rule);
+    names.push(base+'off');
+  }
+  if(palette){
+    const solo=$('bg').value==='solo';
+    const states=solo?['red','cyan','blue']:['red','red-cyan','red-blue'];
+    const titles=solo?['Cowboy alone','Panda alone','Panda alone']:['Cowboy alone','Red + cyan','Red + blue'];
+    const tags=solo?['RED','CYAN','BLUE']:['CONTROL','COMPLEMENTARY','GREEN REMOVED'];
+    names.length=0;
+    for(const state of [...states,'off'])names.push(prefix+'cross-'+scene+'-'+state);
+    canvases.forEach((canvas,i)=>{
+      const caption=canvas.nextElementSibling;
+      caption.firstChild.textContent=titles[i];
+      caption.lastChild.textContent=tags[i];
+      $('layout').options[i+1].text='Full · '+(solo?tags[i]:titles[i]);
+    });
+  }
+  const images=await Promise.all(names.map(load));
   if(now!==ticket)return;
+  if(sweep)images[2]=fadePreview(images[4],images[2],sweep.alpha);
   const detail=$('layout').value;
-  $('detail').hidden=detail==='all';
-  $('crops').hidden=detail!=='all';
+  const crop=detail==='all'||detail==='zoom';
+  $('detail').hidden=crop;
+  $('crops').hidden=!crop;
   const grid=scene==='grid';
   const src=document.querySelector('#detail canvas').getContext('2d');
   let x=400,y=300;
+  // Track the receding edge of the cowboy in the live camera sweep.
+  if(fade&&scene==='near')x=[200,200,235,265,290,305,310][Number($('step').value)];
+  if(fade&&scene!=='near'&&detail==='zoom')[x,y]=scene==='approach'?[425,260]:[400,260];
+  if((palette||blend)&&detail==='zoom')[x,y]=[[425,260],[394,384],[385,267]][scene]??[400,260];
+  if(review&&detail==='zoom'){
+    // The tilted wall hides the hand. Follow the exposed rim in each pose.
+    if($('wall').checked)[x,y]=[[501,245],[490,228],[496,176]][scene];
+    if(scene==='edge')y=157;
+  }
   if(grid){
-    const original=new Uint32Array(images[0].data.buffer), glow=new Uint32Array(images[2].data.buffer);
+    const original=new Uint32Array(images[kernels?3:0].data.buffer), glow=new Uint32Array(images[kernels?0:2].data.buffer);
     let n=0,sx=0,sy=0;
     for(let i=0;i<glow.length;i++)if(original[i]!==glow[i]){sx+=i%800;sy+=Math.floor(i/800);n++}
     x=Math.round(sx/n);y=Math.round(sy/n);
   }
-  images.forEach((image,i)=>{
+  const zoom=scene==='apart'?(detail==='zoom'?1:0.5):(grid?4:1)*(detail==='zoom'?3:1);
+  canvases.forEach((canvas,i)=>{
+    const image=images[i];
     src.putImageData(image,0,0);
-    const ctx=canvases[i].getContext('2d');
+    const ctx=canvas.getContext('2d');
     ctx.imageSmoothingEnabled=false;
-    if(grid)ctx.drawImage(src.canvas,x-50,y-62,100,125,0,0,400,500);
-    else ctx.drawImage(src.canvas,200,50,400,500,0,0,400,500);
+    const close=detail==='zoom'&&!grid;
+    if(scene==='apart'){
+      if(close){
+        ctx.drawImage(src.canvas,100,50,200,500,0,0,200,500);
+        ctx.drawImage(src.canvas,500,50,200,500,200,0,200,500);
+      }else{
+        ctx.fillStyle='#21232c';
+        ctx.fillRect(0,0,400,500);
+        ctx.drawImage(src.canvas,0,100,400,300);
+      }
+      return;
+    }
+    const cx=scene==='edge'?(close?Math.round(200/zoom):200):close&&scene==='pair'?448:x;
+    const cy=close&&!pair&&!depth?(scene==='cowboy'?165:205):y;
+    ctx.drawImage(src.canvas,Math.round(cx-200/zoom),Math.round(cy-250/zoom),400/zoom,500/zoom,0,0,400,500);
   });
-  if(detail!=='all')src.putImageData(images[Number(detail)],0,0);
-  $('caption').textContent=(grid?'6 px · 274 actors'+(detail==='all'?' · 4× crop':''):'12 px')+'  /  75% strength  /  running · 0.20 s';
+  if(!crop)src.putImageData(images[Number(detail)],0,0);
+  const magnification=scene==='apart'&&detail==='zoom'?' · split crop':crop&&zoom>1?' · '+zoom+'× crop':'';
+  $('caption').textContent=(pair||depth?'7 taps per axis':grid?'6 px · 274 actors':'12 px')+magnification+'  /  75% strength  /  running · 0.20 s';
+  if(sweep)$('caption').textContent+='  /  '+sweep.caption;
+  if(palette||blend){
+    $('caption').textContent+='  /  Cowboy 12 px · Panda 8 px';
+    if(footprint&&scene==='level'&&crop)$('caption').textContent+='  /  Follow the gap between the orange glove and the black sleeve.';
+    if(review&&crop){
+      $('caption').textContent+='  /  '+(scene==='edge'?'Watch the left boundary.':$('wall').checked?'Check the green edge for leaked glow.':scene==='0'?'Follow the orange glove across the panda.':'Compare the foreground silhouette.');
+    }else if(scene==='1'&&crop){
+      const offset=(384*800+394)*4;
+      const rgb=img=>'#'+Array.from(img.data.subarray(offset,offset+3),v=>v.toString(16).padStart(2,'0')).join('').toUpperCase();
+      $('caption').textContent+='  /  Leg overlap (394, 384)  '+images.slice(0,3).map(rgb).join(' · ');
+    }
+  }
 }
 for(const button of document.querySelectorAll('button'))button.onclick=()=>{scene=button.value;render()};
 for(const select of document.querySelectorAll('select'))select.onchange=render;
+if(review)$('wall').onchange=render;
 render();
 </script></html>
