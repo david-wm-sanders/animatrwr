@@ -1,0 +1,13 @@
+{
+  "include": ["scripts"],
+  "exclude": ["**/__pycache__", ".venv",
+              ".agent", ".cargo",
+              "assets", "docs", "examples",
+              "experiments", "frames", "ref",
+              "renders", "screenshots",
+              "target", "tests"],
+  "pythonVersion": "3.14",
+  "typeCheckingMode": "basic",
+  "venvPath": ".",
+  "venv": ".venv"
+}
