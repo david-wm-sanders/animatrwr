@@ -98,6 +98,15 @@ impl CameraPass {
             } else {
                 usage
             };
+            #[cfg(feature = "ultra-fade-trace")]
+            let usage = if matches!(
+                slot,
+                Slot::Records | Slot::Raw | Slot::Status | Slot::Opacity
+            ) {
+                usage | BufferUsages::COPY_SRC
+            } else {
+                usage
+            };
             // Fixed-capacity controls also read back intermediate results.
             #[cfg(test)]
             let usage = if matches!(
@@ -318,6 +327,10 @@ pub(super) fn compose(
         camera.rasterise(&device, depth, &mut ctx);
         // A lone private surface is pass zero. Use the partition, not the index alone.
         let private = index >= layers.passes.len() - layers.partial;
+        #[cfg(feature = "ultra-fade-trace")]
+        views
+            .trace
+            .record(id, camera, private, &device, ctx.command_encoder());
         let halos = |ctx: &mut RenderContext| {
             if let Some(glow) = &layers.glow {
                 let source = crate::render::glow::Source::Raster(&camera.buffers[&Slot::Raw]);

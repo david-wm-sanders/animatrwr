@@ -13,6 +13,9 @@ parallel-playback = ["bevy/multi_threaded"]
 # Private render targets, ownership replay and instrumented camera sweeps.
 # Live compaction and asynchronous HUD counts are available without this feature.
 visibility-probe = []
+# Trace draw routing alone, or add bounded GPU readbacks for the full trace.
+ultra-fade-trace-cpu = []
+ultra-fade-trace = ["ultra-fade-trace-cpu"]
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
