@@ -11,6 +11,8 @@ struct Settings {
     limit: vec2<u32>, // exclusive full-resolution end, including odd scissor sizes
     fade: f32, // positive only for the selected private surface
     save_ink: u32, // opaque partner of a selected fading actor
+    near_plane: f32,
+    paired: u32,
 }
 @group(0) @binding(0) var<uniform> cfg: Settings;
 @group(0) @binding(1) var<storage, read> ink: array<vec2<u32>>;
@@ -85,6 +87,12 @@ fn jump(p: vec2<u32>, stride: i32, src: u32) {
     }
     if stride == 1 {
         let t = 4.0 * least / (cfg.radius * cfg.radius);
+        if cfg.paired != 0u {
+            // Wide C2 keeps a soft silhouette independent of the blurred
+            // intensity. Page 2.y may already hold the opaque ink mask.
+            let mask = 1. - smoothstep(0.8, 1.5, sqrt(t));
+            field[index_of(p, 2u)].x = bitcast<u32>(mask);
+        }
         best.x = bitcast<u32>(select(0., exp(-3.2 * t), t <= 1.));
     }
     field[index_of(p, 1u-src)] = best;
@@ -124,6 +132,7 @@ fn vertical(@builtin(global_invocation_id) id: vec3<u32>) { blur(id.xy, vec2<i32
 @group(0) @binding(5) var<storage, read> filtered: array<vec2<u32>>;
 @if(PAIR) @group(0) @binding(6) var<uniform> other: Settings;
 @if(PAIR) @group(0) @binding(7) var<storage, read> second_field: array<vec2<u32>>;
+@if(PAIR) @group(0) @binding(8) var scene: texture_depth_multisampled_2d;
 struct Triangle {
     @builtin(position) pos: vec4<f32>,
     @location(0) @interpolate(flat) layer: u32,
@@ -182,14 +191,64 @@ fn attenuate(h: Halo, style: Settings) -> Halo {
     return Halo(h.colour * select(1., style.fade, style.fade > 0.), h.depth);
 }
 
-// Each draw is clipped to its own field. In the intersection the two
-// draws trade places per pixel so hardware depth still tests both layers.
+// Reconstruct the nearer owner's unblurred mask on the same grid as
+// contribution(). Release it smoothly when selection strength reaches zero.
+@if(PAIR)
+fn footprint(p: vec2<u32>, style: Settings, second: bool) -> f32 {
+    let uv = (vec2<f32>(p - style.origin) + 0.5) * 0.5 - 0.5;
+    let f = fract(uv);
+    var mask = 0.;
+    for (var i = 0u; i < 4u; i++) {
+        let d = vec2<u32>(i & 1u, i >> 1u);
+        let q = vec2<u32>(clamp(floor(uv) + vec2<f32>(d), vec2<f32>(0.), vec2<f32>(style.extent)-1.));
+        let index = (2u * style.extent.y + q.y) * style.extent.x + q.x;
+        var v: u32;
+        if second { v = second_field[index].x; } else { v = filtered[index].x; }
+        let weight = select(1.-f, f, d != vec2<u32>(0u));
+        mask += bitcast<f32>(v) * weight.x * weight.y;
+    }
+    return clamp(mask, 0., 1.) * smoothstep(0., 0.1, style.tint.a);
+}
+
+@if(PAIR)
+fn wide_c2(p: vec2<u32>, a: Halo, b: Halo) -> Halo {
+    // Infinite reverse-Z perspective. Positive gap means A is closer.
+    let gap = cfg.near_plane / b.depth - cfg.near_plane / a.depth;
+    let confidence = smoothstep(0., 5., abs(gap));
+    var ca = a.colour;
+    var cb = b.colour;
+    if gap > 0. {
+        cb *= 1. - confidence * footprint(p, cfg, false);
+    } else if gap < 0. {
+        ca *= 1. - confidence * footprint(p, other, true);
+    }
+    // Union opacity, with at most a 4:1 preference for the nearer tint.
+    let bias = 0.6 * sign(gap) * smoothstep(0., 50., abs(gap));
+    let alpha = ca.a + cb.a - ca.a * cb.a;
+    let weighted = ca * (1. + bias) + cb * (1. - bias);
+    var joined = vec4<f32>(weighted.rgb * (alpha / weighted.a), alpha);
+    // Fade towards the surviving glow, releasing suppression along with
+    // the private owner. Its body still attenuates the rear glow later.
+    if cfg.fade > 0. { joined = mix(b.colour, joined, cfg.fade); }
+    if other.fade > 0. { joined = mix(a.colour, joined, other.fade); }
+    return Halo(joined, max(a.depth, b.depth));
+}
+
+// Each draw is clipped to its own field. Join only where both owners
+// pass the same scene sample, otherwise retain independent depth tests.
 @if(PAIR)
 fn ordered(p: vec2<u32>, layer: u32, surface: vec2<u32>, lane: u32) -> Halo {
     if any(p < other.origin) || any(p >= other.limit) { return attenuate(contribution(p, cfg, false, surface, lane), cfg); }
     if any(p < cfg.origin) || any(p >= cfg.limit) { return attenuate(contribution(p, other, true, surface, lane), other); }
     let a = contribution(p, cfg, false, surface, lane);
     let b = contribution(p, other, true, surface, lane);
+    if a.colour.a > 0. && b.colour.a > 0. {
+        let z = textureLoad(scene, vec2<i32>(p + cfg.viewport), i32(lane));
+        if min(a.depth, b.depth) >= z {
+            if layer == 0u { return Halo(); }
+            return wide_c2(p, a, b);
+        }
+    }
     // Reverse Z. At equal depth the later root draws last.
     if (a.depth > b.depth) == (layer == 0u) { return attenuate(b, other); }
     return attenuate(a, cfg);

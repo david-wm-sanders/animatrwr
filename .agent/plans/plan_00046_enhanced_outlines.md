@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [Stage 5](#stage-5-viewer-checks) passed user review. The [adjustable viewer radii](#adjustable-viewer-radii) now default to 5–15 px. Start [Stage 6](#stage-6--cost-and-adoption) by measuring this range against Standard on Vulkan and DX12. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Checkpoint B approved wide C2 for two owners in the trials. The ordinary renderer still uses source-over. Revisit the [slow-pan transition](#3e--motion) later.
+**Handover** — [6A](#6a-evidence) complete on `3df6605` plus the production wide C2 changes. Review disabled timings before [6B](#6b--active-effects). Use the integrated build as its own off control. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -13,7 +13,10 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Complete · Checkpoint B approved |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Complete · Ready for review |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Complete · Viewer review passed |
-| 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Next · Checkpoint C |
+| 6A | [Production blending and disabled baseline](#6a--production-blending-and-disabled-baseline) | Complete · Review before 6B |
+| 6B | [Active effects](#6b--active-effects) | Pending |
+| 6C | [Optimisation and recovery](#6c--optimisation-and-recovery) | Pending |
+| 6D | [Regression checks and adoption](#6d--regression-checks-and-adoption) | Pending · Checkpoint C |
 
 ## Stage 1 — Recover the visual reference
 
@@ -524,9 +527,62 @@ After reviewing Stage 5 the user requested a 15 px close radius. Keep the 5 px d
 
 ## Stage 6 — Cost and adoption
 
-- [ ] Follow the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12. Compare Standard, Enhanced off, one active effect and a crowded view at 1080p and 4K. Include concurrent F12 capture, resize and allocation failure.
-- [ ] Report median and p95 frame time, per-pass GPU time, allocated bytes per view and peak memory. Check automatic fallback and explicit export failures. Keep image comparisons separate from timing.
-- [ ] Record the smallest lasting regression checks, reference hashes, recovery commands and any reasons to defer adoption. Preserve evidence before removing research code.
+Use the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) throughout. Keep captures and GPU profiling separate from serial release timings. Compare High and Ultra separately on Vulkan and DX12 at 1920 × 1080 and 3840 × 2160. Stop a series on failed admission, missing frames, unexpected fallback or failed recovery.
+
+### 6A — Production blending and disabled baseline
+
+- [x] Freeze Standard at `5a312f5`, immediately before the glow prototype. Use the same [offscreen viewer fixture](ref/plan_00046_cost.rs) for both builds. Hold the roster, playback, camera and build settings fixed.
+- [x] Integrate [wide C2](#3c3b--soft-occlusion-around-the-foreground-silhouette) for two selections in production. Preserve per-sample depth rejection, foreground suppression, fades, stable owners, ink and the single-owner path. Verify against approved trial evidence without shipping diagnostic hooks.
+- [x] Compare Standard to the integrated build with selection off. Require complete reports, unchanged Standard images and zero live selection scratch. Measure playing and paused host medians, p95, GPU allocation and peak sampled memory. Estimate A/A noise before interpreting differences.
+
+**Review** — Report baseline cost and any backend differences before starting 6B.
+
+#### 6A evidence
+
+**Production** — The user chose wide C2. [Field preparation](../../crates/bevy_voxel_anim/src/render/glow.rs) allocates a third 8-byte page per half-resolution cell for a pair. Its two words hold the soft silhouette and, where needed, saved sample ownership. [The shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) saves the silhouette before blur, samples read-only scene depth and emits the joint colour once where both glows pass. Single selections and captures still require two pages. The viewer selects one actor. Plugin users can supply two. No trial switch or diagnostic bindings shipped.
+
+**Replay** — In a disposable copy of `3df6605` with the production changes, append the [capture](ref/plan_00046_capture.rs) and [motion](ref/plan_00046_motion.rs) fixtures to [the offscreen tests](../../src/plugins/viewer/tests/offscreen/colour/raster.rs). Route the pair call to `selection_motion`, remove the trial imports and stores and iterate just `["standard", "wide"]`. Use the 3E procedure with `RWR_46_PAIR=1` and no trial patch. Keep the old patch with the earlier revision for the historical alternatives.
+
+All 12 supervised visual runs recovered on Vulkan and DX12, High and Ultra. Each `outline_selection_reference` run matched 124 Standard, 124 wide C2 and 12 control or lifecycle hashes against the 3E manifest. Reverse playback reproduced all 992 motion states across the four runs. Clearing both owners released selection storage. All 32 `selection_glow_follows_the_grid` frames matched 46y and all four `raster_selection_fade` checks passed. The known slow-pan step is unchanged.
+
+**Timing method** — Build the [cost fixture](ref/plan_00046_cost.rs) appended to the same offscreen module on both revisions with `cargo test --locked --offline --release -p animatrwr --lib --no-run`. Keep separate executables and ensure Cargo rebuilds the workspace crates when switching source roots. Use `tools/gpu-benchmark/supervise.py` with `--peak-mib 4864 --resize-mib 0 --reserve-mib 2048 --deadline 300` and `selection_cost_reference --ignored --nocapture --test-threads=1`. Set `RWR_DIR`, `RWR_VIEW_PROFILE=high|ultra`, `RWR_46_SIZE=hd|uhd` and DXC for DX12. No screenshot readbacks in timed runs. This exercises the actual viewer with UI hidden and supports both resolutions and profiles.
+
+Use the pink cowboy and the full 274-model grid, `running` from 0.2 s, fixed 60 Hz simulation, playing then paused. Each interval warms up for 16 updates and samples 120 host updates. Require consecutive complete reports with the same generation and expected count. Check the allocator after each interval. Local evidence lives under `target/gpu-benchmark/46z/`.
+
+**Disabled results** — RTX 5070 Ti, driver 617.42. A is pre-glow Standard. B is the integrated build with selection off. One pilot excluded. All 64 serial runs (AB, BA, AB, BA per configuration) passed both supervision boundaries and recovered. All 30,720 measured updates had complete reports. All 256 end-of-interval checks found zero live selection bytes.
+
+Times are in ms, ordered **single playing / single paused / grid playing / grid paused**. The baseline is the median of four A medians. Changes are medians of paired B minus A differences. † marks changes larger than the full spread of the four A results for that metric. This is a noise check with few repeats. Memory columns show peaks in MiB for A / B, rounded. Board growth includes other processes.
+
+| Configuration | Baseline | Median change | p95 change | wgpu allocated | Board growth |
+| --- | --- | --- | --- | --- | --- |
+| DX12 High 1080p | 4.29 / 4.33 / 5.13 / 4.80 | -0.009 / -0.024 / +0.017 / -0.012 | -0.118 / -0.012 / -0.076 / 0.000 | 420 / 420 | 696 / 697 |
+| DX12 High 4K | 8.23 / 8.26 / 10.03 / 9.88 | +0.068 / +0.052 / -0.006 / -0.078 | +0.038 / +0.123 / -0.157 / +0.168 | 1,391 / 1,391 | 1,739 / 1,978 |
+| DX12 Ultra 1080p | 4.43 / 4.60 / 5.12 / 4.84 | -0.041 / -0.066 / -0.074 / -0.117 | -0.048 / -0.278 / -0.025 / -0.097 | 416 / 416 | 952 / 953 |
+| DX12 Ultra 4K | 9.16 / 9.20 / 10.62 / 9.56 | +0.194 / -0.066 / -0.807 / +0.253 | +0.073 / -0.773 / -0.730 / -0.455 | 1,293 / 1,293 | 2,252 / 2,240 |
+| Vulkan High 1080p | 3.74 / 3.83 / 4.56 / 4.45 | -0.041 / -0.038 / +0.109† / +0.119† | -0.086 / -0.118 / +0.089 / +0.137 | 400 / 400 | 734 / 741 |
+| Vulkan High 4K | 8.21 / 8.33 / 9.74 / 9.37 | +0.035 / -0.030 / -0.084 / +0.165 | +0.005 / -0.025 / -0.303 / +0.219 | 1,376 / 1,376 | 1,762 / 1,760 |
+| Vulkan Ultra 1080p | 4.02 / 4.10 / 4.79 / 4.72 | -0.037 / -0.004 / -0.034 / -0.060 | -0.066 / -0.022 / +0.020 / +0.083 | 401 / 401 | 990 / 990 |
+| Vulkan Ultra 4K | 8.32 / 8.48 / 9.56 / 9.24 | -0.052 / +0.181 / -0.089 / -0.015 | +0.002 / +0.621† / +0.245 / +0.500 | 1,281 / 1,281 | 2,028 / 2,112 |
+
+Thirty of 32 median changes and 31 of 32 p95 changes were within the repeat spread. Vulkan High 1080p grid medians increased by 0.109 ms playing and 0.119 ms paused. Vulkan Ultra 4K single paused p95 rose by 0.621 ms, with the largest difference in the first pair. The DX12 Ultra 4K grid playing drop of 0.807 ms was within a 1.66 ms baseline spread. Peak wgpu allocation differed by at most 0.25 MiB. These comparisons include all changes since Stage 1. They cannot attribute differences to pair blending, which never ran with selection off.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline -p bevy_voxel_anim --lib --tests -- -D warnings` and separate `cargo test --locked --offline -p <package> --lib` runs passed. The renderer had 293 passed and 137 ignored. The app had 222 passed and 34 ignored. Supervised GPU checks are reported separately above.
+
+### 6B — Active effects
+
+- [ ] Compare off, one glow and two overlapping glows. Include close-ups, a full grid and a crowded partial view. Use the 5–15 px defaults and a 16 px stress case. Verify active owners and match conditions within each pair.
+- [ ] Repeat the Vulkan High 1080p grid and Ultra 4K paused single controls. Separate any repeatable disabled regression from the incremental active cost.
+- [ ] Record median and p95, allocation per view, peak memory and separate GPU timings for seeding, jumps, horizontal and vertical blur and composition. Report the extra cost of the second owner and wide C2.
+
+### 6C — Optimisation and recovery
+
+- [ ] Prioritise measured costs. Check bounded dispatch and reuse during movement, resizing and selection churn. Recheck the images and timings for any retained change.
+- [ ] Exercise concurrent F12 capture, allocation failure, unsupported profiles, automatic fallback and explicit export errors. Check resource release after deselection and camera removal.
+
+### 6D — Regression checks and adoption
+
+- [ ] Retain small regression checks for disabled, single, overlap, fade and export paths. Record hashes, commands, limits and deferred work. Preserve evidence before removing research code.
+- [ ] Review user-facing settings, renderer documentation and defaults against the measured results and interactive review.
 
 **Checkpoint C** — Choose whether to ship, refine or retire Enhanced. Review defaults and documentation separately.
 

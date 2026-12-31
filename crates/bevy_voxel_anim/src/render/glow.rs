@@ -279,6 +279,7 @@ impl Selection {
                 tag,
                 opacity,
                 save_ink: mixed && opacity.is_none(),
+                paired: second.is_some(),
             };
             actor.prepare_field(old, view, settings, pipelines, (device, queue, cache))
         };
@@ -303,6 +304,7 @@ struct FieldSettings {
     tag: u32,
     opacity: Option<f32>,
     save_ink: bool,
+    paired: bool,
 }
 
 impl Actor {
@@ -320,7 +322,9 @@ impl Actor {
         let size = view.viewport.zw();
         let rect = region(size, clip, self.bounds, radius)?;
         let extent = (rect.size() + 1) / 2;
-        let stride = if settings.save_ink { 24 } else { 16 };
+        // Pairs preserve an unblurred silhouette in page 2.x. Its other
+        // word holds the opaque sample mask when a partner fades.
+        let stride = if settings.paired { 24 } else { 16 };
         let bytes = u64::from(extent.x) * u64::from(extent.y) * stride;
         if bytes > device.limits().max_storage_buffer_binding_size {
             return None;
@@ -370,8 +374,8 @@ impl Actor {
             rect.max.y,
             settings.opacity.unwrap_or_default().to_bits(),
             u32::from(settings.save_ink),
-            0,
-            0,
+            view.clip_from_view.w_axis.z.to_bits(),
+            u32::from(settings.paired),
         ];
         queue.write_buffer(&pass.params, 0, bytemuck::cast_slice(&words));
         pass.rect = URect {
@@ -454,6 +458,7 @@ impl Pipelines {
                 (
                     (6, uniform_buffer::<[UVec4; 5]>(false)),
                     (7, storage_buffer_read_only::<UVec2>(false)),
+                    (8, texture_depth_2d_multisampled()),
                 ),
             ));
         }
@@ -564,6 +569,7 @@ impl Pass {
                     field,
                     (6, second.params.as_entire_binding()),
                     (7, second.pages.as_entire_binding()),
+                    (8, &depth.attachment.texture.default_view),
                 )),
             )
         } else {
@@ -573,16 +579,21 @@ impl Pass {
                 &BindGroupEntries::with_indices((a, image, field)),
             )
         };
+        let mut attachment = depth.get_attachment(StoreOp::Store);
+        if self.second.is_some() {
+            // Test both owners against the same read-only scene sample.
+            attachment.depth_ops = None;
+        }
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Selection halo"),
             color_attachments: &[Some(target.get_color_attachment())],
-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            depth_stencil_attachment: Some(attachment),
             ..default()
         });
         pass.set_render_pipeline(&self.present);
         pass.set_bind_group(0, &group, &[]);
-        // Only the intersection gets two draws. There the shader emits the
-        // rear contribution first, then the front, each with its own depth.
+        // Only the intersection gets two draws. When both glows pass
+        // depth the second draw emits their joint contribution once.
         for (index, field) in (0_u32..).zip(std::iter::once(&self.first).chain(&self.second)) {
             let rect = field.rect;
             pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
@@ -611,7 +622,8 @@ mod tests {
             Some("PAIR"),
         )
         .unwrap();
-        assert_eq!(kernel_bindings(&pair, "halo"), [0, 1, 5, 6, 7]);
+        // Only the two-owner variant samples the scene depth attachment.
+        assert_eq!(kernel_bindings(&pair, "halo"), [0, 1, 5, 6, 7, 8]);
     }
 
     #[test]
