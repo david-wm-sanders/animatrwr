@@ -96,7 +96,7 @@ impl Cloud {
                 false,
             )
             .unwrap();
-        let pass = CameraPass::new(device, reservation, inputs, ready, None, None);
+        let pass = CameraPass::new(device, reservation, inputs, ready, None, None, None);
         Self {
             pass,
             model,

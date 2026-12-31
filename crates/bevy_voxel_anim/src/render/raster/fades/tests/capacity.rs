@@ -1,0 +1,222 @@
+//! Supervised capacity checks and separate serial cost probes at a fixed extent.
+use super::*;
+use crate::render::test_support::{device, supervised_with, target};
+use gpu_benchmark::supervision;
+
+fn setup() -> App {
+    assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
+    let mut app = supervised_with(&device(), configure);
+    supervision::admit(&mut app, "startup").unwrap();
+    app.update();
+    app
+}
+
+fn camera(app: &mut App, order: isize, size: UVec2) -> Entity {
+    let high = app
+        .world()
+        .resource::<VoxelRenderPreferences>()
+        .compacts_voxels();
+    let id = camera_on(
+        app,
+        order,
+        viewport(0, 0, size.x, size.y),
+        Vec3::Z * 100.,
+        size,
+    );
+    let mut camera = app.world_mut().entity_mut(id);
+    camera.insert((
+        Hdr,
+        DebandDither::Disabled,
+        MsaaOit::default(),
+        VoxelCameraFade,
+        VoxelCameraFadeRange::new(0., 300.).unwrap(),
+    ));
+    if high {
+        camera.insert(VoxelStandardCamera);
+    } else {
+        camera.insert(VoxelRasterCamera);
+    }
+    id
+}
+
+fn crowd(app: &mut App, count: usize) -> Vec<Entity> {
+    let (model, clip) = running_cowboy();
+    (0..count)
+        .map(|_| spawn_actor(app, model.clone(), clip.clone(), 0.2))
+        .collect()
+}
+
+fn inventory(app: &App, cameras: &[Entity], label: &str) -> u64 {
+    let world = app.sub_app(RenderApp).world();
+    let mut ids = std::collections::HashSet::new();
+    let mut bytes = 0;
+    for &cam in cameras {
+        let p = pages(app, cam).unwrap();
+        assert!(ids.insert(p.hits.id()));
+        assert!(p.published.load(Relaxed));
+        bytes += p.bytes();
+    }
+    let peak = world.resource::<Pool>().charged;
+    assert!(peak >= bytes);
+    let scratch = if app.world().get::<VoxelRasterCamera>(cameras[0]).is_some() {
+        let report = crate::render::raster::audit::inspect(app, label);
+        assert_eq!(report.cameras.len(), cameras.len());
+        report.cameras.values().map(|a| a.scratch).sum::<u64>()
+    } else {
+        0
+    };
+    eprintln!(
+        "storage,{label},views={},pages={bytes},charged={peak},raster={scratch}",
+        cameras.len()
+    );
+    bytes
+}
+
+// High owns one live indirect remap. Two live High views must both use
+// ordinary draws, with no stale Standard overlay. Ultra owns per-view scratch.
+fn two_views(app: &mut App, first: Entity, second: Entity, expected: &[u8], label: &str) {
+    if app.world().get::<VoxelStandardCamera>(first).is_some() {
+        update_until(app, |a| {
+            let status = a.world().resource::<VoxelRenderStatus>();
+            [first, second].iter().all(|&id| {
+                !status.standard(id)
+                    && status.view(id).is_some_and(|r| r.submitted() == 9)
+                    && pages(a, id).is_none_or(|p| !p.published.load(Relaxed))
+            })
+        });
+        eprintln!("storage,{label},two High cameras ordinary fallback");
+    } else {
+        wait(app, second, 9, false);
+        inventory(app, &[first, second], label);
+        assert!(screenshot(app, first) == expected);
+    }
+}
+
+#[test]
+#[ignore = "Supervised two-camera tile retention, pressure and resize"]
+fn verify_capacity() {
+    let mut app = setup();
+    supervision::admit(&mut app, "crowd").unwrap();
+    let first = camera(&mut app, 0, UVec2::splat(SIZE));
+    let actors = crowd(&mut app, 9);
+    wait(&mut app, first, 9, false);
+    let centre = *app.world().get::<Transform>(actors[0]).unwrap();
+    let initial = screenshot(&mut app, first);
+    let dense = inventory(&app, &[first], "dense");
+    for (&actor, i) in actors.iter().zip(0_u16..) {
+        let delta = Vec3::new(f32::from(i % 3) - 1., f32::from(i / 3) - 1., 0.) * 50.;
+        app.world_mut()
+            .entity_mut(actor)
+            .insert(Transform::from_translation(centre.translation + delta));
+    }
+    for _ in 0..2 {
+        for z in [225., 180., 225.] {
+            app.world_mut()
+                .get_mut::<Transform>(first)
+                .unwrap()
+                .translation
+                .z = z;
+            app.update();
+            inventory(&app, &[first], "zoom");
+            wait(&mut app, first, 9, false);
+        }
+    }
+    let sparse = inventory(&app, &[first], "sparse");
+    assert!(sparse < dense);
+    let expected = screenshot(&mut app, first);
+    assert!(expected != initial);
+    supervision::admit(&mut app, "second").unwrap();
+    let second = camera(&mut app, 1, UVec2::new(384, 256));
+    app.world_mut()
+        .get_mut::<Transform>(second)
+        .unwrap()
+        .translation
+        .z = 180.;
+    two_views(&mut app, first, second, &expected, "two");
+    supervision::admit(&mut app, "resize").unwrap();
+    let image = target(&mut app, 512, 384);
+    app.world_mut().entity_mut(second).insert(image);
+    app.world_mut().get_mut::<Camera>(second).unwrap().viewport = Some(viewport(0, 0, 512, 384));
+    app.update();
+    if app.world().get::<VoxelRasterCamera>(first).is_some() {
+        inventory(&app, &[first, second], "resize");
+    }
+    two_views(&mut app, first, second, &expected, "resized");
+    app.world_mut().despawn(second);
+    wait(&mut app, first, 9, false);
+    assert_eq!(inventory(&app, &[first], "retained"), sparse);
+    assert!(screenshot(&mut app, first) == expected);
+    if app.world().contains_resource::<VoxelRasterBudget>() {
+        app.insert_resource(VoxelRasterBudget(sparse - 1));
+        update_until(&mut app, |a| {
+            pages(a, first).is_none()
+                && a.sub_app(RenderApp)
+                    .world()
+                    .resource::<Pool>()
+                    .rejected
+                    .get(&render_id(a, first))
+                    == Some(&Issue::Budget)
+        });
+        app.insert_resource(VoxelRasterBudget(3 << 30));
+        wait(&mut app, first, 9, false);
+        assert!(screenshot(&mut app, first) == expected);
+    }
+    for actor in actors {
+        app.world_mut().entity_mut(actor).insert(centre);
+    }
+    app.world_mut()
+        .get_mut::<Transform>(first)
+        .unwrap()
+        .translation
+        .z = 100.;
+    wait(&mut app, first, 9, false);
+    assert!(screenshot(&mut app, first) == initial);
+    supervision::admit_timing(&mut app, "release").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    app.world_mut().despawn(first);
+    app.update();
+    app.update();
+    assert_eq!(app.sub_app(RenderApp).world().resource::<Pool>().charged, 0);
+    supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
+#[ignore = "Supervised fixed-count serial cost, no screenshots or readbacks"]
+fn measure_passes() {
+    let mut app = setup();
+    let label = std::env::var("RWR_GPU_CASE").unwrap();
+    let count = label.rsplit('-').next().unwrap().parse().unwrap();
+    supervision::admit(&mut app, "dense").unwrap();
+    let cam = camera(&mut app, 0, UVec2::splat(SIZE));
+    crowd(&mut app, count);
+    wait(&mut app, cam, count, false);
+    for _ in 0..20 {
+        app.update();
+    }
+    supervision::admit_timing(&mut app, &label).unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    let start = gpu_benchmark::completed(&app);
+    let mut times = [0.; 61];
+    for ms in &mut times {
+        let clock = std::time::Instant::now();
+        app.update();
+        *ms = clock.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(
+            pages(&app, cam).map(|p| p.strips.len()),
+            (count > 1).then_some(count)
+        );
+        let status = app.world().resource::<VoxelRenderStatus>();
+        if let Some(r) = status.raster(cam) {
+            assert!(r.matches_request() && r.partial == count);
+        } else {
+            assert!(status.standard(cam));
+        }
+    }
+    supervision::boundary(&mut app, "after").unwrap();
+    assert_eq!(gpu_benchmark::completed(&app) - start, 61);
+    times.sort_by(f64::total_cmp);
+    eprintln!(
+        "timing,{label},median_ms={:.4},p95_ms={:.4}",
+        times[30], times[57]
+    );
+}

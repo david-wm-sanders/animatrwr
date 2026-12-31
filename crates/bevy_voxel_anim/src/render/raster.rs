@@ -499,8 +499,14 @@ impl Views {
             let selector = self.test_flat.as_ref().map(|_| layers.selector(i, role));
             let target = camera.physical_target_size.ok_or(Issue::Extent)?;
             let pages = [points, poses].map(|b| (b.id(), b.size()));
-            let estimate =
-                |l| layout::Reservation::with_layout(view.viewport, target, l, pages, limits);
+            let estimate = |l| {
+                let r = layout::Reservation::with_layout(view.viewport, target, l, pages, limits)?;
+                Ok(if layers.partial > 1 && i > 0 {
+                    r.follower()
+                } else {
+                    r
+                })
+            };
             let (reservation, extra) =
                 capacity::admit(layout, old, adaptive, reserved, budget, estimate)?;
             let pipes = self.pipes.get_or_insert_with(|| {
@@ -567,6 +573,11 @@ impl Layers {
         {
             self.passes.rotate_left(1);
         }
+        // Only the multi-fade trial aliases its screen planes. Keep one
+        // owner and rebuild followers when entering or leaving that layout.
+        if (self.partial > 1) != (batch.private.len() > 1) {
+            self.passes.truncate(1);
+        }
         self.hidden = batch.hidden;
         self.partial = batch.private.len();
         self.private_ids.clear();
@@ -630,6 +641,9 @@ impl Layers {
                 ready,
                 ids,
                 feedback,
+                self.passes
+                    .first()
+                    .filter(|p| self.partial > 1 && p.reservation.size == reservation.size),
             );
             if let Some(old) = self.passes.get_mut(i) {
                 *old = pass;
@@ -638,14 +652,15 @@ impl Layers {
             }
         } else {
             let pass = &mut self.passes[i];
-            if pass.reservation != reservation {
+            if pass.reservation.layout.ids != reservation.layout.ids {
                 pass.buffers.insert(
                     pipelines::Slot::Ids,
                     pass::CameraPass::allocate_ids(device, layout.ids),
                 );
                 pass.feedback = role.map(|fade| capacity::Feedback::new(device, fade));
-                pass.reservation = reservation;
             }
+            // Rotation can transfer the shared charge without changing any buffers.
+            pass.reservation = reservation;
             pass.ready = ready;
         }
     }

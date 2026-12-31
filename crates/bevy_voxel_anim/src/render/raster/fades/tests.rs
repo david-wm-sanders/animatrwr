@@ -1,5 +1,6 @@
 //! Read only the trial's saved surfaces. Independently sort and composite
 //! each sample over the black camera clear, including a known mesh plane.
+mod capacity;
 use super::*;
 use crate::{
     VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterBudget, VoxelRasterCamera,
@@ -15,17 +16,39 @@ use bevy::{camera::Hdr, core_pipeline::tonemapping::DebandDither, render::Render
 use bevy_msaa_oit::{MsaaOit, MsaaOitDiagnostics, MsaaOitParticipant, MsaaOitPlugin};
 
 #[test]
-fn strips_preserve_partial_tiles_and_actor_order() {
+fn rectangles_preserve_partial_tiles_and_actor_order() {
     let mut plan = Plan::default();
     let mut world = World::new();
     let [a, b] = [(); 2].map(|()| world.spawn_empty().id());
     plan.push(a, 0.25, URect::new(2, 11, 16, 19), 17).unwrap();
     plan.push(b, 0.75, URect::new(0, 2, 17, 8), 17).unwrap();
     assert_eq!(plan.strips[0].source, 3 * 2048);
-    assert_eq!(plan.strips[1].offset, 6 * 2048);
-    assert_eq!(plan.rows[1], [0, 2, 17, 8, 6 * 256, 0.75f32.to_bits()]);
-    assert_eq!(plan.bounds, Some(URect::new(0, 2, 17, 19)));
-    assert_eq!(plan.bytes, 9 * 2048);
+    assert_eq!(plan.strips[1].offset, 4 * 2048);
+    assert_eq!(plan.rows[1], [0, 2, 17, 8, 4 * 256, 0.75f32.to_bits()]);
+    assert_eq!(plan.bytes, 7 * 2048);
+    assert_eq!(plan.strips[0].rows, 2);
+    assert_eq!(plan.strips[0].row_bytes, 4096);
+    assert_eq!(plan.strips[0].stride, 6144);
+}
+
+#[test]
+fn scissors_cover_the_union_exactly_once() {
+    let rects = [
+        URect::new(1, 3, 6, 8),
+        URect::new(4, 4, 9, 10),
+        URect::new(11, 0, 13, 5),
+    ];
+    let bands = disjoint(&rects);
+    for x in 0..15 {
+        for y in 0..12 {
+            let covers =
+                |r: &URect| (r.min.x..r.max.x).contains(&x) && (r.min.y..r.max.y).contains(&y);
+            assert_eq!(
+                bands.iter().copied().filter(covers).count(),
+                usize::from(rects.iter().any(covers))
+            );
+        }
+    }
 }
 
 const SIDE: usize = 256;
@@ -59,10 +82,23 @@ fn wait(app: &mut App, cam: Entity, count: usize, mixed: bool) {
     });
 }
 
-fn compare(app: &mut App, cam: Entity, count: usize, plane: Option<f32>) -> Vec<u8> {
-    wait(app, cam, count, plane.is_some());
-    let image = screenshot(app, cam);
-    let pages = pages(app, cam).unwrap();
+fn saved_slot(strip: &Strip, slot: usize) -> Option<usize> {
+    let local = (slot * 8).checked_sub(usize::try_from(strip.source).unwrap())?;
+    let stride = usize::try_from(strip.stride).unwrap();
+    let width = usize::try_from(strip.row_bytes).unwrap();
+    let packed = if strip.rows == 1 {
+        local
+    } else {
+        if local % stride >= width {
+            return None;
+        }
+        local / stride * width + local % stride
+    };
+    (packed < width * strip.rows as usize)
+        .then(|| usize::try_from(strip.offset / 8).unwrap() + packed / 8)
+}
+
+fn read_hits(app: &App, pages: &Pages) -> Vec<[u32; 2]> {
     let render = app.sub_app(RenderApp).world();
     assert!(
         pages
@@ -82,10 +118,21 @@ fn compare(app: &mut App, cam: Entity, count: usize, plane: Option<f32>) -> Vec<
         0,
         pages.hits.size(),
     );
-    let hits: Vec<[u32; 2]> = bytemuck::pod_collect_to_vec(&bytes);
+    bytemuck::pod_collect_to_vec(&bytes)
+}
+
+fn compare(app: &mut App, cam: Entity, count: usize, plane: Option<f32>) -> Vec<u8> {
+    wait(app, cam, count, plane.is_some());
+    let image = screenshot(app, cam);
+    let pages = pages(app, cam).unwrap();
+    let outputs = bevy_msaa_oit::experimental::retained_outputs(app.sub_app(RenderApp).world());
+    assert_eq!(outputs.count(), usize::from(plane.is_some()));
+    let hits = read_hits(app, pages);
     let clip = app.world().get::<Camera>(cam).unwrap().clip_from_view();
     let glass = plane.map(|z| clip.project_point3(Vec3::NEG_Z * (100. - z)).z);
     let mut stack = Vec::new();
+    let mut replay = 0;
+    let mut between = 0;
     let (mut ties, mut crossings, mut maximum, mut error) = (0, 0, 0, 0);
     for (pixel, actual) in image.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (pixel % SIDE, pixel / SIDE);
@@ -95,14 +142,10 @@ fn compare(app: &mut App, cam: Entity, count: usize, plane: Option<f32>) -> Vec<
             stack.clear();
             let slot = ((y / 8 * (SIDE / 8) + x / 8) * 64 + y % 8 * 8 + x % 8) * 4 + lane;
             for (rank, strip) in pages.strips.iter().enumerate() {
-                let Some(local) = (slot * 8).checked_sub(usize::try_from(strip.source).unwrap())
-                else {
+                let Some(index) = saved_slot(strip, slot) else {
                     continue;
                 };
-                if local >= usize::try_from(strip.bytes).unwrap() {
-                    continue;
-                }
-                let [depth, colour] = hits[usize::try_from(strip.offset / 8).unwrap() + local / 8];
+                let [depth, colour] = hits[index];
                 if colour == 0 {
                     continue;
                 }
@@ -123,8 +166,14 @@ fn compare(app: &mut App, cam: Entity, count: usize, plane: Option<f32>) -> Vec<
                     .any(|(i, hit)| stack[..i].iter().any(|prior| prior.0 == hit.0)),
             );
             if let Some(depth) = glass {
+                if stack.iter().any(|k| k.0 < depth.to_bits())
+                    && stack.iter().any(|k| k.0 > depth.to_bits())
+                {
+                    between += 1;
+                }
                 stack.push((depth.to_bits(), count, Vec3::X, 0.5));
             }
+            replay += usize::from(stack.len() > 8);
             stack.sort_unstable_by_key(|v| (v.0, v.1));
             sum += stack
                 .iter()
@@ -146,9 +195,14 @@ fn compare(app: &mut App, cam: Entity, count: usize, plane: Option<f32>) -> Vec<
         error = error.max(delta);
     }
     eprintln!(
-        "stack={count} pane={plane:?} max={maximum} ties={ties} crossing_pixels={crossings} error={error}"
+        "stack={count} pane={plane:?} max={maximum} ties={ties} crossing_pixels={crossings} error={error} replay={replay} between={between} winners={} bytes",
+        pages.hits.size()
     );
     assert_eq!(maximum, count);
+    assert_eq!(replay > 0, count + usize::from(plane.is_some()) > 8);
+    if plane.is_some() && count >= 6 {
+        assert!(between > 0);
+    }
     if count == 2 && plane.is_none() {
         assert!(crossings > 0);
     }
@@ -282,6 +336,19 @@ fn repeated_instances(
             },
         );
         copies.push(root);
+        let count = copies.len() + 2;
+        if (6..=8).contains(&count) {
+            compare(app, cam, count, None);
+            let glass = panel(
+                app,
+                Vec3::Z * 0.37,
+                Color::linear_rgba(1., 0., 0., 0.5),
+                true,
+            );
+            app.world_mut().entity_mut(glass).insert(MsaaOitParticipant);
+            compare(app, cam, count, Some(0.37));
+            app.world_mut().despawn(glass);
+        }
         if i == 0 {
             let baseline = compare(app, cam, 3, None);
             // Make all three depths coincide with a differently coloured
@@ -317,7 +384,29 @@ fn repeated_instances(
         true,
     );
     app.world_mut().entity_mut(glass).insert(MsaaOitParticipant);
-    compare(app, cam, 9, Some(0.37));
+    let reference = compare(app, cam, 9, Some(0.37));
+    // A valid one-layer pool cannot hold two full panes in one tile.
+    let second = panel(app, Vec3::Z, Color::linear_rgba(0., 1., 0., 0.5), true);
+    app.world_mut()
+        .entity_mut(second)
+        .insert(MsaaOitParticipant);
+    app.world_mut().entity_mut(cam).insert(MsaaOit {
+        fragment_pool_bytes: MsaaOit::MIN_FRAGMENT_POOL_BYTES,
+    });
+    update_until(app, |a| {
+        a.world().resource::<MsaaOitDiagnostics>().rendered(cam)
+            == Some(Err(bevy_msaa_oit::MsaaOitError::Overflow))
+    });
+    assert!(
+        screenshot(app, cam)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|c| c[..3] == [0; 3])
+    );
+    app.world_mut().despawn(second);
+    app.world_mut().entity_mut(cam).insert(MsaaOit::default());
+    assert!(compare(app, cam, 9, Some(0.37)) == reference);
     app.world_mut().despawn(glass);
     for id in copies {
         app.world_mut().despawn(id);
@@ -351,19 +440,18 @@ fn reverse_order(app: &mut App, cam: Entity, [a, b]: [Entity; 2], [left, right]:
 #[test]
 #[ignore = "Supervised High or Ultra per-sample comparison with vanilla assets"]
 fn verify_fade_stack() {
-    supervised_device(
-        |app, _| {
-            if std::env::var("RWR_VIEW_PROFILE").unwrap() == "high" {
-                app.insert_resource(VoxelRenderPreferences::compacted());
-            } else {
-                app.insert_resource(VoxelRenderPreferences::new(
-                    crate::VoxelPath::ComputeDirect,
-                    default(),
-                ));
-                app.insert_resource(VoxelRasterBudget(3 << 30));
-            }
-            app.add_plugins((MsaaOitPlugin, crate::VoxelAnimPlugin));
-        },
-        trial,
-    );
+    supervised_device(|app, _| configure(app), trial);
+}
+
+fn configure(app: &mut App) {
+    if std::env::var("RWR_VIEW_PROFILE").unwrap() == "high" {
+        app.insert_resource(VoxelRenderPreferences::compacted());
+    } else {
+        app.insert_resource(VoxelRenderPreferences::new(
+            crate::VoxelPath::ComputeDirect,
+            default(),
+        ));
+        app.insert_resource(VoxelRasterBudget(3 << 30));
+    }
+    app.add_plugins((MsaaOitPlugin, crate::VoxelAnimPlugin));
 }

@@ -21,7 +21,8 @@ use bevy::{
     },
 };
 use bevy_msaa_oit::experimental::{
-    Bindings, FragmentProvider, Gather, OitScene, ProviderView, ResolveShader, Standalone,
+    Bindings, FragmentProvider, Gather, OitScene, ProviderView, QueueReplay, ResolveShader,
+    Standalone,
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -32,30 +33,34 @@ pub(in crate::render) struct Pool {
     pub(in crate::render) rejected: EntityHashMap<Issue>,
 }
 
-// A vertical strip is one GPU copy regardless of its height. Keep the
-// narrower horizontal bounds for shader rejection and mesh binning.
+// Copy only the actor's conservative rectangle of 8 × 8 tiles. Merge
+// contiguous rows when they cover the entire source width.
 #[derive(Debug)]
 struct Strip {
     draw: Entity,
     alpha: f32,
     source: u64,
     offset: u64,
-    bytes: u64,
+    row_bytes: u64,
+    stride: u64,
+    rows: u32,
 }
 
 #[derive(Default)]
 struct Plan {
     strips: Vec<Strip>,
     rows: Vec<[u32; 6]>,
-    bounds: Option<URect>,
+    regions: Vec<URect>,
     bytes: u64,
 }
 
 impl Plan {
     fn push(&mut self, draw: Entity, alpha: f32, rect: URect, width: u32) -> Result<(), Issue> {
         let stride = u64::from(width.div_ceil(8)) * 2048;
-        let first = rect.min.y / 8;
-        let bytes = u64::from(rect.max.y.div_ceil(8) - first) * stride;
+        let first = rect.min / 8;
+        let tiles = rect.max.map(|v| v.div_ceil(8)) - first;
+        let row_bytes = u64::from(tiles.x) * 2048;
+        let bytes = u64::from(tiles.y) * row_bytes;
         let offset = self.bytes;
         self.bytes = offset.checked_add(bytes).ok_or(Issue::Budget)?;
         u32::try_from(self.bytes / 8).map_err(|_| Issue::Binding)?;
@@ -70,19 +75,58 @@ impl Plan {
         self.strips.push(Strip {
             draw,
             alpha,
-            source: u64::from(first) * stride,
+            source: u64::from(first.y) * stride + u64::from(first.x) * 2048,
             offset,
-            bytes,
+            stride,
+            row_bytes: if row_bytes == stride {
+                bytes
+            } else {
+                row_bytes
+            },
+            rows: if row_bytes == stride { 1 } else { tiles.y },
         });
-        self.bounds = Some(self.bounds.map_or(rect, |r| r.union(rect)));
+        self.regions.push(rect);
         Ok(())
     }
+}
+
+// Split the union into disjoint bands. Drawing overlapping scissors would
+// blend the same MSAA samples twice. The glow pass owns its separate halo.
+fn disjoint(rects: &[URect]) -> Vec<URect> {
+    let mut edges: Vec<_> = rects.iter().flat_map(|r| [r.min.y, r.max.y]).collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let mut result: Vec<URect> = Vec::new();
+    let mut intervals = Vec::new();
+    for span in edges.windows(2) {
+        let (top, bottom) = (span[0], span[1]);
+        intervals.clear();
+        intervals.extend(
+            rects
+                .iter()
+                .filter(|r| r.min.y <= top && r.max.y >= bottom)
+                .map(|r| (r.min.x, r.max.x)),
+        );
+        intervals.sort_unstable();
+        for &(left, right) in &intervals {
+            if let Some(last) = result.last_mut()
+                && last.min.y == top
+                && left <= last.max.x
+            {
+                last.max.x = last.max.x.max(right);
+            } else {
+                result.push(URect::new(left, top, right, bottom));
+            }
+        }
+    }
+    result
 }
 
 #[derive(Component)]
 pub(in crate::render) struct Pages {
     pipeline: RenderPipeline,
     strips: Vec<Strip>,
+    regions: Vec<URect>,
     hits: Buffer,
     rows: Buffer,
     // High can still reject its opaque batch after mesh preparation.
@@ -106,7 +150,15 @@ impl Pages {
         output: &Buffer,
     ) {
         let s = &self.strips[index];
-        encoder.copy_buffer_to_buffer(output, s.source, &self.hits, s.offset, s.bytes);
+        for row in 0..u64::from(s.rows) {
+            encoder.copy_buffer_to_buffer(
+                output,
+                s.source + row * s.stride,
+                &self.hits,
+                s.offset + row * s.row_bytes,
+                s.row_bytes,
+            );
+        }
         if index + 1 == self.strips.len() {
             self.published.store(true, Relaxed);
         }
@@ -161,8 +213,15 @@ pub(super) fn prepare(
         .sum();
     let mut keep = EntityHashSet::default();
     if let (Some(scene), Some(fades)) = (scene, fades) {
+        // High has one live indirect remap. Do not reserve unused winners
+        // when multiple live High cameras must use ordinary draws.
+        let high_count = cameras.iter().filter(|c| c.6 && !c.7).take(2).count();
         for (id, view, camera, settings, msaa, visible, high, capture, manual) in &cameras {
-            if capture || manual || !(high || requests.cameras.get(&id) == Some(&true)) {
+            if capture
+                || manual
+                || (high && high_count > 1)
+                || !(high || requests.cameras.get(&id) == Some(&true))
+            {
                 continue;
             }
             let Some(mixed) = scene.mixed(view, visible) else {
@@ -248,7 +307,8 @@ impl Pool {
         budget: u64,
     ) -> Result<(Pages, ProviderView), Issue> {
         let mut provider = ProviderView::new::<Pages>(device).map_err(|_| Issue::Binding)?;
-        provider.set_bounds(plan.bounds);
+        let regions = disjoint(&plan.regions);
+        provider.set_regions(regions.clone());
         let limits = device.limits();
         let data = bytemuck::cast_slice(&plan.rows);
         let sizes = [plan.bytes, data.len() as u64, 24];
@@ -295,6 +355,7 @@ impl Pool {
                     .get_or_insert_with(|| pipeline(device))
                     .clone(),
                 strips: plan.strips,
+                regions,
                 hits: buffer(0, "Independent fade surfaces"),
                 rows,
                 empty: buffer(2, "Empty fade bounds"),
@@ -310,11 +371,24 @@ impl FragmentProvider for Pages {
         last: 1,
         storage: 2,
     };
+    const CPU_REPLAY: QueueReplay = QueueReplay::Eight;
     const GATHER: Gather = |world, id, _, layout| bind(world, id, layout);
     const STANDALONE: Standalone = standalone;
 
     fn shader() -> String {
-        include_str!("fades.wgsl").into()
+        concat!(
+            include_str!("fades.wgsl"),
+            r"
+fn next_mesh(cursor: ptr<function, Cursor>) -> Key {
+    let link = (*cursor).link;
+    if link == 0u { return NO_KEY; }
+    (*cursor).link = pool[link - 1u].next;
+    return mesh_key(link, arrayLength(&actors));
+}
+fn mesh_colour(key: Key) -> vec4f { return pool[key.address].rgba; }
+"
+        )
+        .into()
     }
 }
 
@@ -365,13 +439,28 @@ fn standalone(world: &World, id: Entity, encoder: &mut CommandEncoder) {
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &*scene, &[]);
     pass.set_bind_group(1, &*actors, &[]);
-    pass.draw(0..3, 0..1);
+    for region in &pages.regions {
+        pass.set_scissor_rect(region.min.x, region.min.y, region.width(), region.height());
+        pass.draw(0..3, 0..1);
+    }
+}
+
+// Keep the fragment entry independent of compute-only mesh storage.
+fn standalone_shader() -> String {
+    let input = concat!(
+        include_str!("fades.wgsl"),
+        r"
+fn next_mesh(cursor: ptr<function, Cursor>) -> Key { return NO_KEY; }
+fn mesh_colour(key: Key) -> vec4f { return vec4f(0.); }
+"
+    );
+    ResolveShader::mixed_source(input, 128, Pages::CPU_REPLAY)
 }
 
 fn pipeline(device: &RenderDevice) -> RenderPipeline {
     let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
         label: Some("Standard fade ordering"),
-        source: ShaderSource::Wgsl(ResolveShader::Mixed(&Pages::shader()).source()),
+        source: ShaderSource::Wgsl(standalone_shader().into()),
     });
     device.create_render_pipeline(&RawRenderPipelineDescriptor {
         label: Some("Standard fade ordering"),
@@ -405,12 +494,16 @@ fn pipeline(device: &RenderDevice) -> RenderPipeline {
 
 #[test]
 fn validate_standalone_and_mixed_entries() {
-    let source = ResolveShader::Mixed(&Pages::shader()).source();
-    let module = naga::front::wgsl::parse_str(&source).unwrap();
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(&module)
-    .unwrap();
+    for source in [
+        standalone_shader(),
+        ResolveShader::mixed_source(&Pages::shader(), 128, Pages::CPU_REPLAY),
+    ] {
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
 }

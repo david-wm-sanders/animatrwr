@@ -37,6 +37,12 @@ pub(super) enum Slot {
     Output,
 }
 
+impl Slot {
+    pub(super) fn shared_plane(self) -> bool {
+        matches!(self, Self::Scene | Self::Raw | Self::Output)
+    }
+}
+
 use Slot::{
     Centres, Cursors, Depth, Draw, DrawSize, Headers, Ids, Jobs, Output, Paint, Points, Poses,
     Ranges, Raw, Records, Rect, Region, Scene, Sources, Status, Sums, Table,

@@ -1,16 +1,16 @@
 # animatrwr — Multiple fading characters on High and Ultra
 
-**Status** — Checkpoint B approved · Stage 4 next · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
+**Status** — Checkpoint C approved · Stage 5 next · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Keep the trial opt-in. Start [Stage 4](#stage-4--bound-memory-and-replay-deep-stacks) with a breakdown of High and Ultra storage costs. Use a deliberately close pair for simultaneous fades and verify the partial count. The default viewer retains [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
+**Handover** — Keep the trial opt-in. Checkpoint C approved the [Stage 4 recommendations](#stage-4-results). Run [Stage 5](#stage-5--verify-and-adopt) on both APIs at 1080p and 4K. Include close overlaps, binding pressure and the cost of copying narrow rectangles. The default viewer retains [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Qualify the existing two-ghost reference](#stage-1--qualify-the-existing-two-ghost-reference) | Complete · Checkpoint A approved |
 | 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | Complete · 2C–D verified alongside Stage 3 |
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
-| 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Next · Checkpoint C |
-| 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Proposed · Checkpoint D |
+| 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
+| 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Next · Checkpoint D |
 
 ## What we already have
 
@@ -157,7 +157,7 @@ cargo dev -- view soldier_snowman -a running --graphics high --oit-fades
 cargo dev -- view soldier_snowman -a running --graphics ultra --oit-fades
 ```
 
-The [provider](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) orders visible partial draws by main entity. Each descriptor records padded projected bounds, opacity and an offset into a shared buffer of 8-byte Standard winners. Retain whole 8-pixel tile rows in one GPU copy per character. Both producers finish a character’s glow field before moving to the next one. The two selected glow owners have independent coverage masks and do not limit the list of fades.
+The [provider](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) orders visible partial draws by main entity. Each descriptor records padded projected bounds, opacity and an offset into a shared buffer of 8-byte Standard winners. Stage 3 retained whole 8-pixel tile rows in one GPU copy per character. Stage 4 narrows the saved rows. Both producers finish a character’s glow field before moving to the next one. The two selected glow owners have independent coverage masks and do not limit the list of fades.
 
 The [shader](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) orders each of four samples independently. Standalone presentation uses a pair shortcut or repeated selection. Mixed presentation feeds the same keys to mesh sorting and replay. One actor joins mixed ordering only for visible participating geometry. No provider is needed for zero fades. Hardware attachments remain reusable on High. Ultra still reserves independent passes and charges the saved winners against its budget. Exact-size buffers and full-width strips can be expensive as coverage changes. Measure that in Stage 4.
 
@@ -175,10 +175,60 @@ The [shader](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) orders e
 
 ## Stage 4 — Bound memory and replay deep stacks
 
-- [ ] Measure surface storage, compositor output and fragment scratch separately. Avoid a full viewport allocation per character. Start with [sparse independent winners](archive/plan_00035_surface_storage.md). Compare [regeneration on demand](archive/plan_00025_compute_rasterisation.md#94f4-results) if storage dominates.
-- [ ] Restrict work to occupied tiles. Consider grouping disjoint coverage only with conservative bounds including ink and glow. Require proof of depth separation before using a whole-actor order.
-- [ ] Reuse [exact replay](archive/plan_00037_unified_transparency.md#deep-mesh-stacks) for deeper stacks. Extend [`native_stack`](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit/limits.rs) to test below, at and above the eight-key window with ties and interleaved mesh fragments. Distinguish sort capacity from capture pool exhaustion. Retry bounded batches or reject the complete result on resource failure. Never silently truncate layers.
-- [ ] Exercise sparse and dense crowds, repeated zoom, two cameras, resizing and forced pressure. Measure peak and retained memory, replay count, recovery and the cost of extra passes.
+- [x] Measure surface storage, compositor output and fragment scratch separately. Avoid a full viewport allocation per character. Start with [sparse independent winners](archive/plan_00035_surface_storage.md). Compare [regeneration on demand](archive/plan_00025_compute_rasterisation.md#94f4-results) if storage dominates.
+- [x] Restrict work to occupied tiles. Consider grouping disjoint coverage only with conservative bounds including ink and glow. Require proof of depth separation before using a whole-actor order.
+- [x] Reuse [exact replay](archive/plan_00037_unified_transparency.md#deep-mesh-stacks) for deeper stacks. Extend [`native_stack`](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit/limits.rs) to test below, at and above the eight-key window with ties and interleaved mesh fragments. Distinguish sort capacity from capture pool exhaustion. Retry bounded batches or reject the complete result on resource failure. Never silently truncate layers.
+- [x] Exercise sparse and dense crowds, repeated zoom, two cameras, resizing and forced pressure. Measure peak and retained memory, replay count, recovery and the cost of extra passes.
+
+### Storage and replay trial · `14aa727` plus changes
+
+Both producers preserve four independent 8-byte depth and colour winners per pixel in [8 × 8 tiles](../../crates/bevy_voxel_anim/src/render/raster/fades.rs). Copy only the tile rectangle for each padded projection. The previous layout saved the full viewport width. A full-width rectangle still needs one copy. Narrow rectangles use one copy per tile row. Each actor adds a 24-byte descriptor and each view has one 24-byte empty descriptor for failed publication. Admission includes old and replacement buffers. High limits the pool to one storage binding and Ultra charges it against the aggregate raster budget as well. The effective device buffer limit still applies to every allocation.
+
+High reuses two 4× R32Uint attachments, one 4× Depth32Float attachment and the filtered output. For two or more partial actors Ultra now reuses the depth snapshot and raw and filtered planes in command order. Each pass finishes its glow work and saves its winners or presents its opaque result before those planes change. Keep uploads, tile lists and capacity feedback separate. Each camera owns its own scratch. Camera attachments count once per view.
+
+The standalone pass scissors disjoint bands of the union. Mixed CPU bins include the individual rectangles and all mesh tiles. Bounds include 10 px of ink padding and fall back to full coverage at the camera plane. Glow has independent padded fields. These are conservative screen bounds, so holes inside a rectangle still cost work. Producer passes still visit the viewport. No whole-actor depth order or shared winner identity is assumed.
+
+**Replay.** Keep the pair shortcut. With three or more actors the standalone fragment shader uses the [same eight-key sort and grouped replay](../../crates/bevy_msaa_oit/src/mesh.wgsl) as the mixed compute resolve. At the ninth key, rescan the original winners in groups of eight, advancing past the last depth and stable rank. The ninth key costs two complete scans after detection. Opacity is applied once per actor per sample.
+
+The independent `native_stack` fixture uses cases `oit-stack-7`, `oit-stack-8`, `oit-stack-9` and the original `oit-stack` for 33 contributors, including one front pane. All four matched across APIs, including the original 32-cloud BLAKE3 digest. The [integrated fixture](../../crates/bevy_voxel_anim/src/render/raster/fades/tests.rs) puts the pane through the actors, checks individual sample ordering and counts replay-eligible samples from the saved winners. These counts come from the CPU reference, with no GPU counters in the hot path.
+
+**Memory.** Nine paused instances of the running pink cowboy, 256 × 256 and 4× MSAA. Count logical buffer payloads separately from driver allocations. The [capacity fixture](../../crates/bevy_voxel_anim/src/render/raster/fades/tests/capacity.rs) checks the live page buffers and [Ultra inventory](../../crates/bevy_voxel_anim/src/render/raster/audit.rs). The High and mixed scratch figures below follow the allocation descriptors.
+
+| Allocation | Payload and lifetime |
+| --- | --- |
+| Winners and descriptors on either path | 8.16 MiB coincident at Z 100, 2.13 MiB in a 3 × 3 grid at Z 225 and 2.52 MiB at Z 180. Peak page charge during replacement was 10.29 MiB. Nine full planes would take 18 MiB. |
+| [High producer](../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) | 3 MiB of attachments plus 2 MiB of output per live view, excluding small uniforms and paint. |
+| Ultra producer | 10.13 MiB including pass data, excluding 4.25 MiB of camera attachments and 164 KiB of shared inputs. Sharing three planes removes 8 × 5 MiB from the previous calculated 50.13 MiB scratch for this scene. |
+| [Mixed output and mesh scratch](../../crates/bevy_msaa_oit/src/gpu.rs) | One 2 MiB output plus an 8-byte status slot. Default fragment nodes take 256 KiB. The single-tile path needs 5,128 bytes for heads and control data, plus 3 KiB of origins for 256 tiles, geometry and 4 bytes of status readback. Standalone needs none of these. |
+
+Two Ultra cameras held 4.74 MiB of pages. Resizing the second from 384 × 256 to 512 × 384 charged 9.66 MiB including replacements and settled at 7.06 MiB with 30.48 MiB of raster scratch. The first image stayed identical. High has one live indirect remap. Two live High cameras use ordinary draws together and skip page reservations. Both routes restored the original image and 2.13 MiB of pages when the second camera closed. Removing the final camera released the page charge. A forced Ultra budget below the page cost rejected the view and restoring the budget reproduced the image.
+
+Stored winners can dominate High's incremental cost near the camera. [The matched regeneration trial](archive/plan_00025_compute_rasterisation.md#94f4-results) found repeated reconstruction expensive for deep overlap. Nine clouds with 26 panes cost an extra 2.40 ms on Vulkan and 5.51 ms on DX12. Keep stored winners here. Revisit reconstruction only if the Stage 5 high-resolution evidence justifies the extra traversal. No new regeneration timings in this stage.
+
+### Stage 4 results
+
+All 76 comparisons against CPU sample sorting passed on Vulkan and DX12, High and Ultra. The largest error was one 8-bit channel step. For eight tied and overlapping actors with glass, the pane lay between actor depths in 4,260 samples. Replay was required in 16,900 samples for eight actors plus glass or nine actors alone, and 25,619 for nine plus glass. At eight total contributors or fewer there was no replay.
+
+A separate pressure check put two full panes in a valid 32 KiB pool. Both producers reported `Overflow` and the entire overlay was absent on the black background. Removing the extra pane and restoring the 256 KiB pool reproduced the preceding nine-actor mixed frame byte for byte. This differs from an invalid one-byte request, which fails before ownership changes. Keep the rejection visible to callers. A production retry would need to split capture work without discarding the rest of the view.
+
+**Reproduce** using the [Stage 1 commands](#reproduction) and static DXC, one release process per API and case. The 32-cloud control and the three shorter `native_stack` cases are in `target/gpu-benchmark/47-4-14aa727-native/`. The extra pilot cases are separate. For `47-4-14aa727-qualified/`, set `RWR_VIEW_PROFILE` to `high` or `ultra` and prefix each case with the profile and a hyphen. Run `verify_fade_stack` and `verify_capacity` under their own names. Run `measure_passes` as `dense-1`, `dense-2`, `dense-8` and `dense-9`. The final number selects the number of paused overlapping actors.
+
+**Serial timings.** RTX 5070 Ti, driver 617.42. All actors share one 256 × 256 pixel offscreen camera target with four MSAA samples per pixel. This small workload isolates the cost of adding passes. Repeat the qualified timing cases in reverse order under `47-4-14aa727-reverse/`. Each process warmed up for 20 updates after readiness and timed 61 completed updates without screenshots. Cells show the mean of two run medians / mean of two p95s in ms. The last column shows the largest difference between repeated medians for any one count. These are end-to-end frame times for different actor counts.
+
+| Profile and API | 1 actor | 2 actors | 8 actors | 9 actors | Repeat spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| High Vulkan | 0.81 / 1.18 | 0.98 / 1.34 | 1.55 / 2.02 | 1.61 / 2.05 | 0.09 |
+| High DX12 | 1.02 / 1.42 | 1.15 / 1.57 | 1.67 / 2.15 | 1.88 / 2.41 | 0.15 |
+| Ultra Vulkan | 0.90 / 1.25 | 1.17 / 1.50 | 2.26 / 2.76 | 2.45 / 2.97 | 0.05 |
+| Ultra DX12 | 1.15 / 1.53 | 1.40 / 1.92 | 2.78 / 3.60 | 2.88 / 3.63 | 0.26 |
+
+The second actor added 0.13–0.17 ms on High and 0.26 ms on Ultra. Nine actors add another producer pass over eight and also trigger replay. The DX12 Ultra difference changed direction between runs. Avoid attributing this delta to replay alone or extrapolating to full resolution.
+
+**Verification.** Repeat the Stage 3 viewer overlap, trial sweep and ordinary control under `47-4-14aa727-viewer/`. All 20 RGBA8 SHA-256 values matched their Stage 3 equivalents. All 60 supervised reference, capacity, correctness, timing and viewer processes plus three preliminary pilots passed both boundaries and recovered by process. Peak sampled board growth was 494 MiB on Vulkan and 443 MiB on DX12 using the Stage 1 supervisor limits.
+
+`cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and strict Clippy for the two rendering crates with `--lib --tests --no-deps` passed. `cargo test --workspace --locked` passed 716 tests with 194 ignored by default. The supervised cases above ran separately. Strict workspace Clippy still reports existing assertion and lint expectation issues in `hollowrwr`, `rwr_data` and `bevy_rwr_assets`. The separate no-default-features Clippy check for `rwr_catalog` reports assertion and Option simplification issues. No interactive review or Stage 5 qualification yet.
+
+**Recommendation.** Keep the device binding limits, existing Ultra budget and 256 KiB mesh pool for Stage 5. Retain independent rectangles, per-view scratch reuse, exact eight-key replay and whole-overlay rejection on overflow. Test peak old-plus-new page demand when zooming at 4K before changing the defaults. A full 4K rectangle alone is about 253 MiB. Keep the existing two-live-High-camera fallback explicit.
 
 **Checkpoint C** — Agree on memory limits, deep-stack handling and recovery. Keep actor count independent of scratch capacity.
 
@@ -196,5 +246,5 @@ The [shader](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) orders e
 | --- | --- | --- |
 | A · Reference and interface | [Stage 1 evidence](#stage-1-evidence--2bbd2ae) · [Viewer recovery](#viewer-fallback-and-recovery) | Approved 31 December 2026. Retain `FragmentProvider` and `ProviderView`, use one voxel provider per eligible view and start with two actors behind an opt-in. Preserve the zero- and single-fade fast paths and the independent two-ghost reference. |
 | B · Native composition | Stage 3 over `0c0afa1` · 20 matched captures and 48 CPU comparisons across High and Ultra on Vulkan and DX12 | Approved 31 December 2026. Retain the opt-in provider for storage and pressure tests. Use controlled overlaps alongside ordinary LAB BENCH. |
-| C · Capacity and replay | | |
+| C · Capacity and replay | [Stage 4 results](#stage-4-results) over `14aa727` · 76 CPU comparisons and 20 matched viewer images | Approved 31 December 2026. Keep shared scratch, independent tiled winners, eight-key replay, existing budgets and whole-overlay rejection on overflow. Verify high-resolution demand in Stage 5. |
 | D · Adoption | | |

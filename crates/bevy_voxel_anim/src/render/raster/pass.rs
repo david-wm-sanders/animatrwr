@@ -74,6 +74,7 @@ impl CameraPass {
         ready: Ready,
         ids: Option<Buffer>,
         feedback: Option<Feedback>,
+        planes: Option<&Self>,
     ) -> Self {
         use Slot::{Draw, DrawSize, Points, Poses, Rect};
         let [points, poses] = inputs;
@@ -84,6 +85,16 @@ impl CameraPass {
         buffers.insert(Slot::Ids, ids);
         for (slot, size) in reservation.layout.buffers(reservation.size) {
             if slot == Slot::Ids {
+                continue;
+            }
+            // Queue-written inputs and per-pass feedback must remain unique.
+            // Snapshot, shading and contours write every tile in command order.
+            if slot.shared_plane()
+                && let Some(owner) = planes
+            {
+                let buffer = &owner.buffers[&slot];
+                assert_eq!(buffer.size(), size);
+                buffers.insert(slot, buffer.clone());
                 continue;
             }
             let usage = if matches!(slot, Draw | Rect | DrawSize | Slot::Opacity) {

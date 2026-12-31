@@ -209,6 +209,18 @@ impl Reservation {
         })
     }
 
+    // Pass zero owns the camera attachments and the three screen planes.
+    // Later passes overwrite the planes after presentation or the atlas copy.
+    pub fn follower(mut self) -> Self {
+        self.private -= u64::from(self.target.element_product()) * 68;
+        for (slot, bytes) in self.layout.buffers(self.size) {
+            if slot.shared_plane() {
+                self.private -= bytes;
+            }
+        }
+        self
+    }
+
     pub fn same_scratch(self, mut previous: Self) -> bool {
         previous.layout.ids = self.layout.ids;
         previous.layout == self.layout

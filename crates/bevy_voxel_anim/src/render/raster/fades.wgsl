@@ -1,5 +1,5 @@
 // Each row is one independent actor, in stable main-entity order. Save a
-// contiguous strip of whole 8x8 tile rows, retaining all four MSAA lanes.
+// rectangle of whole 8x8 tiles, retaining all four MSAA lanes.
 struct Surface {
     lo: vec2u,
     hi: vec2u,
@@ -12,8 +12,8 @@ struct Surface {
 fn surface_key(id: vec3u, draw: u32) -> Key {
     let actor = actors[draw];
     if any(id.xy < actor.lo) || any(id.xy >= actor.hi) { return NO_KEY; }
-    let stride = (textureDimensions(opaque).x + 7u) / 8u;
-    let tile = (id.y / 8u - actor.lo.y / 8u) * stride + id.x / 8u;
+    let stride = (actor.hi.x + 7u) / 8u - actor.lo.x / 8u;
+    let tile = (id.y / 8u - actor.lo.y / 8u) * stride + id.x / 8u - actor.lo.x / 8u;
     let index = (tile * 64u + id.y % 8u * 8u + id.x % 8u) * 4u + id.z;
     let hit = hits[actor.first + index];
     let depth = bitcast<f32>(hit.x);
@@ -49,19 +49,16 @@ fn next_key(cursor: ptr<function, Cursor>) -> Key {
         (*cursor).actor++;
         if key.depth >= 0. { return key; }
     }
-    let link = (*cursor).link;
-    if link == 0u { return NO_KEY; }
-    (*cursor).link = pool[link - 1u].next;
-    return mesh_key(link, arrayLength(&actors));
+    return next_mesh(cursor);
 }
 
 fn colour(key: Key) -> vec4f {
     if key.draw < arrayLength(&actors) { return surface_colour(key); }
-    return pool[key.address].rgba;
+    return mesh_colour(key);
 }
 
 // Voxel-only views need neither a mesh pool nor a compute dispatch.
-// Select each successive key in exactly the same order as mesh replay.
+// Use the same eight-key sort and exact replay as the mixed path.
 // The pair shortcut avoids a second scan on the common overlap.
 @fragment
 fn standalone(@builtin(position) position: vec4f, @builtin(sample_index) lane: u32) -> @location(0) vec4f {
@@ -73,17 +70,5 @@ fn standalone(@builtin(position) position: vec4f, @builtin(sample_index) lane: u
         if before(a, b) { return over(surface_colour(b), surface_colour(a)); }
         return over(surface_colour(a), surface_colour(b));
     }
-    var result = vec4f(0.);
-    var last = NO_KEY;
-    for (var layer = 0u; layer < count; layer++) {
-        var pick = NO_KEY;
-        for (var i = 0u; i < count; i++) {
-            let key = surface_key(id, i);
-            if before(last, key) && (pick.depth < 0. || before(key, pick)) { pick = key; }
-        }
-        if pick.depth < 0. { break; }
-        result = over(surface_colour(pick), result);
-        last = pick;
-    }
-    return result;
+    return ordered(begin_sample(id, 0u));
 }
