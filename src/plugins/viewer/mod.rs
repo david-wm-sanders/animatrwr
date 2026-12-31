@@ -17,6 +17,7 @@ mod ui;
 
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
+use bevy_msaa_oit::MsaaOitPlugin;
 use bevy_voxel_anim::{LoopMode, VoxelAnimSet};
 pub use camera::setup_scene;
 pub use catalog::{DemoCharacter, ViewerStartup};
@@ -90,6 +91,10 @@ impl ViewerPlugin {
 
 impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
+        // The host may already use OIT for other cameras. Each view opts in separately.
+        if !app.is_plugin_added::<MsaaOitPlugin>() {
+            app.add_plugins(MsaaOitPlugin);
+        }
         app.init_resource::<ViewerMode>()
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()

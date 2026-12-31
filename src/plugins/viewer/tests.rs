@@ -4,6 +4,7 @@ mod startup;
 use super::{AnimationViewer, DemoCharacter, catalog::ViewerSelection};
 use crate::ViewerPlugin;
 use bevy::{prelude::*, render::storage::ShaderBuffer};
+use bevy_msaa_oit::{MsaaOit, MsaaOitPlugin};
 use bevy_rwr_assets::{
     VoxelAnimationAsset, VoxelModelAsset, parse_animation_asset, parse_voxel_model,
 };
@@ -167,6 +168,7 @@ fn assert_hud_voxels(world: &mut World, expected: usize) {
 #[test]
 fn core_spawns_one_draw_and_reports_completion_once_without_viewer() {
     let mut app = core_app(App::new());
+    assert!(!app.is_plugin_added::<MsaaOitPlugin>());
     let world = app.world_mut();
     assert!(!world.contains_resource::<AnimationViewer>());
     let (model, animation) = assets(world);
@@ -1391,10 +1393,20 @@ fn grid_resets_the_orbit_near_plane_before_rendering() {
 }
 
 #[test]
+fn viewer_reuses_an_existing_oit_plugin() {
+    let mut host = App::new();
+    host.add_plugins(MsaaOitPlugin);
+    let mut app = embedded_viewer(host);
+    assert_eq!(count::<MsaaOit>(app.world_mut()), 0);
+}
+
+#[test]
 fn viewer_loads_fallback_and_round_trips_the_grid() {
     let mut app = viewer_with_catalog();
+    assert!(app.is_plugin_added::<MsaaOitPlugin>());
     app.update();
     let world = app.world_mut();
+    assert_eq!(count::<MsaaOit>(world), 0);
     let points_per_character = demo_model().points.len();
     assert_hud_voxels(world, points_per_character);
     assert_viewer_camera(world, None);
@@ -1407,6 +1419,7 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
         let world = app.world_mut();
         press_shortcut(world, KeyCode::KeyX);
         assert_viewer_camera(world, (expected == 2).then_some(expected));
+        assert_eq!(count::<MsaaOit>(world), 0);
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedBillboard>(world), expected);
         assert_hud_voxels(world, expected * points_per_character);

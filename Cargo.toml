@@ -104,6 +104,7 @@ bevy = { workspace = true, features = [
 ] }
 
 rwr_catalog = { path = "crates/rwr_catalog", features = ["bevy"] }
+bevy_msaa_oit = { path = "crates/bevy_msaa_oit" }
 bevy_rwr_assets = { path = "crates/bevy_rwr_assets" }
 bevy_voxel_anim = { path = "crates/bevy_voxel_anim" }
 png = "0.18"

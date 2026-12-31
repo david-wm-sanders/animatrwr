@@ -1,13 +1,13 @@
 # animatrwr — Multiple fading characters on High and Ultra
 
-**Status** — Checkpoint A approved · Stage 2 next · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
+**Status** — Checkpoint A approved · Stage 2 in progress · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Start [Stage 2](#stage-2--integrate-the-compositor) with the [approved two-character integration](#checkpoint-a-recommendation). The two-ghost controls passed and [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) reproduced on both APIs. Keep zero and one fade on their current paths when no mesh requires shared ordering. Only the mixed camera test has changed. No production or dependency changes yet.
+**Handover** — Resume at [2B](#stage-2--integrate-the-compositor) with the [approved two-character integration](#checkpoint-a-recommendation). The viewer registers the compositor but leaves cameras opted out. [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) still applies. Keep zero and one fade on their current paths when no mesh requires shared ordering.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Qualify the existing two-ghost reference](#stage-1--qualify-the-existing-two-ghost-reference) | Complete · Checkpoint A approved |
-| 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | Next |
+| 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | 2A complete · 2B next |
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Proposed · Checkpoint B |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Proposed · Checkpoint C |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Proposed · Checkpoint D |
@@ -23,7 +23,7 @@ The [retained fixture](../../crates/bevy_voxel_anim/src/render/raster/tests/ghos
 | Fading characters alone | The provider’s standalone callback orders and blends the pair. | Extend the voxel-only resolve beyond two inputs without paying for mesh capture. |
 | Fading characters and participating meshes | The mixed resolver interleaves voxel winners and captured mesh fragments at each MSAA sample. | Supply the same variable set of surfaces and preserve [Plan 37’s mesh limits](../../crates/bevy_msaa_oit/README.md#what-works). |
 
-Today [`bevy_msaa_oit`](../../crates/bevy_voxel_anim/Cargo.toml) is a development dependency. [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) rejects a second private draw. [Ultra](../../crates/bevy_voxel_anim/src/render/raster.rs) reserves one optional private pass. Both can fall back to [ordinary rendering](../../crates/bevy_voxel_anim/src/render/surface.rs) even if the silhouettes never touch. Sorting whole actors by distance can reverse the correct order on part of an intersection.
+[High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) rejects a second private draw. [Ultra](../../crates/bevy_voxel_anim/src/render/raster.rs) reserves one optional private pass. Both can fall back to [ordinary rendering](../../crates/bevy_voxel_anim/src/render/surface.rs) even if the silhouettes never touch. Sorting whole actors by distance can reverse the correct order on part of an intersection.
 
 **Goal** — Remove actor count as a reason for fallback. Follow the [surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Select each character’s nearest surface, including outline-only coverage, independently at each sample. Apply opacity once, order against other surfaces and participating fragments, then blend premultiplied linear colour before MSAA resolve. Two half-opacity characters over an opaque wall contribute 50% front, 25% rear and 25% wall.
 
@@ -99,10 +99,18 @@ Keep the existing `FragmentProvider` and `ProviderView` boundary private to this
 
 ## Stage 2 — Integrate the compositor
 
-- [ ] Move `bevy_msaa_oit` into production dependencies and register `MsaaOitPlugin` once in the viewer. Keep the compositor independent of voxel types. Keep standalone voxel consumers functional without requiring the host to install the plugin.
-- [ ] Use the existing [fragment provider interface](archive/plan_00037_unified_transparency.md#5e-results) to connect one voxel provider per eligible view. Start with the verified pair behind an explicit trial selection. Keep CPU readbacks and test fixtures out of the frame loop.
-- [ ] Check HDR colour, sampleable opaque depth, 4× MSAA, storage bindings, pipeline readiness and memory before taking ownership. Submit a complete view through exactly one route. Preserve ordinary rendering on rejection and report the reason. Check that removing a participant or camera releases its state.
-- [ ] Verify standalone and mixed callbacks are mutually exclusive. Only opted-in meshes share OIT ordering. Keep non-participants on Bevy’s ordinary path and avoid duplicate draws.
+- [x] **2A** — Move `bevy_msaa_oit` into production dependencies and register `MsaaOitPlugin` once in the viewer. Keep the compositor independent of voxel types. Keep standalone voxel consumers functional without requiring the host to install the plugin.
+- [ ] **2B** — Use the existing [fragment provider interface](archive/plan_00037_unified_transparency.md#5e-results) to connect one voxel provider per eligible view. Start with the verified pair behind an explicit trial selection. Keep CPU readbacks and test fixtures out of the frame loop.
+- [ ] **2C** — Check HDR colour, sampleable opaque depth, 4× MSAA, storage bindings, pipeline readiness and memory before taking ownership. Submit a complete view through exactly one route. Preserve ordinary rendering on rejection and report the reason. Check that removing a participant or camera releases its state.
+- [ ] **2D** — Verify standalone and mixed callbacks are mutually exclusive. Only opted-in meshes share OIT ordering. Keep non-participants on Bevy’s ordinary path and avoid duplicate draws.
+
+### 2A — Viewer registration · `d948290` + working tree
+
+[ViewerPlugin](../../src/plugins/viewer/mod.rs) installs `MsaaOitPlugin` for both interactive and offscreen viewers unless the host already installed it. The [voxel crate](../../crates/bevy_voxel_anim/Cargo.toml) can use the provider interface in production without installing the plugin itself. Photographrwr keeps its existing host. No camera requests OIT and no mesh participates by default.
+
+- `cargo check --workspace --all-targets --locked` and `cargo fmt --all --check` passed. `cargo test --workspace --locked` passed 712 tests with 189 ignored. [Registration checks](../../src/plugins/viewer/tests.rs) cover standalone playback, a host with OIT installed and default camera opt-out across grid switches. Cargo warned that the voxel crate only consumes the new dependency in tests until 2B connects the provider.
+- Repeated the Stage 1 supervised `mixed_model_fade` checks with the debug workspace test executable on Vulkan High and Ultra. All 48 stops passed, including the two-draw fallback at X +6 and return to native rendering. Both processes recovered with no stop reason. Peak sampled board growth was 477 MiB. Logs are under `target/gpu-benchmark/47-2a-d948290/vulkan/`. DX12 and live viewer checks were deferred to provider integration.
+- Both strict Clippy commands in the [verification matrix](../../README.md#rust-and-clippy-checks) failed on existing findings in `hollowrwr`, `rwr_data`, `bevy_rwr_assets` and `rwr_catalog`. Focused `cargo clippy --locked -p bevy_msaa_oit -p bevy_voxel_anim -p animatrwr --lib --bins --tests --no-deps` completed with existing viewer and CLI warnings. None pointed at changed lines.
 
 ## Stage 3 — Generalise the voxel provider
 

@@ -16,14 +16,13 @@ visibility-probe = []
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
+bevy_msaa_oit = { path = "../bevy_msaa_oit" }
 bevy_rwr_assets = { path = "../bevy_rwr_assets" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 half = "2.7.1"
 thiserror.workspace = true
 
 [dev-dependencies]
-# Plan 37 mixed transparency trial. Keep the production renderer independent.
-bevy_msaa_oit = { path = "../bevy_msaa_oit" }
 blake3 = "1.8"
 # Compile the same WESL modules as Bevy for standalone compute trials.
 wesl = { version = "0.6", features = ["naga-ext"] }

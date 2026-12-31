@@ -2,7 +2,7 @@
 
 Experimental order-independent transparency for Bevy 0.20.1. Two translucent panes can cross each other in a single view and swap which one is in front within the same triangle. The plugin evaluates depth and colour separately at each of four MSAA samples.
 
-This private workspace crate runs without the voxel plugin. The normal animatrwr viewer and exports do not enable it.
+This private workspace crate runs without the voxel plugin. The animatrwr viewer installs `MsaaOitPlugin` once. Cameras still opt in individually with `MsaaOit`. Viewer and export cameras stay opted out by default.
 
 ## Try the crossing
 
