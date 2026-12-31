@@ -58,6 +58,43 @@ fn press(app: &mut App, action: Action) {
     app.update();
 }
 
+#[test]
+fn selection_glow_previews_cancels_and_survives_restart_and_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let mut app = viewer(load(&path), false);
+    let live = |app: &App| *app.world().resource::<SelectionGlow>();
+    assert_eq!(live(&app), SelectionGlow::Off);
+    hotkey(&mut app);
+    press(&mut app, Action::Tab(Category::Appearance));
+    press(&mut app, Action::CycleGlow);
+    assert_eq!(live(&app), SelectionGlow::Cyan);
+    press(&mut app, Action::Cancel);
+    assert_eq!(live(&app), SelectionGlow::Off);
+    assert!(!path.exists());
+    hotkey(&mut app);
+    press(&mut app, Action::Tab(Category::Appearance));
+    press(&mut app, Action::CycleGlow);
+    press(&mut app, Action::CycleGlow);
+    assert_eq!(live(&app), SelectionGlow::Dark);
+    press(&mut app, Action::Apply);
+    assert_eq!(
+        load(&path).pinned().selection_glow,
+        Edit::Set(SelectionGlow::Dark)
+    );
+    let mut app = viewer(load(&path), false);
+    assert_eq!(live(&app), SelectionGlow::Dark);
+    hotkey(&mut app);
+    press(&mut app, Action::Tab(Category::Appearance));
+    press(&mut app, Action::Reset(Field::Glow));
+    assert_eq!(live(&app), SelectionGlow::Off);
+    press(&mut app, Action::CycleGlow);
+    press(&mut app, Action::ResetAppearance);
+    assert_eq!(live(&app), SelectionGlow::Off);
+    press(&mut app, Action::Apply);
+    assert_eq!(load(&path).pinned().selection_glow, Edit::default());
+}
+
 fn gear(app: &mut App) -> Entity {
     let world = app.world_mut();
     world

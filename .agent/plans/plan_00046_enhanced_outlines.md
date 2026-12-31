@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [Stage 4](#stage-4--f12-and-photographrwr) verified High and Ultra exports on Vulkan and DX12. Review `renders/outline-46-exports/index.html` locally, then start [Stage 5](#stage-5--controls-and-accessibility) with the 4, 5 and 6 px distant glow comparison. Keep Standard as the clean [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). Checkpoint B approved wide C2 for two owners in the trials. The ordinary renderer still uses source-over. Revisit the [slow-pan transition](#3e--motion) later.
+**Handover** — [Stage 5](#stage-5-viewer-checks) passed user review. Start [Stage 6](#stage-6--cost-and-adoption) by measuring the 5–12 px viewer glow against Standard on Vulkan and DX12. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Checkpoint B approved wide C2 for two owners in the trials. The ordinary renderer still uses source-over. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -12,8 +12,8 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
 | 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Complete · Checkpoint B approved |
 | 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Complete · Ready for review |
-| 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Next |
-| 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
+| 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Complete · Viewer review passed |
+| 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Next · Checkpoint C |
 
 ## Stage 1 — Recover the visual reference
 
@@ -473,9 +473,46 @@ All 52 supervised runs recovered, with peak sampled growth of 463 MiB. Local gua
 
 ## Stage 5 — Controls and accessibility
 
-- [ ] Review the glow size at range. The 6 px grid preset may be too large around a 9 × 13 px character. Compare 4, 5 and 6 px at native size in the full grid and during zoom, keeping seven taps, 75% strength and the near radius fixed. Check selection readability and separation from neighbours before choosing a distance curve.
-- [ ] Review settings, per-character overrides and optional export flags together. Keep an off switch and a steady, non-flashing alternative. Check legibility without relying on hue alone.
-- [ ] If approved, use the [viewer conventions](../../docs/viewer-development.md) for actions, Feathers, localisation and validated settings. Confirm live changes and reset behaviour.
+- [x] Review the glow size at range. The 6 px grid preset may be too large around a 9 × 13 px character. Compare 4, 5 and 6 px at native size in the full grid and during zoom, keeping seven taps, 75% strength and the near radius fixed. Check selection readability and separation from neighbours before choosing a distance curve.
+- [x] Review settings, per-character overrides and optional export flags together. Keep an off switch and a steady, non-flashing alternative. Check legibility without relying on hue alone.
+- [x] Use the [viewer conventions](../../docs/viewer-development.md) for actions, Feathers, localisation and validated settings. Confirm live changes and reset behaviour.
+
+### Stage 5 range comparison
+
+At `f5a4c92` the [range fixture](ref/plan_00046_range.rs) froze the Stage 1 grid and moved the real camera towards the cowboy at 1×, 2×, 3×, 4×, 6×, 8× and 12×. Test each distant radius against Standard with the same 75% cyan and seven taps. Interpolate towards 12 px with smoothstep between 0.5 and 2.5 physical pixels per world unit at the actor's centre. Near views at 8× and 12× converged byte for byte.
+
+| Distant radius | Pixels changed on dark | Stronger greyscale change on dark | Stronger greyscale change on light |
+| --- | ---: | ---: | ---: |
+| 4 px | 593 | 329 | 24 |
+| 5 px | 665 | 390 | 50 |
+| 6 px | 745 | 448 | 77 |
+
+High full grid, 800 × 600. The last two columns count changes of at least 10 levels in a weighted greyscale estimate over encoded RGB. This compares the presets, not accessibility conformance. **Propose 5 px** for better separation than 6 px with a clearer signal than 4 px. In greyscale on pale ground even 6 px is easy to miss. Provide a darker alternative and preserve the ink silhouette.
+
+The pilot and four supervised runs recovered with at most 478 MiB sampled growth. All eight full-grid controls matched the [original hashes](ref/plan_00046_hashes.csv). Of 112 Vulkan/DX12 pairs, 88 were identical. High differed at 4, 1 and 2 pixels at 2×, 3× and 8× respectively, on both backgrounds. The signed channel differences matched the Standard control exactly at every radius. No backend difference in the added glow.
+
+To reproduce, use the Stage 1 include and supervisor procedure with `plan_00046_range.rs`, `cargo test --locked --offline -p animatrwr --lib --no-run` and `selection_radius_reference`. Use 4,864 MiB peak, no resize, 2,048 MiB reserve and 240 s deadline. Put the guard in `<root>/<backend>-<profile>/guard` and captures in the sibling `images` directory. Remove the temporary include after compilation. Run the [builder](ref/plan_00046_range.cjs) with the [template](ref/plan_00046_range.html) beside it.
+
+```powershell
+node .agent/plans/ref/plan_00046_range.cjs target/gpu-benchmark/46v renders/outline-46-range target/gpu-benchmark/46x
+```
+
+**Approved controls** — Add a steady selection glow to Appearance. Offer Off by default, cyan and a darker contrast choice with text labels. Use 5 px at range and 12 px up close. Keep CLI tuning as [future work](#future-work).
+
+- Use a validated setting under `[outlines]`. Support live preview, Cancel, Apply, reset and restart. Preserve the choice on unsupported profiles and explain availability in both locales. Keep it independent of colour-by-bone and the outline ink colour.
+- Track the active character in single view. When entering the interactive grid, [the viewer despawns the single actor](../../src/plugins/viewer/stress_test.rs). Resolve its grid counterpart by active catalogue index and drop stale selections on catalogue switches. Leave timed benchmarks unchanged.
+- Apply the evaluated radius to the viewer-owned `VoxelSelectionGlow` only. Respect independent per-actor overrides. F12 freezes the current style. Verify the dark alternative in greyscale on both grounds before accepting it.
+
+### Stage 5 viewer checks
+
+The [Appearance control](../../src/plugins/viewer/ui/tools/menu/settings/widgets.rs) cycles through Off, Cyan and Dark contrast. [Selection tracking](../../src/plugins/viewer/glow.rs) uses the rest centre to avoid changing the highlight with the running pose. Standard and Ultra camera markers enable the effect. A timed benchmark preset skips the system. Classic retains the preference. A pre-existing actor glow or a changed custom style takes precedence.
+
+- [x] `cargo test --locked --offline -p animatrwr --lib` passed 220 tests with 34 ignored, including separate coverage for invalid TOML, preview, cancel, pin, restart and reset in the active suite. Formatting passed. App Clippy with warnings enabled returned to the pre-existing warning set. Strict application Clippy remains outstanding.
+- [x] Run [`selection_glow_follows_the_grid`](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) through the same supervisor with root `46x` and no temporary include. Settle the real grid, then pin all players to 0.2 s as in the comparison. An initial unpinned run under `46w` exercised the transition but had a different starting pose. Both sets of four runs recovered. Peak sampled growth was 484 MiB.
+- [x] On both APIs and profiles the viewer matched the Off and 5 px cyan reference bytes for both backgrounds. Dark contrast matched between APIs within each profile. Verify single → grid → single identity and radius, removal on Off and preservation of a custom override. The optional final builder argument adds the live 1× contrast comparison.
+- [x] At 1× in greyscale on light ground, Dark contrast changed 210 pixels by at least 10 levels on High (208 Ultra), against 50 (49) for cyan. On dark ground prefer cyan, with 390 (388) against 10 (9). No automatic background detection. Checked the light comparison in headless Edge.
+
+**User review** — The user reported that `cargo dev` looked good. To repeat the review, run `cargo dev -- view soldier_cowboy_pink -a running --graphics ultra`. In Appearance preview both choices, Cancel, then Apply. Switch with X, travel towards the selected character, return to single view and try F12. Check reset and restart.
 
 ## Stage 6 — Cost and adoption
 
@@ -484,6 +521,10 @@ All 52 supervised runs recovered, with peak sampled growth of 463 MiB. Local gua
 - [ ] Record the smallest lasting regression checks, reference hashes, recovery commands and any reasons to defer adoption. Preserve evidence before removing research code.
 
 **Checkpoint C** — Choose whether to ship, refine or retire Enhanced. Review defaults and documentation separately.
+
+## Future work
+
+**Photographrwr glow controls** — Extend `--glow` with optional colour, strength and radius overrides for shots, sequences and catalogues. Share validation and units with the viewer controls. Preserve the current steady preset for bare `--glow` and clean exports when omitted. Keep CLI results independent of saved viewer preferences. Check invalid combinations, clipping at the image edge and deterministic playback before exposing more effects.
 
 ## Review log
 
@@ -505,4 +546,5 @@ All 52 supervised runs recovered, with peak sampled growth of 463 MiB. Local gua
 | Stage 3E · Motion | [Motion comparison](#3e--motion) passed replay and selection checks. Review the cyan transition during the slow pan. |
 | B · Composition | Approved wide C2, two stable owners and per-sample depth rejection. Defer smoothing the [slow-pan transition](#3e--motion). |
 | Stage 4 · Exports | User chose frozen F12 selection and opt-in steady CLI glow. [File comparisons](#stage-4-evidence) passed on both backends with the one-pixel cross-mode difference recorded above. |
+| Stage 5 · Radius and controls | [Seven-position comparison](#stage-5-range-comparison) checked in headless Edge at native size, in greyscale and during zoom. User approved 5 px, both steady choices, preview and reset, and tracking the active model in the interactive grid. [Interactive review](#stage-5-viewer-checks) passed. |
 | C · Adoption | Pending |

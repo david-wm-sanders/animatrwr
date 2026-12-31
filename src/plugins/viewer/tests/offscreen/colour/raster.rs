@@ -627,6 +627,77 @@ fn raster_fade_visibility() {
 }
 
 #[test]
+#[ignore = "supervised High and Ultra selection across interactive viewer modes"]
+fn selection_glow_follows_the_grid() {
+    use crate::plugins::viewer::{catalog::ViewerSelection, settings::SelectionGlow};
+    use bevy_voxel_anim::VoxelSelectionGlow;
+    let (mut app, cam) = host(true);
+    app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
+    let selected = |app: &mut App| {
+        let world = app.world_mut();
+        let (entity, model, glow) = world
+            .query::<(Entity, &VoxelModelRef, &VoxelSelectionGlow)>()
+            .single(world)
+            .unwrap();
+        let index = world.resource::<ViewerSelection>().active;
+        assert_eq!(
+            model.0.id(),
+            world.resource::<LoadedCatalog>().models[index].1.id()
+        );
+        (entity, glow.radius)
+    };
+    app.insert_resource(SelectionGlow::Cyan);
+    let _ = frame(&mut app, cam, "single", 1);
+    let (original, radius) = selected(&mut app);
+    assert!((radius - 12.).abs() < f32::EPSILON);
+    app.world_mut().write_message(ToggleGrid);
+    let count = app.world().resource::<LoadedCatalog>().models.len();
+    for _ in 0..20 {
+        app.update();
+    }
+    // Match the range reference independently of grid spawn timing.
+    let world = app.world_mut();
+    for mut player in world.query::<&mut AnimationPlayer>().iter_mut(world) {
+        player.playing = false;
+        player.clip_name = "running".into();
+        player.time = 0.2;
+    }
+    for (name, clear) in [
+        ("dark", Color::srgb_u8(33, 35, 44)),
+        ("light", Color::srgb_u8(239, 235, 222)),
+    ] {
+        app.world_mut().resource_mut::<ClearColor>().0 = clear;
+        app.insert_resource(SelectionGlow::Cyan);
+        let cyan = frame(&mut app, cam, &format!("{name}-cyan"), count);
+        let (grid, radius) = selected(&mut app);
+        assert_ne!(grid, original);
+        assert!((radius - 5.).abs() < f32::EPSILON);
+        app.insert_resource(SelectionGlow::Dark);
+        let dark = frame(&mut app, cam, &format!("{name}-contrast"), count);
+        app.insert_resource(SelectionGlow::Off);
+        let plain = frame(&mut app, cam, &format!("{name}-off"), count);
+        assert!(cyan != plain && dark != plain && cyan != dark);
+        assert!(app.world().get::<VoxelSelectionGlow>(grid).is_none());
+    }
+    app.insert_resource(SelectionGlow::Dark);
+    app.world_mut().write_message(ToggleGrid);
+    let _ = frame(&mut app, cam, "returned", 1);
+    let (returned, _) = selected(&mut app);
+    assert_ne!(returned, original);
+    // A host override survives both a preview change and switching off.
+    app.world_mut()
+        .get_mut::<VoxelSelectionGlow>(returned)
+        .unwrap()
+        .radius = 9.;
+    app.insert_resource(SelectionGlow::Cyan);
+    app.update();
+    app.insert_resource(SelectionGlow::Off);
+    app.update();
+    assert!((selected(&mut app).1 - 9.).abs() < f32::EPSILON);
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
 #[ignore = "supervised High and Ultra selection through camera fade"]
 fn raster_selection_fade() {
     use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelSelectionGlow};

@@ -33,7 +33,7 @@ impl Plugin for StressTestPlugin {
 }
 
 #[derive(Resource, Default)]
-struct StressTestState {
+pub(super) struct StressTestState {
     characters: Vec<Entity>,
     clip_name: String,
 }
@@ -179,6 +179,10 @@ fn compatible_playback(
 }
 
 impl StressTestState {
+    pub(super) fn character(&self, index: usize) -> Option<Entity> {
+        self.characters.get(index).copied()
+    }
+
     fn enter(
         &mut self,
         commands: &mut Commands,

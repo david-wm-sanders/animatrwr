@@ -27,6 +27,7 @@ use bevy::{
 enum Caption {
     Colour(Swatch),
     Standard,
+    GlowHint,
     Title,
     ActiveGraphics,
     Button(Action),
@@ -294,6 +295,7 @@ fn colour(swatch: Swatch) -> impl Scene {
 
 fn appearance_controls() -> impl Scene {
     let caption = Caption::Standard;
+    let glow_hint = Caption::GlowHint;
     bsn! {
         Node {flex_direction:FlexDirection::Column,flex_shrink:0.,row_gap:px(6)}
         Children [
@@ -302,6 +304,12 @@ fn appearance_controls() -> impl Scene {
             @row(Action::ToggleOutlines, Field::Outlines)
             --
             @info(Field::Outlines)
+            --
+            @row(Action::CycleGlow, Field::Glow)
+            --
+            @info(Field::Glow)
+            --
+            @label("") glow_hint ThemeTextColor(tokens::TEXT_DIM) Node {flex_shrink:0.}
             --
             @colour(Swatch::Ink)
             --
@@ -516,6 +524,14 @@ fn toggle(c: &Controls, on: bool) -> String {
     }
 }
 
+fn glow_label(c: &Controls, glow: SelectionGlow) -> String {
+    match glow {
+        SelectionGlow::Off => c.msg_toggle_disabled(),
+        SelectionGlow::Cyan => c.msg_settings_glow_cyan(),
+        SelectionGlow::Dark => c.msg_settings_glow_dark(),
+    }
+}
+
 fn size_label([width, height]: [u32; 2]) -> String {
     format!("{width} × {height}")
 }
@@ -601,6 +617,14 @@ fn pinned<T>(edit: &Edit<T>, initial: &Edit<T>) -> bool {
 }
 
 impl Draft {
+    fn colour_default(&self, swatch: Swatch) -> (bool, String, bool) {
+        let explicit = match swatch {
+            Swatch::Background => pinned(&self.edits.background, &self.pinned.background),
+            Swatch::Ink => pinned(&self.edits.ink, &self.pinned.ink),
+        };
+        (explicit, hex(swatch.rgb(self.defaults.appearance)), false)
+    }
+
     fn field_default(
         &self,
         c: &Controls,
@@ -612,15 +636,13 @@ impl Draft {
         let p = &self.pinned;
         let flag = |edit, pin, default| (pinned(edit, pin), toggle(c, default), false);
         match field {
-            Field::Colour(swatch) => (
-                match swatch {
-                    Swatch::Background => pinned(&e.background, &p.background),
-                    Swatch::Ink => pinned(&e.ink, &p.ink),
-                },
-                hex(swatch.rgb(d.appearance)),
+            Field::Colour(swatch) => self.colour_default(swatch),
+            Field::Outlines => flag(&e.outlines, &p.outlines, d.appearance.enabled),
+            Field::Glow => (
+                pinned(&e.selection_glow, &p.selection_glow),
+                glow_label(c, d.appearance.selection_glow),
                 false,
             ),
-            Field::Outlines => flag(&e.outlines, &p.outlines, d.appearance.enabled),
             Field::Width(slider) => {
                 let index = slider as usize;
                 let unit = slider.unit();
@@ -747,6 +769,11 @@ impl Draft {
                 c.msg_settings_outlines(),
                 toggle(c, values.appearance.enabled)
             ),
+            Action::CycleGlow => format!(
+                "{}  ·  {}",
+                c.msg_settings_selection_glow(),
+                glow_label(c, values.appearance.selection_glow)
+            ),
             Action::ResetAppearance => c.msg_settings_reset_appearance(),
             Action::ToggleStatistics => format!(
                 "{}  ·  {}",
@@ -811,6 +838,7 @@ fn reset_target(c: &Controls, field: Field) -> String {
         Field::Colour(Swatch::Background) => c.msg_settings_background(),
         Field::Colour(Swatch::Ink) => c.msg_settings_ink(),
         Field::Outlines => c.msg_settings_outlines(),
+        Field::Glow => c.msg_settings_selection_glow(),
         Field::Width(slider) => slider_name(c, SliderField::Width(slider)),
         Field::Fullscreen => c.msg_window_fullscreen(),
         Field::WindowSize => c.msg_settings_window_size(),
@@ -968,6 +996,7 @@ fn refresh(
         let text = match *caption {
             Caption::Title => c.msg_settings_title(),
             Caption::Standard => c.msg_settings_standard_widths(),
+            Caption::GlowHint => c.msg_settings_glow_hint(),
             Caption::Colour(swatch) => format!(
                 "{}  ·  {}",
                 reset_target(&c, Field::Colour(swatch)),

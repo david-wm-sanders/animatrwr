@@ -12,6 +12,7 @@ pub(super) struct Background {
 #[derive(Deserialize)]
 pub(super) struct Outlines {
     enabled: bool,
+    selection_glow: SelectionGlow,
     colour: String,
     thickness_percent: f32,
     standard: Widths,
@@ -23,6 +24,37 @@ struct Widths {
     maximum_width: f32,
 }
 
+/// Steady viewer-only selection marker, independent of outline ink.
+#[derive(Resource, Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SelectionGlow {
+    /// Leave the actor unmarked.
+    #[default]
+    Off,
+    /// Bright contrast on dark backgrounds.
+    Cyan,
+    /// Dark contrast on light backgrounds.
+    Dark,
+}
+
+impl SelectionGlow {
+    pub(crate) const fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Cyan,
+            Self::Cyan => Self::Dark,
+            Self::Dark => Self::Off,
+        }
+    }
+
+    pub(super) const fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Cyan => "cyan",
+            Self::Dark => "dark",
+        }
+    }
+}
+
 /// Viewer colours are stored in sRGB bytes. None preserves the exact original clear colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Appearance {
@@ -30,6 +62,8 @@ pub struct Appearance {
     pub background: Option<[u8; 3]>,
     /// Draw outlines in either renderer.
     pub enabled: bool,
+    /// Highlight the active model in single view and the interactive grid.
+    pub selection_glow: SelectionGlow,
     /// Default sRGB outline colour.
     pub ink: [u8; 3],
     /// Scale the original outline width before clamping.
@@ -45,6 +79,7 @@ impl Default for Appearance {
         Self {
             background: None,
             enabled: true,
+            selection_glow: SelectionGlow::Off,
             ink: [0; 3],
             thickness_percent: 100.,
             minimum_width: 1.,
@@ -178,6 +213,7 @@ impl Outlines {
             },
             enabled: self.enabled,
             ink: rgb("outlines.colour", &self.colour)?,
+            selection_glow: self.selection_glow,
             thickness_percent: self.thickness_percent,
             minimum_width: self.standard.minimum_width,
             maximum_width: self.standard.maximum_width,

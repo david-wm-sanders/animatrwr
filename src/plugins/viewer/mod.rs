@@ -5,6 +5,7 @@ mod camera;
 mod catalog;
 mod controls;
 mod debug;
+mod glow;
 mod i18n;
 mod input;
 mod opacity;
@@ -108,6 +109,7 @@ impl Plugin for ViewerPlugin {
         input::register(app);
         ui::register(app);
         opacity::register(app);
+        glow::register(app);
         photo::register(app);
     }
 }

@@ -87,6 +87,7 @@ fn invalid_appearance_is_blocked_even_when_inactive() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     for field in [
+        "outlines.selection_glow = 'flashing'",
         "outlines.standard.maximum_width = 100",
         "outlines.standard.minimum_width = 3\noutlines.standard.maximum_width = 2",
         "outlines.standard.minimum_width = nan",

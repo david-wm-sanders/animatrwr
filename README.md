@@ -82,7 +82,9 @@ Choose `auto`, `low`, `medium`, `high` or `ultra`. All builds now honour a saved
 
 Explicit `--graphics` and `--window-size` override saved choices for one launch. A forced window size keeps the preview windowed. Use `--vsync` or `--near-camera-fade` to force either on, and `--vsync=false` or `--near-camera-fade=false` to force it off, including during previews. `--paused` always holds the starting pose and playback speed leaves `--time` unchanged.
 
-Timed benchmarks and CLI exports ignore viewer settings. F12 freezes the viewer’s outline colour, visibility, thickness and Standard pixel limits on a transparent background.
+In Appearance, **Selection glow** cycles between Off (default), Cyan and Dark contrast. On High and Ultra a steady halo follows the selected model into interactive LAB BENCH. It grows from 5 px at range to 12 px up close. Try Dark contrast against pale backgrounds. The choice is saved as `selection_glow = "off"`, `"cyan"` or `"dark"` under `[outlines]`. Other profiles remember the choice without drawing the halo.
+
+Timed benchmarks and CLI exports ignore viewer settings. F12 freezes the viewer’s active selection glow, outline colour, visibility, thickness and Standard pixel limits on a transparent background.
 
 **Reset and recovery.** Reset a field, a tab or all tabs and choose Apply to inherit defaults again. To reset everything, close the app and rename the file as a backup. If the file is invalid or newer than supported, the viewer reports the problem, uses embedded defaults and blocks writes. Repair the file and restart. If another editor changed it during a session, restart to load those edits. Use `--no-settings` to skip the file and disable Apply and autosave for one run.
 

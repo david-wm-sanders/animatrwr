@@ -59,6 +59,8 @@ pub struct SettingsEdits {
     pub background: Edit<Option<[u8; 3]>>,
     /// Global outline visibility.
     pub outlines: Edit<bool>,
+    /// Steady selection highlight for interactive views.
+    pub selection_glow: Edit<super::SelectionGlow>,
     /// Default ink colour in sRGB bytes.
     pub ink: Edit<[u8; 3]>,
     /// Thickness and Standard limits, indexed by outline slider.
@@ -97,6 +99,7 @@ impl SettingsEdits {
     pub fn reset_appearance(&mut self) {
         self.background = Edit::Reset;
         self.outlines = Edit::Reset;
+        self.selection_glow = Edit::Reset;
         self.ink = Edit::Reset;
         self.widths.fill(Edit::Reset);
     }
@@ -138,6 +141,12 @@ impl SettingsEdits {
                     .map(|v| Literal::Quoted(v.map_or_else(|| "default".to_owned(), super::hex))),
             ),
             ("outlines", "enabled", self.outlines.map(Literal::Toggle)),
+            (
+                "outlines",
+                "selection_glow",
+                self.selection_glow
+                    .map(|v| Literal::Quoted(v.key().to_owned())),
+            ),
             (
                 "outlines",
                 "colour",

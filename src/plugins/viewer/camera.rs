@@ -327,6 +327,7 @@ pub fn setup_scene(
     gizmo_config.depth_bias = -1.0;
     let appearance = prefs.as_deref().map_or_else(default, |p| p.appearance);
     commands.insert_resource(ClearColor(appearance.clear()));
+    commands.insert_resource(appearance.selection_glow);
     if prefs.is_some() {
         commands.insert_resource(appearance.outlines());
     }
