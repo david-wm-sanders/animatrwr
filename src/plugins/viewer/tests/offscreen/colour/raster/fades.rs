@@ -135,7 +135,12 @@ fn cost() {
     app.update();
     let entry = clock.elapsed().as_secs_f64() * 1000.;
     let first = allocated(&app);
-    for _ in 0..30 {
+    // Render status reaches the main world one update after submission.
+    app.update();
+    if trial && partial >= 2 {
+        route(&app, cam, partial, trial);
+    }
+    for _ in 1..30 {
         app.update();
     }
     let mut prior = route(&app, cam, partial, trial);

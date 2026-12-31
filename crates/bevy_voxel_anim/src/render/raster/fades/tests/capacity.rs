@@ -93,6 +93,53 @@ fn two_views(app: &mut App, first: Entity, second: Entity, expected: &[u8], labe
 }
 
 #[test]
+#[ignore = "Supervised High or Ultra OIT pipeline lifetime with one then two fades"]
+fn prewarm() {
+    let mut app = setup();
+    supervision::admit(&mut app, "solo").unwrap();
+    let cam = camera(&mut app, 0, UVec2::splat(SIZE));
+    app.world_mut().entity_mut(cam).remove::<MsaaOit>();
+    crowd(&mut app, 1);
+    wait(&mut app, cam, 1, false);
+    let pool = |a: &App| {
+        a.sub_app(RenderApp)
+            .world()
+            .resource::<Pool>()
+            .pipeline
+            .is_some()
+    };
+    assert!(!pool(&app));
+    app.world_mut().entity_mut(cam).insert(MsaaOit::default());
+    wait(&mut app, cam, 1, false);
+    let prepared = if bevy::tasks::cfg::multi_threaded!() && !cfg!(target_os = "macos") {
+        let ready = |a: &App| {
+            a.sub_app(RenderApp)
+                .world()
+                .resource::<Pool>()
+                .pipeline
+                .as_ref()
+                .and_then(|slot| slot.get())
+                .map(RenderPipeline::id)
+        };
+        update_until(&mut app, |a| ready(a).is_some());
+        ready(&app)
+    } else {
+        assert!(!pool(&app));
+        None
+    };
+    assert!(pages(&app, cam).is_none());
+    assert_eq!(app.sub_app(RenderApp).world().resource::<Pool>().charged, 0);
+    supervision::admit_timing(&mut app, "overlap").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    crowd(&mut app, 1);
+    wait(&mut app, cam, 2, false);
+    if let Some(id) = prepared {
+        assert_eq!(pages(&app, cam).unwrap().pipeline.id(), id);
+    }
+    supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
 #[ignore = "Supervised two-camera tile retention, pressure and resize"]
 fn verify_capacity() {
     let mut app = setup();

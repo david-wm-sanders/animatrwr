@@ -24,11 +24,14 @@ use bevy_msaa_oit::experimental::{
     Bindings, FragmentProvider, Gather, OitScene, ProviderView, QueueReplay, ResolveShader,
     Standalone,
 };
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 #[derive(Resource, Default)]
 pub(in crate::render) struct Pool {
-    pipeline: Option<RenderPipeline>,
+    pipeline: Option<Arc<OnceLock<RenderPipeline>>>,
     pub(super) charged: u64,
     pub(in crate::render) rejected: EntityHashMap<Issue>,
 }
@@ -219,6 +222,7 @@ pub(super) fn prepare(
         for (id, view, camera, settings, msaa, visible, high, capture, manual) in &cameras {
             if capture
                 || manual
+                || !fades.requested(id)
                 || (high && high_count > 1)
                 || !(high || requests.cameras.get(&id) == Some(&true))
             {
@@ -227,6 +231,9 @@ pub(super) fn prepare(
             let Some(mixed) = scene.mixed(view, visible) else {
                 continue;
             };
+            if pool.pipeline.is_none() && check_view(camera, view, settings, *msaa).is_ok() {
+                pool.prewarm(&device);
+            }
             let Some(draws) = visible.get::<BillboardDraw>() else {
                 continue;
             };
@@ -252,12 +259,7 @@ pub(super) fn prepare(
                 Err(_) => None,
             };
             let prepare = || {
-                check_camera(camera, view, settings, *msaa)?;
-                if view.viewport.xy() != UVec2::ZERO
-                    || camera.physical_target_size != Some(view.viewport.zw())
-                {
-                    return Err(Issue::Camera);
-                }
+                check_view(camera, view, settings, *msaa)?;
                 let mut plan = Plan::default();
                 for (_, draw, alpha) in actors {
                     plan.push(draw, alpha, fades.projected(draw, view), view.viewport.z)?;
@@ -297,7 +299,39 @@ pub(super) fn prepare(
     }
 }
 
+fn check_view(
+    camera: &ExtractedCamera,
+    view: &ExtractedView,
+    settings: &Camera3d,
+    msaa: Msaa,
+) -> Result<(), Issue> {
+    check_camera(camera, view, settings, msaa)?;
+    if view.viewport.xy() != UVec2::ZERO || camera.physical_target_size != Some(view.viewport.zw())
+    {
+        return Err(Issue::Camera);
+    }
+    Ok(())
+}
+
 impl Pool {
+    // Follow Bevy's native threaded pipeline compilation policy. A camera can
+    // stay outside the fade band forever without allocating winner pages.
+    fn prewarm(&mut self, device: &RenderDevice) {
+        if !bevy::tasks::cfg::multi_threaded!()
+            || cfg!(target_os = "macos")
+            || ProviderView::new::<Pages>(device).is_err()
+        {
+            return;
+        }
+        let slot = Arc::clone(self.pipeline.get_or_insert_default());
+        let device = device.clone();
+        bevy::tasks::AsyncComputeTaskPool::get()
+            .spawn(async move {
+                slot.get_or_init(|| pipeline(&device));
+            })
+            .detach();
+    }
+
     fn allocate(
         &mut self,
         device: &RenderDevice,
@@ -350,9 +384,12 @@ impl Pool {
         queue.write_buffer(&rows, 0, data);
         Ok((
             Pages {
+                // An immediate overlap may beat the worker. Initialise once
+                // on either thread and preserve the very first ordered frame.
                 pipeline: self
                     .pipeline
-                    .get_or_insert_with(|| pipeline(device))
+                    .get_or_insert_default()
+                    .get_or_init(|| pipeline(device))
                     .clone(),
                 strips: plan.strips,
                 regions,

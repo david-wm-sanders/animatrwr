@@ -2,7 +2,7 @@
 
 **Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Start the [approved follow-up](#stage-6--address-entry-and-overlap-costs) with DX12 pipeline prewarming. Both profiles passed [Stage 5](#stage-5-review) over `76fbedc`. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until the affected cases are rechecked.
+**Handover** — [6A](#6a--pipeline-prewarming) verified over `cff3698`. Next, trace [6B](#stage-6--address-entry-and-overlap-costs), the Ultra 4K single-fade budget refusal seen in [Stage 5](#stage-5-review). Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | Next · 6A |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A verified · 6B next |
 
 ## What we already have
 
@@ -329,10 +329,50 @@ Live allocations come from the wgpu allocator after settling. Sampled board grow
 
 ## Stage 6 — Address entry and overlap costs
 
-- [ ] **6A · First overlap** — Test prewarming the shared ordering pipeline on DX12. Measure startup and first overlap separately for both profiles. Keep winner allocations lazy and cross-check Vulkan.
+- [x] **6A · First overlap** — Test prewarming the shared ordering pipeline on DX12. Measure startup and first overlap separately for both profiles. Keep winner allocations lazy and cross-check Vulkan.
 - [ ] **6B · Ultra admission** — Trace the one-frame 4K budget refusal with and without OIT. Try reusing screen planes for one fade within the existing 3 GiB allowance.
 - [ ] **6C · Per-actor work** — Restrict High contour dispatch to padded coverage. Profile Ultra’s private passes before deciding where to reduce work. Preserve ink and glow at the edges.
 - [ ] Repeat affected Stage 5 comparisons, image checks and forced failures. Review default adoption separately for High and Ultra.
+
+### 6A — Pipeline prewarming
+
+Compare the Stage 5 lazy pipeline with a background build on the first eligible view. Use the same [startup probe](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) and [fixed ten-actor scene](../../src/plugins/viewer/tests/offscreen/colour/raster/fades.rs) for both builds. Run the Stage 5 release procedure with two partial actors. Keep the viewer opted in on both sides.
+
+- [x] Time startup from the first admitted update through the first reported complete native single view. Record its longest update. Exclude application and device creation, supervisor admission and the later grid transition.
+- [x] Measure the first overlap after warming the opaque grid. Check that the very first ordered frame submits correctly, then record steady median and p95 across 121 updates.
+- [x] Verify one pipeline per device, lazy winner allocations, unchanged overlap images and fallback recovery.
+
+**Method.** Use `cff3698` plus the two viewer test edits as the control. Save the release test executable before applying the renderer changes. Build the candidate with the same static DXC command from Stage 1. Run `cost` with cases `<high|ultra>-<1080|2160>-trial-2` and both `RWR_VIEW_PROFILE` values on Vulkan and DX12. Keep the Stage 5 budget, vanilla inputs and supervisor boundaries. Run lazy then warm and reverse the order in fresh processes. The two values in `startup` are elapsed and longest update in ms. The `timing` line retains the Stage 5 format. Compare the first overlap with the same opaque warm-up on both sides.
+
+The Stage 5 executable predates the startup probe. Rebuild the control with the probe before repeating these measurements. Local binaries and logs are under `target/gpu-benchmark/47-6a-cff3698*`.
+
+| Release viewer | SHA-256 |
+| --- | --- |
+| Lazy | `EE26BB4E38ED39D0508DAFF42A8BFD66AA6CB1D7D15B1AE3C16335D5D179083D` |
+| Prewarmed | `D74AD2FBECDC0A5CA5F427178A86C915DDFBB30E4D9A312D60D423C634A90F32` |
+
+**Lifetime.** The [renderer check](../../crates/bevy_voxel_anim/src/render/raster/fades/tests/capacity.rs) passed on High and Ultra with both APIs. Build the renderer test executable as in Stage 1 with `--features bevy/statically-linked-dxc,bevy/multi_threaded`. Run `render::raster::fades::tests::capacity::prewarm` with each profile. The unmarked camera kept an empty pipeline slot. Adding OIT to a single-fade view completed preparation with zero winner bytes. The second actor reused the prepared pipeline ID. A new device gets a fresh pool. The worker and first overlapping frame share initialisation, so an immediate overlap can still wait. Single-threaded builds, web and macOS retain the lazy route.
+
+**Timings.** Each cell shows on-demand → prewarmed in ms. Take the median of three fresh processes per build in each case (lazy first, warm first, lazy first). Entry measures the first update with two partial characters after 20 opaque updates. After 30 further updates each process measured 121 consecutive completed frames. These are host update times. Driver caches were uncontrolled.
+
+| Case | Startup | Longest startup update | First overlap | Steady median | Steady p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DX12 · High · 1080p | 381 → 404 | 132 → 132 | 74.92 → 8.37 | 6.67 → 6.73 | 7.31 → 7.40 |
+| DX12 · Ultra · 1080p | 448 → 457 | 111 → 115 | 77.79 → 8.69 | 7.04 → 6.92 | 7.68 → 7.65 |
+| DX12 · High · 4K | 419 → 452 | 144 → 140 | 89.25 → 21.50 | 16.43 → 16.36 | 16.98 → 16.96 |
+| DX12 · Ultra · 4K | 373 → 452 | 139 → 127 | 91.57 → 23.49 | 17.45 → 17.47 | 17.98 → 18.15 |
+| Vulkan · High · 1080p | 225 → 226 | 84 → 82 | 9.94 → 7.41 | 4.65 → 4.66 | 5.36 → 5.33 |
+| Vulkan · Ultra · 1080p | 255 → 248 | 109 → 98 | 9.03 → 6.82 | 4.94 → 4.95 | 5.64 → 5.72 |
+| Vulkan · High · 4K | 255 → 248 | 93 → 96 | 22.43 → 19.87 | 16.28 → 16.28 | 16.82 → 16.86 |
+| Vulkan · Ultra · 4K | 275 → 278 | 117 → 110 | 21.41 → 19.39 | 17.56 → 17.56 | 18.11 → 18.17 |
+
+**Approved.** Retain background preparation for the opt-in path. First overlap improved in every pair. Median entry fell by 67–69 ms on DX12 and 2–3 ms on Vulkan. Steady medians changed by at most 0.12 ms. This addresses a hitch and leaves 4K frame costs for 6C.
+
+DX12 startup medians rose by 8–79 ms, with the largest change on Ultra 4K. Its three paired startup times were 373 → 452, 414 → 347 and 372 → 488 ms. The first 1080p High launches also varied sharply (1,057 → 826 ms on DX12 and 587 → 541 ms on Vulkan). Vulkan’s first lazy overlap in that case took 104 ms, then 9.94 and 8.77 ms. Three runs and uncontrolled caches limit any estimate of the startup penalty. Users who never see an overlap can still pay for compilation.
+
+**Verification.** All 64 supervised processes passed both timing boundaries and process recovery. Maximum sampled board growth was 2,529 MiB. Every timed pair used the ordered route on entry. The 20 overlap captures matched their respective Stage 5 hashes. Automatic and fixed camera reversal, 4K pressure with glow, forced binding rejection and recovery passed on both profiles and APIs. High retained opaque-only F7 counts. See the `-lifetime`, `-ab`, `-ba`, `-ab2`, `-viewer` and `-pressure` run directories.
+
+`cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict renderer Clippy with and without `bevy/multi_threaded` passed. `cargo test --locked --workspace` passed 718 tests with 197 ignored by default. The supervised checks above ran separately.
 
 ## Review log
 

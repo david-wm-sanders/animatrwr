@@ -84,14 +84,18 @@ fn start_configured(external: bool, timed: bool, size: UVec2, oit_fades: bool) -
         panic!("adaptive tests require visibility-probe");
     }
     gpu_benchmark::supervision::admit(&mut app, "viewer").unwrap();
+    let startup = Instant::now();
     app.update();
     if timed {
         gpu_benchmark::supervision::admit_timing(&mut app, "viewer-captures").unwrap();
         gpu_benchmark::supervision::boundary(&mut app, "before").unwrap();
     }
     let start = Instant::now();
+    let mut longest = start.duration_since(startup);
     loop {
+        let clock = Instant::now();
         app.update();
+        longest = longest.max(clock.elapsed());
         let world = app.world_mut();
         assert!(start.elapsed().as_secs() < 60);
         if external && world.contains_resource::<ViewerStartup>() {
@@ -117,6 +121,21 @@ fn start_configured(external: bool, timed: bool, size: UVec2, oit_fades: bool) -
             "adapter {:?}",
             world.resource::<RenderAdapterInfo>().backend
         );
+        if external && !timed {
+            // Include pipeline work through the first native single-view frame.
+            // Keep the GPU supervisor handshake and the grid transition outside.
+            while !report(&app, camera).is_some_and(|r| r.complete && r.expected == 1) {
+                assert!(startup.elapsed() < Duration::from_secs(60));
+                let clock = Instant::now();
+                app.update();
+                longest = longest.max(clock.elapsed());
+            }
+            eprintln!(
+                "startup,{:.4},{:.4}",
+                startup.elapsed().as_secs_f64() * 1000.,
+                longest.as_secs_f64() * 1000.
+            );
+        }
         return (app, camera);
     }
 }

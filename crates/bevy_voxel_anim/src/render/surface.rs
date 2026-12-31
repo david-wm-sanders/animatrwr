@@ -96,6 +96,11 @@ pub(super) struct Requests(
     EntityHashMap<(Mat4, bevy::camera::primitives::Aabb)>,
 );
 impl Requests {
+    // Extraction keeps an empty entry for an enabled camera outside the fade band.
+    pub(super) fn requested(&self, camera: Entity) -> bool {
+        self.0.contains_key(&camera)
+    }
+
     pub(super) fn projected(&self, draw: Entity, view: &ExtractedView) -> URect {
         let size = view.viewport.zw();
         let full = URect::from_corners(UVec2::ZERO, size);

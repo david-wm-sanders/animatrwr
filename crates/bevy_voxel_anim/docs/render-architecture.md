@@ -171,6 +171,8 @@ The [billboard implementation](../src/render/surface.rs) supports one manual fad
 
 Use `view --graphics high --oit-fades` or `view --graphics ultra --oit-fades` for the [Plan 47 trial](../../../.agent/plans/plan_00047_multiple_fading_characters.md#stage-5--verify-and-adopt). F12 and Photographrwr use separate cameras. GPU-built indirect retains its existing dither.
 
+The first eligible camera with OIT and proximity enabled starts preparing the standalone pipeline on Bevy’s async compute pool. The worker and render thread share one device-local `OnceLock`. An immediate overlap can initialise it or wait for the worker, so the first frame still uses the ordered path. Single-threaded builds, web and macOS keep on-demand compilation. Prewarming reserves no winner buffers.
+
 1. With no participating meshes, zero or one partial actor uses the existing path. Two or more use one [provider per view](../src/render/raster/fades.rs). With [participating meshes](../../bevy_msaa_oit/README.md#what-works), even one partial actor joins the shared order.
 2. High reuses hardware attachments. Ultra reuses the depth snapshot and raw and filtered planes for multiple fades. Finish each actor’s contours and selected glow, then save the independent winners within its padded 8 × 8 tile rectangle. Each tile costs 2 KiB at four samples of eight bytes. Two glow owners can be selected independently of the number of fading actors.
 3. The [resolver](../src/render/raster/fades.wgsl) applies opacity once per surface and orders by reverse depth with main-entity rank as the tie-break. Deeper stacks replay in groups of eight. Voxel-only views draw disjoint scissored regions directly. Mixed views merge mesh fragments and voxel winners per sample.
