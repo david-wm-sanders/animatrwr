@@ -2,12 +2,12 @@
 
 **Status** — Checkpoint A approved · Stage 2 in progress · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Resume at [2B](#stage-2--integrate-the-compositor) with the [approved two-character integration](#checkpoint-a-recommendation). The viewer registers the compositor but leaves cameras opted out. [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) still applies. Keep zero and one fade on their current paths when no mesh requires shared ordering.
+**Handover** — Resume at [2C](#stage-2--integrate-the-compositor) with admission, rejection and lifetime checks for the [Ultra pair trial](#2b--ultra-pair-trial). The default viewer still exercises [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range). Keep the two-ghost reference independent. Stage 3 adds High’s hardware producer and generalises the pair.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Qualify the existing two-ghost reference](#stage-1--qualify-the-existing-two-ghost-reference) | Complete · Checkpoint A approved |
-| 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | 2A complete · 2B next |
+| 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | 2A–B complete · 2C next |
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Proposed · Checkpoint B |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Proposed · Checkpoint C |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Proposed · Checkpoint D |
@@ -100,17 +100,40 @@ Keep the existing `FragmentProvider` and `ProviderView` boundary private to this
 ## Stage 2 — Integrate the compositor
 
 - [x] **2A** — Move `bevy_msaa_oit` into production dependencies and register `MsaaOitPlugin` once in the viewer. Keep the compositor independent of voxel types. Keep standalone voxel consumers functional without requiring the host to install the plugin.
-- [ ] **2B** — Use the existing [fragment provider interface](archive/plan_00037_unified_transparency.md#5e-results) to connect one voxel provider per eligible view. Start with the verified pair behind an explicit trial selection. Keep CPU readbacks and test fixtures out of the frame loop.
+- [x] **2B** — Use the existing [fragment provider interface](archive/plan_00037_unified_transparency.md#5e-results) to connect one voxel provider per eligible view. Start with the verified pair behind an explicit trial selection. Keep CPU readbacks and test fixtures out of the frame loop.
 - [ ] **2C** — Check HDR colour, sampleable opaque depth, 4× MSAA, storage bindings, pipeline readiness and memory before taking ownership. Submit a complete view through exactly one route. Preserve ordinary rendering on rejection and report the reason. Check that removing a participant or camera releases its state.
 - [ ] **2D** — Verify standalone and mixed callbacks are mutually exclusive. Only opted-in meshes share OIT ordering. Keep non-participants on Bevy’s ordinary path and avoid duplicate draws.
 
-### 2A — Viewer registration · `d948290` + working tree
+### 2A — Viewer registration · `b8bd840`
 
 [ViewerPlugin](../../src/plugins/viewer/mod.rs) installs `MsaaOitPlugin` for both interactive and offscreen viewers unless the host already installed it. The [voxel crate](../../crates/bevy_voxel_anim/Cargo.toml) can use the provider interface in production without installing the plugin itself. Photographrwr keeps its existing host. No camera requests OIT and no mesh participates by default.
 
 - `cargo check --workspace --all-targets --locked` and `cargo fmt --all --check` passed. `cargo test --workspace --locked` passed 712 tests with 189 ignored. [Registration checks](../../src/plugins/viewer/tests.rs) cover standalone playback, a host with OIT installed and default camera opt-out across grid switches. Cargo warned that the voxel crate only consumes the new dependency in tests until 2B connects the provider.
 - Repeated the Stage 1 supervised `mixed_model_fade` checks with the debug workspace test executable on Vulkan High and Ultra. All 48 stops passed, including the two-draw fallback at X +6 and return to native rendering. Both processes recovered with no stop reason. Peak sampled board growth was 477 MiB. Logs are under `target/gpu-benchmark/47-2a-d948290/vulkan/`. DX12 and live viewer checks were deferred to provider integration.
 - Both strict Clippy commands in the [verification matrix](../../README.md#rust-and-clippy-checks) failed on existing findings in `hollowrwr`, `rwr_data`, `bevy_rwr_assets` and `rwr_catalog`. Focused `cargo clippy --locked -p bevy_msaa_oit -p bevy_voxel_anim -p animatrwr --lib --bins --tests --no-deps` completed with existing viewer and CLI warnings. None pointed at changed lines.
+
+### 2B — Ultra pair trial
+
+Working tree over `b8bd840`. The hidden session flag `--oit-pair` requires the Ultra viewer. It leaves timed benchmarks, F12, Photographrwr and saved preferences alone. To review, enter LAB BENCH with X and cross between the snowman and panda. The second command is the original control.
+
+```powershell
+cargo dev -- view soldier_snowman -a running --graphics ultra --oit-pair
+cargo dev -- view soldier_snowman -a running --graphics ultra
+```
+
+The [provider](../../crates/bevy_voxel_anim/src/render/raster/pair.rs) runs only for two visible partial actors on an eligible full-target camera. Each actor uses its own Standard pass with shared point and pose inputs. The [shader](../../crates/bevy_voxel_anim/src/render/raster/pair.wgsl) reads both independent winner pages and the actual fade uniforms. At each sample it rejects occluded winners, applies opacity once and orders by reverse depth with main-entity rank breaking ties. No extra winner copy, CPU readback or test fixture enters the live path. Without participating meshes the pair blends directly. With participating meshes it feeds the same keys into mixed ordering.
+
+**Scope.** Zero and one partial actor retain existing presentation. Three or more partial actors and two simultaneously glowing partial actors still fall back. The viewer has one selected actor. High reuses one attachment set and needs a separate retention step in Stage 3. For 2C check first-use pipeline creation, resource pressure, lost or rejected attachments, camera removal and provider transitions. A submission count alone cannot prove successful mixed presentation after a late rejection.
+
+**Verification.** `cargo test --workspace --locked` passed 714 tests with 191 ignored by default. Strict renderer Clippy passed. The [supervised sweep](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs) uses the Stage 1 setup with `RWR_VIEW_PROFILE=ultra`. Run `oit_pair_fade` and `oit_pair_overlap` separately, giving the latter a fresh `RWR_CAMERA_OUTPUT`. Repeat `mixed_model_fade` on both High and Ultra as controls.
+
+Vulkan debug passed all four runs under `target/gpu-benchmark/47-2b-b8bd840/vulkan/`. At X +6 the trial reported two partial actors composed and zero billboards. Both controls retained two ordinary draws. All 24 stops per sweep passed. The overlapping cowboy and panda used a fixed 0–200 range. With 25.82% front opacity, 16,641 interior pixels matched the linear blend of the opaque front and faded rear controls within 0.015 per channel. A 50% red pane passed the centre probe. Removing it restored the full frame byte for byte. All processes recovered, with at most 486 MiB sampled growth. These checks cover routing and selected pixels. They do not independently prove every sample winner or measure performance.
+
+**Release cross-check.** Repeated all four cases per API with the Stage 1 static-DXC release command and supervisor budget (4,864 MiB peak, 1,024 MiB resize, 2,048 MiB reserve). All eight processes passed both boundaries and recovered. Peak sampled growth was 486 MiB on Vulkan and 442 MiB on DX12. See `target/gpu-benchmark/47-2b-b8bd840-release/{vulkan,dx12}/`. Both backends reproduced the route counts, 16,641 overlap checks and exact restoration within each API.
+
+For 2D, keep the cross-backend difference visible. Comparing all 800 × 600 RGBA8 pixels in `ultra-oit_pair_overlap/captures/`, front and rear controls matched exactly. Four pixels differed in the pair and 7,259 with glass. Every difference was one 8-bit RGB step lower on DX12. Alpha matched. The cause remains unverified. Keep separate backend hashes when comparing future runs.
+
+Formatting and the locked all-target workspace check passed. Focused viewer Clippy returned to its 2A warning counts. The workspace-wide strict failures recorded in 2A remain out of scope. Interactive review is pending.
 
 ## Stage 3 — Generalise the voxel provider
 

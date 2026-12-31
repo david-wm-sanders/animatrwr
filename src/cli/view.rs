@@ -6,6 +6,10 @@ use clap::Args;
 use rwr_catalog::discovery::DiscoveryOptions;
 
 #[derive(Debug, Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent clap switches for one viewer session"
+)]
 pub(super) struct ViewArgs {
     #[command(flatten)]
     pub character: CharacterArgs,
@@ -33,6 +37,10 @@ pub(super) struct ViewArgs {
     /// Show the rotation button and enable F6.
     #[arg(long)]
     pub show_rot_cycle: bool,
+
+    /// Trial per-sample ordering for two fading actors on Ultra.
+    #[arg(long, hide = true)]
+    pub oit_pair: bool,
 
     /// Ignore the user settings file for this session.
     #[arg(long)]
@@ -68,6 +76,12 @@ impl ViewArgs {
         let requested =
             model.is_some() || self.animation.is_some() || self.time.is_some() || self.paused;
         let preferences = graphics.resolve(bevy_voxel_anim::VoxelFallback::Allow)?;
+        if self.oit_pair && !graphics.ultra() {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "--oit-pair requires --graphics ultra",
+            ));
+        }
         Ok(ViewerRequest {
             settings: Some(Box::new(settings)),
             preferences,
@@ -85,6 +99,7 @@ impl ViewArgs {
             mode: ViewerMode::Interactive {
                 window_size: self.window_size,
                 show_rot_cycle: self.show_rot_cycle,
+                oit_pair: self.oit_pair,
                 graphics: explicit,
                 vsync: self.vsync,
                 near_camera_fade: self.near_camera_fade,

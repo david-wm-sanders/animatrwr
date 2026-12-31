@@ -4,6 +4,7 @@
 pub(in crate::render) mod audit;
 mod capacity;
 mod layout;
+mod pair;
 mod pass;
 mod pipelines;
 
@@ -30,6 +31,7 @@ use bevy::{
         view::{ExtractedView, RenderVisibleEntities},
     },
 };
+use bevy_msaa_oit::{MsaaOitDiagnostics, experimental::ProviderView};
 use std::sync::atomic::Ordering::Relaxed;
 
 /// Request the Standard compute rasteriser on this perspective HDR
@@ -106,10 +108,12 @@ impl VoxelRasterReport {
 #[derive(Resource, Default)]
 struct Requests {
     cameras: EntityHashMap<bool>,
+    pairs: bevy::ecs::entity::EntityHashSet,
     budget: u64,
 }
 
 type Request = (
+    Entity,
     RenderEntity,
     &'static Projection,
     Has<crate::VoxelSurfaceOpacity>,
@@ -121,13 +125,18 @@ fn extract(
     mut requests: ResMut<Requests>,
     cameras: Extract<Query<Request, With<VoxelRasterCamera>>>,
     budget: Extract<Option<Res<VoxelRasterBudget>>>,
+    oit: Extract<Option<Res<MsaaOitDiagnostics>>>,
 ) {
     requests.budget = budget.as_deref().map_or(0, |b| b.0);
     requests.cameras.clear();
-    for (id, projection, surface, capture, scaled) in &cameras {
+    requests.pairs.clear();
+    for (main, id, projection, surface, capture, scaled) in &cameras {
         let projection =
             matches!(projection, Projection::Perspective(_)) && !(surface || capture || scaled);
         requests.cameras.insert(id, projection);
+        if projection && oit.as_ref().is_some_and(|d| d.camera(main) == Some(Ok(()))) {
+            requests.pairs.insert(id);
+        }
     }
 }
 
@@ -142,6 +151,7 @@ pub(super) struct Views {
     #[cfg(any(test, feature = "visibility-probe"))]
     capacity_override: Option<capacity::Policy>,
     pipes: Option<pipelines::Pipelines>,
+    pair_pipeline: Option<bevy::render::render_resource::RenderPipeline>,
     states: EntityHashMap<Layers>,
     routes: EntityHashMap<Result<(), Issue>>,
 }
@@ -149,6 +159,8 @@ pub(super) struct Views {
 #[derive(Default)]
 struct Layers {
     glow: Option<super::glow::Pass>,
+    // The viewer's selected actor can be either member of the pair.
+    private_glow: Option<usize>,
     passes: Vec<pass::CameraPass>,
     hidden: usize,
     partial: usize,
@@ -224,6 +236,7 @@ impl Views {
 
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    providers: Query<'w, 's, Has<pair::Pair>, With<ProviderView>>,
     selection: Res<'w, super::glow::Selection>,
     outlines: Res<'w, crate::VoxelOutlineSettings>,
     device: Res<'w, RenderDevice>,
@@ -241,7 +254,7 @@ struct Partition {
     selection: super::glow::Owners,
     rows: Vec<Character>,
     counts: Vec<u32>,
-    private: Option<(Character, u32, f32)>,
+    private: Vec<(Entity, Character, u32, f32)>,
     hidden: usize,
 }
 impl Inputs<'_, '_> {
@@ -251,6 +264,7 @@ impl Inputs<'_, '_> {
         visible: &RenderVisibleEntities,
         buffers: &BillboardBuffers,
         pose_bytes: u64,
+        pair: bool,
     ) -> Result<Partition, Issue> {
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
         // A depth tie goes to the larger packed rank. Visibility iteration
@@ -264,7 +278,7 @@ impl Inputs<'_, '_> {
             .flat_map(|f| f.factors(id))
             .collect();
         let mut hidden = 0;
-        let mut private = None;
+        let mut private = Vec::new();
         let mut selection = default();
         let mut rows = Vec::with_capacity(members.len());
         let mut counts = Vec::with_capacity(members.len());
@@ -290,10 +304,10 @@ impl Inputs<'_, '_> {
             match factors.get(&entity).copied() {
                 Some(0.) => hidden += 1,
                 Some(alpha) if alpha < 1. => {
-                    // A second intersecting partial surface requires shared ordering.
-                    if private.replace((row, count, alpha)).is_some() {
+                    if !private.is_empty() && (!pair || private.len() == 2) {
                         return Err(Issue::Subject);
                     }
+                    private.push((entity, row, count, alpha));
                     self.selection.consider(
                         &mut selection,
                         entity,
@@ -333,6 +347,8 @@ type CameraInput = (
 );
 
 fn prepare(
+    mut commands: Commands,
+    previous: Query<Entity, With<pair::Pair>>,
     requests: Res<Requests>,
     inputs: Inputs,
     mut views: ResMut<Views>,
@@ -341,9 +357,7 @@ fn prepare(
 ) {
     let views = &mut *views;
     views.routes.clear();
-    if requests.cameras.is_empty() {
-        // The last marker may have disappeared since extraction last frame.
-        views.states.clear();
+    if requests.cameras.is_empty() && views.states.is_empty() && previous.is_empty() {
         return;
     }
     // Keep *all* outgoing resources charged through the last admission,
@@ -369,8 +383,33 @@ fn prepare(
         let Ok(camera) = cameras.get(id) else {
             continue;
         };
+        // Leave another producer's provider untouched. A continuing pair
+        // reuses its registration while its winner buffers can change.
+        let provider = inputs.providers.get(id).ok();
+        let pair = requests.pairs.contains(&id) && provider != Some(false);
         let result = if *p {
-            views.select(&inputs, camera, &limits, requests.budget, &mut reserved)
+            views
+                .select(
+                    &inputs,
+                    camera,
+                    &limits,
+                    requests.budget,
+                    &mut reserved,
+                    pair,
+                )
+                .and_then(|()| {
+                    if views.states[&id].partial == 2 && provider.is_none() {
+                        let provider = ProviderView::new::<pair::Pair>(&inputs.device)
+                            .map_err(|_| Issue::Binding)?;
+                        let pipeline = views
+                            .pair_pipeline
+                            .get_or_insert_with(|| pair::pipeline(&inputs.device));
+                        commands
+                            .entity(id)
+                            .insert((pair::Pair(pipeline.clone()), provider));
+                    }
+                    Ok(())
+                })
         } else {
             Err(Issue::Camera)
         };
@@ -379,6 +418,11 @@ fn prepare(
     views
         .states
         .retain(|id, _| views.routes.get(id) == Some(&Ok(())));
+    for id in &previous {
+        if views.active(id).is_none_or(|layers| layers.partial != 2) {
+            commands.entity(id).remove::<(pair::Pair, ProviderView)>();
+        }
+    }
 }
 
 fn check_device(
@@ -431,6 +475,7 @@ impl Views {
         limits: &WgpuLimits,
         budget: u64,
         reserved: &mut Vec<layout::Reservation>,
+        pair: bool,
     ) -> Result<(), Issue> {
         check_camera(camera, view, settings, *msaa)?;
         let device = &inputs.device;
@@ -463,25 +508,16 @@ impl Views {
             .get(&buffers.poses)
             .ok_or(Issue::Pending)?
             .buffer;
-        let batch = inputs.partition(id, visible, buffers, poses.size())?;
+        let batch = inputs.partition(id, visible, buffers, poses.size(), pair)?;
         let selection = capture.map_or(batch.selection, |photo| {
             super::glow::Owners::photograph(photo, 0)
         });
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
         let layers = self.states.entry(id).or_default();
-        if adaptive && batch.rows.is_empty() && batch.private.is_some() && layers.passes.len() == 2
-        {
-            layers.passes.swap(0, 1);
-        }
-        layers.hidden = batch.hidden;
-        layers.partial = usize::from(batch.private.is_some());
-        let opaque = (!batch.rows.is_empty()).then_some((batch.rows, batch.counts, None));
-        let fading = batch
-            .private
-            .map(|(row, count, alpha)| (vec![row], vec![count], Some(alpha)));
+        layers.begin(&batch, view, camera, adaptive)?;
         let mut used = 0;
-        for (i, (rows, counts, alpha)) in opaque.into_iter().chain(fading).enumerate() {
+        for (i, (rows, counts, alpha)) in batch.passes().enumerate() {
             let fade = alpha.is_some();
             let mut layout =
                 layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
@@ -539,7 +575,56 @@ impl Views {
     }
 }
 
+impl Partition {
+    fn passes(self) -> impl Iterator<Item = (Vec<Character>, Vec<u32>, Option<f32>)> {
+        let opaque = (!self.rows.is_empty()).then_some((self.rows, self.counts, None));
+        let fading = self
+            .private
+            .into_iter()
+            .map(|(_, row, count, alpha)| (vec![row], vec![count], Some(alpha)));
+        opaque.into_iter().chain(fading)
+    }
+}
+
 impl Layers {
+    fn begin(
+        &mut self,
+        batch: &Partition,
+        view: &ExtractedView,
+        camera: &ExtractedCamera,
+        adaptive: bool,
+    ) -> Result<(), Issue> {
+        if batch.private.len() == 2
+            && (view.viewport.xy() != UVec2::ZERO
+                || camera.physical_target_size != Some(view.viewport.zw()))
+        {
+            return Err(Issue::Camera);
+        }
+        // Keep the private scratch at the front when the opaque batch disappears.
+        if adaptive
+            && batch.rows.is_empty()
+            && !batch.private.is_empty()
+            && self.passes.len() >= 2
+            && self.passes[0].feedback.as_ref().is_some_and(|f| !f.fade)
+        {
+            self.passes.rotate_left(1);
+        }
+        self.hidden = batch.hidden;
+        self.partial = batch.private.len();
+        // The viewer has one selected actor. A host with two separate
+        // fading glows needs a field per page before using this trial.
+        let mut glowing = batch
+            .private
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(id, ..))| batch.selection.fades(id).then_some(i));
+        self.private_glow = glowing.next();
+        if glowing.next().is_some() {
+            return Err(Issue::Subject);
+        }
+        Ok(())
+    }
+
     fn select_glow(
         &mut self,
         inputs: &Inputs,

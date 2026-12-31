@@ -133,6 +133,13 @@ enum Subject {
 pub(super) struct Owners([Option<Owner>; 2]);
 
 impl Owners {
+    pub(super) fn fades(self, draw: Entity) -> bool {
+        self.0.into_iter().flatten().any(|owner| {
+            matches!(owner.source, Subject::Live(id) if id == draw)
+                && matches!(owner.surface, Surface::Fading(_))
+        })
+    }
+
     // Match the two high bits of the Standard depth word. Assign these
     // before clipping fields so a surviving second owner keeps its tag.
     const TAGS: [u32; 2] = [1 << 30, 2 << 30];

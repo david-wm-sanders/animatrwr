@@ -223,6 +223,7 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: None,
                 show_rot_cycle: false,
+                oit_pair: false,
                 graphics: None,
                 vsync: None,
                 near_camera_fade: None,
@@ -250,11 +251,24 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: Some((800, 600)),
                 show_rot_cycle: true,
+                oit_pair: false,
                 graphics: None,
                 vsync: None,
                 near_camera_fade: None,
             }
         );
+    }
+}
+
+#[test]
+fn pair_trial_is_exclusive_to_the_ultra_viewer() {
+    let request = viewer("view --graphics ultra --oit-pair");
+    assert!(matches!(
+        request.mode,
+        ViewerMode::Interactive { oit_pair: true, .. }
+    ));
+    for args in ["view --graphics high", "benchmark --graphics ultra"] {
+        assert!(parse_from(format!("animatrwr {args} --oit-pair").split_whitespace()).is_err());
     }
 }
 

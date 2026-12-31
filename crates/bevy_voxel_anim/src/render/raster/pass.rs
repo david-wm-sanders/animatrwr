@@ -317,7 +317,8 @@ pub(super) fn compose(
     for (index, camera) in layers.passes.iter().enumerate() {
         camera.rasterise(&device, depth, &mut ctx);
         // A lone private surface is pass zero. Use the partition, not the index alone.
-        let private = index >= layers.passes.len() - layers.partial;
+        let first_private = layers.passes.len() - layers.partial;
+        let private = index >= first_private;
         let halos = |ctx: &mut RenderContext| {
             if let Some(glow) = &layers.glow {
                 let source = crate::render::glow::Source::Raster(&camera.buffers[&Slot::Raw]);
@@ -332,7 +333,14 @@ pub(super) fn compose(
             }
         };
         if private {
-            halos(&mut ctx);
+            if layers.private_glow == Some(index - first_private) {
+                halos(&mut ctx);
+            }
+            // The OIT callback consumes both pages after the main pass.
+            // It alone records their contribution to the submission report.
+            if layers.partial == 2 {
+                continue;
+            }
         }
         let pipeline = &camera.ready.present;
         let group = camera.bind(

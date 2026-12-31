@@ -41,6 +41,7 @@ enum ViewerMode {
     Interactive {
         window_size: Option<(u32, u32)>,
         show_rot_cycle: bool,
+        oit_pair: bool,
         graphics: Option<GraphicsProfile>,
         vsync: Option<bool>,
         near_camera_fade: Option<bool>,
@@ -274,6 +275,9 @@ fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), Selectio
     // The resolved Ultra profile opts the viewer camera into rasterisation.
     if request.ultra {
         app.insert_resource(animatrwr::plugins::ULTRA_RASTER_BUDGET);
+        if matches!(request.mode, ViewerMode::Interactive { oit_pair: true, .. }) {
+            app.insert_resource(animatrwr::plugins::viewer::OitPairTrial);
+        }
     }
     if let Some(startup) = &request.startup {
         app.insert_resource(startup.clone());
@@ -391,6 +395,7 @@ mod tests {
         let interactive = |window_size| ViewerMode::Interactive {
             window_size,
             show_rot_cycle: false,
+            oit_pair: false,
             graphics: None,
             vsync: None,
             near_camera_fade: None,

@@ -15,7 +15,13 @@ fn start_view(external: bool, timed: bool) -> (App, Entity) {
     start_sized(external, timed, SIZE)
 }
 fn start_sized(external: bool, timed: bool, size: UVec2) -> (App, Entity) {
+    start_configured(external, timed, size, false)
+}
+fn start_configured(external: bool, timed: bool, size: UVec2, oit_pair: bool) -> (App, Entity) {
     let mut app = App::new();
+    if oit_pair {
+        app.insert_resource(crate::plugins::viewer::OitPairTrial);
+    }
     if external {
         let root = PathBuf::from(env::var_os("RWR_DIR").expect("set RWR_DIR"));
         rwr_catalog::integration::configure_rwr_source(&mut app, Some(&root));
@@ -509,8 +515,11 @@ fn pair() -> (App, Entity, Entity, Entity) {
 }
 
 fn pair_with(subject: &str) -> (App, Entity, Entity, Entity) {
+    arrange_pair(subject, host(true))
+}
+
+fn arrange_pair(subject: &str, (mut app, cam): (App, Entity)) -> (App, Entity, Entity, Entity) {
     use bevy_voxel_anim::SkinnedUniforms;
-    let (mut app, cam) = host(true);
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
     app.world_mut().write_message(ToggleGrid);
     for _ in 0..20 {

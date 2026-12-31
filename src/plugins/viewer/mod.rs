@@ -29,6 +29,11 @@ pub use stress_test::ToggleGrid;
 #[derive(Resource)]
 pub struct ShowRotationCycle;
 
+/// Session-only trial for two simultaneous camera fades on Ultra.
+#[doc(hidden)]
+#[derive(Resource)]
+pub struct OitPairTrial;
+
 /// Viewer preferences for the controls panel and skeleton overlay.
 #[derive(Resource)]
 pub struct AnimationViewer {
