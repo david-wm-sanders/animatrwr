@@ -14,7 +14,7 @@ use bevy::shader::ShaderCacheError;
 pub(super) enum Slot {
     Rect,
     Opacity,
-    DrawSize,
+    ContourRect,
     Table,
     Ranges,
     Sources,
@@ -44,7 +44,7 @@ impl Slot {
 }
 
 use Slot::{
-    Centres, Cursors, Depth, Draw, DrawSize, Headers, Ids, Jobs, Output, Paint, Points, Poses,
+    Centres, ContourRect, Cursors, Depth, Draw, Headers, Ids, Jobs, Output, Paint, Points, Poses,
     Ranges, Raw, Records, Rect, Region, Scene, Sources, Status, Sums, Table,
 };
 
@@ -116,6 +116,17 @@ pub(super) struct Ready {
     pub bindings: &'static [Entry],
 }
 
+impl Ready {
+    pub fn set_contour_extent(&mut self, extent: UVec2) {
+        // The final compute stage filters four samples per 16 × 16 block.
+        let Some((_, bindings, groups)) = self.stages.last_mut() else {
+            unreachable!("Every Ultra pipeline ends with the contour stage");
+        };
+        debug_assert!(bindings[0].1 == Slot::ContourRect);
+        *groups = extent.map(|n| n.div_ceil(16)).extend(4);
+    }
+}
+
 const PROJECT: &[Entry] = &[
     (0, Table, Read),
     (19, Ranges, Read),
@@ -136,7 +147,7 @@ const SHADE: &[Entry] = &[
     (17, Scene, Read),
 ];
 const CONTOUR: &[Entry] = &[
-    (0, DrawSize, Uniform),
+    (0, ContourRect, Uniform),
     (1, Sources, Read),
     (3, Paint, Read),
     (4, Raw, Read),

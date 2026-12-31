@@ -39,7 +39,7 @@ fn standard_coverage_preserves_unclaimed_colour_and_depth() {
         let size = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
             label: None,
             usage: BufferUsages::UNIFORM,
-            contents: bytemuck::bytes_of(&[16u32, 16]),
+            contents: bytemuck::bytes_of(&[0u32, 0, 16, 16]),
         });
         let mut hits = [[0u32; 2]; 1024];
         // One foreground point, a rear body two pixels to its right, then two

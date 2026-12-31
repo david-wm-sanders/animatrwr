@@ -144,6 +144,12 @@ impl Cloud {
             None,
         );
 
+        self.pass.prepare_contours(
+            queue,
+            view.viewport,
+            URect::from_corners(UVec2::ZERO, EXTENT),
+        );
+
         // Expand the projected bounds for Standard contours. A near-plane
         // intersection must still include the whole camera.
         let camera = culling::Camera {

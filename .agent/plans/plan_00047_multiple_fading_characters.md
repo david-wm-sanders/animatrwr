@@ -2,7 +2,7 @@
 
 **Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — [6C](#6c--per-actor-work) accepted. Start [6C.1](#6c1--ultra-private-contours) with High’s bounded dispatch as the reference. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
+**Handover** — [6C.1](#6c1--ultra-private-contours) verified over `468c62a`. Review bounded Ultra contours and whether to investigate private shading next. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–C retained · 6C.1 next |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–C retained · 6C.1 ready for review |
 
 ## What we already have
 
@@ -332,7 +332,7 @@ Live allocations come from the wgpu allocator after settling. Sampled board grow
 - [x] **6A · First overlap** — Test prewarming the shared ordering pipeline on DX12. Measure startup and first overlap separately for both profiles. Keep winner allocations lazy and cross-check Vulkan.
 - [x] **6B · Ultra admission** — Trace the one-frame 4K budget refusal with and without OIT. Try reusing screen planes for one fade within the existing 3 GiB allowance.
 - [x] **6C · Per-actor work** — Restrict High contour dispatch to padded coverage. Profile Ultra’s private passes before deciding where to reduce work. Preserve ink and glow at the edges.
-- [ ] **6C.1 · Ultra private contours** — Compare bounded and full dispatch before changing any other stage.
+- [x] **6C.1 · Ultra private contours** — Compare bounded and full dispatch before changing any other stage.
 - [ ] Repeat affected Stage 5 comparisons, image checks and forced failures. Review default adoption separately for High and Ultra.
 
 ### 6A — Pipeline prewarming
@@ -457,9 +457,51 @@ At 4K the other private stages took 0.138–0.191 ms for depth snapshots, 0.010�
 
 ### 6C.1 — Ultra private contours
 
-- [ ] Bound each private contour pass and solo draw. Include every glow reader, preserve the full-view fallback and leave all other passes unchanged.
-- [ ] Check edge coverage, captures, overlap, replay and pressure against the full dispatch reference on both APIs.
-- [ ] Repeat the matched 6C timings for Ultra and profile the private stages separately. Review the result before changing defaults.
+- [x] Bound each private contour pass and solo draw. Include every glow reader, preserve the full-view fallback and leave all other passes unchanged.
+- [x] Check edge coverage, captures, overlap, replay and pressure against the full dispatch reference on both APIs.
+- [x] Repeat the matched 6C timings for Ultra and profile the private stages separately. Review the result before changing defaults.
+
+**Implementation over `468c62a`.** Both renderers share the [private contour bounds](../../crates/bevy_voxel_anim/src/render/standard.rs) and [shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl). Ultra supplies a 16-byte uniform per pass, up from eight bytes. Only the final contour workgroup count and solo draw scissor shrink. Use viewport-local workgroup origins for sampling and target coordinates for the scissor. The opaque pass, snapshot, shading, shared screen allocation, tile lists and recovery policy stay unchanged. A solo fade supports an offset viewport. The multi-actor OIT trial still requires the entire target.
+
+**GPU stages.** Repeat the 6C `profile_fades` probe. The columns show the first and second private actors in submission order, in ms. Opaque work remains full-view. Each timestamp interval is measured separately from the wall-clock series.
+
+| API · size | Opaque total | Private total | Contours | Shading | Depth snapshot |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan · 1080p | 1.041 | 0.338 / 0.352 | 0.020 / 0.032 | 0.184 / 0.187 | 0.089 / 0.089 |
+| DX12 · 1080p | 0.965 | 0.258 / 0.294 | 0.024 / 0.037 | 0.168 / 0.187 | 0.025 / 0.028 |
+| Vulkan · 4K | 3.965 | 0.979 / 1.086 | 0.078 / 0.173 | 0.619 / 0.628 | 0.175 / 0.174 |
+| DX12 · 4K | 3.909 | 0.921 / 1.029 | 0.085 / 0.180 | 0.599 / 0.603 | 0.138 / 0.145 |
+
+**Renderer checks.** Across both APIs, `verify_windows` matched full dispatch in all 20 High and Ultra comparisons. This includes both glow owners at opposite edges and an Ultra solo fade in a 489 × 273 viewport starting at (13, 7). Ultra’s 15-position sweep matched the Stage 5 digest on each API. All 38 Ultra stack comparisons passed. The standalone coverage block, forced tile recovery and independent two-ghost reference also passed on both APIs.
+
+**Offscreen cost.** Repeat the [6C protocol](#6c--per-actor-work) with `ultra-{1080,2160}-trial-{1,2,9}` on the same RTX 5070 Ti. Before is the saved 6C release viewer (SHA-256 prefix `0A801E79A499`), after is the 6C.1 viewer (`27B776F421C6`). Each value averages two process medians or p95s in ms, with 121 settled updates per process and order reversed for the repeat. Both run orders improved every median. With one fade at 1080p on Vulkan, p95 rose from 4.15 to 4.41 ms in the first pair and fell from 4.43 to 4.02 ms in the second. Treat that small difference as inconclusive.
+
+| API · size | Fades | Median before → after | p95 before → after |
+| --- | ---: | ---: | ---: |
+| Vulkan · 1080p | 1 | 3.70 → 3.53 | 4.29 → 4.22 |
+| Vulkan · 1080p | 2 | 4.69 → 4.33 | 5.38 → 5.03 |
+| Vulkan · 1080p | 9 | 9.71 → 7.95 | 10.47 → 8.90 |
+| Vulkan · 4K | 1 | 12.44 → 8.84 | 13.26 → 9.72 |
+| Vulkan · 4K | 2 | 17.45 → 10.89 | 18.16 → 11.80 |
+| Vulkan · 4K | 9 | 48.54 → 19.60 | 51.04 → 20.43 |
+| DX12 · 1080p | 1 | 5.29 → 4.50 | 6.06 → 5.24 |
+| DX12 · 1080p | 2 | 6.86 → 5.31 | 7.67 → 6.24 |
+| DX12 · 1080p | 9 | 15.56 → 8.12 | 16.58 → 9.16 |
+| DX12 · 4K | 1 | 12.63 → 9.06 | 13.61 → 9.99 |
+| DX12 · 4K | 2 | 17.10 → 10.56 | 18.19 → 11.39 |
+| DX12 · 4K | 9 | 47.23 → 18.61 | 48.15 → 19.68 |
+
+These timings cover one fixed scene. The 4K nine-fade stress case still exceeds 16.67 ms. A character covering the entire viewport will still pay the full contour cost. The change does not reduce the allocated screen buffers or lift the winner storage limit.
+
+**Verification.** All 80 supervised processes passed both boundaries and recovery under `target/gpu-benchmark/47-6c1-468c62a-*`. All 20 overlap images on High and Ultra matched Stage 5 byte for byte. All four 4K solo captures with glow matched the 6B hashes, with and without OIT. The 4K zoom forced binding refusal and restored ordered rendering on both APIs. Formatting, locked workspace checks, strict renderer Clippy and `cargo test --locked --workspace -j 2` passed (719 passed, 200 ignored by default). Interactive review remains separate.
+
+**Recommendation.** Retain bounded Ultra contours and keep multiple fades opt-in. Measure private shading next before deciding whether to extend the optimisation to more stages.
+
+**Further candidates in priority order**
+
+1. Bound private sample shading to 8 × 8 tiles covering the contour window plus its four-pixel read border. Shading now takes about 0.6 ms per 4K private actor in this probe. Keep global tile addresses and test the regional and overflow paths. A full-view fallback remains necessary when the projection is uncertain.
+2. Take one depth snapshot for all private actors in the same view after opaque presentation. The opaque draw can change scene depth, so its earlier snapshot cannot serve that purpose. Neither private blends nor glow write depth. Verify the first private actor still takes a snapshot when the opaque batch is empty. Expect no saving for a single fade.
+3. Profile [winner copies](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) and the [ordering shader](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) separately. Narrow pages currently copy one tile row per command. Consider writing directly into compact pages if copying is expensive, preserving both glow readers. For mostly disjoint actors, measure skipping unrelated actors per band or tile before paying to build lists. Preserve stable tie order and deep replay.
 
 ## Review log
 

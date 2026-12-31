@@ -51,7 +51,7 @@ pub(super) struct CameraPass {
     pub frozen_records: bool,
     pub reservation: Reservation,
     pub composed: AtomicU32,
-    rect: UVec4,
+    scissor: URect,
     pub(super) buffers: HashMap<Slot, Buffer>,
     pub(super) ready: Ready,
     pub(super) feedback: Option<Feedback>,
@@ -76,7 +76,7 @@ impl CameraPass {
         feedback: Option<Feedback>,
         planes: Option<&Self>,
     ) -> Self {
-        use Slot::{Draw, DrawSize, Points, Poses, Rect};
+        use Slot::{ContourRect, Draw, Points, Poses, Rect};
         let [points, poses] = inputs;
         let mut buffers = HashMap::new();
         buffers.insert(Points, points);
@@ -88,7 +88,8 @@ impl CameraPass {
                 continue;
             }
             // Queue-written inputs and per-pass feedback must remain unique.
-            // Snapshot, shading and contours write every tile in command order.
+            // Each pass refreshes the pixels its consumers read before
+            // these planes are reused for the next surface.
             if slot.shared_plane()
                 && let Some(owner) = planes
             {
@@ -97,7 +98,7 @@ impl CameraPass {
                 buffers.insert(slot, buffer.clone());
                 continue;
             }
-            let usage = if matches!(slot, Draw | Rect | DrawSize | Slot::Opacity) {
+            let usage = if matches!(slot, Draw | Rect | ContourRect | Slot::Opacity) {
                 BufferUsages::UNIFORM
             } else {
                 BufferUsages::STORAGE
@@ -144,9 +145,25 @@ impl CameraPass {
             feedback,
             buffers,
             ready,
-            rect: UVec4::ZERO,
+            scissor: URect::default(),
             composed: default(),
         }
+    }
+
+    pub fn prepare_contours(&mut self, queue: &RenderQueue, viewport: UVec4, rect: URect) {
+        let params = crate::render::standard::contour_params(rect, viewport.zw());
+        queue.write_buffer(
+            &self.buffers[&Slot::ContourRect],
+            0,
+            bytemuck::bytes_of(&params),
+        );
+        self.ready.set_contour_extent(rect.size());
+        // Snapshot and presentation uniforms still describe the full viewport.
+        // Exclude stale pixels left by earlier surfaces from the solo blend.
+        self.scissor = URect {
+            min: viewport.xy() + rect.min,
+            max: viewport.xy() + rect.max,
+        };
     }
 
     pub fn prepare_opacity(&self, queue: &RenderQueue, alpha: Option<f32>) {
@@ -165,7 +182,6 @@ impl CameraPass {
         outlines: crate::VoxelOutlineSettings,
         selection: Option<crate::render::glow::Owners>,
     ) {
-        self.rect = view.viewport;
         let layout = self.reservation.layout;
         let camera = view.world_from_view.compute_transform();
         let mut table = Vec::with_capacity(rows.len());
@@ -184,7 +200,7 @@ impl CameraPass {
             let draw = Draw {
                 clip_from_world: view.clip_from_view * camera.to_matrix().inverse(),
                 world_from_local: world,
-                size: self.rect.zw(),
+                size: view.viewport.zw(),
                 point_start: row.point_offset,
                 centre_start: first,
                 count,
@@ -215,8 +231,7 @@ impl CameraPass {
         }
         let region = [0, 0, layout.tiles.x, layout.tiles.y, 0, 0, layout.points, 0];
         let write = |slot, bytes| queue.write_buffer(&self.buffers[&slot], 0, bytes);
-        write(Slot::Rect, bytemuck::bytes_of(&self.rect));
-        write(Slot::DrawSize, bytemuck::bytes_of(&table[0].size));
+        write(Slot::Rect, bytemuck::bytes_of(&view.viewport));
         // Shading uses only the viewport of the first draw. Projection
         // uses the entire table and one range per 128-point workgroup.
         write(Slot::Draw, bytemuck::bytes_of(&table[0]));
@@ -369,8 +384,8 @@ pub(super) fn compose(
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });
-        let [x, y, w, h] = camera.rect.to_array();
-        pass.set_scissor_rect(x, y, w, h);
+        let rect = camera.scissor;
+        pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);

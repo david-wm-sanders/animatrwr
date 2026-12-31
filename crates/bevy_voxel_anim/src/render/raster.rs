@@ -135,6 +135,8 @@ fn extract(
 #[derive(Resource, Default)]
 pub(super) struct Views {
     #[cfg(test)]
+    full_private: bool,
+    #[cfg(test)]
     test_group_limit: Option<u32>,
     #[cfg(test)]
     test_routing: Option<&'static [&'static str]>,
@@ -542,7 +544,10 @@ impl Views {
             used += 1;
         }
         layers.passes.truncate(used);
-        layers.select_glow(inputs, view, selection);
+        let bounds = inputs.fades.as_deref();
+        #[cfg(test)]
+        let bounds = bounds.filter(|_| !self.full_private);
+        layers.prepare_contours(inputs, view, selection, bounds);
         Ok(())
     }
 }
@@ -575,11 +580,12 @@ impl Layers {
         self.private_ids.extend(batch.private.iter().map(|p| p.0));
     }
 
-    fn select_glow(
+    fn prepare_contours(
         &mut self,
         inputs: &Inputs,
         view: &ExtractedView,
         selection: super::glow::Owners,
+        bounds: Option<&super::surface::Requests>,
     ) {
         self.glow = inputs.selection.prepare(
             self.glow.take(),
@@ -590,6 +596,18 @@ impl Layers {
         );
         if let Some(glow) = &mut self.glow {
             glow.order(self.private_ids.iter().copied());
+        }
+        let full = URect::from_corners(UVec2::ZERO, view.viewport.zw());
+        let first_private = self.passes.len() - self.partial;
+        let (opaque, private) = self.passes.split_at_mut(first_private);
+        for pass in opaque {
+            pass.prepare_contours(&inputs.queue, view.viewport, full);
+        }
+        for (pass, &draw) in private.iter_mut().zip(&self.private_ids) {
+            let rect = bounds.map_or(full, |fades| {
+                super::standard::private_contours(view, draw, fades, self.glow.as_ref())
+            });
+            pass.prepare_contours(&inputs.queue, view.viewport, rect);
         }
     }
 

@@ -214,11 +214,12 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
                 if standard.full_private {
                     return URect::from_corners(UVec2::ZERO, extracted.viewport.zw());
                 }
-                let rect = input.fades.projected(*draw, extracted);
-                camera
-                    .glow
-                    .as_ref()
-                    .map_or(rect, |g| g.ink_region(*draw, rect))
+                crate::render::standard::private_contours(
+                    extracted,
+                    *draw,
+                    &input.fades,
+                    camera.glow.as_ref(),
+                )
             });
             scratch.windows(regions, &input.device, &input.queue);
         }

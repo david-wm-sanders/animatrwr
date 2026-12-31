@@ -108,7 +108,7 @@ impl Layout {
 
     pub fn buffers(self, size: UVec2) -> [(Slot, u64); 20] {
         use Slot::{
-            Centres, Cursors, Draw, DrawSize, Headers, Ids, Jobs, Output, Paint, Ranges, Raw,
+            Centres, ContourRect, Cursors, Draw, Headers, Ids, Jobs, Output, Paint, Ranges, Raw,
             Records, Rect, Region, Scene, Sources, Status, Sums, Table,
         };
         let n = u64::from(self.points);
@@ -118,7 +118,7 @@ impl Layout {
         [
             (Rect, 16),
             (Slot::Opacity, 4),
-            (DrawSize, 8),
+            (ContourRect, 16),
             (Draw, 208),
             (Region, 32),
             (Paint, u64::from(self.actors) * 20),

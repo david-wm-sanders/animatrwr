@@ -115,15 +115,6 @@ struct Window {
     params: Buffer,
 }
 
-// Outward rounding covers every 8 px tile copied into the OIT pages.
-// Clip only the final group to the viewport for hardware presentation.
-fn aligned(rect: URect, size: UVec2) -> URect {
-    URect {
-        min: rect.min / 16 * 16,
-        max: rect.max.map(|n| n.div_ceil(16) * 16).min(size),
-    }
-}
-
 pub(super) struct Scratch {
     pub size: UVec2,
     private: Vec<Window>,
@@ -185,9 +176,8 @@ impl Scratch {
         // All draws share one submission. Keep one origin per dispatch so
         // later writes cannot change the origin used by an earlier draw.
         self.private.truncate(regions.len());
-        for (i, region) in regions.enumerate() {
-            let rect = aligned(region, self.size);
-            let params = UVec4::new(rect.min.x / 16, rect.min.y / 16, self.size.x, self.size.y);
+        for (i, rect) in regions.enumerate() {
+            let params = crate::render::standard::contour_params(rect, self.size);
             if let Some(window) = self.private.get_mut(i) {
                 if window.rect.min != rect.min {
                     queue.write_buffer(&window.params, 0, bytemuck::bytes_of(&params));
@@ -322,20 +312,5 @@ impl Scratch {
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
-    }
-}
-
-#[test]
-fn private_windows_cover_complete_tiles_up_to_the_view_edge() {
-    let size = UVec2::new(333, 195);
-    for (input, expected) in [
-        (URect::new(31, 17, 65, 48), URect::new(16, 16, 80, 48)),
-        (
-            URect::new(322, 177, 331, 194),
-            URect::new(320, 176, 333, 195),
-        ),
-        (URect::new(0, 0, 333, 195), URect::new(0, 0, 333, 195)),
-    ] {
-        assert_eq!(aligned(input, size), expected);
     }
 }

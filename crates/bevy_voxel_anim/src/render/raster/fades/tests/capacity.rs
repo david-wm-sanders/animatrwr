@@ -47,13 +47,14 @@ fn crowd(app: &mut App, count: usize) -> Vec<Entity> {
 }
 
 #[test]
-#[ignore = "Supervised High windowed contours against full-view ink at the viewport edges"]
+#[ignore = "Supervised High and Ultra contours against full-view ink at the viewport edges"]
 fn verify_windows() {
     use crate::{VoxelSelectionGlow, render::indirect::standard::Standard};
 
     let mut app = setup();
     supervision::admit(&mut app, "edges").unwrap();
     let cam = camera(&mut app, 0, UVec2::new(512, 287));
+    let ultra = app.world().get::<VoxelRasterCamera>(cam).is_some();
     let [a, b]: [Entity; 2] = crowd(&mut app, 2).try_into().unwrap();
     wait(&mut app, cam, 2, false);
     let centre = app.world().get::<Transform>(a).unwrap().translation;
@@ -75,6 +76,12 @@ fn verify_windows() {
         (65., 0., 1),
         (-65., 0., 1),
     ] {
+        if ultra && count == 1 {
+            // OIT requires the entire target. A solo pass also supports
+            // a viewport offset that isn't a multiple of the group size.
+            app.world_mut().get_mut::<Camera>(cam).unwrap().viewport =
+                Some(viewport(13, 7, 489, 273));
+        }
         app.world_mut().get_mut::<Transform>(a).unwrap().translation = centre + Vec3::new(x, y, 0.);
         let offset = if count == 1 {
             Vec3::Z * -250.
@@ -83,16 +90,20 @@ fn verify_windows() {
         };
         app.world_mut().get_mut::<Transform>(b).unwrap().translation = centre + offset;
         let mut capture = |full| {
-            app.sub_app_mut(RenderApp)
-                .world_mut()
-                .resource_mut::<Standard>()
-                .full_private = full;
+            let render = app.sub_app_mut(RenderApp).world_mut();
+            if ultra {
+                render
+                    .resource_mut::<crate::render::raster::Views>()
+                    .full_private = full;
+            } else {
+                render.resource_mut::<Standard>().full_private = full;
+            }
             wait(&mut app, cam, count, false);
             screenshot(&mut app, cam)
         };
         assert!(
             capture(true) == capture(false),
-            "High differs at {x},{y} with {count} fades"
+            "Windowed ink differs at {x},{y} with {count} fades"
         );
     }
     supervision::boundary(&mut app, "after").unwrap();
