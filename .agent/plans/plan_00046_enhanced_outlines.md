@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [6C](#6c-results) complete at `12c8f8f`. Recommend keeping the current scissors and wide C2. Review before [6D](#6d--regression-checks-and-adoption). The cost of an empty 4K pass warrants a separate MSAA resolve experiment. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
+**Handover** — [6C](#6c-results) complete. Start [6C.1A](#6c1--deferred-msaa-resolve) with the empty-pass control from `c7f9dfd`. Keep wide C2 and the current scissors fixed. Review resolve timing and image parity before [6D](#6d--regression-checks-and-adoption). Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -16,6 +16,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | 6A | [Production blending and disabled baseline](#6a--production-blending-and-disabled-baseline) | Complete · Proceed to 6B |
 | 6B | [Active effects](#6b--active-effects) | Complete · [Results](#6b-results) |
 | 6C | [Optimisation and recovery](#6c--optimisation-and-recovery) | Complete · [Results](#6c-results) |
+| 6C.1 | [Deferred MSAA resolve](#6c1--deferred-msaa-resolve) | Next · Start with A |
 | 6D | [Regression checks and adoption](#6d--regression-checks-and-adoption) | Pending · Checkpoint C |
 
 ## Stage 1 — Recover the visual reference
@@ -659,6 +660,17 @@ All four concurrent `f12_glow_reference` tests kept the live viewer active while
 
 **Recommendation** — Keep the existing per-owner rectangles and wide C2. No production change was needed for this stage. The empty-pass control measures a substantial fixed cost but does not identify its cause.
 
+### 6C.1 — Deferred MSAA resolve
+
+The [6C full-grid control](#6c-results) spent 86–92 µs in an empty 4K glow pass. Bevy 0.20.1’s `ViewTarget::get_color_attachment` supplies a resolve target for MSAA. How much of that time goes towards producing a single-sample image that the next pass immediately replaces?
+
+- [ ] **A · Isolate the resolve.** Repeat the [empty-pass experiment](#6c-method) on High and Ultra, Vulkan and DX12. Alternate the current attachment with the same attachment using `resolve_target = None`. Keep the 4× RGBA16F view, load/store operations, depth, bindings and zero draws identical. Start at 4K and check resolution scaling at 1080p. Record GPU median, p95 and repeat variation. An empty pass may be optimised away. Confirm any apparent saving with real draws.
+- [ ] **B · Defer intermediate resolves.** Trace [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) and [glow presentation](../../crates/bevy_voxel_anim/src/render/glow.rs) per view. Identify the next reader of resolved colour. In an isolated prototype, skip a resolve only when a later pass will load the same stored multisample colour and resolve it before that reader. Base this decision on passes ready to run. Preserve the final resolve and retain the current behaviour whenever the next pass is uncertain.
+- [ ] **C · Verify correctness and recovery.** Compare decoded RGBA against the approved controls for no glow, one owner, overlapping owners and private fades with and without glows. Check missing pipelines, storage denial, fallback, resize and camera removal. Verify simultaneous viewer and F12 cameras, multiple views and Photographrwr exports independently. Require exact matches and current frames on each backend.
+- [ ] **D · Measure the whole sequence.** Use the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) for matched release runs in both orders. Repeat the close, full and partial scenes at both resolutions, including DX12 High partial. Compare GPU time from the first affected pass through the final resolve, then measure serial host intervals separately. Record median, p95, memory and any regressions against the unchanged renderer.
+
+**Review before 6D** — Retain deferred resolves only if output and recovery match and the complete sequence improves beyond repeat variation without a material regression elsewhere. Otherwise keep the current resolves and record the findings.
+
 ### 6D — Regression checks and adoption
 
 - [ ] Retain small regression checks for disabled, single, overlap, fade and export paths. Record hashes, commands, limits and deferred work. Preserve evidence before removing research code.
@@ -667,8 +679,6 @@ All four concurrent `f12_glow_reference` tests kept the live viewer active while
 **Checkpoint C** — Choose whether to ship, refine or retire Enhanced. Review defaults and documentation separately.
 
 ## Future work
-
-**MSAA resolve timing** — Bevy 0.20.1’s `ViewTarget::get_color_attachment` supplies a resolve target for MSAA. Inspect [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) and [glow presentation](../../crates/bevy_voxel_anim/src/render/glow.rs) together. Test omitting an intermediate colour resolve only when a later pass is guaranteed to resolve the same attachment before any consumer needs it. Keep the final resolve. Time the whole sequence and check private fades, no glow, fallback, F12 and multiple views before considering adoption. The empty-pass result alone cannot attribute the cost to MSAA.
 
 **Larger effects** — Compare physical versus resolution-relative widths at 1080p, 1440p and 4K. Before raising the 16 px renderer limit, investigate jump distances, scratch bounds, blur support and cost for 32 and 64 px radii.
 
