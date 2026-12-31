@@ -29,9 +29,6 @@ pub(super) struct CatalogSelection<'w> {
 pub(super) fn register(app: &mut App) {
     crate::register_viewer_assets(app);
     startup::register(app);
-    #[cfg(feature = "ultra-fade-trace-cpu")]
-    app.init_resource::<bevy_voxel_anim::diagnostics::UltraFadeTraceLabels>()
-        .add_systems(PostUpdate, trace_model_labels);
     app.init_resource::<CatalogLoading>()
         .init_resource::<LoadedCatalog>()
         .init_resource::<ViewerSelection>()
@@ -44,30 +41,6 @@ pub(super) fn register(app: &mut App) {
                 .chain()
                 .in_set(VoxelSpawnSet::Configure),
         );
-}
-
-#[cfg(feature = "ultra-fade-trace-cpu")]
-fn trace_model_labels(
-    catalog: Res<LoadedCatalog>,
-    grid: Res<super::stress_test::StressTestState>,
-    selection: Res<ViewerSelection>,
-    mut labels: ResMut<bevy_voxel_anim::diagnostics::UltraFadeTraceLabels>,
-) {
-    if !(catalog.is_changed() || grid.is_changed() || selection.is_changed()) {
-        return;
-    }
-    labels.0.clear();
-    if let Some(root) = selection.character {
-        if let Some((name, _)) = catalog.models.get(selection.active) {
-            labels.0.insert(root, name.clone());
-        }
-    } else {
-        for (index, (name, _)) in catalog.models.iter().enumerate() {
-            if let Some(root) = grid.character(index) {
-                labels.0.insert(root, name.clone());
-            }
-        }
-    }
 }
 
 fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) {

@@ -136,13 +136,12 @@ fn extract(
         });
         let mut pending = Vec::new();
         if enabled {
-            let range = range.copied().unwrap_or_default();
             for (draw, capsule, world) in &capsules {
                 let distance = capsule.distance(world, eye.translation());
                 if !distance.is_finite() {
                     continue;
                 }
-                let factor = range.opacity(distance);
+                let factor = capsule.range(world, range).opacity(distance);
                 if let Some(request) = manual.as_mut().filter(|m| m.draw == draw) {
                     request.opacity *= factor;
                     request.distance = distance;

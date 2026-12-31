@@ -370,6 +370,15 @@ fn overlay(mut base: toml::Table, text: &str) -> Result<ViewerPreferences, Setti
 }
 
 impl ViewerSettings {
+    /// A saved range fixes every character's distances, even when the numbers
+    /// match the embedded defaults. An absent key allows automatic model reach.
+    pub fn camera_fade_override(&self) -> Option<VoxelCameraFadeRange> {
+        match self.pinned().fade_range {
+            Edit::Set(range) => Some(range),
+            Edit::Keep | Edit::Reset => None,
+        }
+    }
+
     /// The original, validated document distinguishes explicit defaults from inheritance.
     pub(super) fn pinned(&self) -> SettingsEdits {
         let SettingsSource::File {

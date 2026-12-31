@@ -318,6 +318,38 @@ fn preview_slider_and_cancel_restore_live_session_without_writing() {
 }
 
 #[test]
+fn resetting_a_pinned_default_restores_automatic_model_reach() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("settings.toml");
+    fs::write(&path, "[camera]\nfade_range = [15, 30]\n").unwrap();
+    let mut app = viewer(load(&path), false);
+    let world = app.world_mut();
+    let camera = world
+        .query_filtered::<Entity, With<ViewerCamera>>()
+        .single(world)
+        .unwrap();
+    let fixed = VoxelCameraFadeRange::default();
+    world.entity_mut(camera).insert((VoxelCameraFade, fixed));
+    for action in [Action::Cancel, Action::Apply] {
+        hotkey(&mut app);
+        press(&mut app, Action::Tab(Category::Camera));
+        press(&mut app, Action::Reset(Field::Range));
+        assert!(app.world().get::<VoxelCameraFadeRange>(camera).is_none());
+        press(&mut app, Action::ToggleFade);
+        press(&mut app, Action::ToggleFade);
+        assert!(app.world().get::<VoxelCameraFade>(camera).is_some());
+        assert!(app.world().get::<VoxelCameraFadeRange>(camera).is_none());
+        press(&mut app, action);
+        let expected = matches!(action, Action::Cancel).then_some(fixed);
+        assert_eq!(
+            app.world().get::<VoxelCameraFadeRange>(camera).copied(),
+            expected
+        );
+        assert_eq!(load(&path).camera_fade_override(), expected);
+    }
+}
+
+#[test]
 fn camera_reset_previews_and_saves_the_default_on_dithered_paths() {
     for renderer in [
         VoxelRenderPreferences::new(VoxelPath::VertexDirect, default()),

@@ -51,9 +51,6 @@ multi_threaded = ["bevy/multi_threaded"]
 static-dxc = ["bevy/statically-linked-dxc"]
 # Offline ownership replay and instrumented camera sweeps only.
 visibility-probe = ["bevy_voxel_anim/visibility-probe"]
-# Interactive near-camera investigation. Keep diagnostics out of timing builds.
-ultra-fade-trace-cpu = ["bevy_voxel_anim/ultra-fade-trace-cpu"]
-ultra-fade-trace = ["ultra-fade-trace-cpu", "bevy_voxel_anim/ultra-fade-trace"]
 
 [[example]]
 name = "voxel_visibility"

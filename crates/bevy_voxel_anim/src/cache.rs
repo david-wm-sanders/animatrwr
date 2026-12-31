@@ -15,6 +15,7 @@ pub struct VoxelCount(pub usize);
 pub(super) struct CachedVoxelGeometry {
     pub points: PointAllocation,
     pub bounds: BoneBounds,
+    pub capsule: crate::proximity::CameraCapsule,
 }
 
 /// Only the derived assets are held strongly. Dropping the last source handle
@@ -65,11 +66,14 @@ impl VoxelGeometryCache {
                     });
                 }
                 let points = self.pool.allocate(&model.points, buffers)?;
+                let bounds = BoneBounds::new(&model.points);
+                let capsule = crate::proximity::CameraCapsule::from_model(model, &bounds);
                 self.misses += 1;
                 entry
                     .insert(CachedVoxelGeometry {
                         points,
-                        bounds: BoneBounds::new(&model.points),
+                        bounds,
+                        capsule,
                     })
                     .clone()
             }

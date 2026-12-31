@@ -2,7 +2,7 @@
 //! replays isolate changes of visible geometry from changes of opacity.
 use super::*;
 use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::VoxelCameraFade;
+use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelViewReport};
 use std::sync::mpsc;
 
 struct Sample {
@@ -87,6 +87,13 @@ fn prepare_pair(
     back: Entity,
 ) -> Handle<VoxelModelAsset> {
     let world = app.world_mut();
+    // Preserve the original enlarged backdrop unless comparing with the
+    // unit-scale panda in the camera_fade_levels fixture.
+    if env::var_os("RWR_FADE_UNIT_REAR").is_some() {
+        world
+            .entity_mut(back)
+            .insert(Transform::from_xyz(0., 0., -65.));
+    }
     world.entity_mut(back).insert(Visibility::Inherited);
     world.entity_mut(front).insert(Visibility::Inherited);
     for mut player in world.query::<&mut AnimationPlayer>().iter_mut(world) {
@@ -107,8 +114,18 @@ fn start_pass(app: &mut App, cam: Entity, front: Entity, mode: &str, eye: Vec3) 
         Visibility::Inherited
     });
     if mode == "fade" {
-        world.entity_mut(cam).insert(VoxelCameraFade);
+        // The snowman is already partial at the first sample (33 units).
+        // Approach from outside the fade band to warm the surface pipelines.
+        // Draw counts alone cannot signal private pipeline readiness on Medium.
+        world.entity_mut(cam).insert((
+            VoxelCameraFade,
+            Transform::from_translation(eye + Vec3::Z * 12.),
+        ));
+        for _ in 0..20 {
+            app.update();
+        }
     }
+    let world = app.world_mut();
     world
         .entity_mut(cam)
         .insert(Transform::from_translation(eye));
@@ -130,24 +147,125 @@ fn capture(world: &mut World, index: usize, sender: mpsc::Sender<(usize, Vec<u8>
 }
 
 #[test]
-#[ignore = "supervised moving camera regression with the installed vanilla pair"]
-fn moving_fade() {
-    let subject = env::var("RWR_FADE_MODEL").unwrap_or_else(|_| "soldier_cowboy_pink".into());
-    let (mut app, cam, front, back) = pair_with(&subject);
-    let handle = prepare_pair(&mut app, cam, front, back);
-    let world = app.world();
-    let model = world
-        .resource::<Assets<VoxelModelAsset>>()
-        .get(&handle)
-        .unwrap();
+#[ignore = "supervised High or Ultra mixed-model fade with the installed vanilla pair"]
+fn mixed_model_fade() {
+    assert!(matches!(profile().as_str(), "high" | "ultra"));
+    let (mut app, cam, snow, panda) = pair_with("soldier_snowman");
+    for (actor, x) in [(snow, -32.5), (panda, 32.5)] {
+        app.world_mut()
+            .entity_mut(actor)
+            .insert((Visibility::Inherited, Transform::from_xyz(x, 0., 0.)));
+    }
+    // Keep both actors in the frustum while crossing the middle of a grid cell.
+    if let Projection::Perspective(p) = &mut *app.world_mut().get_mut::<Projection>(cam).unwrap() {
+        p.fov = 115_f32.to_radians();
+    }
+    // Warm both paths on a known partial actor. An opaque High frame alone
+    // can be ready before the private surface pipelines have compiled.
+    app.world_mut()
+        .entity_mut(cam)
+        .insert((VoxelCameraFade, Transform::from_xyz(-5.5, 28., 10.5)));
+    let start = Instant::now();
+    loop {
+        settle(&mut app, cam, 2..=2);
+        let status = app.world().resource::<VoxelRenderStatus>();
+        if status.raster(cam).is_some_and(|r| r.partial == 1)
+            || status
+                .view(cam)
+                .is_some_and(VoxelViewReport::has_indirect_fade)
+        {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "private fade pending"
+        );
+    }
+    for fixed in [false, true] {
+        if fixed {
+            app.world_mut()
+                .entity_mut(cam)
+                .insert(VoxelCameraFadeRange::default());
+        }
+        // At +6 the snowman is 39.78 units away and the panda 28.32.
+        // Both automatic ranges overlap, so check fallback and then
+        // recovery at the centre without recreating the view.
+        if !fixed {
+            app.world_mut()
+                .entity_mut(cam)
+                .insert(Transform::from_xyz(6.5, 28., 10.5));
+            for _ in 0..20 {
+                app.update();
+            }
+            let status = app.world().resource::<VoxelRenderStatus>();
+            let view = status.view(cam).unwrap();
+            assert_eq!(
+                (view.expected, view.compute, view.indirect),
+                (2, 2, 0),
+                "{view:?}"
+            );
+            assert!(!status.standard(cam));
+            if let Some(r) = status.raster(cam) {
+                assert_eq!(r.fallback, Some(VoxelPath::ComputeDirect));
+                assert!(r.issue.is_some(), "{r:?}");
+            }
+        }
+        let auto = usize::from(!fixed);
+        for (dx, partial) in [
+            (0., auto),
+            (-3., auto),
+            (3., auto),
+            (-6., 1),
+            (8., 1),
+            (0., auto),
+        ] {
+            app.world_mut()
+                .entity_mut(cam)
+                .insert(Transform::from_xyz(0.5 + dx, 28., 10.5));
+            settle(&mut app, cam, 2..=2);
+            let status = app.world().resource::<VoxelRenderStatus>();
+            if let Some(r) = status.raster(cam) {
+                assert!(r.matches_request());
+                assert_eq!(r.partial, partial, "{fixed} {dx}: {r:?}");
+            } else {
+                assert!(status.standard(cam));
+                let r = status.view(cam).unwrap();
+                assert!(r.issue.is_none(), "{r:?}");
+                assert_eq!(r.compute as usize, partial, "{fixed} {dx}: {r:?}");
+            }
+        }
+    }
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+fn bind_axis(model: &VoxelModelAsset) -> (Vec3, f32) {
     let (lo, hi) = model
         .rest_particle_positions
         .iter()
         .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
             (lo.min(*p), hi.max(*p))
         });
-    let centre = lo.midpoint(hi);
-    let axis = ((hi.y - lo.y) * 0.5 - 4.).max(0.);
+    (lo.midpoint(hi), ((hi.y - lo.y) * 0.5 - 4.).max(0.))
+}
+
+#[test]
+#[ignore = "supervised moving camera regression with the installed vanilla pair"]
+fn moving_fade() {
+    let subject = env::var("RWR_FADE_MODEL").unwrap_or_else(|_| "soldier_cowboy_pink".into());
+    let (mut app, cam, front, back) = pair_with(&subject);
+    let handle = prepare_pair(&mut app, cam, front, back);
+    let fixed = env::var_os("RWR_FADE_SHARED").is_some();
+    if fixed {
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(VoxelCameraFadeRange::default());
+    }
+    let world = app.world();
+    let model = world
+        .resource::<Assets<VoxelModelAsset>>()
+        .get(&handle)
+        .unwrap();
+    let (centre, axis) = bind_axis(model);
     let Projection::Perspective(lens) = world.get::<Projection>(cam).unwrap() else {
         panic!()
     };
@@ -228,10 +346,20 @@ fn moving_fade() {
         }
     }
     gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
-    verify_blend(&out, path.iter().map(|s| distance(s.eye)));
+    // Independent expected values for the two reference cases from Plan 41.
+    let range = if !fixed && subject == "soldier_snowman" {
+        [20., 40.]
+    } else {
+        [15., 30.]
+    };
+    verify_blend(&out, path.iter().map(|s| distance(s.eye)), range);
 }
 
-fn verify_blend(out: &std::path::Path, distances: impl Iterator<Item = f32>) {
+fn verify_blend(
+    out: &std::path::Path,
+    distances: impl Iterator<Item = f32>,
+    [hidden, opaque_at]: [f32; 2],
+) {
     // Each control is an 8-bit sRGB readback. Decode before comparing
     // the linear combination and allow for quantisation at both ends.
     let linear: [f32; 256] = std::array::from_fn(|i| {
@@ -246,7 +374,7 @@ fn verify_blend(out: &std::path::Path, distances: impl Iterator<Item = f32>) {
     for (i, distance) in distances.enumerate() {
         let load = |mode: &str| std::fs::read(out.join(mode).join(format!("{i:03}.rgba"))).unwrap();
         let (rear, opaque, fade) = (load("rear"), load("opaque"), load("fade"));
-        let t = ((distance - 15.) / 15.).clamp(0., 1.);
+        let t = ((distance - hidden) / (opaque_at - hidden)).clamp(0., 1.);
         let alpha = t * t * (3. - 2. * t);
         let mut visible = false;
         for image in [&rear, &opaque, &fade] {

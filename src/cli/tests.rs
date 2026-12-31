@@ -603,6 +603,32 @@ fn apply_saves_only_deliberate_edits_during_a_cli_override() {
 }
 
 #[test]
+fn viewer_only_overrides_model_fades_for_an_explicit_range() {
+    use bevy::prelude::{IsDefaultUiCamera, PostStartup};
+    use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("animatrwr");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir_all(temp.path().join("media/packages")).unwrap();
+    for (setting, fixed) in [("", false), ("fade_range = [15, 30]", true)] {
+        std::fs::write(dir.join("settings.toml"), format!("[camera]\n{setting}\n")).unwrap();
+        let mut request = viewer_with_root("view", || Some(temp.path().into()));
+        request.package.discovery.rwr_dir = Some(temp.path().into());
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut request);
+        crate::prepare_viewer(&mut app, &request).unwrap();
+        let camera = app.world_mut().spawn(IsDefaultUiCamera).id();
+        app.world_mut().run_schedule(PostStartup);
+        assert!(app.world().get::<VoxelCameraFade>(camera).is_some());
+        assert_eq!(
+            app.world().get::<VoxelCameraFadeRange>(camera).copied(),
+            fixed.then(VoxelCameraFadeRange::default)
+        );
+    }
+}
+
+#[test]
 fn viewer_receives_preferred_language_and_per_camera_range() {
     use bevy::prelude::{IsDefaultUiCamera, PostStartup};
     use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange};

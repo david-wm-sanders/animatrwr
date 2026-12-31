@@ -626,10 +626,6 @@ fn completed_frames_distinguish_ultra_recovery_from_hardware_standard() {
     }
 }
 
-fn pinned<T>(edit: &Edit<T>, initial: &Edit<T>) -> bool {
-    matches!(edit, Edit::Set(_)) || (matches!(edit, Edit::Keep) && matches!(initial, Edit::Set(_)))
-}
-
 impl Draft {
     fn colour_default(&self, swatch: Swatch) -> (bool, String, bool) {
         let explicit = match swatch {

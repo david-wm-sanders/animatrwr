@@ -145,6 +145,56 @@ impl Scene {
     }
 }
 
+fn verify_resized(scene: &mut Scene) {
+    let image = target(&mut scene.app, SIZE.x, SIZE.y);
+    scene.app.world_mut().entity_mut(scene.view).insert(image);
+    for pair in [true, false] {
+        scene.verify_stops(pair);
+    }
+}
+
+#[test]
+#[ignore = "supervised fixed camera opacity comparison with vanilla assets"]
+fn camera_fade_levels() {
+    use crate::VoxelCameraFadeRange;
+    assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
+    let mut scene = Scene::start(&std::env::var("RWR_GPU_CASE").unwrap());
+    scene.sweep();
+    // Keep the same projected points and winners. Only slide the smoothstep
+    // interval, using its inverse at quarter, half and three-quarter opacity.
+    let path = [(0., 22.5)];
+    let rear = scene.replay(&path, false, true).pop().unwrap();
+    let opaque = scene.replay(&path, false, false).pop().unwrap();
+    assert!(opaque != rear);
+    for (alpha, t) in [(0.25, 0.326_351_82), (0.5, 0.5), (0.75, 0.673_648_2)] {
+        let lo = 22.5 - t * 12.;
+        let range = VoxelCameraFadeRange::new(lo, lo + 12.).unwrap();
+        assert!((range.opacity(22.5) - alpha).abs() < 1e-6);
+        scene.app.world_mut().entity_mut(scene.view).insert(range);
+        let frame = scene.replay(&path, true, false).pop().unwrap();
+        let error = blend_error(alpha, &opaque, &rear, &frame);
+        if scene.dither() {
+            check_mask(alpha, &opaque, &rear, &frame);
+        } else {
+            assert!(error < 0.015, "linear error {error} at {alpha}");
+        }
+        eprintln!(
+            "level {:?} alpha={alpha} peak={error} hash={}",
+            scene.path,
+            blake3::hash(&frame)
+        );
+    }
+    scene
+        .app
+        .world_mut()
+        .entity_mut(scene.view)
+        .remove::<VoxelCameraFadeRange>();
+    supervision::admit_timing(&mut scene.app, "resize").unwrap();
+    supervision::boundary(&mut scene.app, "before").unwrap();
+    verify_resized(&mut scene);
+    supervision::boundary(&mut scene.app, "after").unwrap();
+}
+
 #[test]
 #[ignore = "release only, requires GPU supervision, vanilla assets and the 39C sweep hash"]
 fn camera_fade_cost() {
@@ -153,11 +203,7 @@ fn camera_fade_cost() {
     let mut scene = Scene::start(&std::env::var("RWR_GPU_CASE").unwrap());
     assert_eq!(scene.sweep().to_hex().as_str(), expected);
     supervision::admit(&mut scene.app, "resize").unwrap();
-    let image = target(&mut scene.app, SIZE.x, SIZE.y);
-    scene.app.world_mut().entity_mut(scene.view).insert(image);
-    for pair in [true, false] {
-        scene.verify_stops(pair);
-    }
+    verify_resized(&mut scene);
     supervision::admit_timing(&mut scene.app, "thresholds").unwrap();
     let mut rows = Vec::new();
     supervision::boundary(&mut scene.app, "before").unwrap();

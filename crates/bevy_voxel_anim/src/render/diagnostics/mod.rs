@@ -2,12 +2,6 @@
 //! The optional offline probe reuses these kernels on private targets.
 use bevy::prelude::Resource;
 
-/// Optional root labels for Ultra fade diagnostics. Keep them off the actors
-/// so tracing preserves their archetypes even when two roots share an asset.
-#[cfg(feature = "ultra-fade-trace-cpu")]
-#[derive(Resource, Default)]
-pub struct UltraFadeTraceLabels(pub bevy::ecs::entity::EntityHashMap<String>);
-
 pub(in crate::render) mod compaction;
 pub(in crate::render) mod live;
 #[cfg(feature = "visibility-probe")]

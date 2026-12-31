@@ -78,7 +78,7 @@ speed_percent = 75
 minimum_width = 1.25
 ```
 
-Choose `auto`, `low`, `medium`, `high` or `ultra`. All builds now honour a saved `ultra` choice. If your previous build ran High instead, select `high` to keep that behaviour. Near-camera fading defaults to on. An existing `near_camera_fade = false` keeps it off until you change or reset it under **F10 → Camera**. Fade distances must satisfy `0 ≤ hidden < opaque ≤ 32.5` world units.
+Choose `auto`, `low`, `medium`, `high` or `ultra`. All builds now honour a saved `ultra` choice. If your previous build ran High instead, select `high` to keep that behaviour. Near-camera fading defaults to on. An existing `near_camera_fade = false` keeps it off until you change or reset it under **F10 → Camera**. Manually configured fade distances must satisfy `0 ≤ hidden < opaque ≤ 32.5` world units.
 
 Explicit `--graphics` and `--window-size` override saved choices for one launch. A forced window size keeps the preview windowed. Use `--vsync` or `--near-camera-fade` to force either on, and `--vsync=false` or `--near-camera-fade=false` to force it off, including during previews. `--paused` always holds the starting pose and playback speed leaves `--time` unchanged.
 
@@ -216,7 +216,9 @@ In **F10 → Display**, **Requested** shows the launch choice from `--graphics` 
 
 **Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. On DX12, use `--submission indirect` instead because GPU-counted draws can lose visible characters. F12 uses direct draws on its capture camera.
 
-**Near-camera fading.** In single view and interactive LAB BENCH, characters and outlines fade together as the camera approaches. By default they disappear within 15 world units of the character’s vertical body axis and return to full visibility at 30 units. Adjust [`camera.fade_range`](#getting-started) or use `--near-camera-fade=false` for one session. Auto (currently Low), Low and experimental GPU-built indirect use a fine, fixed screen pattern. Medium direct and CPU-built indirect, High and Ultra blend smoothly. F12, CLI exports and timed benchmarks ignore the proximity setting.
+**Near-camera fading.** In single view and interactive LAB BENCH, characters and outlines fade together. Most characters disappear within 15 world units of their vertical body axis and return to full visibility at 30. Models that extend far forward in their rest pose fade over a wider range, up to 20–40 units for the vanilla snowman. This automatic adjustment applies at unit scale. When two visible characters fade at once, High and Ultra temporarily use ordinary rendering for that view.
+
+Setting [`camera.fade_range`](#getting-started) fixes the distances for all models, even if you set `[15, 30]`. Reset the range in **F10 → Camera** or remove the key to restore automatic adjustment. Use `--near-camera-fade=false` to disable fading for one session. Auto (currently Low), Low and experimental GPU-built indirect use a fine, fixed screen pattern. Medium direct and CPU-built indirect, High and Ultra blend smoothly. F12, CLI exports and timed benchmarks ignore the proximity setting.
 
 **High** adds [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) to Medium indirect in `view` and `benchmark`. Try `cargo dev -- view --graphics high` or `animatrwr benchmark --headless --graphics high`. High selects indirect submission automatically. Compaction requires Vulkan or DX12 with 4× MSAA. High draws one layer of squares and uses Standard screen-space outlines. A temporary compaction bypass can still draw Standard from all main points. If Standard is unavailable the viewer reports a fallback to Classic. Timed High runs require both Standard and compaction.
 

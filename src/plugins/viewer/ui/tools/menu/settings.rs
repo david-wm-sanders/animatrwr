@@ -410,6 +410,10 @@ fn reset_field(edits: &mut SettingsEdits, field: Field) {
     }
 }
 
+fn pinned<T>(edit: &Edit<T>, initial: &Edit<T>) -> bool {
+    matches!(edit, Edit::Set(_)) || (matches!(edit, Edit::Keep) && matches!(initial, Edit::Set(_)))
+}
+
 fn resolve<T>(edit: Edit<T>, saved: T, default: T) -> T {
     match edit {
         Edit::Keep => saved,
@@ -586,7 +590,12 @@ impl Live<'_, '_> {
                 | Action::ResetAll
         ) {
             let enabled = self.launch.resolve_session(values).near_camera_fade;
-            self.camera(commands, enabled, enabled.then_some(values.fade_range));
+            let fixed = pinned(&draft.edits.fade_range, &draft.pinned.fade_range);
+            self.camera(
+                commands,
+                enabled,
+                (enabled && fixed).then_some(values.fade_range),
+            );
         }
     }
 

@@ -245,9 +245,10 @@ pub struct AnimationFinished {
     pub clip_name: String,
 }
 
-/// Opt a 4× MSAA camera into proximity fading. By default the character and its
-/// outlines are hidden within 15 world units of the bind capsule axis
-/// and reach full opacity at 30 units. Add [`crate::VoxelCameraFadeRange`] to tune these distances.
+/// Opt a 4× MSAA camera into proximity fading. The character and its outlines
+/// normally fade from hidden at 15 world units to opaque at 30. Unit-scale
+/// models extending past 15 along bind +Z shift up to 20–40 automatically.
+/// Add [`crate::VoxelCameraFadeRange`] to set fixed distances for this camera.
 /// Other cameras and snapshot captures remain independent.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct VoxelCameraFade;

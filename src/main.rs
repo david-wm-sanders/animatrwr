@@ -288,13 +288,19 @@ fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), Selectio
         app.insert_resource(ShowRotationCycle);
     }
     let session = app.world().get_resource::<ViewerPreferences>().copied();
-    if let Some(prefs) = session.filter(|p| p.near_camera_fade) {
+    if session.is_some_and(|p| p.near_camera_fade) {
+        let range = app
+            .world()
+            .resource::<ViewerSettings>()
+            .camera_fade_override();
         app.add_systems(
             PostStartup,
             move |mut commands: Commands, camera: Single<Entity, With<IsDefaultUiCamera>>| {
-                commands
-                    .entity(*camera)
-                    .insert((bevy_voxel_anim::VoxelCameraFade, prefs.fade_range));
+                let mut camera = commands.entity(*camera);
+                camera.insert(bevy_voxel_anim::VoxelCameraFade);
+                if let Some(range) = range {
+                    camera.insert(range);
+                }
             },
         );
     }

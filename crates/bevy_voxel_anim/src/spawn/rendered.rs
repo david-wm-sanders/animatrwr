@@ -50,7 +50,7 @@ impl RenderPreparation<'_> {
         Ok(Some(PreparedDraw {
             slot,
             bounds: geometry.bounds,
-            capsule: crate::proximity::CameraCapsule::from_model(model),
+            capsule: geometry.capsule,
             buffers: BillboardBuffers {
                 points: geometry.points,
                 poses,
