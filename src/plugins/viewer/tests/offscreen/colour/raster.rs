@@ -1,5 +1,6 @@
 //! Plan 25, 9.6B.3F. Drive the actual viewer offscreen and accept only
 //! fresh Standard composites throughout each readback, including the grid.
+mod fades;
 mod sweep;
 
 use super::*;

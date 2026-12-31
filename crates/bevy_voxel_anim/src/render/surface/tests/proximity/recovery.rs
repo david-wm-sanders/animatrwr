@@ -4,6 +4,7 @@ mod cost;
 use super::*;
 use crate::{VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelStandardCamera};
 use bevy::render::render_resource::TextureUsages;
+use bevy_msaa_oit::{MsaaOit, MsaaOitPlugin};
 
 const BUDGET: u64 = 2 << 30;
 
@@ -32,7 +33,12 @@ impl Scene {
         };
         let high = prefs.compacts_voxels();
         let ultra = case == "fade-ultra";
-        let mut app = headless_path(prefs, |app| gpu_benchmark::install(app, false));
+        let mut app = headless_path(prefs, |app| {
+            if high || ultra {
+                app.add_plugins(MsaaOitPlugin);
+            }
+            gpu_benchmark::install(app, false);
+        });
         supervision::admit(&mut app, "startup").unwrap();
         app.update();
         let (front, rear) = pair(&mut app);
@@ -366,23 +372,40 @@ impl Scene {
             .world_mut()
             .entity_mut(self.rear)
             .insert(Transform::from_xyz(8., 0., -4.));
+        // Keep the unmarked camera as an explicit fallback control. The
+        // same view must recover native ordering when the provider returns.
+        if self.high || self.ultra {
+            let _ = screenshot(&mut self.app, self.view);
+            self.fallback(VoxelRasterIssue::Subject, 2);
+            self.app
+                .world_mut()
+                .entity_mut(self.view)
+                .insert(MsaaOit::default());
+        }
         let both = screenshot(&mut self.app, self.view);
-        if self.dither() {
+        if self.high || self.ultra || self.dither() {
             self.check(2, 0, 2);
         } else {
             self.fallback(VoxelRasterIssue::Subject, 2);
         }
-        // Both actors must contribute. This only tests fallback, not exact
-        // per-sample intersection ordering for arbitrary transparent meshes.
+        // Both actors must contribute. The independent two-ghost oracle
+        // checks the per-sample order separately.
         for actor in [self.front, self.rear] {
             self.visibility(actor, false);
             assert!(both != screenshot(&mut self.app, self.view));
             self.visibility(actor, true);
             assert!(both == screenshot(&mut self.app, self.view));
+            if self.high || self.ultra {
+                self.check(2, 0, 2);
+            }
         }
         self.app.world_mut().entity_mut(self.rear).insert(original);
         assert!(baseline == screenshot(&mut self.app, self.view));
         self.check(2, 0, 1);
+        self.app
+            .world_mut()
+            .entity_mut(self.view)
+            .remove::<MsaaOit>();
         eprintln!("two partial actors and single-fade recovery passed");
     }
 }

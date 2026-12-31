@@ -1,8 +1,8 @@
 # animatrwr — Multiple fading characters on High and Ultra
 
-**Status** — Checkpoint C approved · Stage 5 next · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
+**Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Keep the trial opt-in. Checkpoint C approved the [Stage 4 recommendations](#stage-4-results). Run [Stage 5](#stage-5--verify-and-adopt) on both APIs at 1080p and 4K. Include close overlaps, binding pressure and the cost of copying narrow rectangles. The default viewer retains [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
+**Handover** — Start the [approved follow-up](#stage-6--address-entry-and-overlap-costs) with DX12 pipeline prewarming. Both profiles passed [Stage 5](#stage-5-review) over `76fbedc`. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until the affected cases are rechecked.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -10,7 +10,8 @@
 | 2 | [Integrate the compositor](#stage-2--integrate-the-compositor) | Complete · 2C–D verified alongside Stage 3 |
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
-| 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Next · Checkpoint D |
+| 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | Next · 6A |
 
 ## What we already have
 
@@ -234,11 +235,104 @@ The second actor added 0.13–0.17 ms on High and 0.26 ms on Ultra. Nine actors 
 
 ## Stage 5 — Verify and adopt
 
-- [ ] Use [supervised comparisons](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12 at 1080p and 4K. Compare zero, one, two and many partial actors against the current viewer. Separate cold entry from steady-state median and p95. Verify that ordinary scenes avoid extra OIT allocations and dispatches.
-- [ ] Review moving LAB BENCH overlaps, automatic and explicit fades, glow, settings changes and camera reversal. Check High visibility telemetry, Ultra admission, F12 and Photographrwr isolation. Leave GPU-built indirect dithering in Plan 41.
-- [ ] Replace count-based fallback assertions with native overlap and recovery checks after parity passes. Retain forced-failure controls and the two-ghost oracle. Update the renderer architecture, supported mesh scope and crate documentation.
+- [x] Use [supervised comparisons](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12 at 1080p and 4K. Compare zero, one, two and many partial actors against the current viewer. Separate cold entry from steady-state median and p95. Verify that ordinary scenes avoid extra OIT allocations and dispatches.
+- [x] Review moving LAB BENCH overlaps, automatic and explicit fades, glow, settings changes and camera reversal. Check High visibility telemetry, Ultra admission, F12 and Photographrwr isolation. Leave GPU-built indirect dithering in Plan 41.
+- [x] Replace count-based fallback assertions with native overlap and recovery checks after parity passes. Retain forced-failure controls and the two-ghost oracle. Update the renderer architecture, supported mesh scope and crate documentation.
 
-**Checkpoint D** — Decide on High and Ultra adoption separately after visual review, performance and recovery checks. Record any remaining limits.
+### Stage 5 method
+
+Use the Stage 1 release builds, static DXC, supervisor and vanilla package. Run [`raster::fades::cost`](../../src/plugins/viewer/tests/offscreen/colour/raster/fades.rs) under `plugins::viewer::tests::offscreen::colour` once per process. Set `RWR_VIEW_PROFILE` to match the first field of `--case <high|ultra>-<1080|2160>-<control|trial>-<0|1|2|9>`. Read the timing line as case, entry, median, p95 in ms, then allocated bytes before entry, after the first update and at steady state.
+
+The offscreen LAB BENCH host keeps ten visible actors at 0.2 s of `running`, including the cowboy and panda. Vary only the explicit fade range for each count. One actor always stays opaque. Measure the first update after range change separately on a warm opaque camera. This includes any initial setup in that update and excludes application startup. Allow 30 more updates, then check the submitted path and frame number on all 121 synchronised updates. No screenshots or readbacks in the timed interval. At two and nine fades the control uses ordinary rendering and loses Standard. The added time buys different output.
+
+Run `fades::zoom` separately with 6,144 MiB peak, 2,048 MiB replacement overlap and 2,048 MiB reserve. One full 4K rectangle costs 253.125 MiB. Nine can request about 2,278 MiB before descriptors, old pages, producer buffers and the camera. Move the foreground from 100 to 80 units and back, then bring all nine to 10 units to force rejection. Return to the original positions and disable proximity. Keep selection glow on and check High’s F7 reading against the opaque actor alone.
+
+### Stage 5 timings
+
+Release over `76fbedc` on the RTX 5070 Ti. Each cell below is one process with a fixed workload. See `target/gpu-benchmark/47-5-76fbedc-ab/` for the control-first series. These serial wall times include the viewer and GPU wait. They do not predict interactive FPS. Treat small differences between single runs as inconclusive.
+
+**Steady trial** · median / p95 in ms
+
+| Viewer | 0 partial | 1 partial | 2 partial | 9 partial |
+| --- | ---: | ---: | ---: | ---: |
+| High Vulkan 1080p | 4.17 / 4.77 | 3.95 / 4.60 | 4.65 / 5.28 | 7.56 / 8.10 |
+| High DX12 1080p | 4.90 / 5.61 | 5.95 / 6.65 | 6.67 / 7.34 | 13.25 / 14.25 |
+| Ultra Vulkan 1080p | 4.07 / 4.60 | 4.42 / 5.23 | 4.86 / 5.39 | 9.79 / 10.59 |
+| Ultra DX12 1080p | 4.13 / 4.82 | 4.99 / 5.59 | 6.90 / 7.77 | 15.44 / 16.59 |
+| High Vulkan 4K | 7.73 / 8.47 | 11.86 / 12.56 | 16.04 / 16.93 | 42.69 / 43.66 |
+| High DX12 4K | 8.19 / 8.77 | 12.32 / 13.04 | 16.15 / 16.93 | 41.79 / 42.54 |
+| Ultra Vulkan 4K | 8.16 / 8.63 | 12.69 / 13.40 | 17.81 / 18.46 | 49.37 / 51.88 |
+| Ultra DX12 4K | 8.06 / 8.93 | 13.06 / 13.83 | 17.35 / 18.21 | 48.04 / 49.20 |
+
+**Steady default viewer** · median / p95 in ms
+
+| Viewer | 0 partial | 1 partial | 2 partial | 9 partial |
+| --- | ---: | ---: | ---: | ---: |
+| High Vulkan 1080p | 4.22 / 4.98 | 4.06 / 4.78 | 2.54 / 3.21 | 3.40 / 4.10 |
+| High DX12 1080p | 5.18 / 5.82 | 5.93 / 6.69 | 2.97 / 3.67 | 3.64 / 4.39 |
+| Ultra Vulkan 1080p | 3.85 / 4.74 | 4.66 / 5.43 | 2.51 / 3.05 | 3.08 / 3.66 |
+| Ultra DX12 1080p | 4.55 / 5.15 | 4.86 / 5.67 | 3.17 / 3.89 | 3.41 / 4.23 |
+| High Vulkan 4K | 7.67 / 8.17 | 11.56 / 12.57 | 3.31 / 3.83 | 5.40 / 6.08 |
+| High DX12 4K | 8.29 / 9.03 | 12.36 / 13.20 | 3.50 / 4.12 | 5.69 / 6.39 |
+| Ultra Vulkan 4K | 7.64 / 8.36 | 12.61 / 13.41 | 3.30 / 3.80 | 5.46 / 5.96 |
+| Ultra DX12 4K | 8.02 / 8.86 | 13.08 / 13.97 | 3.38 / 4.07 | 5.81 / 6.57 |
+
+**First update after the range change** · default → trial in ms
+
+| Viewer | 0 partial | 1 partial | 2 partial | 9 partial |
+| --- | ---: | ---: | ---: | ---: |
+| High Vulkan 1080p | 5.95 → 5.59 | 6.04 → 5.83 | 5.26 → 9.47 | 6.47 → 12.24 |
+| High DX12 1080p | 6.10 → 6.57 | 8.18 → 7.64 | 4.90 → 76.44 | 7.50 → 84.30 |
+| Ultra Vulkan 1080p | 5.54 → 5.17 | 6.68 → 6.81 | 4.82 → 10.01 | 5.46 → 14.69 |
+| Ultra DX12 1080p | 5.57 → 5.31 | 11.78 → 11.54 | 5.77 → 77.43 | 7.76 → 87.83 |
+| High Vulkan 4K | 8.70 → 9.42 | 15.44 → 15.48 | 8.77 → 23.04 | 11.33 → 48.66 |
+| High DX12 4K | 9.86 → 9.49 | 17.15 → 16.80 | 9.40 → 91.28 | 13.15 → 123.22 |
+| Ultra Vulkan 4K | 8.81 → 9.60 | 15.45 → 14.65 | 7.93 → 24.45 | 12.95 → 57.37 |
+| Ultra DX12 4K | 9.28 → 9.37 | 21.56 → 18.20 | 9.61 → 89.37 | 13.67 → 120.45 |
+
+The 4K single-fade entry on Ultra shows the ordinary fallback frame. Both APIs logged `Budget` on that frame and returned to Standard on the next frame, with or without the trial. Check replacement charges before changing the 3 GiB allowance. The solo path keeps two sets of screen planes, while the multi-fade path reuses them. At 4K Ultra the settled allocator reported roughly 2,140 MiB for one partial actor and 1,550 MiB for two.
+
+With no participating meshes, every zero- and one-fade trial frame in the measured window lacked a `ProviderView`. No trial case retained a mixed mesh output. The [provider preparation](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) skips allocation before pipeline creation and the [compositor](../../crates/bevy_msaa_oit/src/render.rs) queues neither standalone nor tiled work for these ordinary views. The one-character surface still has its existing cost.
+
+DX12’s first multi-fade update includes [synchronous pipeline creation](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) in a fresh process. Its share of the elapsed time is unmeasured. Separately, restricting copies and final composition to rectangles leaves the [High filter](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) and Ultra producer passes repeating work per actor. Nine partial actors are a stress case. They should stay correctly ordered even if a normal grid rarely needs that depth.
+
+### Stage 5 review
+
+The user reported both profiles looked good with `cargo dev -- view soldier_snowman -a running --graphics high --oit-fades` and its Ultra equivalent. The checklist covered LAB BENCH, reversing the camera, toggling proximity and glow, High F7 and F12 in single view. Grid spacing can prevent simultaneous fades, so the controlled overlaps remain necessary.
+
+**4K pressure and recovery.** Both APIs and profiles admitted nine fading actors plus one opaque actor, retained Standard through the first reversal and rejected the 10-unit case with `Binding`. All ten actors remained submitted. High used nine direct and one unfiltered indirect draw. Ultra used ten direct draws. All four recovered native ordering at 100 units and released the provider when fading was disabled. With glow enabled, High’s F7 readback counted only the opaque actor before and after recovery.
+
+| Profile and backend | Live allocation at 100 → 80 → 100 units | Rejected → restored | Peak sampled board growth |
+| --- | ---: | ---: | ---: |
+| High Vulkan | 1,727 → 1,774 → 1,729 MiB | 995 → 1,727 MiB | 2,276 MiB |
+| High DX12 | 1,744 → 1,791 → 1,746 MiB | 1,010 → 1,747 MiB | 2,255 MiB |
+| Ultra Vulkan | 1,622 → 1,668 → 1,624 MiB | 866 → 1,613 MiB | 2,015 MiB |
+| Ultra DX12 | 1,637 → 1,684 → 1,639 MiB | 879 → 1,636 MiB | 2,144 MiB |
+
+Live allocations come from the wgpu allocator after settling. Sampled board growth includes transient replacements and driver activity and may miss short peaks. An initial High pilot stopped on a test assumption that all ten draws would be direct. Its process recovered. The corrected check verifies the opaque draw separately. See `target/gpu-benchmark/47-5-76fbedc-pressure/`.
+
+**Regression tests.** Run [`render::surface::tests::proximity::recovery::camera_fade_recovery`](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery.rs) with cases `fade-high` and `fade-ultra`. All four runs passed under `47-5-76fbedc-recover/`. The unmarked camera exercises fallback, then the same view must accept two ordered surfaces. Removing either actor changes the image. Restoring it recovers the pair byte for byte, as does returning to the single-fade reference. Preserve Ultra’s zero-budget refusal and the independent two-ghost oracle.
+
+**Parity.** Repeated `oit_pair_overlap`, `oit_pair_fade` and `mixed_model_fade` for both profiles and APIs under `47-5-76fbedc-viewer/`. The 192 camera stops across trial and control covered automatic reach, fixed range, fade off and reversal. Only the marked camera kept native ordering at the two-partial crossing. The 20 RGBA8 captures matched Stage 4 hashes on their respective backends. Each overlap check verified 16,641 interior pixels, interleaved a glass pane and restored the image after its removal. The independent `verify_bevy_ghosts` reference passed on both APIs under `47-5-76fbedc-oracle/`. [Capture setup](../../src/plugins/photographrwr/capture.rs) checks that neither F12 nor standalone exports inherit the viewer’s OIT or proximity components.
+
+**Repeatability.** Reversed trial and control under `47-5-76fbedc-ba/` for all two-fade cases and Ultra 4K single-fade cases. Two-fade medians changed by at most 0.39 ms on the trial. DX12 two-fade entry took 76–78 ms at 1080p and 89–92 ms at 4K across both orders. Every Ultra 4K single-fade run showed a one-frame budget refusal. All 106 qualifying processes passed both timing boundaries and process recovery. Maximum sampled board growth was 2,746 MiB. The failed pilot is excluded.
+
+**Build checks.** `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and strict renderer Clippy (`--lib --tests --no-deps`) passed. `cargo test --locked --workspace` passed 718 tests with 196 ignored by default. The renderer library rerun after the recovery edit passed 299 with 141 ignored. Strict viewer Clippy still reports 18 existing findings outside the changed files, including assertions, midpoint arithmetic and stale lint expectations.
+
+### Checkpoint D recommendations
+
+- **High** — Keep opt-in for now. Test preparing the standalone pipeline before the first overlap, especially on DX12. Keep winner buffers lazy. Then restrict the [per-actor contour dispatch](../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) to conservative coverage including ink and glow. Two fades at 4K already reach about 17 ms p95.
+- **Ultra** — Keep opt-in for now. Investigate the shared 4K single-fade entry issue first. Trace old and replacement reservations and test reusing screen planes for a solo fade before increasing the budget. Measure the private producer stages individually. Two fades exceed 17 ms median at 4K.
+- Repeat the affected cases and verify the same images before changing defaults. Keep the shared resolver, current limits, forced refusals and the GPU-built indirect exception in [Plan 41](plan_00041_smooth_gpu_indirect_and_model_fades.md).
+
+**Checkpoint D** — Approved 31 December 2026. Keep both profiles opt-in while addressing the measured costs.
+
+## Stage 6 — Address entry and overlap costs
+
+- [ ] **6A · First overlap** — Test prewarming the shared ordering pipeline on DX12. Measure startup and first overlap separately for both profiles. Keep winner allocations lazy and cross-check Vulkan.
+- [ ] **6B · Ultra admission** — Trace the one-frame 4K budget refusal with and without OIT. Try reusing screen planes for one fade within the existing 3 GiB allowance.
+- [ ] **6C · Per-actor work** — Restrict High contour dispatch to padded coverage. Profile Ultra’s private passes before deciding where to reduce work. Preserve ink and glow at the edges.
+- [ ] Repeat affected Stage 5 comparisons, image checks and forced failures. Review default adoption separately for High and Ultra.
 
 ## Review log
 
@@ -247,4 +341,4 @@ The second actor added 0.13–0.17 ms on High and 0.26 ms on Ultra. Nine actors 
 | A · Reference and interface | [Stage 1 evidence](#stage-1-evidence--2bbd2ae) · [Viewer recovery](#viewer-fallback-and-recovery) | Approved 31 December 2026. Retain `FragmentProvider` and `ProviderView`, use one voxel provider per eligible view and start with two actors behind an opt-in. Preserve the zero- and single-fade fast paths and the independent two-ghost reference. |
 | B · Native composition | Stage 3 over `0c0afa1` · 20 matched captures and 48 CPU comparisons across High and Ultra on Vulkan and DX12 | Approved 31 December 2026. Retain the opt-in provider for storage and pressure tests. Use controlled overlaps alongside ordinary LAB BENCH. |
 | C · Capacity and replay | [Stage 4 results](#stage-4-results) over `14aa727` · 76 CPU comparisons and 20 matched viewer images | Approved 31 December 2026. Keep shared scratch, independent tiled winners, eight-key replay, existing budgets and whole-overlay rejection on overflow. Verify high-resolution demand in Stage 5. |
-| D · Adoption | | |
+| D · Adoption | [Stage 5 review](#stage-5-review) · Visual pass on both profiles · 106 supervised runs | Approved 31 December 2026. Keep both profiles opt-in. Pursue prewarming, Ultra allocation reuse and narrower contour dispatch before reconsidering defaults. |

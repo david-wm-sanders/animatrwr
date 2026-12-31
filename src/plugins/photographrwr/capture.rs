@@ -695,10 +695,10 @@ mod tests {
                     VoxelCameraFadeRange::default(),
                 ));
                 if frozen_path == Some(VoxelPath::ComputeDirect) {
-                    viewer.insert(VoxelRasterCamera);
+                    viewer.insert((VoxelRasterCamera, bevy_msaa_oit::MsaaOit::default()));
                     app.insert_resource(crate::plugins::ULTRA_RASTER_BUDGET);
                 } else if frozen_path == Some(VoxelPath::ComputeIndirect) {
-                    viewer.insert(VoxelStandardCamera);
+                    viewer.insert((VoxelStandardCamera, bevy_msaa_oit::MsaaOit::default()));
                 }
             }
             app.init_resource::<Preparation>()
@@ -729,6 +729,7 @@ mod tests {
             assert_eq!(app.world().resource::<CaptureView>().camera, camera);
             assert!(app.world().get::<VoxelCameraFade>(camera).is_none());
             assert!(app.world().get::<VoxelCameraFadeRange>(camera).is_none());
+            assert!(app.world().get::<bevy_msaa_oit::MsaaOit>(camera).is_none());
             assert_eq!(
                 app.world().get::<VoxelRasterCamera>(camera).is_some(),
                 frozen_path == Some(VoxelPath::ComputeDirect)
