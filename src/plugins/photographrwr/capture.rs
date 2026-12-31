@@ -34,6 +34,7 @@ pub(in crate::plugins) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1
 #[derive(Resource)]
 pub(in crate::plugins) struct PhotoDraws {
     pub point_count: usize,
+    pub glow: Option<bevy_voxel_anim::VoxelSelectionGlow>,
     pub transform: Transform,
     pub projection: Projection,
     pub size: UVec2,
@@ -68,6 +69,9 @@ struct CaptureRenderer<'w> {
 impl CaptureRenderer<'_> {
     fn route(&self, draws: &PhotoDraws, only: bool) -> Result<Route, &'static str> {
         if only {
+            if draws.glow.is_some() {
+                return Err("A glow requires a voxel subject");
+            }
             return Ok(Route::Classic);
         }
         let route = if let Some(frozen) = &draws.frozen {
@@ -84,9 +88,13 @@ impl CaptureRenderer<'_> {
             Route::Classic
         };
         if !route.standard() {
+            if draws.glow.is_some() {
+                return Err("A glow requires High or Ultra graphics");
+            }
             return Ok(route);
         }
         let auto = route == Route::High
+            && draws.glow.is_none()
             && draws.frozen.is_none()
             && self
                 .preferences
@@ -113,6 +121,11 @@ impl CaptureRenderer<'_> {
             adapter.get_texture_format_features(TextureFormat::Rgba16Float),
         ) {
             return Err("Standard photographs require 4× MSAA and RGBA16F blending");
+        }
+        if draws.glow.is_some()
+            && !bevy_voxel_anim::VoxelSelectionGlow::supports_capture(device, draws.size)
+        {
+            return Err("The selection glow exceeds the GPU storage limit. Reduce the image size");
         }
         if route == Route::High {
             if !VoxelStandardCamera::supports_size(adapter, device, draws.size) {
@@ -285,6 +298,9 @@ fn observe_frame(
             }
             if let Some(frozen) = &draws.frozen {
                 watch = watch.with_outlines(frozen.outlines);
+            }
+            if let Some(glow) = draws.glow {
+                watch = watch.with_glow(glow);
             }
             commands.entity(camera).insert(watch);
             assets.buffers.get(draws.points).is_some()
@@ -596,6 +612,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_requested_glow_cannot_fall_back_to_plain_billboards() {
+        let mut app = App::new();
+        app.init_resource::<Preparation>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(bevy_voxel_anim::VoxelRenderPreferences::compacted())
+            .insert_resource(PhotoDraws {
+                point_count: 1,
+                glow: Some(default()),
+                transform: default(),
+                projection: default(),
+                size: UVec2::splat(16),
+                msaa: Msaa::Off,
+                billboard: Entity::PLACEHOLDER,
+                frozen: None,
+                points: default(),
+            })
+            .add_systems(Update, setup);
+        app.update();
+        assert!(app.world().resource::<Preparation>().stopped());
+        assert!(!app.world().contains_resource::<CaptureView>());
+    }
+
+    #[test]
     fn only_auto_can_replace_standard_when_a_subject_is_unsupported() {
         use bevy_voxel_anim::VoxelRenderPreferences;
         let mut app = App::new();
@@ -604,6 +643,7 @@ mod tests {
             .insert_resource(VoxelRenderPreferences::compacted())
             .insert_resource(PhotoDraws {
                 point_count: 1,
+                glow: None,
                 transform: Transform::default(),
                 projection: Projection::default(),
                 size: UVec2::splat(16),
@@ -665,6 +705,7 @@ mod tests {
                 .init_resource::<Assets<Image>>()
                 .insert_resource(PhotoDraws {
                     point_count: 1,
+                    glow: None,
                     transform: Transform::default(),
                     projection: Projection::default(),
                     size: UVec2::splat(16),

@@ -271,11 +271,14 @@ F12 saves files such as `screenshots/costume_panda_running_0001.png`. Packages o
 
 For repeatable output, choose `--graphics high` for hardware Standard, `--graphics ultra` for compute Standard or `--graphics low` for the original Classic output. Leave submission on auto. Explicit profiles fail if unavailable. Like F12, High photographs draw every point directly.
 
+Add `--glow` to a shot, sequence or catalogue for a steady cyan halo (12 px radius, 75% strength). It requires High or Ultra. Auto tries High and reports an error if the glow is unavailable. You can combine it with `--skeleton overlay`. Framing stays the same, so increase `--padding` or zoom out if the halo touches the image edge. F12 freezes an active selection glow at keypress. Without a glow, photographs retain their usual outlines.
+
 Headless capture needs a compatible package and a graphics adapter. Select a model by unique file stem or exact XML path relative to its `models/` folder, and an animation by name or numeric alias. Use separate output directories for different packages to avoid filename collisions. CLI exports use full-detail geometry. Both capture paths write straight-alpha RGBA PNGs with transparent backgrounds, black outlines and partially transparent edges.
 
 ```powershell
 cargo run --release -- render shot soldier_agent_female -a running -t 0.35 -s 1024x1024 -o ./renders/agent.png
 cargo run --release -- render shot soldier_cowboy_pink -a running -t 0.2 --graphics ultra -o ./renders/cowboy.png
+cargo run --release -- render shot soldier_cowboy_pink -a running -t 0.2 --glow -o ./renders/cowboy-glow.png
 cargo run --release -- render sequence costume_panda -a running --fps 30 --yaw 45 --pitch 30 --fov 15 -o ./renders/panda
 cargo run --release -- render catalogue -o ./renders/catalogue
 cargo run --release -- render shot soldier_a1 -p game/vanilla.winter --animations-from game/vanilla -o ./renders/winter.png

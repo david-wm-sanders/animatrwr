@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — Checkpoint B approved. Carry wide C2, two stable owners and per-sample depth rejection into [Stage 4](#stage-4--f12-and-photographrwr). First decide when selection glows belong in captures and how to freeze their state. [3E](#3e--motion) verified wide C2 on `67123ef` with temporary trial hooks. The ordinary renderer still uses source-over and Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). Revisit radius at range in [Stage 5](#stage-5--controls-and-accessibility).
+**Handover** — [Stage 4](#stage-4--f12-and-photographrwr) verified High and Ultra exports on Vulkan and DX12. Review `renders/outline-46-exports/index.html` locally, then start [Stage 5](#stage-5--controls-and-accessibility) with the 4, 5 and 6 px distant glow comparison. Keep Standard as the clean [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). Checkpoint B approved wide C2 for two owners in the trials. The ordinary renderer still uses source-over. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -11,8 +11,8 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
 | 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Complete · Checkpoint B approved |
-| 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Next |
-| 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
+| 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Complete · Ready for review |
+| 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Next |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
 
 ## Stage 1 — Recover the visual reference
@@ -444,9 +444,32 @@ node .agent/plans/ref/plan_00046_motion.cjs target/gpu-benchmark/46t renders/out
 
 ## Stage 4 — F12 and Photographrwr
 
-- [ ] Freeze effect phase, strength, owner and colour at F12 keypress. Keep the live camera independent. Decide whether a selection aid belongs in exported art or needs an explicit opt-in.
-- [ ] Match High and Ultra on shots, timed sequences and catalogue changes. Define deterministic effect time for paused poses and loops. Test transparent margins and a deliberately cropped halo.
-- [ ] Composite straight-alpha PNGs over black, white and checkerboard backgrounds. Check for double coverage, dark fringes and hidden RGB. Decide how to represent light extending beyond the silhouette in ordinary PNGs.
+**Approved behaviour** — F12 copies the selected actor's evaluated style at keypress on High and Ultra. Photographrwr keeps plain output by default and accepts `--glow` on shots, sequences and catalogues. Use the steady default tint, strength and radius. Defer individual controls to Stage 5. Capture one actor per image, so the two-owner wide C2 blend has no second contribution to combine.
+
+- [x] Freeze effect phase, strength, owner and colour at F12 keypress. Keep the live camera independent. Decide whether a selection aid belongs in exported art or needs an explicit opt-in.
+- [x] Match High and Ultra on shots, timed sequences and catalogue changes. Define deterministic effect time for paused poses and loops. Test transparent margins and a deliberately cropped halo.
+- [x] Composite straight-alpha PNGs over black, white and checkerboard backgrounds. Check for double coverage, dark fringes and hidden RGB. Decide how to represent light extending beyond the silhouette in ordinary PNGs.
+
+### Stage 4 evidence
+
+Working tree on `0518902`. The [F12 regression](../../src/plugins/viewer/photo.rs) changed the live glow to a smaller, dimmer red one while a cyan capture was pending. The saved image retained the original cyan style. A capture owns its frozen style and waits for the matching surface and glow work. A plain draw cannot satisfy that request. The CLI uses a steady effect independent of playback and wall time. Low, Medium and skeleton-only reject `--glow`. A skeleton overlay is supported.
+
+Run the [Photographrwr workflow](../skills/photographrwr/SKILL.md) with the [GPU supervisor](../skills/benchmark-lab-bench/SKILL.md). Repeat on High and Ultra with each backend. Compare against the same commands without `--glow`.
+
+```powershell
+animatrwr render shot soldier_cowboy_pink -a running -t 0.2 --size 320x240 --target 0,28,0 --distance 100 --graphics high --glow -o renders/cowboy-glow.png
+```
+
+All 52 supervised runs recovered, with peak sampled growth of 463 MiB. Local guard records are in `target/gpu-benchmark/46u/`. See `renders/outline-46-exports/hashes.csv` and the standalone comparison beside it.
+
+| Check | Result |
+| --- | --- |
+| F12, CLI shot and two-model catalogue | All 12 glowing cowboy PNGs matched SHA-256 `8aa76fe74c7199392b03d2c916c36077311297bf3d043b15d86cc8f4da216180`. All eight plain references matched `787e28e80f277468784e08a9591251cb2f6b2e35926e73ae147bba9728789636`. The catalogue used `lab/pair` under `target/capture-96c/packages` and vanilla animations. |
+| Motion and framing | All three 5 FPS sequence frames matched across profiles and APIs and on replay. At 0.7625 s the loop matched the 0.2 s shot. Frame 0002 differed from the shot at one opaque pixel (172, 71) both with and without glow. Cause unresolved. |
+| Alpha | All 5,606 opaque cowboy pixels unchanged. Store the halo as tinted straight alpha for normal compositing. The 7,502 halo-only pixels peaked at 188/255 alpha. All 61 PNGs had zero RGB wherever alpha was zero. No visible dark fringe on black, white or checkerboard. |
+| Edges | The reference had 22 px clear margin. At 321 × 241 with target `-52,28,0`, 132 right-edge pixels were covered and none wrapped to the left. |
+
+**Automated checks** — `cargo test --locked --offline -p animatrwr -p bevy_voxel_anim --lib --bin animatrwr` passed 554 tests, with 175 ignored in that run. The supervised series separately exercised F12 and Photographrwr. Formatting and strict renderer Clippy passed. Strict application Clippy remains blocked by existing findings in untouched code. The local comparison page was checked in headless Edge. Interactive viewer review remains with the user.
 
 ## Stage 5 — Controls and accessibility
 
@@ -481,4 +504,5 @@ node .agent/plans/ref/plan_00046_motion.cjs target/gpu-benchmark/46t renders/out
 | Stage 3D.1 · Selection during fades | [GPU comparison](#3d1--keep-selection-glows-during-camera-fades) and ordinary renderer checks passed on both profiles and APIs. User requested 3E. |
 | Stage 3E · Motion | [Motion comparison](#3e--motion) passed replay and selection checks. Review the cyan transition during the slow pan. |
 | B · Composition | Approved wide C2, two stable owners and per-sample depth rejection. Defer smoothing the [slow-pan transition](#3e--motion). |
+| Stage 4 · Exports | User chose frozen F12 selection and opt-in steady CLI glow. [File comparisons](#stage-4-evidence) passed on both backends with the one-pixel cross-mode difference recorded above. |
 | C · Adoption | Pending |

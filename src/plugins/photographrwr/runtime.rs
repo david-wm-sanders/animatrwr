@@ -43,6 +43,8 @@ pub enum SkeletonMode {
 /// Validated export settings, independent of the command-line parser.
 #[derive(Resource, Debug)]
 pub struct PhotoRequest {
+    /// Apply a steady default selection glow at every sampled pose.
+    pub glow: bool,
     /// Whether to photograph the model, skeleton or both.
     pub skeleton: SkeletonMode,
     /// Draw spheres at all particles when the skeleton is visible.
@@ -345,6 +347,10 @@ impl CharacterAssets<'_, '_> {
         let (transform, projection) = poses.finish()?;
         Ok(Some(PhotoDraws {
             point_count: count,
+            glow: self
+                .request
+                .glow
+                .then(bevy_voxel_anim::VoxelSelectionGlow::default),
             frozen: None,
             transform,
             projection: Projection::Perspective(projection),

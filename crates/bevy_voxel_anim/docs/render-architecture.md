@@ -73,7 +73,9 @@ The CLI prefers High when graphics are automatic. It checks the target and subje
 
 [F12](../../../src/plugins/viewer/photo.rs) freezes the evaluated pose, camera and outline settings on an isolated layer. [Photographrwr](../../../src/plugins/photographrwr/capture.rs) shares the offscreen path. High draws the single subject directly into per-camera hardware attachments. Only the live camera consumes the visibility remap and F7 colours. Ultra requests a second compute view within the same aggregate budget. Neither camera applies proximity fading.
 
-The capture checks both the subject recorded by `BillboardCapture` and the camera’s completion report through readback. Ultra requires a composed surface with zero billboard submissions. The linear Standard target resolves to transparent sRGB. PNG encoding removes the MSAA coverage weighting once.
+[`BillboardCapture::with_glow`](../src/snapshot.rs) freezes the evaluated selection style at keypress. Photographrwr opts into the steady default with `--glow`. Both use one subject, independent of the live selection. The capture field covers the viewport because the original actor and its bounds can disappear during readback. A requested glow requires High or Ultra and disables automatic fallback to Classic.
+
+The capture checks both the subject recorded by `BillboardCapture` and the camera’s completion report through readback. A plain draw cannot acknowledge a requested glow. Ultra requires a composed surface with zero billboard submissions. The glow contributes premultiplied linear colour and opacity outside the silhouette. The linear Standard target resolves to transparent sRGB. PNG encoding removes the combined opacity weighting once.
 
 ## Experimental Ultra camera
 

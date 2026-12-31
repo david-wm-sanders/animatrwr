@@ -290,6 +290,7 @@ fn installed_panda_matches_photographrwr_shot() {
     package.configure(&mut photo).unwrap();
     photo
         .insert_resource(PhotoRequest {
+            glow: false,
             model: Some("costume_panda".into()),
             animation: "running".into(),
             sampling: Sampling::Pose(0.35),

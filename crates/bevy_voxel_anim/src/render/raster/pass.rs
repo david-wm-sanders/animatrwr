@@ -361,6 +361,6 @@ pub(super) fn compose(
     if let Some(capture) = capture
         && !layers.passes.is_empty()
     {
-        capture.record_surface(visible);
+        capture.record_surface(visible, layers.glow.is_some());
     }
 }

@@ -328,7 +328,9 @@ impl Standard {
                 by_main.insert(main, draw);
                 Surface::Opaque(slot)
             };
-            if capture.is_none() {
+            if let Some(photo) = capture {
+                selection = crate::render::glow::Owners::photograph(photo, slot);
+            } else {
                 input.selection.consider(&mut selection, entity, surface);
             }
         }
@@ -452,7 +454,7 @@ fn compose(
     }
     state.presented.store(true, Relaxed);
     if let Some(capture) = capture {
-        capture.record_surface(visible);
+        capture.record_surface(visible, state.glow.is_some());
     }
 }
 

@@ -26,8 +26,9 @@ use bevy::{
 use std::sync::OnceLock;
 
 /// Opt into a halo on an actor root. It follows the camera fade. Each view
-/// admits up to two eligible roots in entity order. Captures keep their original outlines.
-#[derive(Component, Clone, Copy)]
+/// admits up to two eligible roots in entity order. A photograph can opt
+/// into a frozen copy with [`crate::BillboardCapture::with_glow`].
+#[derive(Component, Clone, Copy, Debug)]
 pub struct VoxelSelectionGlow {
     /// Radius in physical pixels, limited to 16. Zero disables the effect.
     pub radius: f32,
@@ -35,6 +36,22 @@ pub struct VoxelSelectionGlow {
     pub colour: LinearRgba,
     /// Disable to compare the distance falloff before smoothing.
     pub blur: bool,
+}
+
+impl VoxelSelectionGlow {
+    /// A single frozen subject uses two 8-byte pages per half-resolution cell.
+    pub fn supports_capture(device: &RenderDevice, size: UVec2) -> bool {
+        let [w, h] = size.to_array().map(|n| u64::from(n.div_ceil(2)));
+        w * h <= device.limits().max_storage_buffer_binding_size / 16
+    }
+
+    /// Whether this style requests a visible effect.
+    pub fn is_active(self) -> bool {
+        self.radius.is_finite()
+            && self.radius > 0.
+            && self.colour.alpha > 0.
+            && self.colour.to_vec4().is_finite()
+    }
 }
 
 impl Default for VoxelSelectionGlow {
@@ -73,11 +90,7 @@ pub(super) fn extract(
 ) {
     selection.actors.clear();
     for (root, &style, children) in &roots {
-        if !style.radius.is_finite()
-            || style.radius <= 0.
-            || style.colour.alpha <= 0.
-            || !style.colour.to_vec4().is_finite()
-        {
+        if !style.is_active() {
             continue;
         }
         if let Some((draw, transform, bounds)) = children.iter().find_map(|e| draws.get(e).ok()) {
@@ -104,8 +117,14 @@ pub(super) enum Surface {
 #[derive(Clone, Copy)]
 struct Owner {
     root: Entity,
-    draw: Entity,
+    source: Subject,
     surface: Surface,
+}
+
+#[derive(Clone, Copy)]
+enum Subject {
+    Live(Entity),
+    Frozen(VoxelSelectionGlow),
 }
 
 /// Choose after per-view culling and fade routing. Hardware slots and raster
@@ -117,6 +136,17 @@ impl Owners {
     // Match the two high bits of the Standard depth word. Assign these
     // before clipping fields so a surviving second owner keeps its tag.
     const TAGS: [u32; 2] = [1 << 30, 2 << 30];
+
+    // High indexes the shared character table. Ultra numbers the single
+    // photograph from zero. Neither may consult the live root after F12.
+    pub(super) fn photograph(capture: &crate::BillboardCapture, slot: u32) -> Self {
+        let owner = capture.glow.map(|style| Owner {
+            root: capture.entity,
+            source: Subject::Frozen(style),
+            surface: Surface::Opaque(slot),
+        });
+        Self([owner, None])
+    }
 
     pub(super) fn mark(self, paints: &mut [[u32; 5]]) {
         for (owner, tag) in self.0.into_iter().zip(Self::TAGS) {
@@ -200,7 +230,7 @@ impl Selection {
         if let Some(actor) = self.actors.get(&draw) {
             owners.insert(Owner {
                 root: actor.root,
-                draw,
+                source: Subject::Live(draw),
                 surface,
             });
         }
@@ -226,7 +256,21 @@ impl Selection {
             .flatten()
             .any(|o| matches!(o.surface, Surface::Fading(_)));
         let prepare = |owner: Owner, tag, old| {
-            let actor = self.actors.get(&owner.draw)?;
+            let frozen;
+            let actor = match owner.source {
+                Subject::Live(draw) => self.actors.get(&draw)?,
+                Subject::Frozen(style) => {
+                    // Frozen draws have no live bounds. Use the capture viewport
+                    // so a deliberately cropped halo reaches the image edge.
+                    frozen = Actor {
+                        root: owner.root,
+                        style,
+                        world: Mat4::IDENTITY,
+                        bounds: None,
+                    };
+                    &frozen
+                }
+            };
             let opacity = match owner.surface {
                 Surface::Opaque(_) => None,
                 Surface::Fading(alpha) => Some(alpha),
@@ -584,7 +628,7 @@ mod tests {
                 let root = roots[index];
                 owners.insert(Owner {
                     root,
-                    draw: root,
+                    source: Subject::Live(root),
                     surface: Surface::Opaque(slot),
                 });
             }
@@ -623,7 +667,7 @@ mod tests {
                 };
                 owners.insert(Owner {
                     root: roots[i],
-                    draw: roots[i],
+                    source: Subject::Live(roots[i]),
                     surface,
                 });
             }

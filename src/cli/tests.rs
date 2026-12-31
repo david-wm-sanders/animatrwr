@@ -1229,6 +1229,35 @@ fn render(task: &str, output: &std::path::Path) -> clap::error::Result<Request> 
 }
 
 #[test]
+fn glow_is_opt_in_for_voxel_photographs() {
+    let dir = tempfile::tempdir().unwrap();
+    for task in ["shot agent", "sequence agent", "catalogue"] {
+        let out = dir.path().join(if task.starts_with("shot") {
+            "a.png"
+        } else {
+            "frames"
+        });
+        for args in [
+            "",
+            "--glow",
+            "--glow --graphics high",
+            "--glow --graphics ultra --skeleton overlay",
+        ] {
+            let Request::Render { photo, .. } = render(&format!("{task} {args}"), &out).unwrap()
+            else {
+                panic!("expected render");
+            };
+            assert_eq!(photo.glow, !args.is_empty());
+        }
+        for conflict in ["--graphics low", "--graphics medium", "--skeleton only"] {
+            assert!(
+                matches!(render(&format!("{task} --glow {conflict}"), &out), Err(e) if e.kind() == ErrorKind::ArgumentConflict)
+            );
+        }
+    }
+}
+
+#[test]
 fn camera_presets_supply_only_the_omitted_angles() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("shot.png");

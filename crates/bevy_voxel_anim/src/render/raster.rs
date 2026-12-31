@@ -464,6 +464,9 @@ impl Views {
             .ok_or(Issue::Pending)?
             .buffer;
         let batch = inputs.partition(id, visible, buffers, poses.size())?;
+        let selection = capture.map_or(batch.selection, |photo| {
+            super::glow::Owners::photograph(photo, 0)
+        });
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
         let layers = self.states.entry(id).or_default();
@@ -526,12 +529,12 @@ impl Views {
             }
             let outlines = capture.and_then(|c| c.outlines).unwrap_or(*inputs.outlines);
             pass.prepare_opacity(&inputs.queue, alpha);
-            let owners = (!fade && capture.is_none()).then_some(batch.selection);
+            let owners = (!fade).then_some(selection);
             pass.update(&inputs.queue, view, &rows, &counts, outlines, owners);
             used += 1;
         }
         layers.passes.truncate(used);
-        layers.select_glow(inputs, view, batch.selection, capture.is_some());
+        layers.select_glow(inputs, view, selection);
         Ok(())
     }
 }
@@ -542,12 +545,7 @@ impl Layers {
         inputs: &Inputs,
         view: &ExtractedView,
         selection: super::glow::Owners,
-        capture: bool,
     ) {
-        if capture {
-            self.glow = None;
-            return;
-        }
         self.glow = inputs.selection.prepare(
             self.glow.take(),
             view,
