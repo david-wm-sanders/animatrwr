@@ -19,7 +19,8 @@ struct Paint {
     @if(!VIEW_BATCH) glow: u32,
     saved_and_palette: u32,
 }
-@group(0) @binding(0) var<uniform> size: vec2<u32>;
+@if(!HARDWARE) @group(0) @binding(0) var<uniform> size: vec2<u32>;
+@if(HARDWARE) @group(0) @binding(0) var<uniform> contour_rect: vec4<u32>;
 @if(VIEW_BATCH && !HARDWARE) @group(0) @binding(1) var<storage, read> sources: array<vec2<u32>>;
 @if(!VIEW_BATCH) @group(0) @binding(1) var<storage, read> jobs: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read> paint: array<Paint>;
@@ -296,6 +297,12 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
             @builtin(local_invocation_id) local: vec3<u32>,
             @builtin(local_invocation_index) thread: u32) {
     var group = dispatched;
+    // High can dispatch a subrectangle. Keep the halo reads and output
+    // addresses in full-view coordinates even for a private surface.
+    @if(HARDWARE) let size = contour_rect.zw;
+    @if(HARDWARE) {
+        group = vec3<u32>(group.xy + contour_rect.xy, group.z);
+    }
     @if(COMPACT) {
         let entry = active_blocks[dispatched.x];
         group = vec3<u32>(entry.y & 65535u, entry.y >> 16u, entry.x*4u + dispatched.y);

@@ -105,6 +105,8 @@ struct CameraState {
 pub(in crate::render) struct Standard {
     variants:
         bevy::platform::collections::HashMap<(MeshPipelineKey, usize), CachedRenderPipelineId>,
+    #[cfg(test)]
+    pub(in crate::render) full_private: bool,
     filters: Option<filter::Pipelines>,
     cameras: bevy::ecs::entity::EntityHashMap<CameraState>,
     pub(super) requested: Option<Entity>,
@@ -173,6 +175,7 @@ struct Inputs<'w, 's> {
     indices: Res<'w, SharedIndexBuffer>,
     groups: Res<'w, DrawGroups>,
     hybrid: Res<'w, Hybrid>,
+    fades: Res<'w, crate::render::surface::Requests>,
     surfaces: Res<'w, Surfaces>,
     keys: Res<'w, ViewKeyCache>,
     billboard: Res<'w, crate::render::BillboardPipeline>,
@@ -204,6 +207,20 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
         );
         if let (Some(glow), Some(frame)) = (&mut camera.glow, &camera.frame) {
             glow.order(frame.private.iter().map(|d| d.0));
+        }
+        if let (Some(frame), Some(scratch)) = (&camera.frame, &mut camera.scratch) {
+            let regions = frame.private.iter().map(|(draw, _)| {
+                #[cfg(test)]
+                if standard.full_private {
+                    return URect::from_corners(UVec2::ZERO, extracted.viewport.zw());
+                }
+                let rect = input.fades.projected(*draw, extracted);
+                camera
+                    .glow
+                    .as_ref()
+                    .map_or(rect, |g| g.ink_region(*draw, rect))
+            });
+            scratch.windows(regions, &input.device, &input.queue);
         }
         if camera.frame.is_none() {
             camera.scratch = None;
@@ -465,7 +482,7 @@ fn compose(
             }
         }
         drop(pass);
-        scratch.filter(&mut ctx, &device, depth, &frame.filter);
+        scratch.filter(&mut ctx, &device, depth, &frame.filter, None);
         scratch.present(&mut ctx, &device, &colour, depth, &frame.filter, None);
         halos(&mut ctx, None);
     }
@@ -473,7 +490,7 @@ fn compose(
         let mut pass = scratch.begin(&mut ctx);
         draw.direct(&mut pass, mesh, &frame.ordinary);
         drop(pass);
-        scratch.filter(&mut ctx, &device, depth, &frame.filter);
+        scratch.filter(&mut ctx, &device, depth, &frame.filter, Some(i));
         halos(&mut ctx, Some(*draw_id));
         if let Some(pages) = pages {
             pages.save(ctx.command_encoder(), i, &scratch.output);

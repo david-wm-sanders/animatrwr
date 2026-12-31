@@ -553,6 +553,17 @@ impl Pass {
             .last();
     }
 
+    /// High reuses its ink buffer between actors. Refresh every pixel read by
+    /// the seed pass and, on the last selected actor, by both halo draws.
+    pub(super) fn ink_region(&self, draw: Entity, mut rect: URect) -> URect {
+        for field in std::iter::once(&self.first).chain(&self.second) {
+            if field.private == Some(draw) || self.last_private == Some(draw) {
+                rect = rect.union(field.rect);
+            }
+        }
+        rect
+    }
+
     /// Save the opaque field before High reuses its attachments. Finish the
     /// pair only once the private contours exist, before blending that surface.
     pub(super) fn record(

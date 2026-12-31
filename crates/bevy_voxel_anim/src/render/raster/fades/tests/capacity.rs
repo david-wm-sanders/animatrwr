@@ -46,6 +46,58 @@ fn crowd(app: &mut App, count: usize) -> Vec<Entity> {
         .collect()
 }
 
+#[test]
+#[ignore = "Supervised High windowed contours against full-view ink at the viewport edges"]
+fn verify_windows() {
+    use crate::{VoxelSelectionGlow, render::indirect::standard::Standard};
+
+    let mut app = setup();
+    supervision::admit(&mut app, "edges").unwrap();
+    let cam = camera(&mut app, 0, UVec2::new(512, 287));
+    let [a, b]: [Entity; 2] = crowd(&mut app, 2).try_into().unwrap();
+    wait(&mut app, cam, 2, false);
+    let centre = app.world().get::<Transform>(a).unwrap().translation;
+    let unlit = screenshot(&mut app, cam);
+    for actor in [a, b] {
+        app.world_mut()
+            .entity_mut(actor)
+            .insert(VoxelSelectionGlow::default());
+    }
+    crate::render::test_support::scene::ready(&mut app, cam, |image| image != unlit);
+    supervision::admit_timing(&mut app, "compare").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    // Move the same two glow owners between opposite edges. Push the
+    // second into the opaque pass to exercise the solo scissor as well.
+    for (x, y, count) in [
+        (0., 0., 2),
+        (-68., 34., 2),
+        (68., -34., 2),
+        (65., 0., 1),
+        (-65., 0., 1),
+    ] {
+        app.world_mut().get_mut::<Transform>(a).unwrap().translation = centre + Vec3::new(x, y, 0.);
+        let offset = if count == 1 {
+            Vec3::Z * -250.
+        } else {
+            Vec3::new(-x, -y, -8.)
+        };
+        app.world_mut().get_mut::<Transform>(b).unwrap().translation = centre + offset;
+        let mut capture = |full| {
+            app.sub_app_mut(RenderApp)
+                .world_mut()
+                .resource_mut::<Standard>()
+                .full_private = full;
+            wait(&mut app, cam, count, false);
+            screenshot(&mut app, cam)
+        };
+        assert!(
+            capture(true) == capture(false),
+            "High differs at {x},{y} with {count} fades"
+        );
+    }
+    supervision::boundary(&mut app, "after").unwrap();
+}
+
 fn inventory(app: &App, cameras: &[Entity], label: &str) -> u64 {
     let world = app.sub_app(RenderApp).world();
     let mut ids = std::collections::HashSet::new();

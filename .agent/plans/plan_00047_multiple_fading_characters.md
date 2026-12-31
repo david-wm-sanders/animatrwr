@@ -2,7 +2,7 @@
 
 **Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — [6B](#6b--ultra-single-fade-admission) verified over `d41b56f`. Review screen buffer sharing, then resume [6C](#stage-6--address-entry-and-overlap-costs) with High contour coverage and Ultra pass profiling. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
+**Handover** — [6C](#6c--per-actor-work) accepted. Start [6C.1](#6c1--ultra-private-contours) with High’s bounded dispatch as the reference. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A approved · 6B verified · 6C next |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–C retained · 6C.1 next |
 
 ## What we already have
 
@@ -331,7 +331,8 @@ Live allocations come from the wgpu allocator after settling. Sampled board grow
 
 - [x] **6A · First overlap** — Test prewarming the shared ordering pipeline on DX12. Measure startup and first overlap separately for both profiles. Keep winner allocations lazy and cross-check Vulkan.
 - [x] **6B · Ultra admission** — Trace the one-frame 4K budget refusal with and without OIT. Try reusing screen planes for one fade within the existing 3 GiB allowance.
-- [ ] **6C · Per-actor work** — Restrict High contour dispatch to padded coverage. Profile Ultra’s private passes before deciding where to reduce work. Preserve ink and glow at the edges.
+- [x] **6C · Per-actor work** — Restrict High contour dispatch to padded coverage. Profile Ultra’s private passes before deciding where to reduce work. Preserve ink and glow at the edges.
+- [ ] **6C.1 · Ultra private contours** — Compare bounded and full dispatch before changing any other stage.
 - [ ] Repeat affected Stage 5 comparisons, image checks and forced failures. Review default adoption separately for High and Ultra.
 
 ### 6A — Pipeline prewarming
@@ -411,6 +412,54 @@ Steady GPU allocation fell by about **625 MiB**. The new path can keep its exist
 **Build checks.** `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict renderer Clippy passed. Concurrent release and test builds exhausted Windows commit space. Separate builds succeeded. `cargo test --locked --workspace -j 1` passed 718 tests with 198 ignored by default. The supervised GPU checks ran separately.
 
 **Recommendation.** Keep per-view plane sharing on Ultra with and without OIT. Retain the 3 GiB budget, the independent capture camera and the existing overflow fallback.
+
+### 6C — Per-actor work
+
+- [x] Measure High with one, two and nine partial actors. Keep the opaque batch and capture path unchanged. Limit private contours and single-fade presentation to conservative coverage.
+- [x] Check glow, actor order, viewport edges, partial tiles, pressure and fallback. Compare against `ae8013d` on Vulkan and DX12 at 1080p and 4K.
+- [x] Time Ultra’s opaque and private compute stages separately. Identify the next worthwhile change before modifying that path.
+
+**High implementation.** Reuse the [padded actor projection](../../crates/bevy_voxel_anim/src/render/surface.rs) used for the OIT copy. Include both glow fields when the final selected actor presents the pair. Round out to 16 × 16 groups and keep all reads and writes in view coordinates. A solo fade limits its hardware draw to the same area because the shared output can still contain another actor’s pixels. Missing bounds and bounds crossing the eye use the full view. Opaque contours and capture cameras keep full coverage. This reduces dispatch work while retaining full-size scratch.
+
+**Image and failure checks.** On both Vulkan and DX12 the five High overlap images matched the Stage 5 hashes and the 15-position sweep matched its previous digest. The [window test](../../crates/bevy_voxel_anim/src/render/raster/fades/tests/capacity.rs) compared bounded and full dispatch byte for byte in five poses per API at 512 × 287, including two glowing actors, opposite corners and the return to one fade over opaque geometry. The 38 stack checks covered crossing limbs, ties, glass, nine actors and replay. The 4K zoom forced a binding refusal at 10 units and restored the ordered view on retreat. The automatic, disabled and mixed-model camera sweeps passed.
+
+**High cost.** Repeat the [Stage 5 cost probe](../../src/plugins/viewer/tests/offscreen/colour/raster/fades.rs) with the threaded static DXC builds before (`ae8013d`) and after, then reverse the build, API and case order. Each `high-{1080,2160}-trial-{1,2,9}` process measures 121 settled updates of the fixed ten-actor scene with the stated partial count. Each cell averages the two process medians or p95s in ms. Both repetitions improved every median and p95. These are offscreen frame times on one RTX 5070 Ti. Actors filling the viewport may see little benefit.
+
+| API · size | Fades | Median before → after | p95 before → after |
+| --- | ---: | ---: | ---: |
+| Vulkan · 1080p | 1 | 4.20 → 3.75 | 4.96 → 4.48 |
+| Vulkan · 1080p | 2 | 4.65 → 3.96 | 5.31 → 4.50 |
+| Vulkan · 1080p | 9 | 7.56 → 4.76 | 8.21 → 5.43 |
+| Vulkan · 4K | 1 | 11.85 → 8.08 | 12.60 → 8.73 |
+| Vulkan · 4K | 2 | 16.42 → 8.92 | 17.03 → 9.60 |
+| Vulkan · 4K | 9 | 43.23 → 11.29 | 44.26 → 12.11 |
+| DX12 · 1080p | 1 | 6.01 → 5.13 | 6.54 → 5.76 |
+| DX12 · 1080p | 2 | 6.79 → 4.83 | 7.44 → 5.46 |
+| DX12 · 1080p | 9 | 13.24 → 5.44 | 14.09 → 6.05 |
+| DX12 · 4K | 1 | 12.37 → 8.70 | 13.09 → 9.42 |
+| DX12 · 4K | 2 | 16.43 → 9.14 | 16.99 → 9.83 |
+| DX12 · 4K | 9 | 41.89 → 10.61 | 42.70 → 11.30 |
+
+**Ultra profile.** The [profile_fades probe](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/routing.rs) freezes three pink cowboys on `running` at 0.2 s with one opaque and two partial. Use `RWR_VIEW_HDR=1` and `RWR_VIEW_WIDTH=1920` or `3840`. Each row reports medians over 12 GPU timestamp samples per pass in ms. The two private values follow submission order. These intervals exclude presentation, winner copies and OIT resolve.
+
+| API · size | Opaque total | Private totals | Private contours | Private shading |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan · 1080p | 1.034 | 1.062 / 1.073 | 0.745 / 0.755 | 0.183 / 0.184 |
+| DX12 · 1080p | 0.961 | 0.990 / 1.053 | 0.750 / 0.762 | 0.171 / 0.184 |
+| Vulkan · 4K | 3.962 | 4.012 / 4.063 | 3.112 / 3.129 | 0.619 / 0.631 |
+| DX12 · 4K | 3.909 | 3.945 / 4.010 | 3.109 / 3.129 | 0.599 / 0.603 |
+
+At 4K the other private stages took 0.138–0.191 ms for depth snapshots, 0.010–0.011 ms for skinning, 0.004–0.005 ms for projection and 0.086–0.096 ms for binning. Contours account for about 77–79% of private compute time. Ultra already skips some work inside empty blocks, but still launches every block.
+
+**Verification.** All 66 supervised processes passed both boundaries and process recovery under `target/gpu-benchmark/47-6c-ae8013d-*`. The 48 cost processes ran separately from the viewer, pressure, edge, stack, recovery and timestamp checks. `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets` and strict renderer Clippy passed. `cargo test --locked --workspace -j 2` passed 719 tests with 200 ignored by default. Interactive review remains separate.
+
+**Recommendation.** Keep High’s bounded contours. Try bounding Ultra’s private contour dispatch next, with the same glow coverage and full-view fallback. Scissor solo presentation before reusing a restricted output. Preserve the existing full-view opaque pass and depth snapshot, shading, tile recovery and shared screen allocation for that comparison. Recheck images and pressure before deciding on defaults.
+
+### 6C.1 — Ultra private contours
+
+- [ ] Bound each private contour pass and solo draw. Include every glow reader, preserve the full-view fallback and leave all other passes unchanged.
+- [ ] Check edge coverage, captures, overlap, replay and pressure against the full dispatch reference on both APIs.
+- [ ] Repeat the matched 6C timings for Ultra and profile the private stages separately. Review the result before changing defaults.
 
 ## Review log
 

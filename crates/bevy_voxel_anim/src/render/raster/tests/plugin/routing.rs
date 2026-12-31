@@ -322,9 +322,14 @@ fn profile(app: &mut App, cam: Entity, expected: u32) -> [f64; 3] {
 }
 
 /// Six dispatch intervals and the full compute pass, excluding composition.
-pub(super) fn profile_stages(
+pub(super) fn profile_stages(app: &mut App, cam: Entity, update: impl FnMut(&mut App)) -> [f64; 7] {
+    profile_pass(app, cam, 0, update)
+}
+
+fn profile_pass(
     app: &mut App,
     cam: Entity,
+    index: usize,
     mut update: impl FnMut(&mut App),
 ) -> [f64; 7] {
     const COUNT: u32 = PROFILE * 7;
@@ -349,7 +354,7 @@ pub(super) fn profile_stages(
             .sub_app_mut(RenderApp)
             .world_mut()
             .resource_mut::<Views>();
-        views.states.get_mut(&id).unwrap().passes[0].stamps = Some((queries.clone(), 7 * i));
+        views.states.get_mut(&id).unwrap().passes[index].stamps = Some((queries.clone(), 7 * i));
         update(app);
     }
     app.sub_app_mut(RenderApp)
@@ -358,7 +363,7 @@ pub(super) fn profile_stages(
         .states
         .get_mut(&id)
         .unwrap()
-        .passes[0]
+        .passes[index]
         .stamps = None;
     let queue = app.sub_app(RenderApp).world().resource::<RenderQueue>();
     let size = u64::from(COUNT) * 8;
@@ -386,6 +391,60 @@ pub(super) fn profile_stages(
         values.sort_by(f64::total_cmp);
         values[5].midpoint(values[6])
     })
+}
+
+#[test]
+#[ignore = "Supervised Ultra compute timestamps for opaque and private surfaces"]
+fn profile_fades() {
+    use crate::render::test_support::{device, supervised_with};
+    use bevy_msaa_oit::{MsaaOit, MsaaOitPlugin};
+
+    let mut app = supervised_with(&device(), |app| {
+        app.insert_resource(crate::VoxelRenderPreferences::new(
+            crate::VoxelPath::ComputeDirect,
+            default(),
+        ))
+        .insert_resource(crate::VoxelRasterBudget(3 << 30))
+        .add_plugins((MsaaOitPlugin, crate::VoxelAnimPlugin));
+    });
+    supervision::admit(&mut app, "startup").unwrap();
+    app.update();
+    let cam = super::Shot::new(&mut app).cam;
+    if let Projection::Perspective(p) = &mut *app.world_mut().get_mut::<Projection>(cam).unwrap() {
+        p.fov = 60_f32.to_radians();
+    }
+    app.world_mut().entity_mut(cam).insert((
+        Transform::from_xyz(0., 27.5, 100.),
+        MsaaOit::default(),
+        VoxelCameraFade,
+        VoxelCameraFadeRange::new(0., 145.).unwrap(),
+    ));
+    let (model, clip) = running_cowboy();
+    for (x, z) in [(-4., 0.), (4., -30.), (0., -180.)] {
+        let id = spawn_actor(&mut app, model.clone(), clip.clone(), 0.2);
+        app.world_mut().flush();
+        app.world_mut()
+            .get_mut::<PendingVoxelCharacter>(id)
+            .unwrap()
+            .transform
+            .translation = Vec3::new(x, 0., z);
+    }
+    activate(&mut app, cam);
+    for _ in 0..20 {
+        app.update();
+    }
+    supervision::admit_timing(&mut app, "private").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    for index in 0..3 {
+        let ms = profile_pass(&mut app, cam, index, |app| {
+            app.update();
+            let report = super::lifetime::report(app, cam).unwrap();
+            assert!(report.matches_request());
+            assert_eq!((report.expected, report.partial), (3, 2));
+        });
+        eprintln!("private-profile,{index},{ms:?}");
+    }
+    supervision::boundary(&mut app, "after").unwrap();
 }
 
 // Replace scratch without changing the final camera or target.
