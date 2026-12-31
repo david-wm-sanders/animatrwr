@@ -378,7 +378,14 @@ fn profile_pass(
     queue.submit([encoder.finish()]);
     let raw = read_range_on(&device, queue, &buffer, 0, size);
     let stamps: &[[u64; 7]] = bytemuck::cast_slice(&raw);
+    let views = app.sub_app(RenderApp).world().resource::<Views>();
+    let layers = &views.states[&id];
+    let shared_depth = index > layers.passes.len() - layers.partial && !views.full_private;
     [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (0, 6)].map(|(start, end)| {
+        // Adjacent timestamps bracket no commands when the snapshot was shared.
+        if shared_depth && (start, end) == (0, 1) {
+            return 0.;
+        }
         let mut values = stamps
             .iter()
             .map(|q| {

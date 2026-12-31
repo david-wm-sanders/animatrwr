@@ -108,8 +108,8 @@ impl Layout {
 
     pub fn buffers(self, size: UVec2) -> [(Slot, u64); 20] {
         use Slot::{
-            Centres, ContourRect, Cursors, Draw, Headers, Ids, Jobs, Output, Paint, Ranges, Raw,
-            Records, Rect, Region, Scene, Sources, Status, Sums, Table,
+            Centres, ContourRect, Cursors, Headers, Ids, Jobs, Output, Paint, Ranges, Raw, Records,
+            Rect, Region, Scene, ShadeRect, Sources, Status, Sums, Table,
         };
         let n = u64::from(self.points);
         let tiles = u64::from(self.tiles.element_product());
@@ -119,7 +119,7 @@ impl Layout {
             (Rect, 16),
             (Slot::Opacity, 4),
             (ContourRect, 16),
-            (Draw, 208),
+            (ShadeRect, 16),
             (Region, 32),
             (Paint, u64::from(self.actors) * 20),
             (Table, u64::from(self.actors) * 208),

@@ -67,6 +67,18 @@ fn verify_windows() {
     crate::render::test_support::scene::ready(&mut app, cam, |image| image != unlit);
     supervision::admit_timing(&mut app, "compare").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
+    let capture = |app: &mut App, count, full| {
+        let render = app.sub_app_mut(RenderApp).world_mut();
+        if ultra {
+            render
+                .resource_mut::<crate::render::raster::Views>()
+                .full_private = full;
+        } else {
+            render.resource_mut::<Standard>().full_private = full;
+        }
+        wait(app, cam, count, false);
+        screenshot(app, cam)
+    };
     // Move the same two glow owners between opposite edges. Push the
     // second into the opaque pass to exercise the solo scissor as well.
     for (x, y, count) in [
@@ -89,22 +101,36 @@ fn verify_windows() {
             Vec3::new(-x, -y, -8.)
         };
         app.world_mut().get_mut::<Transform>(b).unwrap().translation = centre + offset;
-        let mut capture = |full| {
-            let render = app.sub_app_mut(RenderApp).world_mut();
-            if ultra {
-                render
-                    .resource_mut::<crate::render::raster::Views>()
-                    .full_private = full;
-            } else {
-                render.resource_mut::<Standard>().full_private = full;
-            }
-            wait(&mut app, cam, count, false);
-            screenshot(&mut app, cam)
-        };
         assert!(
-            capture(true) == capture(false),
+            capture(&mut app, count, true) == capture(&mut app, count, false),
             "Windowed ink differs at {x},{y} with {count} fades"
         );
+    }
+    if ultra {
+        // Switch from a solo fade to two intersecting private surfaces and
+        // an opaque actor. Compare against fresh depth for every pass.
+        app.world_mut().get_mut::<Camera>(cam).unwrap().viewport = Some(viewport(0, 0, 512, 287));
+        app.world_mut().get_mut::<Transform>(a).unwrap().translation = centre;
+        app.world_mut().get_mut::<Transform>(b).unwrap().translation =
+            centre + Vec3::new(4., 0., -7.);
+        let rear = crowd(&mut app, 1)[0];
+        wait(&mut app, cam, 3, false);
+        app.world_mut()
+            .get_mut::<Transform>(rear)
+            .unwrap()
+            .translation = centre + Vec3::new(-4., 0., -16.);
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(VoxelCameraFadeRange::new(0., 112.).unwrap());
+        let reference = capture(&mut app, 2, true);
+        let shared = capture(&mut app, 2, false);
+        let report = app
+            .world()
+            .resource::<VoxelRenderStatus>()
+            .raster(cam)
+            .unwrap();
+        assert_eq!(report.expected, 3);
+        assert!(reference == shared, "Shared opaque depth changed the image");
     }
     supervision::boundary(&mut app, "after").unwrap();
 }

@@ -57,6 +57,16 @@ pub(super) struct CameraPass {
     pub(super) feedback: Option<Feedback>,
 }
 
+// Contours read a four-pixel border around each 16 px block. Include the
+// neighbouring 8 px tiles even when the workgroup origin is exactly aligned.
+fn shading_tiles(rect: URect, size: UVec2) -> URect {
+    let border = UVec2::splat(4);
+    URect {
+        min: rect.min.saturating_sub(border) / 8,
+        max: (rect.max + border).min(size).map(|n| n.div_ceil(8)),
+    }
+}
+
 impl CameraPass {
     pub fn allocate_ids(device: &RenderDevice, ids: u32) -> Buffer {
         device.create_buffer(&BufferDescriptor {
@@ -76,7 +86,7 @@ impl CameraPass {
         feedback: Option<Feedback>,
         planes: Option<&Self>,
     ) -> Self {
-        use Slot::{ContourRect, Draw, Points, Poses, Rect};
+        use Slot::{ContourRect, Points, Poses, Rect, ShadeRect};
         let [points, poses] = inputs;
         let mut buffers = HashMap::new();
         buffers.insert(Points, points);
@@ -98,7 +108,7 @@ impl CameraPass {
                 buffers.insert(slot, buffer.clone());
                 continue;
             }
-            let usage = if matches!(slot, Draw | Rect | ContourRect | Slot::Opacity) {
+            let usage = if matches!(slot, ShadeRect | Rect | ContourRect | Slot::Opacity) {
                 BufferUsages::UNIFORM
             } else {
                 BufferUsages::STORAGE
@@ -157,7 +167,14 @@ impl CameraPass {
             0,
             bytemuck::bytes_of(&params),
         );
-        self.ready.set_contour_extent(rect.size());
+        let tiles = shading_tiles(rect, viewport.zw());
+        let shade = UVec4::new(tiles.min.x, tiles.min.y, viewport.z, viewport.w);
+        queue.write_buffer(
+            &self.buffers[&Slot::ShadeRect],
+            0,
+            bytemuck::bytes_of(&shade),
+        );
+        self.ready.set_surface_extents(tiles.size(), rect.size());
         // Snapshot and presentation uniforms still describe the full viewport.
         // Exclude stale pixels left by earlier surfaces from the solo blend.
         self.scissor = URect {
@@ -232,9 +249,7 @@ impl CameraPass {
         let region = [0, 0, layout.tiles.x, layout.tiles.y, 0, 0, layout.points, 0];
         let write = |slot, bytes| queue.write_buffer(&self.buffers[&slot], 0, bytes);
         write(Slot::Rect, bytemuck::bytes_of(&view.viewport));
-        // Shading uses only the viewport of the first draw. Projection
-        // uses the entire table and one range per 128-point workgroup.
-        write(Slot::Draw, bytemuck::bytes_of(&table[0]));
+        // Projection uses the entire table and one range per 128-point workgroup.
         write(Slot::Table, bytemuck::cast_slice(&table));
         write(Slot::Ranges, bytemuck::cast_slice(&ranges));
         if let Some(owners) = selection {
@@ -273,6 +288,7 @@ impl CameraPass {
         device: &RenderDevice,
         depth: &ViewDepthStencilTexture,
         ctx: &mut RenderContext,
+        snapshot: bool,
     ) {
         let encoder = ctx.command_encoder();
         for slot in [Slot::Cursors, Slot::Status] {
@@ -283,8 +299,6 @@ impl CameraPass {
             ..default()
         });
         for (stage, (pipeline, bindings, groups)) in self.ready.stages.iter().enumerate() {
-            #[cfg(not(test))]
-            let _ = stage;
             #[cfg(test)]
             {
                 if self.frozen_records && stage == 2 {
@@ -300,6 +314,10 @@ impl CameraPass {
                 {
                     pass.write_timestamp(queries, first + u32::try_from(i).unwrap());
                 }
+            }
+            if stage == 0 && !snapshot {
+                debug_assert!(bindings.iter().any(|entry| entry.1 == Slot::Depth));
+                continue;
             }
             let group = self.bind(
                 device,
@@ -342,10 +360,20 @@ pub(super) fn compose(
         return;
     };
     let colour = ViewColour::new(target, layers.glow.as_ref(), layers.partial != 0);
+    let first_private = layers.passes.len() - layers.partial;
     for (index, camera) in layers.passes.iter().enumerate() {
-        camera.rasterise(&device, depth, &mut ctx);
-        // A lone private surface is pass zero. Use the partition, not the index alone.
-        let first_private = layers.passes.len() - layers.partial;
+        // Opaque presentation can write depth. The first private pass always
+        // snapshots it, even in an all-private view. Neither private surfaces
+        // nor glow change depth before the remaining passes consume it.
+        let snapshot = index <= first_private;
+        #[cfg(test)]
+        let snapshot = snapshot || views.full_private;
+        debug_assert!(
+            snapshot
+                || camera.buffers[&Slot::Scene].id()
+                    == layers.passes[first_private].buffers[&Slot::Scene].id()
+        );
+        camera.rasterise(&device, depth, &mut ctx, snapshot);
         let private = index >= first_private;
         let halos = |ctx: &mut RenderContext| {
             if let Some(glow) = &layers.glow {
@@ -401,5 +429,17 @@ pub(super) fn compose(
         && !layers.passes.is_empty()
     {
         capture.record_surface(visible, layers.glow.is_some());
+    }
+}
+
+#[test]
+fn shading_tiles_cover_contour_reads_at_partial_view_edges() {
+    let size = UVec2::new(91, 73);
+    for (rect, tiles) in [
+        (URect::new(16, 16, 48, 64), URect::new(1, 1, 7, 9)),
+        (URect::new(80, 64, 91, 73), URect::new(9, 7, 12, 10)),
+        (URect::new(0, 0, 91, 73), URect::new(0, 0, 12, 10)),
+    ] {
+        assert_eq!(shading_tiles(rect, size), tiles);
     }
 }

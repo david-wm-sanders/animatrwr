@@ -350,7 +350,7 @@ fn dispatch(
 ) {
     let (pair, depth) = view.into_inner();
     for cloud in &pair.states {
-        cloud.pass.rasterise(&device, depth, &mut ctx);
+        cloud.pass.rasterise(&device, depth, &mut ctx, true);
     }
 }
 
