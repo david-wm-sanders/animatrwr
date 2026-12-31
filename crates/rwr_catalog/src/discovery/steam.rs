@@ -1,5 +1,5 @@
 //! The two quoted `KeyValues` layouts used by Steam's library and app manifests.
-use super::{child, local_root};
+use super::{child, local_root, quoted_path};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -23,7 +23,7 @@ pub(super) fn primary() -> Option<PathBuf> {
 fn read(root: &Path, relative: &str) -> Option<String> {
     let path = child(root, relative).ok()?;
     fs::read_to_string(&path)
-        .map_err(|e| eprintln!("[discovery] {}: {e}", path.display()))
+        .map_err(|e| eprintln!("[discovery] {}: {e}", quoted_path(&path)))
         .ok()
 }
 
@@ -64,7 +64,7 @@ pub(super) fn installation(libraries: &[PathBuf]) -> Option<PathBuf> {
         })?;
         let dir = install?;
         if dir.is_empty() || dir.contains(['/', '\\', ':']) || matches!(dir.as_str(), "." | "..") {
-            eprintln!("[discovery] Invalid installdir under {}", root.display());
+            eprintln!("[discovery] Invalid installdir under {}", quoted_path(root));
             return None;
         }
         let path = child(root, &format!("steamapps/common/{dir}")).ok()?;

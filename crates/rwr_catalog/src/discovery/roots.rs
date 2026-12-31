@@ -1,4 +1,4 @@
-use super::{child, decimal, local_root, ordinary, steam};
+use super::{child, decimal, local_root, ordinary, quoted_path, steam};
 use crate::DiscoveryError;
 use std::{
     fs, io,
@@ -190,7 +190,7 @@ impl DiscoveredRoots {
                     &parent,
                     PackageOrigin::Workshop { item_id: id.into() },
                 ) {
-                    eprintln!("[discovery] Skipping {}: {e}", parent.display());
+                    eprintln!("[discovery] Skipping {}: {e}", quoted_path(&parent));
                 }
             }
         }
