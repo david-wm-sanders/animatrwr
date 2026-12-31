@@ -2,7 +2,7 @@
 
 **Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Review [6C.2](#6c2--bounded-private-shading-and-shared-depth) over `a587c9d`. Recommend retaining A+B. Next, repeat the affected Stage 5 checks before deciding on defaults for each profile. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range).
+**Handover** — Retain [6C.2 A+B](#6c2--bounded-private-shading-and-shared-depth) at `238f265`. Start [6C.3a](#6c3a--profile-copies-and-ordering) by measuring winner copies and ordering separately on High and Ultra. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until the separate adoption review.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–6C.1 retained · 6C.2 ready for review |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–6C.2 retained · [6C.3](#6c3--winner-storage-and-spatial-ordering) next |
 
 ## What we already have
 
@@ -334,6 +334,7 @@ Live allocations come from the wgpu allocator after settling. Sampled board grow
 - [x] **6C · Per-actor work** — Restrict High contour dispatch to padded coverage. Profile Ultra’s private passes before deciding where to reduce work. Preserve ink and glow at the edges.
 - [x] **6C.1 · Ultra private contours** — Compare bounded and full dispatch before changing any other stage.
 - [x] **6C.2 · Shading and depth** — Measure A alone, then the incremental effect of B. Review the combination.
+- [ ] **6C.3 · Winner storage and spatial ordering** — [Profile](#6c3a--profile-copies-and-ordering), then test [direct writes](#6c3b--c--write-winners-directly) and [regional actor lists](#6c3c--d--restrict-actor-search-by-region) independently and together.
 - [ ] Repeat affected Stage 5 comparisons, image checks and forced failures. Review default adoption separately for High and Ultra.
 
 ### 6A — Pipeline prewarming
@@ -538,7 +539,28 @@ These timings cover one fixed scene. The 4K nine-fade stress case still exceeds 
 
 **Verification.** All 120 supervised processes under `target/gpu-benchmark/47-6c2-a587c9d-*` passed both boundaries and process recovery. Each candidate matched all ten Stage 5 Ultra overlap images and four Stage 6B solo glow hashes. Both recovered ordered rendering after the deliberate 4K binding refusal. `cargo fmt --all --check`, `cargo check --locked --workspace --all-targets -j 3`, strict renderer Clippy and `cargo test --locked --workspace -j 2` passed (720 passed, 200 ignored by default). Interactive review remains separate.
 
-**Later options.** Profile [winner copies](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) and the [ordering shader](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) separately. Narrow pages currently copy one tile row per command. Consider writing directly into compact pages if copying is expensive, preserving both glow readers. For mostly disjoint actors, measure skipping unrelated actors per band or tile before paying to build lists. Preserve stable tie order and deep replay.
+### 6C.3 — Winner storage and spatial ordering
+
+How much time goes into saving each character’s winning samples, and how much goes into finding which characters contribute to a sample? Use `238f265` as the control. Keep the 6C.2 shading window and depth sharing fixed on Ultra.
+
+#### 6C.3a — Profile copies and ordering
+
+- [ ] Repeat the supervised 6C.2 protocol on High and Ultra, Vulkan and DX12, at 1080p and 4K. Keep one fade as a control. Compare two and nine fades in dense, partially overlapping and scattered layouts. Match projected actor sizes where possible and report total saved tiles and the union of covered pixels.
+- [ ] Measure CPU command recording, copy commands and bytes per frame in [`Pages::save`](../../crates/bevy_voxel_anim/src/render/raster/fades.rs). Narrow rectangles need a copy per 8-pixel tile row. Full-width rectangles already use one copy.
+- [ ] Time GPU copies and [ordering](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) separately from uninstrumented median and p95 frame times. Count candidate checks and replay rounds in a separate diagnostic run. Distinguish voxel-only composition from mixed mesh work.
+- [ ] Review which costs scale with copied area, row count, actor count and actual overlap. Prioritise C or D accordingly and record any case where the expected saving is too small to justify a prototype.
+
+#### 6C.3b — C · Write winners directly
+
+- [ ] Test writing filtered samples from the [contour shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) directly into each actor’s compact page. Preserve all four MSAA samples, partial edge tiles and empty samples. Keep opaque and solo output unchanged.
+- [ ] Check both glow readers, binding limits and page lifetime. Publish only after every actor finishes. Reject incomplete output without exposing stale winners. Compare against row copies with glow off and with two selected actors.
+
+#### 6C.3c — D · Restrict actor search by region
+
+- [ ] Start with the existing disjoint scissor regions. Retain the stable global indices of all actors intersecting each region. Keep the exact per-sample bounds and depth tests, the two-actor shortcut, mesh tie order and eight-key replay.
+- [ ] Include list construction, uploads and draw count in the cost. Compare against scanning all actors, especially when every actor overlaps. Try finer bands or per-tile lists only if broad regions still waste significant work. Keep the mixed mesh path as a correctness control until it has equivalent coverage information.
+
+**Review.** Compare the baseline, C, D and C+D in reversed run order for the candidates that warrant testing. Require matching reference images and sample ordering, including glass, equal depths, nine-layer replay, glow, viewport edges and recovery after forced refusal. Record memory and binding changes. Choose what to retain per profile before revisiting Stage 5 adoption.
 
 ## Review log
 
