@@ -11,9 +11,9 @@ use crate::plugins::viewer::{
     input::WindowedSize,
     settings::autosave::Pending,
     settings::{
-        Appearance, CameraSpeed, Edit, Feedback, GraphicsProfile, InterfaceSlider, MAX_OPAQUE,
-        OutlineSlider, Playback, PlaybackSlider, SaveError, SelectionGlow, SettingsEdits,
-        SettingsSource, ViewerOverrides, ViewerPreferences, ViewerSettings, hex,
+        Appearance, CameraSpeed, Edit, Feedback, GlowRange, GraphicsProfile, InterfaceSlider,
+        MAX_OPAQUE, OutlineSlider, Playback, PlaybackSlider, SaveError, SelectionGlow,
+        SettingsEdits, SettingsSource, ViewerOverrides, ViewerPreferences, ViewerSettings, hex,
     },
     ui::tools::popup::SettingsSaved,
 };
@@ -101,6 +101,7 @@ enum Field {
     StartPaused,
     Outlines,
     Glow,
+    GlowRange,
     Colour(Swatch),
     Width(OutlineSlider),
 }
@@ -113,6 +114,8 @@ enum Distance {
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum SliderField {
+    GlowMinimum,
+    GlowMaximum,
     Channel(Swatch, usize),
     Width(OutlineSlider),
     Distance(Distance),
@@ -160,6 +163,7 @@ struct Snapshot {
     clear: Color,
     outlines: VoxelOutlineSettings,
     glow: SelectionGlow,
+    glow_range: GlowRange,
     feedback: Feedback,
     window_mode: WindowMode,
     size: UVec2,
@@ -269,6 +273,7 @@ impl Draft {
                 saved.selection_glow,
                 defaults.selection_glow,
             ),
+            glow_range: resolve(self.edits.glow_range, saved.glow_range, defaults.glow_range),
             ..saved
         };
         for slider in OutlineSlider::ALL {
@@ -329,6 +334,14 @@ impl Draft {
             Action::CycleGlow => {
                 edits.selection_glow = Edit::Set(current.appearance.selection_glow.next());
             }
+            Action::Adjust(
+                which @ (SliderField::GlowMinimum | SliderField::GlowMaximum),
+                value,
+            ) => {
+                if let Some(range) = adjust_glow(current.appearance.glow_range, which, value) {
+                    edits.glow_range = Edit::Set(range);
+                }
+            }
             Action::Adjust(SliderField::Channel(swatch, channel), value) => {
                 swatch.adjust(current.appearance, channel, value, edits);
             }
@@ -359,34 +372,41 @@ impl Draft {
                     edits.fade_range = Edit::Set(range);
                 }
             }
-            Action::Reset(Field::Sync) => edits.vsync = Edit::Reset,
-            Action::Reset(Field::Playback(slider)) => edits.playback[slider as usize] = Edit::Reset,
-            Action::Reset(Field::Looping) => edits.looping = Edit::Reset,
-            Action::Reset(Field::StartPaused) => edits.start_paused = Edit::Reset,
+            Action::Reset(field) => reset_field(edits, field),
             Action::ResetPlayback => edits.reset_playback(),
-            Action::Reset(Field::Fullscreen) => edits.fullscreen = Edit::Reset,
-            Action::Reset(Field::WindowSize) => edits.window_size = Edit::Reset,
-            Action::Reset(Field::Graphics) => edits.graphics = Edit::Reset,
             Action::ResetDisplay => edits.reset_display(),
-            Action::Reset(Field::Speed(speed)) => edits.speeds[speed as usize] = Edit::Reset,
-            Action::Reset(Field::InvertDrag) => edits.invert_drag_y = Edit::Reset,
-            Action::Reset(Field::Fade) => edits.near_camera_fade = Edit::Reset,
-            Action::Reset(Field::Range) => edits.fade_range = Edit::Reset,
             Action::ResetCamera => edits.reset_camera(),
-            Action::Reset(Field::Interface(slider)) => {
-                edits.interface[slider as usize] = Edit::Reset;
-            }
-            Action::Reset(Field::Statistics) => edits.show_statistics = Edit::Reset,
             Action::ResetInterface => edits.reset_interface(),
-            Action::Reset(Field::Colour(Swatch::Background)) => edits.background = Edit::Reset,
-            Action::Reset(Field::Colour(Swatch::Ink)) => edits.ink = Edit::Reset,
-            Action::Reset(Field::Outlines) => edits.outlines = Edit::Reset,
-            Action::Reset(Field::Glow) => edits.selection_glow = Edit::Reset,
-            Action::Reset(Field::Width(slider)) => edits.widths[slider as usize] = Edit::Reset,
             Action::ResetAppearance => edits.reset_appearance(),
             Action::ResetAll => *edits = SettingsEdits::reset_tabs(),
             Action::Apply | Action::Cancel => {}
         }
+    }
+}
+
+fn reset_field(edits: &mut SettingsEdits, field: Field) {
+    match field {
+        Field::Sync => edits.vsync = Edit::Reset,
+        Field::Playback(slider) => edits.playback[slider as usize] = Edit::Reset,
+        Field::Looping => edits.looping = Edit::Reset,
+        Field::StartPaused => edits.start_paused = Edit::Reset,
+        Field::Fullscreen => edits.fullscreen = Edit::Reset,
+        Field::WindowSize => edits.window_size = Edit::Reset,
+        Field::Graphics => edits.graphics = Edit::Reset,
+        Field::Speed(speed) => edits.speeds[speed as usize] = Edit::Reset,
+        Field::InvertDrag => edits.invert_drag_y = Edit::Reset,
+        Field::Fade => edits.near_camera_fade = Edit::Reset,
+        Field::Range => edits.fade_range = Edit::Reset,
+        Field::Interface(slider) => {
+            edits.interface[slider as usize] = Edit::Reset;
+        }
+        Field::Statistics => edits.show_statistics = Edit::Reset,
+        Field::Colour(Swatch::Background) => edits.background = Edit::Reset,
+        Field::Colour(Swatch::Ink) => edits.ink = Edit::Reset,
+        Field::Outlines => edits.outlines = Edit::Reset,
+        Field::Glow => edits.selection_glow = Edit::Reset,
+        Field::GlowRange => edits.glow_range = Edit::Reset,
+        Field::Width(slider) => edits.widths[slider as usize] = Edit::Reset,
     }
 }
 
@@ -401,6 +421,19 @@ fn resolve<T>(edit: Edit<T>, saved: T, default: T) -> T {
 fn adjust_rate(edit: &mut Edit<f32>, value: f32, (min, max): (f32, f32)) {
     if value.is_finite() {
         *edit = Edit::Set(value.clamp(min, max));
+    }
+}
+
+fn adjust_glow(range: GlowRange, which: SliderField, value: f32) -> Option<GlowRange> {
+    if !value.is_finite() {
+        return None;
+    }
+    let [far, near] = range.radii();
+    let value = (value * 2.).round() * 0.5;
+    match which {
+        SliderField::GlowMinimum => GlowRange::new(value.clamp(GlowRange::MIN, near), near),
+        SliderField::GlowMaximum => GlowRange::new(far, value.clamp(far, GlowRange::MAX)),
+        _ => None,
     }
 }
 
@@ -434,6 +467,7 @@ struct Live<'w, 's> {
     clear: ResMut<'w, ClearColor>,
     outlines: ResMut<'w, VoxelOutlineSettings>,
     glow: ResMut<'w, SelectionGlow>,
+    glow_range: ResMut<'w, GlowRange>,
     last_size: ResMut<'w, WindowedSize>,
     window: Single<'w, 's, &'static mut Window, With<PrimaryWindow>>,
     camera: Single<'w, 's, CameraState, With<ViewerCamera>>,
@@ -449,6 +483,7 @@ impl Live<'_, '_> {
             clear: self.clear.0,
             outlines: *self.outlines,
             glow: *self.glow,
+            glow_range: *self.glow_range,
             feedback: *self.feedback,
             window_mode: self.window.mode,
             position: self.window.position,
@@ -483,12 +518,25 @@ impl Live<'_, '_> {
                 | Action::ResetAppearance
                 | Action::ToggleOutlines
                 | Action::CycleGlow
-                | Action::Adjust(SliderField::Channel(..) | SliderField::Width(_), _)
-                | Action::Reset(Field::Colour(_) | Field::Outlines | Field::Glow | Field::Width(_))
+                | Action::Adjust(
+                    SliderField::Channel(..)
+                        | SliderField::Width(_)
+                        | SliderField::GlowMinimum
+                        | SliderField::GlowMaximum,
+                    _
+                )
+                | Action::Reset(
+                    Field::Colour(_)
+                        | Field::Outlines
+                        | Field::Glow
+                        | Field::GlowRange
+                        | Field::Width(_)
+                )
         ) {
             self.clear.0 = values.appearance.clear();
             self.outlines.set_if_neq(values.appearance.outlines());
             self.glow.set_if_neq(values.appearance.selection_glow);
+            self.glow_range.set_if_neq(values.appearance.glow_range);
         }
         if self.launch.window_size.is_none() {
             let mode_changed = matches!(
@@ -547,6 +595,7 @@ impl Live<'_, '_> {
         self.clear.0 = before.clear;
         self.outlines.set_if_neq(before.outlines);
         self.glow.set_if_neq(before.glow);
+        self.glow_range.set_if_neq(before.glow_range);
         self.window.mode = before.window_mode;
         self.window.position = before.position;
         self.window

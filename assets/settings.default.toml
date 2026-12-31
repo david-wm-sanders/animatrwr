@@ -79,6 +79,8 @@ background_colour = "default"
 enabled = true
 # Steady selection glow on High and Ultra. Choose "off", "cyan" or "dark".
 selection_glow = "off"
+# Distant and close glow radii in pixels (1–16). Equal values keep the radius fixed.
+glow_range = [5.0, 15.0]
 # sRGB "#RRGGBB". Characters with their own ink retain it.
 # Standard applies this tint to the silhouette. Interior lines stay black.
 colour = "#000000"

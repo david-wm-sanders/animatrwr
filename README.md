@@ -82,7 +82,9 @@ Choose `auto`, `low`, `medium`, `high` or `ultra`. All builds now honour a saved
 
 Explicit `--graphics` and `--window-size` override saved choices for one launch. A forced window size keeps the preview windowed. Use `--vsync` or `--near-camera-fade` to force either on, and `--vsync=false` or `--near-camera-fade=false` to force it off, including during previews. `--paused` always holds the starting pose and playback speed leaves `--time` unchanged.
 
-In Appearance, **Selection glow** cycles between Off (default), Cyan and Dark contrast. On High and Ultra a steady halo follows the selected model into interactive LAB BENCH. It grows from 5 px at range to 12 px up close. Try Dark contrast against pale backgrounds. The choice is saved as `selection_glow = "off"`, `"cyan"` or `"dark"` under `[outlines]`. Other profiles remember the choice without drawing the halo.
+In Appearance, **Selection glow** cycles between Off (default), Cyan and Dark contrast. On High and Ultra a steady halo follows the selected model into interactive LAB BENCH. Try Dark contrast against pale backgrounds. Other profiles remember the choice without drawing the halo.
+
+The glow grows from 5 px at range to 15 px up close. Adjust both radii in half-pixel steps or set them equal for a fixed radius. **Reset glow radii** restores both defaults. In `[outlines]`, set `selection_glow` to `"off"`, `"cyan"` or `"dark"`. The default `glow_range = [5.0, 15.0]` lists the distant radius first. Both values must be between 1 and 16 px, with the distant radius no larger than the close one.
 
 Timed benchmarks and CLI exports ignore viewer settings. F12 freezes the viewer’s active selection glow, outline colour, visibility, thickness and Standard pixel limits on a transparent background.
 

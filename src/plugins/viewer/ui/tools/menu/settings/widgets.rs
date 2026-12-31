@@ -141,6 +141,9 @@ fn slider(field: SliderField) -> impl Scene {
             (min, max, slider.step(), precision)
         }
         SliderField::Distance(_) => (0., MAX_OPAQUE, 0.5, 1),
+        SliderField::GlowMinimum | SliderField::GlowMaximum => {
+            (GlowRange::MIN, GlowRange::MAX, 0.5, 1)
+        }
         SliderField::Playback(slider) => {
             let (min, max) = slider.limits();
             match slider {
@@ -166,7 +169,10 @@ fn slider(field: SliderField) -> impl Scene {
         }
     };
     let reset = match field {
-        SliderField::Channel(..) | SliderField::Distance(_) => None,
+        SliderField::Channel(..)
+        | SliderField::Distance(_)
+        | SliderField::GlowMinimum
+        | SliderField::GlowMaximum => None,
         SliderField::Playback(slider) => {
             Some(bsn_list! { @button(Action::Reset(Field::Playback(slider))) })
         }
@@ -310,6 +316,14 @@ fn appearance_controls() -> impl Scene {
             @info(Field::Glow)
             --
             @label("") glow_hint ThemeTextColor(tokens::TEXT_DIM) Node {flex_shrink:0.}
+            --
+            @slider(SliderField::GlowMinimum)
+            --
+            @slider(SliderField::GlowMaximum)
+            --
+            @info(Field::GlowRange)
+            --
+            @button(Action::Reset(Field::GlowRange))
             --
             @colour(Swatch::Ink)
             --
@@ -720,14 +734,16 @@ impl Draft {
                 toggle(c, d.near_camera_fade),
                 launch.near_camera_fade.is_some(),
             ),
-            Field::Range => {
-                let [start, end] = d.fade_range.distances();
-                (
-                    pinned(&e.fade_range, &p.fade_range),
-                    format!("{start}–{end}"),
-                    false,
-                )
-            }
+            Field::Range => range_default(
+                pinned(&e.fade_range, &p.fade_range),
+                d.fade_range.distances(),
+                "",
+            ),
+            Field::GlowRange => range_default(
+                pinned(&e.glow_range, &p.glow_range),
+                d.appearance.glow_range.radii(),
+                " px",
+            ),
         }
     }
 
@@ -811,6 +827,7 @@ impl Draft {
                 toggle(c, values.near_camera_fade)
             ),
             Action::Reset(Field::Range) => c.msg_settings_reset_range(),
+            Action::Reset(Field::GlowRange) => c.msg_settings_reset_glow_range(),
             Action::Reset(_) => c.msg_settings_reset(),
             Action::ResetAll => c.msg_settings_reset_all(),
             Action::ResetCamera => c.msg_settings_reset_camera(),
@@ -852,8 +869,12 @@ fn reset_target(c: &Controls, field: Field) -> String {
         Field::Fade => c.msg_settings_fade(),
         Field::Speed(speed) => slider_name(c, SliderField::Speed(speed)),
         Field::InvertDrag => c.msg_settings_invert_drag(),
-        Field::Range => String::new(),
+        Field::Range | Field::GlowRange => String::new(),
     }
+}
+
+fn range_default(pinned: bool, [start, end]: [f32; 2], unit: &str) -> (bool, String, bool) {
+    (pinned, format!("{start}–{end}{unit}"), false)
 }
 
 fn slider_name(c: &Controls, which: SliderField) -> String {
@@ -875,6 +896,8 @@ fn slider_name(c: &Controls, which: SliderField) -> String {
         SliderField::Playback(PlaybackSlider::Speed) => c.msg_settings_playback_speed(),
         SliderField::Playback(PlaybackSlider::Transition) => c.msg_settings_transition_seconds(),
         SliderField::Distance(Distance::Hidden) => c.msg_settings_hidden(),
+        SliderField::GlowMinimum => c.msg_settings_glow_minimum(),
+        SliderField::GlowMaximum => c.msg_settings_glow_maximum(),
         SliderField::Distance(Distance::Opaque) => c.msg_settings_opaque(),
         SliderField::Speed(CameraSpeed::Orbit) => c.msg_settings_orbit_speed(),
         SliderField::Speed(CameraSpeed::Zoom) => c.msg_settings_zoom_speed(),
@@ -1045,12 +1068,15 @@ fn refresh(
         node.set_label(name);
     }
     let [hidden, opaque] = values.fade_range.distances();
+    let [far, near] = values.appearance.glow_range.radii();
     for (entity, &which, value, mut node) in &mut widgets.sliders {
         node.set_label(slider_name(&c, which));
         let next = SliderValue(match which {
             SliderField::Width(slider) => values.appearance.value(slider),
             SliderField::Channel(swatch, index) => f32::from(swatch.rgb(values.appearance)[index]),
             SliderField::Distance(Distance::Hidden) => hidden,
+            SliderField::GlowMinimum => far,
+            SliderField::GlowMaximum => near,
             SliderField::Distance(Distance::Opaque) => opaque,
             SliderField::Speed(speed) => values.movement.value(speed),
             SliderField::Interface(slider) => values.feedback.value(slider),

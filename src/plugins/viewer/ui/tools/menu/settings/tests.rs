@@ -59,6 +59,50 @@ fn press(app: &mut App, action: Action) {
 }
 
 #[test]
+fn glow_sliders_preview_clamp_save_and_reset_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let mut app = viewer(load(&path), false);
+    let live = |app: &App| *app.world().resource::<GlowRange>();
+    let change = |app: &mut App, field, value: f32| {
+        let source = find(app, field);
+        app.world_mut().trigger(ValueChange {
+            source,
+            value,
+            is_final: true,
+        });
+        app.update();
+    };
+    let open = |app: &mut App| {
+        hotkey(app);
+        press(app, Action::Tab(Category::Appearance));
+    };
+    let defaults = GlowRange::new(5., 15.).unwrap();
+    assert_eq!(live(&app), defaults);
+    open(&mut app);
+    change(&mut app, SliderField::GlowMinimum, 16.);
+    assert_eq!(live(&app), GlowRange::new(15., 15.).unwrap());
+    press(&mut app, Action::Cancel);
+    assert_eq!(live(&app), defaults);
+    assert!(!path.exists());
+    open(&mut app);
+    change(&mut app, SliderField::GlowMaximum, 1.);
+    assert_eq!(live(&app), GlowRange::new(5., 5.).unwrap());
+    change(&mut app, SliderField::GlowMaximum, 16.);
+    change(&mut app, SliderField::GlowMinimum, 6.4);
+    let expected = GlowRange::new(6.5, 16.).unwrap();
+    assert_eq!(live(&app), expected);
+    press(&mut app, Action::Apply);
+    let mut app = viewer(load(&path), false);
+    assert_eq!(live(&app), expected);
+    open(&mut app);
+    press(&mut app, Action::Reset(Field::GlowRange));
+    assert_eq!(live(&app), defaults);
+    press(&mut app, Action::Apply);
+    assert_eq!(load(&path).pinned().glow_range, Edit::Keep);
+}
+
+#[test]
 fn selection_glow_previews_cancels_and_survives_restart_and_reset() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");

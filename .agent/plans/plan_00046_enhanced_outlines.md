@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [Stage 5](#stage-5-viewer-checks) passed user review. Start [Stage 6](#stage-6--cost-and-adoption) by measuring the 5–12 px viewer glow against Standard on Vulkan and DX12. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Checkpoint B approved wide C2 for two owners in the trials. The ordinary renderer still uses source-over. Revisit the [slow-pan transition](#3e--motion) later.
+**Handover** — [Stage 5](#stage-5-viewer-checks) passed user review. The [adjustable viewer radii](#adjustable-viewer-radii) now default to 5–15 px. Start [Stage 6](#stage-6--cost-and-adoption) by measuring this range against Standard on Vulkan and DX12. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Checkpoint B approved wide C2 for two owners in the trials. The ordinary renderer still uses source-over. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -514,6 +514,14 @@ The [Appearance control](../../src/plugins/viewer/ui/tools/menu/settings/widgets
 
 **User review** — The user reported that `cargo dev` looked good. To repeat the review, run `cargo dev -- view soldier_cowboy_pink -a running --graphics ultra`. In Appearance preview both choices, Cancel, then Apply. Switch with X, travel towards the selected character, return to single view and try F12. Check reset and restart.
 
+### Adjustable viewer radii
+
+After reviewing Stage 5 the user requested a 15 px close radius. Keep the 5 px distant radius and the same distance curve. The earlier comparison and its hashes describe the original 12 px close preset. F12 freezes the evaluated radius and Photographrwr keeps its independent 12 px `--glow` preset.
+
+- [x] Add paired Appearance sliders with a shared reset and live preview. Use 0.5 px steps across 1–16 px. Equal radii give a fixed halo. Validate `[outlines]` → `glow_range` even with the glow off.
+- [x] On the working tree based on `8d7d83e`, `cargo test --locked --offline -p animatrwr --lib` passed 222 tests with 34 ignored. Covered slider limits, Cancel, Apply, restart, reset, invalid files and comment preservation. Formatting passed. Clippy reported the existing warnings.
+- [x] Repeat the supervised `selection_glow_follows_the_grid` test under `46y` on Vulkan and DX12, High and Ultra. All four runs recovered. All 24 full-grid hashes matched `46x`. All eight single-view captures changed as expected and matched across APIs within each profile. Check the new controls interactively before final adoption.
+
 ## Stage 6 — Cost and adoption
 
 - [ ] Follow the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12. Compare Standard, Enhanced off, one active effect and a crowded view at 1080p and 4K. Include concurrent F12 capture, resize and allocation failure.
@@ -523,6 +531,8 @@ The [Appearance control](../../src/plugins/viewer/ui/tools/menu/settings/widgets
 **Checkpoint C** — Choose whether to ship, refine or retire Enhanced. Review defaults and documentation separately.
 
 ## Future work
+
+**Larger effects** — Compare physical versus resolution-relative widths at 1080p, 1440p and 4K. Before raising the 16 px renderer limit, investigate jump distances, scratch bounds, blur support and cost for 32 and 64 px radii.
 
 **Photographrwr glow controls** — Extend `--glow` with optional colour, strength and radius overrides for shots, sequences and catalogues. Share validation and units with the viewer controls. Preserve the current steady preset for bare `--glow` and clean exports when omitted. Keep CLI results independent of saved viewer preferences. Check invalid combinations, clipping at the image edge and deterministic playback before exposing more effects.
 
@@ -547,4 +557,5 @@ The [Appearance control](../../src/plugins/viewer/ui/tools/menu/settings/widgets
 | B · Composition | Approved wide C2, two stable owners and per-sample depth rejection. Defer smoothing the [slow-pan transition](#3e--motion). |
 | Stage 4 · Exports | User chose frozen F12 selection and opt-in steady CLI glow. [File comparisons](#stage-4-evidence) passed on both backends with the one-pixel cross-mode difference recorded above. |
 | Stage 5 · Radius and controls | [Seven-position comparison](#stage-5-range-comparison) checked in headless Edge at native size, in greyscale and during zoom. User approved 5 px, both steady choices, preview and reset, and tracking the active model in the interactive grid. [Interactive review](#stage-5-viewer-checks) passed. |
+| Stage 5 · Adjustable radii | User approved configurable limits with 5–15 px defaults. [Verification](#adjustable-viewer-radii) passed for the viewer and unchanged grid. |
 | C · Adoption | Pending |

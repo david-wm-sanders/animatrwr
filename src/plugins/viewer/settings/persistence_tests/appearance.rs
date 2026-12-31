@@ -83,11 +83,40 @@ fn nested_dotted_and_inline_updates_keep_other_bytes() {
 }
 
 #[test]
+fn glow_range_edits_preserve_the_other_endpoint_and_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let original = "[outlines]\nglow_range = [1.00, # far\n  16] # close\n";
+    fs::write(&path, original).unwrap();
+    let mut settings = load(&path);
+    assert_eq!(
+        settings.saved.appearance.glow_range,
+        GlowRange::new(1., 16.).unwrap()
+    );
+    let edits = SettingsEdits {
+        glow_range: Set(GlowRange::new(1., 1.).unwrap()),
+        ..Default::default()
+    };
+    assert!(settings.apply(edits).unwrap());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        original.replace("16]", "1.0]")
+    );
+    assert_eq!(load(&path).pinned(), edits);
+}
+
+#[test]
 fn invalid_appearance_is_blocked_even_when_inactive() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     for field in [
         "outlines.selection_glow = 'flashing'",
+        "outlines.glow_range = [0, 12]",
+        "outlines.glow_range = [5, 17]",
+        "outlines.glow_range = [15, 5]",
+        "outlines.glow_range = [nan, 15]",
+        "outlines.glow_range = [5, inf]",
+        "outlines.glow_range = [5]",
         "outlines.standard.maximum_width = 100",
         "outlines.standard.minimum_width = 3\noutlines.standard.maximum_width = 2",
         "outlines.standard.minimum_width = nan",

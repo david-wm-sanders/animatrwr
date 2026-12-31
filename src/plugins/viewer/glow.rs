@@ -1,7 +1,10 @@
 //! One steady highlight follows the interactive selection across view changes.
 use super::{
-    BenchmarkPreset, DemoCharacter, camera::ViewerCamera, catalog::ViewerSelection,
-    settings::SelectionGlow, stress_test::StressTestState,
+    BenchmarkPreset, DemoCharacter,
+    camera::ViewerCamera,
+    catalog::ViewerSelection,
+    settings::{GlowRange, SelectionGlow},
+    stress_test::StressTestState,
 };
 use bevy::{camera::CameraUpdateSystems, ecs::system::SystemParam, prelude::*};
 use bevy_rwr_assets::VoxelModelAsset;
@@ -21,9 +24,10 @@ pub(super) fn register(app: &mut App) {
 
 // Use the same rest centre as the orbit controller. Animated bounds would
 // make the radius pulse as the character runs, even with a fixed camera.
-fn radius(pixels_per_unit: f32) -> f32 {
+fn radius(range: GlowRange, pixels_per_unit: f32) -> f32 {
+    let [far, near] = range.radii();
     let t = ((pixels_per_unit - 0.5) / 2.).clamp(0., 1.);
-    5. + 7. * t * t * (3. - 2. * t)
+    far + (near - far) * t * t * (3. - 2. * t)
 }
 
 type GlowCamera = (
@@ -33,6 +37,7 @@ type GlowCamera = (
 
 #[derive(SystemParam)]
 struct Scene<'w, 's> {
+    range: Res<'w, GlowRange>,
     selection: Res<'w, ViewerSelection>,
     grid: Res<'w, StressTestState>,
     demo: Query<'w, 's, Entity, With<DemoCharacter>>,
@@ -59,7 +64,7 @@ impl Scene<'_, '_> {
         let height = camera.physical_viewport_size()?.as_vec2().y;
         let scale = 0.5 * height * projection.y_axis.y.abs() / clip.w.max(f32::EPSILON);
         let mut style = VoxelSelectionGlow {
-            radius: radius(scale),
+            radius: radius(*self.range, scale),
             ..default()
         };
         if mode == SelectionGlow::Dark {
@@ -109,7 +114,8 @@ fn same_style(a: VoxelSelectionGlow, b: VoxelSelectionGlow) -> bool {
 
 #[test]
 fn radius_eases_between_the_distant_and_near_limits() {
-    for (scale, expected) in [(0.3, 5.), (0.5, 5.), (1.5, 8.5), (2.5, 12.), (100., 12.)] {
-        assert!((radius(scale) - expected).abs() < f32::EPSILON);
+    for (scale, expected) in [(0.3, 5.), (0.5, 5.), (1.5, 10.), (2.5, 15.), (100., 15.)] {
+        assert!((radius(GlowRange::default(), scale) - expected).abs() < f32::EPSILON);
+        assert!((radius(GlowRange::new(8., 8.).unwrap(), scale) - 8.).abs() < f32::EPSILON);
     }
 }

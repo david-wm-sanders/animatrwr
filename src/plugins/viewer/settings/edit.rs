@@ -61,6 +61,8 @@ pub struct SettingsEdits {
     pub outlines: Edit<bool>,
     /// Steady selection highlight for interactive views.
     pub selection_glow: Edit<super::SelectionGlow>,
+    /// Distant and near glow radii, saved and reset as a pair.
+    pub glow_range: Edit<super::GlowRange>,
     /// Default ink colour in sRGB bytes.
     pub ink: Edit<[u8; 3]>,
     /// Thickness and Standard limits, indexed by outline slider.
@@ -100,6 +102,7 @@ impl SettingsEdits {
         self.background = Edit::Reset;
         self.outlines = Edit::Reset;
         self.selection_glow = Edit::Reset;
+        self.glow_range = Edit::Reset;
         self.ink = Edit::Reset;
         self.widths.fill(Edit::Reset);
     }
@@ -126,7 +129,10 @@ impl SettingsEdits {
         self.fade_range = Edit::Reset;
     }
 
-    fn assignments(self) -> impl Iterator<Item = (&'static str, &'static str, Edit<Literal>)> {
+    fn assignments(
+        self,
+        saved: ViewerPreferences,
+    ) -> impl Iterator<Item = (&'static str, &'static str, Edit<Literal>)> {
         let fields = [
             ("playback", "looping", self.looping.map(Literal::Toggle)),
             (
@@ -141,6 +147,14 @@ impl SettingsEdits {
                     .map(|v| Literal::Quoted(v.map_or_else(|| "default".to_owned(), super::hex))),
             ),
             ("outlines", "enabled", self.outlines.map(Literal::Toggle)),
+            (
+                "outlines",
+                "glow_range",
+                self.glow_range.map(|range| Literal::Range {
+                    old: saved.appearance.glow_range.radii(),
+                    new: range.radii(),
+                }),
+            ),
             (
                 "outlines",
                 "selection_glow",
@@ -197,7 +211,10 @@ impl SettingsEdits {
             (
                 "camera",
                 "fade_range",
-                self.fade_range.map(|r| Literal::Range(r.distances())),
+                self.fade_range.map(|r| Literal::Range {
+                    old: saved.fade_range.distances(),
+                    new: r.distances(),
+                }),
             ),
             (
                 "interface",
@@ -255,13 +272,13 @@ impl SettingsEdits {
     ) -> Result<Option<String>, SettingsIssue> {
         if original.is_none()
             && !self
-                .assignments()
+                .assignments(saved)
                 .any(|(_, _, edit)| matches!(edit, Edit::Set(_)))
         {
             return Ok(None);
         }
         let mut text = original.unwrap_or(DEFAULTS).to_owned();
-        for (section, key, edit) in self.assignments() {
+        for (section, key, edit) in self.assignments(saved) {
             if original.is_some() && matches!(edit, Edit::Keep) {
                 continue;
             }
@@ -345,7 +362,7 @@ enum Literal {
     Number(f32),
     Quoted(String),
     Size([u32; 2]),
-    Range([f32; 2]),
+    Range { old: [f32; 2], new: [f32; 2] },
 }
 
 impl Literal {
@@ -355,7 +372,7 @@ impl Literal {
             Self::Number(v) => v.to_string(),
             Self::Quoted(tag) => format!("\"{tag}\""),
             Self::Size(pair) => format!("{pair:?}"),
-            Self::Range(pair) => format!("{pair:?}"),
+            Self::Range { new, .. } => format!("{new:?}"),
         }
     }
 }
@@ -366,16 +383,14 @@ fn replace(
     new: &Literal,
     saved: ViewerPreferences,
 ) -> Result<(), SettingsIssue> {
-    // Work backwards so both numeric pairs retain comments and unchanged literals.
+    // Work backwards so numeric pairs retain comments and unchanged literals.
     for i in [1, 0] {
         let replacement = match new {
-            Literal::Range(pair)
-                if saved.fade_range.distances()[i].to_bits() != pair[i].to_bits() =>
-            {
-                format!("{:?}", pair[i])
+            Literal::Range { old, new } if old[i].to_bits() != new[i].to_bits() => {
+                format!("{:?}", new[i])
             }
             Literal::Size(pair) if saved.window_size[i] != pair[i] => pair[i].to_string(),
-            Literal::Range(_) | Literal::Size(_) => continue,
+            Literal::Range { .. } | Literal::Size(_) => continue,
             _ => {
                 text.replace_range(span(value)?, &new.encode());
                 return Ok(());

@@ -328,6 +328,7 @@ pub fn setup_scene(
     let appearance = prefs.as_deref().map_or_else(default, |p| p.appearance);
     commands.insert_resource(ClearColor(appearance.clear()));
     commands.insert_resource(appearance.selection_glow);
+    commands.insert_resource(appearance.glow_range);
     if prefs.is_some() {
         commands.insert_resource(appearance.outlines());
     }
