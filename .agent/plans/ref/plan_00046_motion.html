@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en-GB"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Selection in motion · animatrwr</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101218;color:#eceff6;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1304px;margin:auto;padding:24px}header,nav,footer,figcaption{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,figcaption{justify-content:space-between}header{padding-bottom:16px;border-bottom:1px solid #333846}
+h1{font-size:26px;margin:0}small,b,output{font:600 13px/1.5 Consolas,monospace;letter-spacing:.03em;color:#9debd8}
+button,select{font:inherit;color:inherit;background:#242a36;border:1px solid #394050;border-radius:7px;padding:7px 12px;cursor:pointer}
+button:hover,select:hover{background:#31394a}button[aria-pressed=true],#play{background:#a0eddc;color:#142427}
+nav,footer{margin:16px 0}section{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+figure{margin:0;background:#1a1d26;overflow:hidden;border-radius:10px;border:1px solid #393e4a}
+canvas{display:block;width:100%;image-rendering:pixelated}figcaption{padding:11px 14px;font-weight:600}
+input{flex:1;min-width:100px;accent-color:#a0eddc}#play{width:85px}output{width:80px;text-align:center}
+p{color:#aab4c6}#note{color:#eee}#scale{margin-left:auto}
+@media(max-width:750px){main{padding:10px}section{gap:3px}figcaption{padding:6px;font-size:12px}figcaption b{display:none}}
+</style>
+<main>
+<header><div><small>ANIMATRWR &nbsp; / &nbsp; 46 · 3E</small><h1>Selection in motion</h1></div>
+<div><select id="api" aria-label="Backend"><option value="vulkan">Vulkan</option><option value="dx12">DX12</option></select>
+<select id="profile" aria-label="Graphics"><option value="high">High</option><option value="ultra">Ultra</option></select></div></header>
+<nav aria-label="Sequence">
+<button data-scene="pulse">Pulse</button><button data-scene="colour">Colour</button>
+<button data-scene="cross">Crossing</button><button data-scene="pan">Slow pan</button><button data-scene="event">Selection changes</button>
+<select id="scale" aria-label="View"><option value="pair">Pair · 1×</option><option value="hand">Glove · 3×</option><option value="gap">Overlap · 5×</option><option value="hat">Hat · 3×</option><option value="full">Full frame</option></select>
+</nav>
+<section>
+<figure><canvas></canvas><figcaption>Standard<b>CONTROL</b></figcaption></figure>
+<figure><canvas></canvas><figcaption>Source-over<b>CURRENT</b></figcaption></figure>
+<figure><canvas></canvas><figcaption>Wide C2<b>TRIAL</b></figcaption></figure>
+</section>
+<footer><button id="play">Play</button><button id="prev" aria-label="Previous frame">◀</button><button id="next" aria-label="Next frame">▶</button>
+<input type="range" min="0" max="30" value="15" id="step" aria-label="Frame"><output id="counter"></output>
+<select id="speed" aria-label="Playback speed"><option value="6">6 fps</option><option value="15">15 fps</option><option value="30" selected>30 fps</option><option value="60">60 fps</option></select></footer>
+<p id="note"></p>
+<p>Space plays or pauses. Use ← and → to step. The camera captures 800 × 600 pixels at 4× MSAA. Playback shows recorded frames without interpolation. The running pose stays frozen.</p>
+</main>
+<script>
+const {keys,frames}=/*DATA*/;
+const $=id=>document.getElementById(id);
+const canvases=[...document.querySelectorAll('canvas')];
+const panels=[...document.querySelectorAll('figcaption')];
+const normal=panels.map(el=>el.innerHTML);
+const methods=['standard','ordinary','wide'];
+const events=['both','rear','front','off','restored','despawn','clear'];
+const labels=['Both selected','Panda only','Cowboy only','Both deselected','Both restored','Cowboy despawned','Panda deselected'];
+const first=['approach-0-pair-cyan','approach-0-cyan','approach-0-red','approach-0-off','approach-0-pair-cyan','settled-despawn','settled-clear'];
+let scene='pulse',direction=1,playing=false,token=0,last=0;
+let cache=new Map();
+function read(hash){
+  if(!cache.has(hash))cache.set(hash,(async()=>{
+    const data=Uint8Array.from(atob(frames[hash]),x=>x.charCodeAt(0));
+    const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const bytes=await new Response(stream).arrayBuffer();
+    return new ImageData(new Uint8ClampedArray(bytes),800,600);
+  })());
+  if(cache.size>100)cache.delete(cache.keys().next().value);
+  return cache.get(hash);
+}
+function list(s,k){
+  if(s==='event')return ['event-'+events[Math.max(0,k-1)],'event-'+events[k],first[k]];
+  return methods.map(m=>s+'-'+m+'-'+String(k).padStart(2,'0'));
+}
+const src=document.createElement('canvas');src.width=800;src.height=600;
+const input=$('step');
+async function draw(){
+  const n=++token,k=+input.value,ev=scene==='event',pre=$('api').value+'-'+$('profile').value+'-';
+  const images=await Promise.all(list(scene,k).map(name=>read(keys[pre+name])));
+  if(n!==token)return;
+  const [x,y,w,h]=({pair:[200,50,400,500],hand:[360,187,136,170],gap:[360,298,80,100],hat:[244,95,136,170],full:[0,0,800,600]})[$('scale').value];
+  images.forEach((image,i)=>{
+    const canvas=canvases[i];
+    if(canvas.width!==w){canvas.width=w;canvas.height=h}
+    src.getContext('2d').putImageData(image,0,0);
+    canvas.getContext('2d').drawImage(src,x,y,w,h,0,0,w,h);
+    panels[i].innerHTML=ev?['Previous update','First update · C2','Matched control'][i]:normal[i];
+  });
+  const t=k/30,e=t*t*(3-2*t);
+  $('counter').value=(k+1)+' / '+(+input.max+1);
+  $('note').textContent=({
+    pulse:'Cowboy radius '+(6+10*e).toFixed(1)+' px · strength '+Math.round(30+65*e)+'%. The panda stays at 8 px and 75%.',
+    colour:'Red to gold and cyan to blue. Both glow strengths stay at 75%.',
+    cross:'The cowboy crosses in front of the panda. Watch the glove and the gap between the shoulders.',
+    pan:'Camera travel '+(2*t).toFixed(2)+' units. Try Overlap at frames 8 and 9 to inspect the change in cyan between the actors.',
+    event:labels[k]+'. The middle frame must match the control on the right.'
+  })[scene];
+  document.body.dataset.ready=n;
+}
+function play(on){playing=on;$('play').textContent=on?'Pause':'Play';last=0}
+function move(delta){
+  if(+input.value+delta>+input.max||+input.value+delta<0)direction=-delta;
+  else direction=delta;
+  input.value=+input.value+direction;
+  draw();
+}
+function tick(now){
+  if(playing&&+document.body.dataset.ready===token&&now-last>=1000/+$('speed').value-0.6){
+    last=now;move(direction);
+  }
+  requestAnimationFrame(tick);
+}
+function choose(name){
+  scene=name;direction=1;
+  const ev=scene==='event';
+  input.max=ev?6:30;input.value=ev?5:scene==='cross'?5:scene==='pan'?8:15;
+  for(const b of document.querySelectorAll('[data-scene]'))b.setAttribute('aria-pressed',b.dataset.scene===scene);
+  if(ev){play(false);$('speed').value='6'}
+  draw();
+}
+for(const b of document.querySelectorAll('[data-scene]'))b.onclick=()=>choose(b.dataset.scene);
+for(const id of ['api','profile','scale'])$(id).onchange=draw;
+input.oninput=()=>{play(false);draw()};
+$('play').onclick=()=>play(!playing);
+$('prev').onclick=()=>{play(false);move(-1)};
+$('next').onclick=()=>{play(false);move(1)};
+document.onkeydown=e=>{
+  if(e.target.tagName==='SELECT')return;
+  if(e.key===' '){e.preventDefault();play(!playing)}
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();play(false);move(e.key==='ArrowLeft'?-1:1)}
+};
+choose('pulse');requestAnimationFrame(tick);
+</script></html>

@@ -2,10 +2,12 @@ diff --git a/.agent/plans/ref/plan_00046_capture.rs b/.agent/plans/ref/plan_0004
 index e462869..38e1f99 100644
 --- a/.agent/plans/ref/plan_00046_capture.rs
 +++ b/.agent/plans/ref/plan_00046_capture.rs
-@@ -89,3 +89,13 @@ fn outline_selection_reference() {
+@@ -89,3 +89,15 @@ fn outline_selection_reference() {
          }
 -        selection_pair(&mut app, cam, cowboy, panda);
-+        if env::var_os("RWR_46_FADE").is_some() {
++        if env::var_os("RWR_46_MOTION").is_some() {
++            selection_motion(&mut app, cam, cowboy, panda);
++        } else if env::var_os("RWR_46_FADE").is_some() {
 +            selection_fade(&mut app, cam, cowboy, panda);
 +        } else if env::var_os("RWR_46_REVIEW").is_some() {
 +            selection_review(&mut app, cam, cowboy, panda);
@@ -196,12 +198,13 @@ diff --git a/src/plugins/viewer/tests/offscreen/colour/raster.rs b/src/plugins/v
 index 53c2762..ed68cb1 100644
 --- a/src/plugins/viewer/tests/offscreen/colour/raster.rs
 +++ b/src/plugins/viewer/tests/offscreen/colour/raster.rs
-@@ -3,3 +3,8 @@
+@@ -3,3 +3,9 @@
  mod sweep;
 +include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_capture.rs"));
 +include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_blend.rs"));
 +include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_depth.rs"));
 +include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_occlusion.rs"));
 +include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_fade.rs"));
++include!(concat!(env!("CARGO_MANIFEST_DIR"), "/.agent/plans/ref/plan_00046_motion.rs"));
 
  use super::*;

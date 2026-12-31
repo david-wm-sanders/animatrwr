@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [3D.1](#3d1--keep-selection-glows-during-camera-fades) keeps fading selections on High and Ultra. Review `renders/outline-46-fade-owners/index.html` at 99.3%, 50% and 0% before [3E](#3e--motion). The ordinary renderer uses source-over. Wide C2 remains experimental. Revisit the distant radius in [Stage 5](#stage-5--controls-and-accessibility). Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). The [Photographrwr default](../../README.md#headless-png-export) is unchanged.
+**Handover** — Checkpoint B approved. Carry wide C2, two stable owners and per-sample depth rejection into [Stage 4](#stage-4--f12-and-photographrwr). First decide when selection glows belong in captures and how to freeze their state. [3E](#3e--motion) verified wide C2 on `67123ef` with temporary trial hooks. The ordinary renderer still uses source-over and Standard remains the [capture reference](archive/plan_00025_compute_rasterisation.md#96c--verify-capture-and-export). Revisit radius at range in [Stage 5](#stage-5--controls-and-accessibility).
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -10,8 +10,8 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | --- | --- | --- |
 | 1 | [Recover the visual reference](#stage-1--recover-the-visual-reference) | [Complete](#stage-1-evidence) · Checkpoint A approved |
 | 2 | [One selected actor](#stage-2--one-selected-actor) | [Complete](#stage-2-evidence) · Distance plus blur preferred |
-| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | [3D.1](#3d1--keep-selection-glows-during-camera-fades) verified · Awaiting visual review |
-| 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Pending |
+| 3 | [Depth, overlap and motion](#stage-3--depth-overlap-and-motion) | Complete · Checkpoint B approved |
+| 4 | [F12 and Photographrwr](#stage-4--f12-and-photographrwr) | Next |
 | 5 | [Controls and accessibility](#stage-5--controls-and-accessibility) | Pending |
 | 6 | [Cost and adoption](#stage-6--cost-and-adoption) | Pending · Checkpoint C |
 
@@ -384,7 +384,7 @@ All 88 measurable cases were within 0.40 percentage points of `1 − opacity`. M
 - [x] **Blend once.** Scale premultiplied glow colour and alpha together by camera opacity. Release wide C2's suppression of the rear halo as the nearer actor fades. Where the private surface already attenuates the rear glow, avoid applying that factor again. Preserve self-protection and opaque wall rejection at each MSAA sample. Check shared halo space outside the body as well as covered pixels.
 - [x] **Verify both directions.** Extend the [fade fixture](ref/plan_00046_fade.rs) and [comparison](ref/plan_00046_fade.cjs) to fail on loss of a measurable foreground glow. Repeat both palettes, reversed ownership and the default camera sweep on Vulkan and DX12. Compare isolated foreground glow against Standard in linear light. At 99.275% opacity it should remain close to full strength, at 50% about half, and at zero absent. Check the return to opaque for stale fields or changed priority.
 - [x] **Prepare the comparison.** Match the approved opaque wide C2 and hidden rear-only hashes. Repeat the 3D rear-transmission measurements and keep the separate Standard edge discrepancy visible. Show the previous GPU result, revised GPU result and labelled smooth reference together. Record any additional scratch storage and confirm that disabling selection releases it.
-- [ ] **Review before 3E.** Confirm the revised fade at the first step and halfway through camera travel. Compare the hat, glove and rear silhouette in both depth orders.
+- [x] **Advance to 3E.** The user requested motion after the fade comparison. Keep the first step and midpoint available for joint review at Checkpoint B.
 
 **Acceptance** — No abrupt halo loss or return at the fade boundaries. The rear glow still passes through fully covered pixels in proportion to foreground transparency. Unselected scenes keep their Standard appearance. The offline preview guides visual review and is not a pixel-exact shader reference.
 
@@ -412,9 +412,35 @@ The foreground measurement uses the same 0.08 minimum linear signal as 3D, restr
 
 ### 3E — Motion
 
-- [ ] Evaluate animated width and colour without modifying geometry. Inspect slow movement for shimmer, stale tiles, abrupt owner changes and halos left behind after despawn.
+- [x] Animate radius, strength and colour on the frozen pair. Capture consecutive updates on Standard, ordinary source-over and wide C2 without changing geometry.
+- [x] Cross the actors and pan slowly. Compare identical states approached from opposite directions. Check selection transfer, removal, despawn and scratch release on High and Ultra across both APIs.
+- [x] Prepare a synchronised offline comparison. Inspect the silhouette, overlap and background for shimmer and stale fields before Checkpoint B.
 
-**Checkpoint B** — Agree on ownership, depth rejection and blending. Retire a prototype if it changes unaffected ink or cannot respect occlusion.
+**Review** — Open `renders/outline-46-motion/index.html` locally. Space plays or pauses and the arrow keys step through consecutive captures. Use 6 fps to inspect contact or 30 fps for a two-second round trip. Playback speed is a review aid. The [fixture](ref/plan_00046_motion.rs) advances the viewer at 60 Hz with the same frozen `running` pose as 3D.1. The browser plays the measured states forwards then backwards without synthesising in-between frames.
+
+| Sequence | Change over 30 updates | Result on High and Ultra |
+| --- | --- | --- |
+| Pulse | Cowboy radius 6–16 px and strength 30–95%. Panda steady at 8 px and 75%. | Total excess red over clear background rose monotonically. Every Standard frame matched the original. |
+| Colour | Red to gold and cyan to blue by varying only linear green | Red and blue stayed fixed. Green changed by at most 12 sRGB levels per update. |
+| Crossing | Cowboy moves from −9 to +9 while the panda travels the other way 50 units behind | No visible swap of owner colours. Both directions matched at every position. |
+| Slow pan | Camera travels 2 units horizontally, glows fixed | A small cyan step is more pronounced with wide C2 in the gap beside the cowboy. See below. |
+| Selection changes | Select either, neither and both, then despawn the cowboy and deselect the panda | Each first update matched its control. The final deselection released the selection allocations. |
+
+**Slow pan** — Compare frames 8 and 9 in Overlap at 5×. At (400, 332) on Vulkan High the background stays `#21232C`. Source-over goes from `#337477` to `#239C9D`, while wide C2 goes from `#48454A` to `#368788`. The brighter cyan persists as the camera travels. Reversing the camera reproduces the same change at the same location. The sharper transition is consistent with the nearer footprint weakening as the two half-resolution fields move. This test does not isolate the cause.
+
+The [analysis](ref/plan_00046_motion.cjs) measures the largest adjacent-frame channel change per pixel where Standard stays clear at the pixel and its four neighbours. Include pixels reaching 55 in red or blue in either frame. Both blends measured 23 at p95 and 31 at p99 on both profiles and APIs. Source-over peaked at 40. Wide C2 peaked at 66, with 310 of about 468,000 observations above 40 per run (0.066%). These are screen-space changes including the intended motion. They do not measure flicker alone.
+
+**Evidence** — The Vulkan High pilot and four supervised runs on Vulkan and DX12 recovered. Peak sampled board growth was 477 MiB. All 1,488 forward states matched the reverse render byte for byte. All 312 checks against 3D.1 hashes passed. Of 768 High and Ultra image pairs across APIs, 714 matched exactly. The remaining 54 differed by one level at 78 pixels in total. The [offline reviewer](ref/plan_00046_motion.html) passed 1,572 full-frame panel comparisons in headless Edge. Manifest SHA-256 `B0F1C874E1F890B12E9C434B6175D482CF99E1DA83FE7799CB6353AE3A1C4BF0`. No timing claim. The trial hooks were removed and all five input file checksums restored.
+
+**Repeat** — Use [3C.3's temporary patch](#3c3--compare-depth-weighted-dominance) and [supervised release procedure](#reproduce-the-review) with `RWR_46_PAIR=1` and `RWR_46_MOTION=1`. Use a fresh output root in place of `46t`. Check the five-state pilot before running the four full cases. Omit the output directory from the following command for the pilot. Append `--verify` to check an existing reviewer against its inputs.
+
+```powershell
+node .agent/plans/ref/plan_00046_motion.cjs target/gpu-benchmark/46t renders/outline-46-fade-owners/hashes.csv renders/outline-46-motion
+```
+
+**Checkpoint B approved** — Retain wide C2 for its clearer foreground silhouette, two stable owners and per-sample depth rejection. Keep source-over as the comparison control.
+
+**Deferred investigation** — If the cyan step becomes distracting, replay Slow pan → Overlap → frames 8–9 in `renders/outline-46-motion/index.html`. Compare a slightly smoothed foreground footprint against wide C2 on the same sweep. Check that smoothing preserves the foreground glove outline and rear glow during fades before considering temporal accumulation.
 
 ## Stage 4 — F12 and Photographrwr
 
@@ -452,6 +478,7 @@ The foreground measurement uses the same 0.08 minimum linear signal as 3D, restr
 | Stage 3C.3B · Hand contact | The user preferred [wide C2](#3c3b--soft-occlusion-around-the-foreground-silhouette) in the visual comparison. Retain both palettes for 3C.4. |
 | Stage 3C.4 · Opaque occlusion | [All four runs passed](#3c4--interactive-review). The user approved wide C2 after visual review. Retain both palettes for fading. |
 | Stage 3D · Fading | [Rear transmission verified](#3d--fading). The user approved [3D.1](#3d1--keep-selection-glows-during-camera-fades) to keep fading actors eligible for selection glows on High and Ultra. |
-| Stage 3D.1 · Selection during fades | [GPU comparison](#3d1--keep-selection-glows-during-camera-fades) and ordinary renderer checks passed on both profiles and APIs. Awaiting visual review. |
-| B · Composition | Pending |
+| Stage 3D.1 · Selection during fades | [GPU comparison](#3d1--keep-selection-glows-during-camera-fades) and ordinary renderer checks passed on both profiles and APIs. User requested 3E. |
+| Stage 3E · Motion | [Motion comparison](#3e--motion) passed replay and selection checks. Review the cyan transition during the slow pan. |
+| B · Composition | Approved wide C2, two stable owners and per-sample depth rejection. Defer smoothing the [slow-pan transition](#3e--motion). |
 | C · Adoption | Pending |
