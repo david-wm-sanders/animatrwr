@@ -20,7 +20,7 @@ use bevy::{
         },
         renderer::{RenderContext, RenderDevice, RenderQueue},
         sync_world::RenderEntity,
-        view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
+        view::{ExtractedView, ViewDepthStencilTexture},
     },
 };
 use std::sync::OnceLock;
@@ -543,7 +543,7 @@ impl Pass {
         &self,
         ctx: &mut RenderContext,
         device: &RenderDevice,
-        target: &ViewTarget,
+        colour: &super::standard::ViewColour,
         depth: &ViewDepthStencilTexture,
         (ink, source): (&Buffer, Source),
         private: bool,
@@ -586,7 +586,7 @@ impl Pass {
         }
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Selection halo"),
-            color_attachments: &[Some(target.get_color_attachment())],
+            color_attachments: &[Some(colour.glow())],
             depth_stencil_attachment: Some(attachment),
             ..default()
         });

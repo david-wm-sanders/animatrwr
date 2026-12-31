@@ -4,7 +4,7 @@ mod filter;
 use super::{DrawGroups, DrawState, hybrid::Hybrid};
 use crate::render::{
     BillboardDraw, characters::CharacterTable, glow::Surface,
-    shared_index_buffer::SharedIndexBuffer, status::Audit, surface::Surfaces,
+    shared_index_buffer::SharedIndexBuffer, standard::ViewColour, status::Audit, surface::Surfaces,
 };
 use bevy::{
     core_pipeline::{
@@ -398,13 +398,14 @@ fn compose(
         return;
     };
     let counts = audit.view(id);
+    let colour = ViewColour::new(target, state.glow.as_ref(), !frame.private.is_empty());
     let halos = |ctx: &mut RenderContext, private| {
         if let Some(glow) = &state.glow {
             let source = crate::render::glow::Source::Hardware(&scratch.depth);
             glow.record(
                 ctx,
                 &device,
-                target,
+                &colour,
                 depth,
                 (&scratch.output, source),
                 private,
@@ -438,7 +439,7 @@ fn compose(
         }
         drop(pass);
         scratch.filter(&mut ctx, &device, depth, &frame.filter);
-        scratch.present(&mut ctx, &device, target, depth, &frame.filter, None);
+        scratch.present(&mut ctx, &device, &colour, depth, &frame.filter, None);
         halos(&mut ctx, false);
     }
     for (draw, alpha) in &frame.private {
@@ -447,7 +448,14 @@ fn compose(
         drop(pass);
         scratch.filter(&mut ctx, &device, depth, &frame.filter);
         halos(&mut ctx, true);
-        scratch.present(&mut ctx, &device, target, depth, &frame.filter, Some(alpha));
+        scratch.present(
+            &mut ctx,
+            &device,
+            &colour,
+            depth,
+            &frame.filter,
+            Some(alpha),
+        );
         if let Some(c) = counts {
             c.record(crate::VoxelPath::ComputeDirect, 1);
         }

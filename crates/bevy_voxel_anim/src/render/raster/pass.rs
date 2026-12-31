@@ -6,6 +6,7 @@ use super::{
     layout::{CHUNK, Reservation},
     pipelines::{Entry, Ready, Slot},
 };
+use crate::render::standard::ViewColour;
 use bevy::{
     platform::collections::HashMap,
     prelude::*,
@@ -312,6 +313,7 @@ pub(super) fn compose(
     let Some(layers) = views.active(id) else {
         return;
     };
+    let colour = ViewColour::new(target, layers.glow.as_ref(), layers.partial != 0);
     for (index, camera) in layers.passes.iter().enumerate() {
         camera.rasterise(&device, depth, &mut ctx);
         // A lone private surface is pass zero. Use the partition, not the index alone.
@@ -322,7 +324,7 @@ pub(super) fn compose(
                 glow.record(
                     ctx,
                     &device,
-                    target,
+                    &colour,
                     depth,
                     (&camera.buffers[&Slot::Output], source),
                     private,
@@ -341,7 +343,7 @@ pub(super) fn compose(
         );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Composite opaque Standard samples"),
-            color_attachments: &[Some(target.get_color_attachment())],
+            color_attachments: &[Some(colour.surface(private))],
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });

@@ -1,0 +1,253 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -52,4 +52,8 @@
+ # Offline ownership replay and instrumented camera sweeps only.
+ visibility-probe = ["bevy_voxel_anim/visibility-probe"]
++
++[[bin]]
++name = "resolve46"
++path = "src/main.rs"
+
+ [[example]]
+--- a/crates/bevy_voxel_anim/src/lib.rs
++++ b/crates/bevy_voxel_anim/src/lib.rs
+@@ -91,4 +91,15 @@
+     use std::sync::atomic::{AtomicU32, AtomicU64};
+     pub static MODE: AtomicU32 = AtomicU32::new(0);
++    pub fn defer() -> bool {
++        static ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        match MODE.load(std::sync::atomic::Ordering::Relaxed) {
++            1 | 5 | 7 => false,
++            8 => true,
++            _ => *ENABLE.get_or_init(|| std::env::var_os("RWR_46_CONTROL").is_none()),
++        }
++    }
++    pub fn sequence() -> bool {
++        MODE.load(std::sync::atomic::Ordering::Relaxed) >= 7
++    }
+     pub static RECT: AtomicU64 = AtomicU64::new(0);
+     pub static AREA: AtomicU32 = AtomicU32::new(0);
+--- a/crates/bevy_voxel_anim/src/render/glow.rs
++++ b/crates/bevy_voxel_anim/src/render/glow.rs
+@@ -287,4 +287,5 @@
+             actor.prepare_field(old, view, settings, pipelines, (device, queue, cache))
+         };
++        if crate::probe46::MODE.load(Relaxed) == 6 { return None; }
+         let first = prepare(first, Owners::TAGS[0], old_first);
+         let second = second.and_then(|s| prepare(s, Owners::TAGS[1], old_second));
+@@ -515,5 +516,5 @@
+     ) {
+         let recorder = ctx.diagnostic_recorder();
+-        let diag = recorder.as_deref();
++        let diag = recorder.as_deref().filter(|_| !crate::probe46::sequence());
+         let z = match source {
+             Source::Hardware(depth) => BindingResource::TextureView(depth),
+@@ -561,4 +562,5 @@
+         (ink, source): (&Buffer, Source),
+         private: bool,
++        later: bool,
+     ) {
+         let mut fields = std::iter::once(&self.first).chain(&self.second);
+@@ -599,9 +601,13 @@
+         }
+         let recorder = ctx.diagnostic_recorder();
+-        let diag = recorder.as_deref();
++        let diag = recorder.as_deref().filter(|_| !crate::probe46::sequence());
+         let span = diag.time_span(ctx.command_encoder(), "glow_present");
++        let mut colour = target.get_color_attachment();
++        if MODE.load(Relaxed) == 5 || (later && crate::probe46::defer()) {
++            colour.resolve_target = None;
++        }
+         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+             label: Some("Selection halo"),
+-            color_attachments: &[Some(target.get_color_attachment())],
++            color_attachments: &[Some(colour)],
+             depth_stencil_attachment: Some(attachment),
+             ..default()
+@@ -614,5 +620,5 @@
+             let mut rect = field.rect;
+             match MODE.load(Relaxed) {
+-                1 => continue, // unchanged bindings and attachments, no draws
++                1 | 5 => continue,
+                 2 => {
+                     let v = RECT.load(Relaxed);
+--- a/crates/bevy_voxel_anim/src/render/raster/pass.rs
++++ b/crates/bevy_voxel_anim/src/render/raster/pass.rs
+@@ -317,4 +317,9 @@
+         // A lone private surface is pass zero. Use the partition, not the index alone.
+         let private = index >= layers.passes.len() - layers.partial;
++        use bevy::render::diagnostic::RecordDiagnostics;
++        let recorder = ctx.diagnostic_recorder();
++        let diag = recorder.as_deref().filter(|_| crate::probe46::sequence());
++        let span = diag.time_span(ctx.command_encoder(), "glow_sequence");
++        let another = index + 1 < layers.passes.len();
+         let halos = |ctx: &mut RenderContext| {
+             if let Some(glow) = &layers.glow {
+@@ -327,4 +332,5 @@
+                     (&camera.buffers[&Slot::Output], source),
+                     private,
++                    private || another,
+                 );
+             }
+@@ -342,5 +348,11 @@
+         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+             label: Some("Composite opaque Standard samples"),
+-            color_attachments: &[Some(target.get_color_attachment())],
++            color_attachments: &[Some({
++                let mut colour = target.get_color_attachment();
++                if (another || (!private && layers.glow.is_some())) && crate::probe46::defer() {
++                    colour.resolve_target = None;
++                }
++                colour
++            })],
+             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+             ..default()
+@@ -355,4 +367,5 @@
+             halos(&mut ctx);
+         }
++        span.end(ctx.command_encoder());
+         camera
+             .composed
+--- a/crates/bevy_voxel_anim/src/render/indirect/standard.rs
++++ b/crates/bevy_voxel_anim/src/render/indirect/standard.rs
+@@ -409,4 +409,5 @@
+                 (&scratch.output, source),
+                 private,
++                !frame.private.is_empty(),
+             );
+         }
+@@ -439,6 +440,12 @@
+         drop(pass);
+         scratch.filter(&mut ctx, &device, depth, &frame.filter);
+-        scratch.present(&mut ctx, &device, target, depth, &frame.filter, None);
++        use bevy::render::diagnostic::RecordDiagnostics;
++        let recorder = ctx.diagnostic_recorder();
++        let diag = recorder.as_deref().filter(|_| crate::probe46::sequence());
++        let span = diag.time_span(ctx.command_encoder(), "glow_sequence");
++        let later = state.glow.is_some() || !frame.private.is_empty();
++        scratch.present(&mut ctx, &device, target, depth, &frame.filter, None, later);
+         halos(&mut ctx, false);
++        span.end(ctx.command_encoder());
+     }
+     for (draw, alpha) in &frame.private {
+@@ -448,5 +455,5 @@
+         scratch.filter(&mut ctx, &device, depth, &frame.filter);
+         halos(&mut ctx, true);
+-        scratch.present(&mut ctx, &device, target, depth, &frame.filter, Some(alpha));
++        scratch.present(&mut ctx, &device, target, depth, &frame.filter, Some(alpha), false);
+         if let Some(c) = counts {
+             c.record(crate::VoxelPath::ComputeDirect, 1);
+--- a/crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs
++++ b/crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs
+@@ -237,4 +237,5 @@
+         ready: &Ready,
+         fade: Option<&Buffer>,
++        later: bool,
+     ) {
+         let pipeline = if fade.is_some() {
+@@ -266,5 +267,9 @@
+         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+             label: Some("Present Standard"),
+-            color_attachments: &[Some(target.get_color_attachment())],
++            color_attachments: &[Some({
++                let mut colour = target.get_color_attachment();
++                if later && crate::probe46::defer() { colour.resolve_target = None; }
++                colour
++            })],
+             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+             ..default()
+--- a/src/plugins/viewer/tests/offscreen/colour/active.rs
++++ b/src/plugins/viewer/tests/offscreen/colour/active.rs
+@@ -13,5 +13,5 @@
+     let gpu = env::var_os("RWR_46_GPU").is_some();
+     let images = env::var_os("RWR_46_IMAGES").is_some();
+-    let host = !gpu && !images;
++    let empty = env::var_os("RWR_46_EMPTY").is_some();
+     let reverse = env::var_os("RWR_46_REVERSE").is_some();
+     let samples = if env::var_os("RWR_46_PILOT").is_some() {
+@@ -45,4 +45,5 @@
+     let selected = ids.map(|id| actors.iter().find(|(_, m, _)| *m == id).unwrap().0);
+     for scene in ["close", "full", "partial"] {
++        if empty && scene != "full" { continue; }
+         let target = Vec3::new(0., 27.5, 0.);
+         let mut camera = full;
+@@ -104,16 +105,16 @@
+             radius(GlowRange::default(), scale)
+         });
+-        if host && scene != "partial" {continue;}
+-        let mut modes = if host {
+-            ["off","pair","pair","off"].repeat(3)
+-        } else if images { vec!["pair","tight","empty"] }
+-        else { vec!["pair","tight","empty","empty","tight","pair"] };
+-        let baseline = if host {None} else {Some(bounds46(scene,size))};
++        let mut modes = if empty {
++            vec!["resolve","skip","skip","resolve"]
++        } else if images { vec!["off","one","pair"] }
++        else { vec!["current","deferred","deferred","current"] };
+         if reverse {
+-            modes.reverse();
++            modes.rotate_left(2);
+         }
+         for mode in modes {
+             use bevy_voxel_anim::probe46::*;
+-            MODE.store(match mode {"tight"=>2,"empty"=>1,_=>0},Ordering::Relaxed);
++            MODE.store(match mode {
++                "resolve"=>1, "skip"=>5, "current"=>7, "deferred"=>8, _=>0
++            },Ordering::Relaxed);
+             let owners = match mode {
+                 "off" => 0,
+@@ -194,19 +195,14 @@
+                 .unwrap();
+                 assert_eq!(bytes.len(), size.x as usize * size.y as usize * 4);
+-                let (plain,wide)=baseline.as_ref().unwrap();
+-                let reference=if mode=="empty"{plain}else{wide};
+-                assert!(bytes==*reference,"image mismatch {label}");
++                let file = PathBuf::from(env::var_os("RWR_46_REFERENCE").unwrap())
++                    .join(format!("{scene}-{mode}.rgba"));
++                assert!(bytes==std::fs::read(file).unwrap(),"image mismatch {label}");
+                 continue;
+             }
+             let mut rows = Vec::new();
+             let mut batch = gpu.then(|| {
+-                let paths = (0..owners)
+-                    .flat_map(|owner| {
+-                        (0..7).map(move |i| {
+-                            DiagnosticPath::new(format!("render/glow{owner}_{i}/elapsed_gpu"))
+-                        })
+-                    })
+-                    .chain([DiagnosticPath::new("render/glow_present/elapsed_gpu")])
+-                    .collect();
++                let paths = vec![DiagnosticPath::new(if empty {
++                    "render/glow_present/elapsed_gpu"
++                } else { "render/glow_sequence/elapsed_gpu" })];
+                 gpu_benchmark::timestamps::Samples::next(&app, samples, paths)
+             });
+@@ -228,14 +224,5 @@
+                 if let Some(b) = &mut batch {
+                     if let Some(times) = b.read(&app) {
+-                        let mut row = vec![0.; 6];
+-                        for field in times[..times.len() - 1].chunks_exact(7) {
+-                            row[0] += field[0];
+-                            row[1] += field[1..5].iter().sum::<f64>();
+-                            row[2] += field[5];
+-                            row[3] += field[6];
+-                        }
+-                        row[4] = *times.last().unwrap();
+-                        row[5] = times.iter().sum();
+-                        rows.push(row);
++                        rows.push(vec![times[0]]);
+                     }
+                 } else {
+--- a/src/plugins/viewer/tests/offscreen/colour/recovery.rs
++++ b/src/plugins/viewer/tests/offscreen/colour/recovery.rs
+@@ -127,4 +127,10 @@
+     state(&mut app, "recovered", true);
+     assert_eq!(before, frame(&mut app, cam, "recovered", 1));
++    MODE.store(6, Relaxed);
++    state(&mut app, "pending", false);
++    assert_eq!(plain, frame(&mut app, cam, "pending", 1));
++    MODE.store(0, Relaxed);
++    state(&mut app, "ready", true);
++    assert_eq!(before, frame(&mut app, cam, "ready", 1));
+     for _ in 0..4 {
+         app.world_mut()

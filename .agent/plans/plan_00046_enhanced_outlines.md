@@ -1,6 +1,6 @@
 # animatrwr — Enhanced outlines and visual effects
 
-**Handover** — [6C](#6c-results) complete. Start [6C.1A](#6c1--deferred-msaa-resolve) with the empty-pass control from `c7f9dfd`. Keep wide C2 and the current scissors fixed. Review resolve timing and image parity before [6D](#6d--regression-checks-and-adoption). Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
+**Handover** — [6C.1](#6c1d-results) approved and integrated. [6D production checks](#6d--regression-checks-and-adoption) passed for High and Ultra. Review the viewer and defaults at Checkpoint C. One intermittent skeleton-only failure remains unexplained. Keep the [Stage 4](#stage-4--f12-and-photographrwr) CLI preset independent. Revisit the [slow-pan transition](#3e--motion) later.
 
 Can a subtle halo make a selected character easier to follow without obscuring its silhouette, leaking through scenery or making distant crowds harder to read? Start with one actor, then test adjacent and overlapping effects. Keep Enhanced opt-in and give Standard users a path with no extra work or allocations when effects are off.
 
@@ -16,8 +16,8 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 | 6A | [Production blending and disabled baseline](#6a--production-blending-and-disabled-baseline) | Complete · Proceed to 6B |
 | 6B | [Active effects](#6b--active-effects) | Complete · [Results](#6b-results) |
 | 6C | [Optimisation and recovery](#6c--optimisation-and-recovery) | Complete · [Results](#6c-results) |
-| 6C.1 | [Deferred MSAA resolve](#6c1--deferred-msaa-resolve) | Next · Start with A |
-| 6D | [Regression checks and adoption](#6d--regression-checks-and-adoption) | Pending · Checkpoint C |
+| 6C.1 | [Deferred MSAA resolve](#6c1--deferred-msaa-resolve) | [Complete](#6c1d-results) · Deferred resolves approved |
+| 6D | [Regression checks and adoption](#6d--regression-checks-and-adoption) | Automated checks complete · Checkpoint C pending |
 
 ## Stage 1 — Recover the visual reference
 
@@ -664,17 +664,89 @@ All four concurrent `f12_glow_reference` tests kept the live viewer active while
 
 The [6C full-grid control](#6c-results) spent 86–92 µs in an empty 4K glow pass. Bevy 0.20.1’s `ViewTarget::get_color_attachment` supplies a resolve target for MSAA. How much of that time goes towards producing a single-sample image that the next pass immediately replaces?
 
-- [ ] **A · Isolate the resolve.** Repeat the [empty-pass experiment](#6c-method) on High and Ultra, Vulkan and DX12. Alternate the current attachment with the same attachment using `resolve_target = None`. Keep the 4× RGBA16F view, load/store operations, depth, bindings and zero draws identical. Start at 4K and check resolution scaling at 1080p. Record GPU median, p95 and repeat variation. An empty pass may be optimised away. Confirm any apparent saving with real draws.
-- [ ] **B · Defer intermediate resolves.** Trace [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) and [glow presentation](../../crates/bevy_voxel_anim/src/render/glow.rs) per view. Identify the next reader of resolved colour. In an isolated prototype, skip a resolve only when a later pass will load the same stored multisample colour and resolve it before that reader. Base this decision on passes ready to run. Preserve the final resolve and retain the current behaviour whenever the next pass is uncertain.
-- [ ] **C · Verify correctness and recovery.** Compare decoded RGBA against the approved controls for no glow, one owner, overlapping owners and private fades with and without glows. Check missing pipelines, storage denial, fallback, resize and camera removal. Verify simultaneous viewer and F12 cameras, multiple views and Photographrwr exports independently. Require exact matches and current frames on each backend.
-- [ ] **D · Measure the whole sequence.** Use the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) for matched release runs in both orders. Repeat the close, full and partial scenes at both resolutions, including DX12 High partial. Compare GPU time from the first affected pass through the final resolve, then measure serial host intervals separately. Record median, p95, memory and any regressions against the unchanged renderer.
+- [x] **A · Isolate the resolve.** Repeat the [empty-pass experiment](#6c-method) on High and Ultra, Vulkan and DX12. Alternate the current attachment with the same attachment using `resolve_target = None`. Keep the 4× RGBA16F view, load/store operations, depth, bindings and zero draws identical. Start at 4K and check resolution scaling at 1080p. Record GPU median, p95 and repeat variation. An empty pass may be optimised away. Confirm any apparent saving with real draws.
+- [x] **B · Defer intermediate resolves.** Trace [High](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs), [Ultra](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) and [glow presentation](../../crates/bevy_voxel_anim/src/render/glow.rs) per view. Identify the next reader of resolved colour. In an isolated prototype, skip a resolve only when a later pass will load the same stored multisample colour and resolve it before that reader. Base this decision on passes ready to run. Preserve the final resolve and retain the current behaviour whenever the next pass is uncertain.
+- [x] **C · Verify correctness and recovery.** Compare decoded RGBA against the approved controls for no glow, one owner, overlapping owners and private fades with and without glows. Check missing pipelines, storage denial, fallback, resize and camera removal. Verify simultaneous viewer and F12 cameras, multiple views and Photographrwr exports independently. Require exact matches and current frames on each backend.
+- [x] **D · Measure the whole sequence.** Use the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) for matched release runs in both orders. Repeat the close, full and partial scenes at both resolutions, including DX12 High partial. Compare GPU time from the first affected pass through the final resolve, then measure serial host intervals separately. Record median, p95, memory and any regressions against the unchanged renderer.
 
-**Review before 6D** — Retain deferred resolves only if output and recovery match and the complete sequence improves beyond repeat variation without a material regression elsewhere. Otherwise keep the current resolves and record the findings.
+**Review before 6D** — The user approved deferred MSAA resolves for High and Ultra after reviewing image parity, recovery and complete sequence timings.
+
+#### 6C.1 method
+
+Prepare the [6C archive](#6c-method), including both fixtures. Apply the [resolve patch](ref/plan_00046_resolve.patch) in that copy only. Build the release tests as in 6B. The patch adds a separate `resolve46` binary for CLI checks. Use the [same supervisor](#6a-evidence), DXC, profiles and resolutions. Keep the pair, wide C2, scissors and 4× RGBA16F attachment fixed.
+
+- **Empty pass** — Run `selection_active_cost` with `RWR_46_GPU=1` and `RWR_46_EMPTY=1`. The preceding opaque pass still resolves. The two alternatives omit both glow draws, bind the same resources and vary only the glow resolve target.
+- **Real draws** — Clear `RWR_46_EMPTY`. Time the opaque Standard presentation, both fields and their glow through the final resolve as one GPU interval. Disable the inner timestamps. Run again without `RWR_46_GPU` for serial host updates. The timed scenes have two opaque owners. Private passes have separate correctness checks.
+- Alternate current → deferred → deferred → current, with 16 consecutive ready frames and 120 samples per interval. Set `RWR_46_REVERSE=1` to exchange the two orders. Each case starts with selection cleared. Require consecutive reports, stable generation and expected owner and actor counts.
+
+#### 6C.1A and B results
+
+Empty full-grid glow pass in µs. Each cell averages the two interval medians / p95s. Repeat medians differed by at most 0.3 µs. The eight runs recovered. DX12’s near-zero result is consistent with eliding an empty pass.
+
+| View | Resolve | Skip | Median saved |
+| --- | ---: | ---: | ---: |
+| Vulkan High 4K | 92.2 / 93.4 | 7.2 / 7.4 | 85.0 |
+| DX12 High 4K | 86.1 / 87.7 | 0.3 / 0.3 | 85.9 |
+| Vulkan Ultra 4K | 92.2 / 94.3 | 7.2 / 7.4 | 85.0 |
+| DX12 Ultra 4K | 86.3 / 87.7 | 0.3 / 0.3 | 86.0 |
+| Vulkan High 1080p | 22.9 / 24.6 | 4.4 / 5.9 | 18.6 |
+| DX12 High 1080p | 23.3 / 23.6 | 0.3 / 0.3 | 23.0 |
+| Vulkan Ultra 1080p | 23.2 / 23.6 | 4.4 / 4.6 | 18.8 |
+| DX12 Ultra 1080p | 23.4 / 23.7 | 0.3 / 0.3 | 23.2 |
+
+**Which pass resolves?** Both renderers retain the same stored multisample colour until the last scheduled writer. No intervening field, raster or filtering step samples resolved colour. The next consumer outside composition, such as post-processing or capture, still gets a resolved image. This is a per-view decision.
+
+- High’s opaque presentation defers for a prepared glow or a queued private fade. Ultra also checks the remaining prepared layers. With neither present, Standard resolves immediately.
+- An opaque glow resolves unless a private pass follows. A mixed pair waits for the private field. Private glow always precedes the private surface presentation, which resolves at the end. A missing glow pipeline or rejected storage produces no prepared glow.
+
+#### 6C.1C results
+
+All 40 supervised checks recovered on the RTX 5070 Ti. Compare within each API and profile. These runs check correctness only.
+
+| Fixture | Procedure and result |
+| --- | --- |
+| `selection_active_cost` | Set `RWR_46_IMAGES=1` and `RWR_46_REFERENCE` to each corresponding 6B image directory. All 72 RGBA buffers matched across three scenes, both resolutions, High and Ultra, Vulkan and DX12, off, one and paired. |
+| `raster_selection_fade` | All 20 stable captures matched 6A. Check plain, solo, restored pair, rear again and solo plain. Exclude variable pipeline warmup attempts. |
+| `raster_fade` | Use the exact test name. Run first with `RWR_46_CONTROL=1`, then unset it. All 24 images matched, including the two rear-only views per run. |
+| `selection_lifetime` and `raster_recovery` | Use the 6C resize allowance. Exercise camera movement, resize, selection churn, simulated storage denial and unavailable pipeline, then removal. Plain pixels returned during both forced failures and glow recovered exactly. Camera removal released selection storage. Ultra’s forced zero budget fell back to billboards and recovered. |
+| `f12_glow_reference` | The viewer kept composing while the second camera photographed frozen cyan and the live selection changed to red. All four decoded F12 images matched the [Stage 4 reference](#stage-4-evidence). The live camera check uses render reports. |
+| Photographrwr | Build `cargo build --locked --offline --release --bin resolve46` in the archive. Repeat the Stage 4 shot with and without `--glow`. All eight decoded images matched their respective hashes. |
+
+Four focused workspace tests passed for CLI opt-in, required glow, Auto fallback and strict capture versus F12 submission. No interactive viewer run.
+
+#### 6C.1D results
+
+All 70 supervised runs across A–D recovered. [Full timings and reverse-order checks](ref/plan_00046_resolve.md) cover 11,520 GPU samples with real draws and 20,160 serial host updates. All GPU intervals delivered 120 fresh results with no missing frames. The timed runs retained identical actor counts, radii, scissor areas and workgroup counts. Local logs are under `target/gpu-benchmark/46zd/`.
+
+| Paired glow | Median GPU saving across 12 comparisons | Largest same-mode repeat difference |
+| --- | ---: | ---: |
+| 1080p | 13.2–38.4 µs (6–15%) | 7.4 µs |
+| 4K | 76.9–92.3 µs (10–14%) | 5.4 µs |
+
+Both deferred interval medians beat both current medians in every comparison. GPU p95 improved in 23 of 24 cases. Vulkan Ultra 4K close rose from 925.2 to 928.8 µs. The scope includes Standard presentation and the glow work. These percentages apply only to that sequence.
+
+**Host checks** — DX12 High 4K partial improved by 0.082 and 0.092 ms across the two orders. DX12 High 1080p full looked slower twice and faster twice. Vulkan Ultra 4K full and partial also reversed direction. No consistent material host penalty emerged. The earlier 6C comparison of selection off versus on asks a different question. The cost of enabling glow remains.
+
+**Memory** — The prototype uses the existing multisample and resolve attachments. No new texture or buffer. Selection allocations peaked at 12.44 MiB and varied by at most 48 bytes within a matched scene. Peak sampled board growth in timing runs reached 1,001 MiB at 1080p and 2,533 MiB at 4K. Each process exercised both variants, so these peaks cannot isolate their individual memory cost.
+
+**Recommendation** — Defer intermediate resolves in High and Ultra. Keep the final resolve, all fallback paths and the existing scissors. Retain one check for a prepared later writer and one for rejection with no later writer. Review before integration. Evidence covers one GPU, frozen paired scenes for timing and separate correctness checks for fades, exports and recovery.
 
 ### 6D — Regression checks and adoption
 
-- [ ] Retain small regression checks for disabled, single, overlap, fade and export paths. Record hashes, commands, limits and deferred work. Preserve evidence before removing research code.
+- [x] Retain small regression checks for disabled, single, overlap, fade and export paths. Record hashes, commands, limits and deferred work. Preserve evidence before removing research code.
 - [ ] Review user-facing settings, renderer documentation and defaults against the measured results and interactive review.
+
+**Production integration** — Working tree on `7f8d438`. [ViewColour](../../crates/bevy_voxel_anim/src/render/standard.rs) chooses the final writer independently for each camera from prepared work. The new test covers Standard alone, a ready glow and a private fade with or without glow. High and Ultra use the same rule, including captures. Preserve Bevy’s load and store operations and request each attachment only when recording the pass. The [architecture guide](../../crates/bevy_voxel_anim/docs/render-architecture.md) explains the ordering. The [6C.1 measurements](ref/plan_00046_resolve.md) are from the isolated prototype. No trial switches or timestamps were added to production.
+
+**Verification** — Run `cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings`, `cargo test --locked -p bevy_voxel_anim --lib` and `cargo test --locked -p animatrwr --lib --bin animatrwr`. Formatting and strict Clippy passed. The ordinary suites passed 294 renderer, 222 application library and 43 CLI tests. They ignored 137, 34 and five respectively. Run the selected ignored tests separately as below.
+
+Use the 6C.1 supervisor settings with the workspace debug test binaries and `cargo build --locked --bin animatrwr`. Use fresh `RWR_CAMERA_OUTPUT` paths per test. All 28 main runs recovered on Vulkan and DX12, High and Ultra. Local reports are under `target/gpu-benchmark/46ze/`.
+
+- `selection_glow_follows_the_grid`, `raster_selection_fade` and the exact `raster_fade` test matched 32 grid and selection images, 20 stable fade images and 24 travel images against 6A and the 6C.1 controls. `raster_recovery` passed on all four routes.
+- `f12_glow_reference` and the [Stage 4 shot](#stage-4-evidence) with and without glow reproduced the approved decoded RGBA hashes across 12 PNGs.
+- On Vulkan the five `photographrwr_` fixtures and three `f12_preserves_pose` or `f12_preserves_frozen_ranges` tests passed individually. The first `photographrwr_skeleton_excludes_voxels` invocation failed with “no visible foreground”. It reported `voxel_path=n/a` and recovered. Four fresh runs of the same binary passed. The cause is unresolved.
+
+**Viewer review** — Keep the [approved controls](#stage-5-viewer-checks) and defaults. With High and Ultra, toggle Off → Cyan → Dark, enter the grid with X, move through the selected character’s fade and return to single view for F12. Check for stale frames or a missing halo. The Stage 5 interactive review predates this integration.
 
 **Checkpoint C** — Choose whether to ship, refine or retire Enhanced. Review defaults and documentation separately.
 
@@ -706,4 +778,5 @@ The [6C full-grid control](#6c-results) spent 86–92 µs in an empty 4K glow pa
 | Stage 4 · Exports | User chose frozen F12 selection and opt-in steady CLI glow. [File comparisons](#stage-4-evidence) passed on both backends with the one-pixel cross-mode difference recorded above. |
 | Stage 5 · Radius and controls | [Seven-position comparison](#stage-5-range-comparison) checked in headless Edge at native size, in greyscale and during zoom. User approved 5 px, both steady choices, preview and reset, and tracking the active model in the interactive grid. [Interactive review](#stage-5-viewer-checks) passed. |
 | Stage 5 · Adjustable radii | User approved configurable limits with 5–15 px defaults. [Verification](#adjustable-viewer-radii) passed for the viewer and unchanged grid. |
+| Stage 6C.1 · Resolve | User approved the [deferred resolve](#6c1d-results) for High and Ultra. Integrated and checked in 6D. |
 | C · Adoption | Pending |

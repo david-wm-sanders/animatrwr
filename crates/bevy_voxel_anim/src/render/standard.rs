@@ -6,12 +6,83 @@ use bevy::{
         render_resource::{
             BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendState, CachedRenderPipelineId,
             ColorTargetState, CompareFunction, DepthStencilState, FragmentState, MultisampleState,
-            PipelineCache, RenderPipelineDescriptor, ShaderStages, TextureFormat, VertexState,
+            PipelineCache, RenderPassColorAttachment, RenderPipelineDescriptor, ShaderStages,
+            TextureFormat, VertexState,
             binding_types::{storage_buffer_read_only, uniform_buffer},
         },
-        view::ExtractedView,
+        view::{ExtractedView, ViewTarget},
     },
 };
+
+/// Standard, glow and the single private fade share this view's stored MSAA
+/// samples. Only the last prepared writer needs to resolve them for Bevy.
+pub(super) struct ViewColour<'a> {
+    target: &'a ViewTarget,
+    last: ColourPass,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ColourPass {
+    Opaque,
+    Glow,
+    Private,
+}
+
+impl ColourPass {
+    fn last(glow_ready: bool, has_private: bool) -> Self {
+        if has_private {
+            Self::Private
+        } else if glow_ready {
+            Self::Glow
+        } else {
+            Self::Opaque
+        }
+    }
+}
+
+impl<'a> ViewColour<'a> {
+    pub fn new(
+        target: &'a ViewTarget,
+        glow: Option<&super::glow::Pass>,
+        has_private: bool,
+    ) -> Self {
+        Self {
+            target,
+            last: ColourPass::last(glow.is_some(), has_private),
+        }
+    }
+
+    pub fn surface(&self, private: bool) -> RenderPassColorAttachment<'a> {
+        self.attachment(if private {
+            ColourPass::Private
+        } else {
+            ColourPass::Opaque
+        })
+    }
+
+    pub fn glow(&self) -> RenderPassColorAttachment<'a> {
+        self.attachment(ColourPass::Glow)
+    }
+
+    fn attachment(&self, pass: ColourPass) -> RenderPassColorAttachment<'a> {
+        // Request each attachment only when recording its pass. Bevy tracks
+        // first use to choose between clearing and loading the colour.
+        let mut colour = self.target.get_color_attachment();
+        if pass != self.last {
+            colour.resolve_target = None;
+        }
+        colour
+    }
+}
+
+#[test]
+fn only_prepared_writers_can_take_over_the_standard_resolve() {
+    assert_eq!(ColourPass::last(false, false), ColourPass::Opaque);
+    assert_eq!(ColourPass::last(true, false), ColourPass::Glow);
+    for glow_ready in [false, true] {
+        assert_eq!(ColourPass::last(glow_ready, true), ColourPass::Private);
+    }
+}
 
 pub(super) fn present(
     cache: &PipelineCache,

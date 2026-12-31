@@ -19,7 +19,7 @@ use bevy::{
             TextureView,
         },
         renderer::{RenderAdapter, RenderContext, RenderDevice, RenderQueue},
-        view::{ViewDepthStencilTexture, ViewTarget},
+        view::ViewDepthStencilTexture,
     },
 };
 
@@ -232,7 +232,7 @@ impl Scratch {
         &self,
         ctx: &mut RenderContext,
         device: &RenderDevice,
-        target: &ViewTarget,
+        colour: &crate::render::standard::ViewColour,
         depth: &ViewDepthStencilTexture,
         ready: &Ready,
         fade: Option<&Buffer>,
@@ -265,7 +265,7 @@ impl Scratch {
         );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Present Standard"),
-            color_attachments: &[Some(target.get_color_attachment())],
+            color_attachments: &[Some(colour.surface(fade.is_some()))],
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });
