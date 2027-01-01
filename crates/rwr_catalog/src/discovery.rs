@@ -11,6 +11,20 @@ pub use roots::{DiscoveredRoots, DiscoveryOptions, PackageDirectory, PackageOrig
 
 const VANILLA_PACKAGE: &str = "game/vanilla";
 
+// Keep canonical paths for filesystem operations. Only shorten local Windows
+// drive paths in diagnostics, leaving other namespaces intact.
+pub(crate) fn quoted_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
+        && let Some(drive) = text.strip_prefix(r"\\?\")
+    {
+        return format!("\"{drive}\"");
+    }
+    format!("\"{text}\"")
+}
+
 /// Uses an explicit installation directory or, on Windows, searches Steam libraries.
 ///
 /// Returns `None` for an invalid override or when detection fails.
@@ -37,14 +51,17 @@ pub(crate) fn installation(override_path: Option<&Path>) -> Result<PathBuf, Disc
         let path = path.to_path_buf();
         eprintln!(
             "[discovery] Using manually configured RWR install directory: {}",
-            path.display()
+            quoted_path(&path)
         );
         return Ok(path);
     }
     let game = steam::primary()
         .and_then(|primary| steam::installation(&steam::libraries(&primary)))
         .ok_or(DiscoveryError::InstallationNotFound)?;
-    eprintln!("[discovery] Found RWR installation at {}", game.display());
+    eprintln!(
+        "[discovery] Found RWR installation at {}",
+        quoted_path(&game)
+    );
     Ok(game)
 }
 
@@ -140,7 +157,7 @@ pub(crate) struct ModelScan {
 pub(crate) fn scan_models(models_dir: &Path, package_key: &str) -> io::Result<ModelScan> {
     eprintln!(
         "[discovery] Scanning RWR model directory {}",
-        models_dir.display()
+        quoted_path(models_dir)
     );
     let mut files = Vec::new();
     let vanilla = package_key.eq_ignore_ascii_case(VANILLA_PACKAGE);
@@ -150,7 +167,7 @@ pub(crate) fn scan_models(models_dir: &Path, package_key: &str) -> io::Result<Mo
         let entries = std::fs::read_dir(&dir).map_err(|error| {
             eprintln!(
                 "[discovery] ERROR: Cannot read model directory {}: {error}",
-                dir.display()
+                quoted_path(&dir)
             );
             error
         })?;
@@ -185,7 +202,7 @@ pub(crate) fn scan_models(models_dir: &Path, package_key: &str) -> io::Result<Mo
                     counts.placeholders += 1;
                     eprintln!(
                         "[discovery] Skipping invisible placeholder {}",
-                        path.display()
+                        quoted_path(&path)
                     );
                     continue;
                 }
@@ -295,4 +312,23 @@ fn animation_candidates(root: &Path) -> io::Result<Vec<PathBuf>> {
     }
     candidates.sort();
     Ok(candidates)
+}
+
+#[test]
+fn diagnostics_quote_paths_with_spaces() {
+    assert_eq!(
+        quoted_path(Path::new("my models/test.xml")),
+        "\"my models/test.xml\""
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn diagnostics_shorten_only_verbatim_drive_paths() {
+    let ordinary = Path::new(r"C:\Program Files (x86)\Steam");
+    let canonical = Path::new(r"\\?\C:\Program Files (x86)\Steam");
+    assert_eq!(quoted_path(canonical), quoted_path(ordinary));
+    assert_eq!(quoted_path(canonical), r#""C:\Program Files (x86)\Steam""#);
+    let unc = Path::new(r"\\?\UNC\server\share");
+    assert_eq!(quoted_path(unc), r#""\\?\UNC\server\share""#);
 }

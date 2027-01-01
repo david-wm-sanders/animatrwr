@@ -1,5 +1,6 @@
 //! Plan 25, 9.6B.3F. Drive the actual viewer offscreen and accept only
 //! fresh Standard composites throughout each readback, including the grid.
+mod fades;
 mod sweep;
 
 use super::*;
@@ -15,7 +16,13 @@ fn start_view(external: bool, timed: bool) -> (App, Entity) {
     start_sized(external, timed, SIZE)
 }
 fn start_sized(external: bool, timed: bool, size: UVec2) -> (App, Entity) {
+    start_configured(external, timed, size, true)
+}
+fn start_configured(external: bool, timed: bool, size: UVec2, oit_fades: bool) -> (App, Entity) {
     let mut app = App::new();
+    if !oit_fades {
+        app.insert_resource(crate::plugins::viewer::DisableOitFades);
+    }
     if external {
         let root = PathBuf::from(env::var_os("RWR_DIR").expect("set RWR_DIR"));
         rwr_catalog::integration::configure_rwr_source(&mut app, Some(&root));
@@ -77,14 +84,18 @@ fn start_sized(external: bool, timed: bool, size: UVec2) -> (App, Entity) {
         panic!("adaptive tests require visibility-probe");
     }
     gpu_benchmark::supervision::admit(&mut app, "viewer").unwrap();
+    let startup = Instant::now();
     app.update();
     if timed {
         gpu_benchmark::supervision::admit_timing(&mut app, "viewer-captures").unwrap();
         gpu_benchmark::supervision::boundary(&mut app, "before").unwrap();
     }
     let start = Instant::now();
+    let mut longest = start.duration_since(startup);
     loop {
+        let clock = Instant::now();
         app.update();
+        longest = longest.max(clock.elapsed());
         let world = app.world_mut();
         assert!(start.elapsed().as_secs() < 60);
         if external && world.contains_resource::<ViewerStartup>() {
@@ -110,6 +121,21 @@ fn start_sized(external: bool, timed: bool, size: UVec2) -> (App, Entity) {
             "adapter {:?}",
             world.resource::<RenderAdapterInfo>().backend
         );
+        if external && !timed {
+            // Include pipeline work through the first native single-view frame.
+            // Keep the GPU supervisor handshake and the grid transition outside.
+            while !report(&app, camera).is_some_and(|r| r.complete && r.expected == 1) {
+                assert!(startup.elapsed() < Duration::from_secs(60));
+                let clock = Instant::now();
+                app.update();
+                longest = longest.max(clock.elapsed());
+            }
+            eprintln!(
+                "startup,{:.4},{:.4}",
+                startup.elapsed().as_secs_f64() * 1000.,
+                longest.as_secs_f64() * 1000.
+            );
+        }
         return (app, camera);
     }
 }
@@ -199,11 +225,15 @@ fn settle(app: &mut App, camera: Entity, expected: std::ops::RangeInclusive<usiz
 }
 
 fn frame(app: &mut App, camera: Entity, name: &str, expected: usize) -> Vec<u8> {
+    frame_at(app, camera, name, expected, SIZE)
+}
+
+fn frame_at(app: &mut App, camera: Entity, name: &str, expected: usize, size: UVec2) -> Vec<u8> {
     let mut r = settle(app, camera, expected..=expected);
     let mut peak = allocated(app);
     for i in 0..180 {
         if i == 40 {
-            let shot = camera_shot(app.world_mut());
+            let shot = camera_shot_at(app.world_mut(), size);
             app.world_mut().spawn(shot).observe(
                 |event: On<ScreenshotCaptured>, mut commands: Commands| {
                     commands.insert_resource(Pixels(event.image.data.clone().unwrap()));
@@ -229,7 +259,7 @@ fn frame(app: &mut App, camera: Entity, name: &str, expected: usize) -> Vec<u8> 
             assert!(!path.exists());
             std::fs::write(path, &bytes).unwrap();
             let (pixels, tail) = bytes.as_chunks::<4>();
-            assert!(tail.is_empty() && pixels.len() == 800 * 600);
+            assert!(tail.is_empty() && pixels.len() == size.element_product() as usize);
             assert!(pixels.iter().filter(|p| **p != pixels[0]).count() > 500);
             return bytes;
         }
@@ -509,8 +539,11 @@ fn pair() -> (App, Entity, Entity, Entity) {
 }
 
 fn pair_with(subject: &str) -> (App, Entity, Entity, Entity) {
+    arrange_pair(subject, host(true))
+}
+
+fn arrange_pair(subject: &str, (mut app, cam): (App, Entity)) -> (App, Entity, Entity, Entity) {
     use bevy_voxel_anim::SkinnedUniforms;
-    let (mut app, cam) = host(true);
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
     app.world_mut().write_message(ToggleGrid);
     for _ in 0..20 {

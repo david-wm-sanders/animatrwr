@@ -282,7 +282,10 @@ pub(super) fn configure_camera_colour(
     adapter: Option<Res<RenderAdapter>>,
     preferences: Res<VoxelRenderPreferences>,
     benchmark: Option<Res<super::BenchmarkPreset>>,
-    raster: Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
+    (raster, disable_oit): (
+        Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
+        Option<Res<super::DisableOitFades>>,
+    ),
     mut exit: MessageWriter<AppExit>,
 ) {
     if preferences.path() == VoxelPath::VertexDirect {
@@ -314,6 +317,15 @@ pub(super) fn configure_camera_colour(
         commands
             .entity(*camera)
             .insert((standard_camera(), VoxelRasterCamera));
+    }
+    // Mark the interactive camera once so live fade toggles need no camera rebuild.
+    if (raster.is_some() || preferences.compacts_voxels())
+        && disable_oit.is_none()
+        && benchmark.is_none()
+    {
+        commands
+            .entity(*camera)
+            .insert(bevy_msaa_oit::MsaaOit::default());
     }
     info!("Viewer camera uses linear RGBA16F with 4× MSAA");
 }

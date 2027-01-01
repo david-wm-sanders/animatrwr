@@ -17,6 +17,7 @@ mod ui;
 
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
+use bevy_msaa_oit::MsaaOitPlugin;
 use bevy_voxel_anim::{LoopMode, VoxelAnimSet};
 pub use camera::setup_scene;
 pub use catalog::{DemoCharacter, ViewerStartup};
@@ -27,6 +28,10 @@ pub use stress_test::ToggleGrid;
 /// Opt in at startup to the F6 shortcut, rotation button and corresponding help.
 #[derive(Resource)]
 pub struct ShowRotationCycle;
+
+/// Insert before startup to compare High or Ultra with ordinary overlap fallback.
+#[derive(Resource)]
+pub struct DisableOitFades;
 
 /// Viewer preferences for the controls panel and skeleton overlay.
 #[derive(Resource)]
@@ -90,6 +95,10 @@ impl ViewerPlugin {
 
 impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
+        // The host may already use OIT for other cameras. Each view opts in separately.
+        if !app.is_plugin_added::<MsaaOitPlugin>() {
+            app.add_plugins(MsaaOitPlugin);
+        }
         app.init_resource::<ViewerMode>()
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()

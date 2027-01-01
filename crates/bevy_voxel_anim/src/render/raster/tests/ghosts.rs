@@ -96,7 +96,7 @@ impl Cloud {
                 false,
             )
             .unwrap();
-        let pass = CameraPass::new(device, reservation, inputs, ready, None, None);
+        let pass = CameraPass::new(device, reservation, inputs, ready, None, None, None);
         Self {
             pass,
             model,
@@ -142,6 +142,13 @@ impl Cloud {
             &[u32::try_from(self.model.points.len()).unwrap()],
             default(),
             None,
+        );
+
+        self.pass.prepare_contours(
+            queue,
+            view.viewport,
+            URect::from_corners(UVec2::ZERO, EXTENT),
+            UVec4::ZERO,
         );
 
         // Expand the projected bounds for Standard contours. A near-plane
@@ -344,7 +351,13 @@ fn dispatch(
 ) {
     let (pair, depth) = view.into_inner();
     for cloud in &pair.states {
-        cloud.pass.rasterise(&device, depth, &mut ctx);
+        cloud.pass.rasterise(
+            &device,
+            depth,
+            &mut ctx,
+            true,
+            &cloud.pass.buffers[&Slot::Output],
+        );
     }
 }
 

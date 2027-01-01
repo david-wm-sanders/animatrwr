@@ -3,6 +3,7 @@
 #[cfg(test)]
 pub(in crate::render) mod audit;
 mod capacity;
+pub(super) mod fades;
 mod layout;
 mod pass;
 mod pipelines;
@@ -134,6 +135,8 @@ fn extract(
 #[derive(Resource, Default)]
 pub(super) struct Views {
     #[cfg(test)]
+    full_private: bool,
+    #[cfg(test)]
     test_group_limit: Option<u32>,
     #[cfg(test)]
     test_routing: Option<&'static [&'static str]>,
@@ -149,6 +152,7 @@ pub(super) struct Views {
 #[derive(Default)]
 struct Layers {
     glow: Option<super::glow::Pass>,
+    private_ids: Vec<Entity>,
     passes: Vec<pass::CameraPass>,
     hidden: usize,
     partial: usize,
@@ -224,6 +228,8 @@ impl Views {
 
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    providers: Query<'w, 's, &'static fades::Pages>,
+    pool: Res<'w, fades::Pool>,
     selection: Res<'w, super::glow::Selection>,
     outlines: Res<'w, crate::VoxelOutlineSettings>,
     device: Res<'w, RenderDevice>,
@@ -241,7 +247,7 @@ struct Partition {
     selection: super::glow::Owners,
     rows: Vec<Character>,
     counts: Vec<u32>,
-    private: Option<(Character, u32, f32)>,
+    private: Vec<(Entity, Character, u32, f32)>,
     hidden: usize,
 }
 impl Inputs<'_, '_> {
@@ -264,7 +270,7 @@ impl Inputs<'_, '_> {
             .flat_map(|f| f.factors(id))
             .collect();
         let mut hidden = 0;
-        let mut private = None;
+        let mut private = Vec::new();
         let mut selection = default();
         let mut rows = Vec::with_capacity(members.len());
         let mut counts = Vec::with_capacity(members.len());
@@ -290,10 +296,7 @@ impl Inputs<'_, '_> {
             match factors.get(&entity).copied() {
                 Some(0.) => hidden += 1,
                 Some(alpha) if alpha < 1. => {
-                    // A second intersecting partial surface requires shared ordering.
-                    if private.replace((row, count, alpha)).is_some() {
-                        return Err(Issue::Subject);
-                    }
+                    private.push((entity, row, count, alpha));
                     self.selection.consider(
                         &mut selection,
                         entity,
@@ -313,6 +316,16 @@ impl Inputs<'_, '_> {
             }
         }
 
+        if let Some(&issue) = self.pool.rejected.get(&id) {
+            return Err(issue);
+        }
+        match self.providers.get(id) {
+            Ok(pages) if !pages.matches(private.iter().map(|&(draw, _, _, a)| (draw, a))) => {
+                return Err(Issue::Incomplete);
+            }
+            Err(_) if private.len() > 1 => return Err(Issue::Subject),
+            _ => {}
+        }
         Ok(Partition {
             selection,
             rows,
@@ -341,9 +354,7 @@ fn prepare(
 ) {
     let views = &mut *views;
     views.routes.clear();
-    if requests.cameras.is_empty() {
-        // The last marker may have disappeared since extraction last frame.
-        views.states.clear();
+    if requests.cameras.is_empty() && views.states.is_empty() {
         return;
     }
     // Keep *all* outgoing resources charged through the last admission,
@@ -370,7 +381,13 @@ fn prepare(
             continue;
         };
         let result = if *p {
-            views.select(&inputs, camera, &limits, requests.budget, &mut reserved)
+            views.select(
+                &inputs,
+                camera,
+                &limits,
+                requests.budget.saturating_sub(inputs.pool.charged),
+                &mut reserved,
+            )
         } else {
             Err(Issue::Camera)
         };
@@ -470,18 +487,9 @@ impl Views {
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
         let layers = self.states.entry(id).or_default();
-        if adaptive && batch.rows.is_empty() && batch.private.is_some() && layers.passes.len() == 2
-        {
-            layers.passes.swap(0, 1);
-        }
-        layers.hidden = batch.hidden;
-        layers.partial = usize::from(batch.private.is_some());
-        let opaque = (!batch.rows.is_empty()).then_some((batch.rows, batch.counts, None));
-        let fading = batch
-            .private
-            .map(|(row, count, alpha)| (vec![row], vec![count], Some(alpha)));
+        layers.begin(&batch, adaptive);
         let mut used = 0;
-        for (i, (rows, counts, alpha)) in opaque.into_iter().chain(fading).enumerate() {
+        for (i, (rows, counts, alpha)) in batch.passes().enumerate() {
             let fade = alpha.is_some();
             let mut layout =
                 layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
@@ -493,8 +501,10 @@ impl Views {
             let selector = self.test_flat.as_ref().map(|_| layers.selector(i, role));
             let target = camera.physical_target_size.ok_or(Issue::Extent)?;
             let pages = [points, poses].map(|b| (b.id(), b.size()));
-            let estimate =
-                |l| layout::Reservation::with_layout(view.viewport, target, l, pages, limits);
+            let estimate = |l| {
+                let r = layout::Reservation::with_layout(view.viewport, target, l, pages, limits)?;
+                Ok(if i == 0 { r } else { r.follower() })
+            };
             let (reservation, extra) =
                 capacity::admit(layout, old, adaptive, reserved, budget, estimate)?;
             let pipes = self.pipes.get_or_insert_with(|| {
@@ -534,25 +544,79 @@ impl Views {
             used += 1;
         }
         layers.passes.truncate(used);
-        layers.select_glow(inputs, view, selection);
+        let bounds = inputs.fades.as_deref();
+        #[cfg(test)]
+        let bounds = bounds.filter(|_| !self.full_private);
+        let pages = inputs.providers.get(id).ok();
+        layers.prepare_contours(inputs, view, selection, bounds, pages);
         Ok(())
     }
 }
 
+impl Partition {
+    fn passes(self) -> impl Iterator<Item = (Vec<Character>, Vec<u32>, Option<f32>)> {
+        let opaque = (!self.rows.is_empty()).then_some((self.rows, self.counts, None));
+        let fading = self
+            .private
+            .into_iter()
+            .map(|(_, row, count, alpha)| (vec![row], vec![count], Some(alpha)));
+        opaque.into_iter().chain(fading)
+    }
+}
+
 impl Layers {
-    fn select_glow(
+    fn begin(&mut self, batch: &Partition, adaptive: bool) {
+        // Keep the private scratch at the front when the opaque batch disappears.
+        if adaptive
+            && batch.rows.is_empty()
+            && !batch.private.is_empty()
+            && self.passes.len() >= 2
+            && self.passes[0].feedback.as_ref().is_some_and(|f| !f.fade)
+        {
+            self.passes.rotate_left(1);
+        }
+        self.hidden = batch.hidden;
+        self.partial = batch.private.len();
+        self.private_ids.clear();
+        self.private_ids.extend(batch.private.iter().map(|p| p.0));
+    }
+
+    fn prepare_contours(
         &mut self,
         inputs: &Inputs,
         view: &ExtractedView,
         selection: super::glow::Owners,
+        bounds: Option<&super::surface::Requests>,
+        pages: Option<&fades::Pages>,
     ) {
         self.glow = inputs.selection.prepare(
             self.glow.take(),
             view,
             selection,
             false,
+            pages,
             (&inputs.device, &inputs.queue, &inputs.server, &inputs.cache),
         );
+        if let Some(glow) = &mut self.glow {
+            glow.order(self.private_ids.iter().copied());
+        }
+        let full = URect::from_corners(UVec2::ZERO, view.viewport.zw());
+        let first_private = self.passes.len() - self.partial;
+        let (opaque, private) = self.passes.split_at_mut(first_private);
+        for pass in opaque {
+            pass.prepare_contours(&inputs.queue, view.viewport, full, UVec4::ZERO);
+        }
+        for (i, (pass, &draw)) in private.iter_mut().zip(&self.private_ids).enumerate() {
+            let rect = bounds.map_or(full, |fades| {
+                super::standard::private_contours(view, draw, fades, self.glow.as_ref())
+            });
+            pass.prepare_contours(
+                &inputs.queue,
+                view.viewport,
+                rect,
+                pages.map_or_default(|p| p.page(i)),
+            );
+        }
     }
 
     #[cfg(test)]
@@ -594,6 +658,12 @@ impl Layers {
                 ready,
                 ids,
                 feedback,
+                // Rebuilding pass zero can leave later passes in place. Keep
+                // their common planes until the viewport or input pages change.
+                self.passes.first().filter(|p| {
+                    p.reservation.size == reservation.size
+                        && p.reservation.inputs == reservation.inputs
+                }),
             );
             if let Some(old) = self.passes.get_mut(i) {
                 *old = pass;
@@ -602,14 +672,15 @@ impl Layers {
             }
         } else {
             let pass = &mut self.passes[i];
-            if pass.reservation != reservation {
+            if pass.reservation.layout.ids != reservation.layout.ids {
                 pass.buffers.insert(
                     pipelines::Slot::Ids,
                     pass::CameraPass::allocate_ids(device, layout.ids),
                 );
                 pass.feedback = role.map(|fade| capacity::Feedback::new(device, fade));
-                pass.reservation = reservation;
             }
+            // Rotation can transfer the shared charge without changing any buffers.
+            pass.reservation = reservation;
             pass.ready = ready;
         }
     }
@@ -619,10 +690,12 @@ pub(super) fn register(app: &mut App) {
     app.sub_app_mut(RenderApp)
         .init_resource::<Requests>()
         .init_gpu_resource::<Views>()
+        .init_gpu_resource::<fades::Pool>()
         .add_systems(ExtractSchedule, extract)
         .add_systems(
             Render,
-            prepare
+            (fades::prepare, prepare)
+                .chain()
                 .in_set(RenderSystems::Queue)
                 .after(RenderSystems::QueueMeshes)
                 .before(super::queue::queue_billboards),

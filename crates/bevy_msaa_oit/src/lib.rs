@@ -28,7 +28,7 @@
 use bevy::{camera::Hdr, ecs::entity::EntityHashMap, prelude::*};
 use thiserror::Error;
 
-// Cross-crate trial used by the voxel dev dependency. No stable provider API.
+// Workspace integration only. The provider interface remains experimental.
 #[doc(hidden)]
 pub mod experimental;
 mod geometry;

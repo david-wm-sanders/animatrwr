@@ -91,8 +91,28 @@ impl SurfaceRequest {
 
 /// Both camera keys and draw IDs refer to render entities after extraction.
 #[derive(Resource, Default)]
-pub(super) struct Requests(EntityHashMap<Vec<SurfaceRequest>>);
+pub(super) struct Requests(
+    EntityHashMap<Vec<SurfaceRequest>>,
+    EntityHashMap<(Mat4, bevy::camera::primitives::Aabb)>,
+);
 impl Requests {
+    // Extraction keeps an empty entry for an enabled camera outside the fade band.
+    pub(super) fn requested(&self, camera: Entity) -> bool {
+        self.0.contains_key(&camera)
+    }
+
+    pub(super) fn projected(&self, draw: Entity, view: &ExtractedView) -> URect {
+        let size = view.viewport.zw();
+        let full = URect::from_corners(UVec2::ZERO, size);
+        let Some(&(world, bounds)) = self.1.get(&draw) else {
+            return full;
+        };
+        let clip = view
+            .clip_from_world
+            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
+        // Reuse the glow projection with conservative padding for Standard ink.
+        super::glow::region(size, clip * world, Some(bounds), 0.).unwrap_or(full)
+    }
     pub(super) fn factors(&self, camera: Entity) -> impl Iterator<Item = (Entity, f32)> + '_ {
         self.0
             .get(&camera)
@@ -118,6 +138,7 @@ type CapsuleDraw = (
     RenderEntity,
     &'static CameraCapsule,
     &'static GlobalTransform,
+    Option<&'static bevy::camera::primitives::Aabb>,
 );
 
 fn extract(
@@ -128,6 +149,7 @@ fn extract(
     mut requests: ResMut<Requests>,
 ) {
     requests.0.clear();
+    requests.1.clear();
     for (camera, eye, effect, enabled, range) in &cameras {
         let mut manual = effect.and_then(|fx| {
             let children = characters.get(fx.character).ok()?;
@@ -136,12 +158,18 @@ fn extract(
         });
         let mut pending = Vec::new();
         if enabled {
-            for (draw, capsule, world) in &capsules {
+            for (draw, capsule, world, bounds) in &capsules {
                 let distance = capsule.distance(world, eye.translation());
                 if !distance.is_finite() {
                     continue;
                 }
                 let factor = capsule.range(world, range).opacity(distance);
+                if factor > 0.
+                    && factor < 1.
+                    && let Some(bounds) = bounds
+                {
+                    requests.1.insert(draw, (world.to_matrix(), *bounds));
+                }
                 if let Some(request) = manual.as_mut().filter(|m| m.draw == draw) {
                     request.opacity *= factor;
                     request.distance = distance;

@@ -177,7 +177,7 @@ impl Owners {
 
 // Keep the half-resolution grid locked to the viewport. Allow three half-resolution
 // texels either side for the seven-tap blur, then 4 px for interpolation and seeding.
-fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<URect> {
+pub(super) fn region(size: UVec2, clip: Mat4, bounds: Option<Aabb>, radius: f32) -> Option<URect> {
     let full = URect::from_corners(UVec2::ZERO, size);
     let Some(bounds) = bounds else {
         return Some(full);
@@ -212,13 +212,14 @@ pub(super) enum Source<'a> {
 }
 
 pub(super) struct Pass {
+    last_private: Option<Entity>,
     first: Field,
     second: Option<Field>,
     present: RenderPipeline,
 }
 
 struct Field {
-    private: bool,
+    private: Option<Entity>,
     rect: URect,
     params: Buffer,
     pages: Buffer,
@@ -242,6 +243,7 @@ impl Selection {
         view: &ExtractedView,
         owners: Owners,
         hardware: bool,
+        pages: Option<&super::raster::fades::Pages>,
         (device, queue, server, cache): (&RenderDevice, &RenderQueue, &AssetServer, &PipelineCache),
     ) -> Option<Pass> {
         let [Some(first), second] = owners.0 else {
@@ -275,10 +277,16 @@ impl Selection {
                 Surface::Opaque(_) => None,
                 Surface::Fading(alpha) => Some(alpha),
             };
+            let draw = match owner.source {
+                Subject::Live(id) if opacity.is_some() => Some(id),
+                _ => None,
+            };
             let settings = FieldSettings {
                 tag,
                 opacity,
-                save_ink: mixed && opacity.is_none(),
+                draw,
+                page: draw.and_then(|d| pages?.ink_page(d)).unwrap_or_default(),
+                save_ink: mixed && second.is_some(),
                 paired: second.is_some(),
             };
             actor.prepare_field(old, view, settings, pipelines, (device, queue, cache))
@@ -292,7 +300,14 @@ impl Selection {
         let present = cache
             .get_render_pipeline(pipelines.present[usize::from(second.is_some())])?
             .clone();
+        #[cfg(test)]
+        if let Some(pages) = pages {
+            pages
+                .paired_glow
+                .store(second.is_some(), std::sync::atomic::Ordering::Relaxed);
+        }
         Some(Pass {
+            last_private: None,
             first,
             second,
             present,
@@ -301,8 +316,10 @@ impl Selection {
 }
 
 struct FieldSettings {
+    page: UVec4,
     tag: u32,
     opacity: Option<f32>,
+    draw: Option<Entity>,
     save_ink: bool,
     paired: bool,
 }
@@ -337,11 +354,11 @@ impl Actor {
         let mut pass = previous
             .filter(|p| p.pages.size() >= bytes)
             .unwrap_or_else(|| Field {
-                private: false,
+                private: None,
                 rect,
                 params: device.create_buffer(&BufferDescriptor {
                     label: Some("Selection parameters"),
-                    size: 80,
+                    size: 96,
                     usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
@@ -376,13 +393,17 @@ impl Actor {
             u32::from(settings.save_ink),
             view.clip_from_view.w_axis.z.to_bits(),
             u32::from(settings.paired),
+            settings.page.x,
+            settings.page.y,
+            settings.page.z,
+            settings.page.w,
         ];
         queue.write_buffer(&pass.params, 0, bytemuck::cast_slice(&words));
         pass.rect = URect {
             min: rect.min + view.viewport.xy(),
             max: rect.max + view.viewport.xy(),
         };
-        pass.private = settings.opacity.is_some();
+        pass.private = settings.draw;
         pass.compute = compute;
         Some(pass)
     }
@@ -404,7 +425,7 @@ impl Pipelines {
         let entries = BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
-                uniform_buffer::<[UVec4; 5]>(false),
+                uniform_buffer::<[UVec4; 6]>(false),
                 storage_buffer_read_only::<UVec2>(false),
                 storage_buffer::<UVec2>(false),
                 depth,
@@ -446,7 +467,7 @@ impl Pipelines {
         let mut entries = BindGroupLayoutEntries::with_indices(
             ShaderStages::FRAGMENT,
             (
-                (0, uniform_buffer::<[UVec4; 5]>(false)),
+                (0, uniform_buffer::<[UVec4; 6]>(false)),
                 (1, storage_buffer_read_only::<UVec2>(false)),
                 (5, storage_buffer_read_only::<UVec2>(false)),
             ),
@@ -456,7 +477,7 @@ impl Pipelines {
             entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
                 ShaderStages::FRAGMENT,
                 (
-                    (6, uniform_buffer::<[UVec4; 5]>(false)),
+                    (6, uniform_buffer::<[UVec4; 6]>(false)),
                     (7, storage_buffer_read_only::<UVec2>(false)),
                     (8, texture_depth_2d_multisampled()),
                 ),
@@ -537,6 +558,29 @@ impl Field {
 }
 
 impl Pass {
+    pub(super) fn order(&mut self, draws: impl Iterator<Item = Entity>) {
+        self.last_private = draws
+            .filter(|&id| {
+                self.first.private == Some(id)
+                    || self.second.as_ref().is_some_and(|f| f.private == Some(id))
+            })
+            .last();
+    }
+
+    /// Both paths reuse the ink buffer between actors. Refresh every pixel read by
+    /// the seed pass and, on the last selected actor, by both halo draws.
+    pub(super) fn ink_region(&self, draw: Entity, mut rect: URect, origin: UVec2) -> URect {
+        for field in std::iter::once(&self.first).chain(&self.second) {
+            if field.private == Some(draw) || self.last_private == Some(draw) {
+                rect = rect.union(URect {
+                    min: field.rect.min - origin,
+                    max: field.rect.max - origin,
+                });
+            }
+        }
+        rect
+    }
+
     /// Save the opaque field before High reuses its attachments. Finish the
     /// pair only once the private contours exist, before blending that surface.
     pub(super) fn record(
@@ -546,13 +590,15 @@ impl Pass {
         colour: &super::standard::ViewColour,
         depth: &ViewDepthStencilTexture,
         (ink, source): (&Buffer, Source),
-        private: bool,
+        private: Option<Entity>,
     ) {
-        let mut fields = std::iter::once(&self.first).chain(&self.second);
-        for field in fields.clone().filter(|field| field.private == private) {
+        let fields = std::iter::once(&self.first).chain(&self.second);
+        for field in fields.filter(|field| field.private == private) {
             field.compute(ctx, device, ink, source);
         }
-        if fields.any(|field| field.private) != private {
+        // Private draws arrive in main-entity order. The caller supplies
+        // the last selected private draw, independent of unrelated fades.
+        if self.last_private != private {
             return;
         }
         let layout = self.present.get_bind_group_layout(0).into();

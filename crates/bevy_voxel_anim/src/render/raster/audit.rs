@@ -15,9 +15,10 @@ pub fn assert_unused(app: &App) {
     assert!(views.states.is_empty());
 }
 
-/// Logical per-pass scratch, excluding shared input pages and camera targets.
+/// Per-pass scratch, counting shared planes once and excluding inputs and camera targets.
 pub fn scratch_bytes(app: &App, camera: Entity) -> Vec<u64> {
     let views = app.sub_app(RenderApp).world().resource::<Views>();
+    let mut seen = HashSet::new();
     views
         .active(camera)
         .unwrap()
@@ -27,6 +28,7 @@ pub fn scratch_bytes(app: &App, camera: Entity) -> Vec<u64> {
             pass.buffers
                 .iter()
                 .filter(|(slot, _)| !matches!(slot, Slot::Points | Slot::Poses))
+                .filter(|(_, buffer)| seen.insert(buffer.id()))
                 .map(|(_, buffer)| buffer.size())
                 .sum()
         })
@@ -58,7 +60,8 @@ pub fn inspect(app: &App, label: &str) -> Inventory {
     let mut scratch = 0;
     let mut attachments = 0;
     for (&id, layers) in &views.states {
-        for pass in &layers.passes {
+        let mut seen = HashSet::new();
+        for (i, pass) in layers.passes.iter().enumerate() {
             assert!(views.owns(id));
             let r = pass.reservation;
             let pages = [Slot::Points, Slot::Poses].map(|slot| {
@@ -67,24 +70,38 @@ pub fn inspect(app: &App, label: &str) -> Inventory {
                 page.id()
             });
             let output = pass.buffers[&Slot::Output].id();
-            assert!(outputs.insert(output));
+            let owner = i == 0;
+            if owner {
+                assert!(outputs.insert(output));
+            } else {
+                for slot in [Slot::Scene, Slot::Raw, Slot::Output] {
+                    assert_eq!(
+                        pass.buffers[&slot].id(),
+                        layers.passes[0].buffers[&slot].id()
+                    );
+                }
+            }
             let private = u64::from(pass.feedback.is_some()) * super::capacity::FEEDBACK_BYTES
                 + pass
                     .buffers
                     .values()
-                    .filter(|b| !pages.contains(&b.id()))
+                    .filter(|b| !pages.contains(&b.id()) && seen.insert(b.id()))
                     .map(|b| b.size())
                     .sum::<u64>();
-            let target = u64::from(r.target.x) * u64::from(r.target.y) * 68;
-            cameras.insert(
-                id,
-                Allocation {
+            let target = if owner {
+                u64::from(r.target.x) * u64::from(r.target.y) * 68
+            } else {
+                0
+            };
+            cameras
+                .entry(id)
+                .or_insert(Allocation {
                     pages,
                     output,
-                    scratch: private,
+                    scratch: 0,
                     attachments: target,
-                },
-            );
+                })
+                .scratch += private;
             scratch += private;
             attachments += target;
         }

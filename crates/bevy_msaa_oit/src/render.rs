@@ -57,11 +57,33 @@ impl Report {
     }
 }
 
+/// Current extracted requests and mesh participation, read before phase ownership changes.
 #[derive(Resource, Default)]
-struct Scene {
+pub struct Scene {
     requests: EntityHashMap<(MsaaOit, Report)>,
     meshes: EntityHashMap<Option<Vec<Triangle>>>,
 }
+impl Scene {
+    /// None for an unrequested or invalid camera. Otherwise report whether
+    /// any visible mesh opted in, using the same predicate as capture.
+    pub fn mixed(&self, view: &ExtractedView, visible: &RenderVisibleEntities) -> Option<bool> {
+        self.requests
+            .get(&view.retained_view_entity.main_entity.id())?;
+        Some(self.participants(visible).next().is_some())
+    }
+
+    fn participants<'a>(
+        &'a self,
+        visible: &'a RenderVisibleEntities,
+    ) -> impl Iterator<Item = Entity> + 'a {
+        visible
+            .get::<Mesh3d>()
+            .into_iter()
+            .flat_map(bevy::render::view::RenderVisibleEntitiesClass::iter_visible)
+            .filter_map(|(_, id)| self.meshes.contains_key(&id.id()).then_some(id.id()))
+    }
+}
+
 enum Route {
     Tiles(Box<Active>),
     Standalone(Standalone),
@@ -279,17 +301,26 @@ fn include_provider(
             bins.capture_mask =
                 geometry::CaptureMask::from_mesh(size.map(|n| n.div_ceil(geometry::SIDE)), mesh);
         }
-        let cloud = bins.include(
-            source
-                .bounds
-                .unwrap_or_else(|| URect::from_corners(UVec2::ZERO, size)),
-            size,
-        );
+        let cloud = if source.bounds.is_none() && !source.regions.is_empty() {
+            for &rect in &source.regions {
+                bins.include(rect, size);
+            }
+            None
+        } else {
+            Some(
+                bins.include(
+                    source
+                        .bounds
+                        .unwrap_or_else(|| URect::from_corners(UVec2::ZERO, size)),
+                    size,
+                ),
+            )
+        };
         if let (Some(cpu), Some(start)) = (profile, started) {
             cpu.record("cpu_include_clouds", start);
         }
         if let Some(mut spans) = spans {
-            spans.push(cloud);
+            spans.extend(cloud);
             let grid = size.map(|n| n.div_ceil(geometry::SIDE));
             if let Some((width, builder)) = &source.queue {
                 // Capacity rejection precedes phase ownership. Deferred views
@@ -396,13 +427,7 @@ fn route(
     {
         return Err(Error::Attachments);
     }
-    let Some(entities) = visible.get::<Mesh3d>() else {
-        return Ok(None);
-    };
-    let mut ids: Vec<_> = entities
-        .iter_visible()
-        .filter_map(|(_, id)| scene.meshes.contains_key(&id.id()).then_some(id.id()))
-        .collect();
+    let mut ids: Vec<_> = scene.participants(visible).collect();
     if ids.is_empty() {
         return Ok(None);
     }

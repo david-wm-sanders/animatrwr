@@ -38,7 +38,7 @@ impl Pipelines {
         let entries = BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
-                uniform_buffer::<UVec2>(false),
+                uniform_buffer::<[UVec4; 2]>(false),
                 texture_2d_multisampled(TextureSampleType::Uint),
                 texture_2d_multisampled(TextureSampleType::Uint),
                 storage_buffer_read_only::<[u32; 5]>(false),
@@ -104,15 +104,21 @@ fn uniform(device: &RenderDevice, bytes: &[u8]) -> Buffer {
     device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("Standard uniform"),
         contents: bytes,
-        usage: BufferUsages::UNIFORM,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     })
 }
 pub(super) fn opacity(device: &RenderDevice, alpha: f32) -> Buffer {
     uniform(device, bytemuck::bytes_of(&alpha))
 }
+struct Window {
+    page: UVec4,
+    rect: URect,
+    params: Buffer,
+}
+
 pub(super) struct Scratch {
     pub size: UVec2,
-    extent: Buffer,
+    private: Vec<Window>,
     rect: Buffer,
     owner: TextureView,
     colour: TextureView,
@@ -124,7 +130,7 @@ fn storage(device: &RenderDevice, size: u64) -> Buffer {
     device.create_buffer(&BufferDescriptor {
         label: Some("Standard samples"),
         size,
-        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     })
 }
@@ -150,16 +156,45 @@ impl Scratch {
         };
         Self {
             size,
-            extent: uniform(device, bytemuck::bytes_of(&size)),
+            private: Vec::new(),
             rect: uniform(
                 device,
-                bytemuck::bytes_of(&UVec4::new(0, 0, size.x, size.y)),
+                bytemuck::bytes_of(&[UVec4::new(0, 0, size.x, size.y), UVec4::ZERO]),
             ),
             owner: attachment(TextureFormat::R32Uint),
             colour: attachment(TextureFormat::R32Uint),
             depth: attachment(TextureFormat::Depth32Float),
             paint: storage(device, 20),
             output: storage(device, output_bytes(size)),
+        }
+    }
+    pub fn windows(
+        &mut self,
+        regions: impl ExactSizeIterator<Item = (URect, UVec4)>,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) {
+        // All draws share one submission. Keep one origin per dispatch so
+        // later writes cannot change the origin used by an earlier draw.
+        self.private.truncate(regions.len());
+        for (i, (rect, page)) in regions.enumerate() {
+            let params = [
+                crate::render::standard::contour_params(rect, self.size),
+                page,
+            ];
+            if let Some(window) = self.private.get_mut(i) {
+                if window.rect.min != rect.min || window.page != page {
+                    window.page = page;
+                    queue.write_buffer(&window.params, 0, bytemuck::bytes_of(&params));
+                }
+                window.rect = rect;
+            } else {
+                self.private.push(Window {
+                    page,
+                    rect,
+                    params: uniform(device, bytemuck::bytes_of(&params)),
+                });
+            }
         }
     }
     pub fn upload(&mut self, device: &RenderDevice, queue: &RenderQueue, styles: &[[u32; 5]]) {
@@ -201,18 +236,24 @@ impl Scratch {
         device: &RenderDevice,
         depth: &ViewDepthStencilTexture,
         ready: &Ready,
+        private: Option<usize>,
+        output: &Buffer,
     ) {
+        let (params, size) = private.map_or((&self.rect, self.size), |i| {
+            let window = &self.private[i];
+            (&window.params, window.rect.size())
+        });
         let filter = &ready.filter;
         let group = device.create_bind_group(
             "Filter Standard",
             &filter.get_bind_group_layout(0).into(),
             &BindGroupEntries::sequential((
-                self.extent.as_entire_binding(),
+                params.as_entire_binding(),
                 &self.owner,
                 &self.colour,
                 self.paint.as_entire_binding(),
                 &self.depth,
-                self.output.as_entire_binding(),
+                output.as_entire_binding(),
                 &depth.attachment.texture.default_view,
             )),
         );
@@ -225,7 +266,7 @@ impl Scratch {
                 });
             pass.set_pipeline(filter);
             pass.set_bind_group(0, &*group, &[]);
-            pass.dispatch_workgroups(self.size.x.div_ceil(16), self.size.y.div_ceil(16), 4);
+            pass.dispatch_workgroups(size.x.div_ceil(16), size.y.div_ceil(16), 4);
         }
     }
     pub fn present(
@@ -269,6 +310,12 @@ impl Scratch {
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });
+        // A solo fade bypasses OIT. The previous actor's output outside
+        // the dispatched window must never be blended into the scene.
+        if fade.is_some() {
+            let rect = self.private[0].rect;
+            pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+        }
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);

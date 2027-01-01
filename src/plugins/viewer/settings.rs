@@ -25,8 +25,8 @@ use thiserror::Error;
 
 const DEFAULTS: &str = include_str!("../../../assets/settings.default.toml");
 const SCHEMA: u32 = 1;
-// Ultra supports one partially faded actor. Do not extend the fade past
-// the midpoint between neighbouring LAB BENCH grid positions.
+// Keep the editable range within half the grid spacing. Automatic forward
+// reach can extend further and cause neighbouring characters to fade together.
 pub(super) const MAX_OPAQUE: f32 = Grid::SPACING / 2.;
 
 /// User-facing profiles shared by the settings document and the command line.

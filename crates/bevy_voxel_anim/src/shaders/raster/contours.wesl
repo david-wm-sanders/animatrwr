@@ -19,7 +19,12 @@ struct Paint {
     @if(!VIEW_BATCH) glow: u32,
     saved_and_palette: u32,
 }
-@group(0) @binding(0) var<uniform> size: vec2<u32>;
+// Workgroup origin in the view, followed by the full view size in pixels.
+struct ContourWindow {
+    rect: vec4<u32>,
+    @if(VIEW_BATCH) page: vec4<u32>,
+}
+@group(0) @binding(0) var<uniform> window: ContourWindow;
 @if(VIEW_BATCH && !HARDWARE) @group(0) @binding(1) var<storage, read> sources: array<vec2<u32>>;
 @if(!VIEW_BATCH) @group(0) @binding(1) var<storage, read> jobs: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read> paint: array<Paint>;
@@ -116,6 +121,24 @@ fn address(row: Region, p: vec2<u32>, lane: u32) -> u32 {
     let cell = p / 8u;
     let tile = row.base + cell.y * row.extent.x + cell.x;
     return tile * 256u + ((p.y % 8u) * 8u + p.x % 8u) * 4u + lane;
+}
+
+// Raw depth and neighbours stay in viewport space. Only the destination
+// changes. The rounded dispatch can extend beyond either edge of a page.
+// Wrapped negative tile coordinates fail the same bounds check.
+fn store_sample(pixel: vec2<u32>, full: u32, value: vec2<u32>) {
+    @if(VIEW_BATCH) {
+        let page = window.page;
+        if page.z != 0u {
+            let tile = pixel / 8u - page.xy;
+            let extent = vec2<u32>(page.z & 65535u, page.z >> 16u);
+            if all(tile < extent) {
+                saved[page.w + (tile.y * extent.x + tile.x) * 256u + full % 256u] = value;
+            }
+            return;
+        }
+    }
+    saved[full] = value;
 }
 
 var<workgroup> depths: array<f32, 576>;
@@ -295,7 +318,10 @@ fn foreground_ink(centre: i32, wall: f32, base: Painted, lane: u32) -> Painted {
 fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
             @builtin(local_invocation_id) local: vec3<u32>,
             @builtin(local_invocation_index) thread: u32) {
-    var group = dispatched;
+    // Keep full-view coordinates for halo reads and empty-block checks.
+    // Only store_sample translates into an actor-local output page.
+    let size = window.rect.zw;
+    var group = vec3<u32>(dispatched.xy + window.rect.xy, dispatched.z);
     @if(COMPACT) {
         let entry = active_blocks[dispatched.x];
         group = vec3<u32>(entry.y & 65535u, entry.y >> 16u, entry.x*4u + dispatched.y);
@@ -315,7 +341,7 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
         let p = start + local.xy;
         if all(p < row.extent * 8u) {
             let dst = (paint[row.actor].saved_and_palette & 0xffffffu) * 256u + address(row, p, lane);
-            saved[dst] = clear_sample;
+            store_sample(p, dst, clear_sample);
         }
         return;
     }
@@ -354,11 +380,11 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
     let index = address(row, pixel, lane);
     let dest = (style.saved_and_palette & 0xffffffu)*256u+index;
     let screen = row.origin*8u+pixel;
-    if any(screen >= size) { saved[dest] = clear_sample; return; }
+    if any(screen >= size) { store_sample(pixel, dest, clear_sample); return; }
     let centre = i32((local.y+4u)*24u+local.x+4u);
     @if(HARDWARE) let hit = vec2<u32>(0u, textureLoad(colour_tex, vec2<i32>(pixel), i32(lane)).x);
     @if(!HARDWARE) let hit = hits[index];
-    @if(RAW_STORE) saved[dest] = hit;
+    @if(RAW_STORE) store_sample(pixel, dest, hit);
     @if(BODY_ONLY || STAGED_BODY) {
         // The two body controls must produce identical RGBA samples.
         // Consume the staged centre so the compiler cannot drop the patch.
@@ -369,7 +395,7 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
             let point = points[jobs[row.actor].x+((hit.y-1u)>>1u)];
             rgba = body_colour(point, (style.saved_and_palette >> 31u) != 0u);
         }
-        saved[dest] = vec2<u32>(depth, rgba);
+        store_sample(pixel, dest, vec2<u32>(depth, rgba));
     }
     @if(!RAW_STORE && !BODY_ONLY && !STAGED_BODY) {
         @if(HARDWARE) let wall = textureLoad(scene_depth, vec2<i32>(pixel), i32(lane));
@@ -402,6 +428,6 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
         @if(VIEW_BATCH) if ink_owner != 0u && z > 0. {
             depth_word |= paint[ink_owner-1u].saved_and_palette & 0xc0000000u;
         }
-        saved[dest] = vec2<u32>(depth_word, select(0u, packed, packed >= 0x1000000u));
+        store_sample(pixel, dest, vec2<u32>(depth_word, select(0u, packed, packed >= 0x1000000u)));
     }
 }

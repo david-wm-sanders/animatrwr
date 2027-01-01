@@ -250,6 +250,12 @@ pub struct AnimationFinished {
 /// models extending past 15 along bind +Z shift up to 20–40 automatically.
 /// Add [`crate::VoxelCameraFadeRange`] to set fixed distances for this camera.
 /// Other cameras and snapshot captures remain independent.
+///
+/// For simultaneous fades on a full-target HDR Standard or raster camera,
+/// install [`bevy_msaa_oit::MsaaOitPlugin`] once and add [`bevy_msaa_oit::MsaaOit`]
+/// to that camera. Each character contributes only its nearest surface per
+/// sample. With no participating mesh, a single fade skips the shared resolve.
+/// Check [`crate::VoxelRenderStatus`] for fallback when storage is insufficient.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct VoxelCameraFade;
 

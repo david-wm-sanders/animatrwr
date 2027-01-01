@@ -4,6 +4,14 @@ import bevy_voxel_anim::shaders::raster::atlas::{regions, opaque, surface_key, r
 import bevy_voxel_anim::shaders::raster::compact::{TILE, records, tile_header, ids, rejected, keys, headers, sums, BLOCK, cursors};
 import bevy_voxel_anim::shaders::raster::footprint::{draw, locations};
 
+// Ultra dispatches only the shading tiles needed by the contour filter.
+// Standalone kernels retain their original full Draw uniform.
+@if(WINDOWED) @group(0) @binding(0) var<uniform> shade_rect: vec4<u32>;
+fn view_size() -> vec2<u32> {
+    @if(WINDOWED) return shade_rect.zw;
+    @if(!WINDOWED) return draw.size;
+}
+
 // WebGPU zero-initialises workgroup memory. Rank + 1 distinguishes a
 // winner at depth zero from a sample that nobody covered. A packed
 // 4 px tile has 64 samples (512 B). Change lane count independently.
@@ -120,7 +128,7 @@ fn visit_range(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
         if lane == subgroupBroadcastFirst(lane) { block_start = sums[tile / BLOCK]; }
         header.offset += subgroupBroadcastFirst(block_start);
     }
-    let limit = min(origin + vec2<u32>(side), draw.size);
+    let limit = min(origin + vec2<u32>(side), view_size());
     for (var i = start + lane; i < min(end, header.count); i += stride) {
         let rank = ids[header.offset + i];
         let b = records[rank];
@@ -176,7 +184,7 @@ fn publish_parent(actor: u32, tile: u32, origin: vec2<u32>, lane: u32) {
             if local.x > pair.x || (local.x == pair.x && local.y > pair.y) { pair = local; }
         }
         var priority = 0u;
-        if pair.y != 0u && pair.x >= opaque[(pixel.y * draw.size.x + pixel.x) * 4u + s] {
+        if pair.y != 0u && pair.x >= opaque[(pixel.y * view_size().x + pixel.x) * 4u + s] {
             priority = pair.y;
         }
         keys[tile * 256u + slot] = surface_key(region, pair.x, priority);
@@ -184,8 +192,11 @@ fn publish_parent(actor: u32, tile: u32, origin: vec2<u32>, lane: u32) {
 }
 
 @if(!FOUR_PX && !LOCAL_TILE) @compute @workgroup_size(8, 8)
-fn shade_candidates(@builtin(workgroup_id) group: vec3<u32>,
+fn shade_candidates(@builtin(workgroup_id) dispatched: vec3<u32>,
                     @builtin(local_invocation_index) lane: u32) {
+    // Restore full-view tile indices before addressing fine, regional or recovery data.
+    @if(WINDOWED) let group = vec3<u32>(dispatched.xy + shade_rect.xy, dispatched.z);
+    @if(!WINDOWED) let group = dispatched;
     let region = regions[group.z];
     let live = all(group.xy < region.extent);
     let tile = region.base + group.y * region.extent.x + group.x;

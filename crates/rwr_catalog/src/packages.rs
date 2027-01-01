@@ -143,7 +143,7 @@ impl PackageIndex {
             let Some(key) = PackageKey::new(&directory) else {
                 eprintln!(
                     "[discovery] Unsupported package name: {}",
-                    directory.path.display()
+                    discovery::quoted_path(&directory.path)
                 );
                 continue;
             };

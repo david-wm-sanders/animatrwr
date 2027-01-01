@@ -14,13 +14,13 @@ use bevy::shader::ShaderCacheError;
 pub(super) enum Slot {
     Rect,
     Opacity,
-    DrawSize,
+    ContourRect,
     Table,
     Ranges,
     Sources,
     Depth,
     Scene,
-    Draw,
+    ShadeRect,
     Points,
     Poses,
     Jobs,
@@ -37,9 +37,15 @@ pub(super) enum Slot {
     Output,
 }
 
+impl Slot {
+    pub(super) fn shared_plane(self) -> bool {
+        matches!(self, Self::Scene | Self::Raw | Self::Output)
+    }
+}
+
 use Slot::{
-    Centres, Cursors, Depth, Draw, DrawSize, Headers, Ids, Jobs, Output, Paint, Points, Poses,
-    Ranges, Raw, Records, Rect, Region, Scene, Sources, Status, Sums, Table,
+    Centres, ContourRect, Cursors, Depth, Headers, Ids, Jobs, Output, Paint, Points, Poses, Ranges,
+    Raw, Records, Rect, Region, Scene, ShadeRect, Sources, Status, Sums, Table,
 };
 
 #[derive(Clone, Copy)]
@@ -110,6 +116,18 @@ pub(super) struct Ready {
     pub bindings: &'static [Entry],
 }
 
+impl Ready {
+    pub fn set_surface_extents(&mut self, tiles: UVec2, pixels: UVec2) {
+        let [.., (_, shade, shade_groups), (_, ink, ink_groups)] = self.stages.as_mut_slice()
+        else {
+            unreachable!("Ultra finishes with shading and contours");
+        };
+        debug_assert!(shade[0].1 == Slot::ShadeRect && ink[0].1 == Slot::ContourRect);
+        *shade_groups = tiles.extend(1);
+        *ink_groups = pixels.map(|n| n.div_ceil(16)).extend(4);
+    }
+}
+
 const PROJECT: &[Entry] = &[
     (0, Table, Read),
     (19, Ranges, Read),
@@ -119,7 +137,7 @@ const PROJECT: &[Entry] = &[
     (3, Records, Write),
 ];
 const SHADE: &[Entry] = &[
-    (0, Draw, Uniform),
+    (0, ShadeRect, Uniform),
     (3, Records, Write),
     (5, Headers, Write),
     (6, Sums, Write),
@@ -130,7 +148,7 @@ const SHADE: &[Entry] = &[
     (17, Scene, Read),
 ];
 const CONTOUR: &[Entry] = &[
-    (0, DrawSize, Uniform),
+    (0, ContourRect, Uniform),
     (1, Sources, Read),
     (3, Paint, Read),
     (4, Raw, Read),
@@ -152,6 +170,7 @@ const FLAGS: &[&str] = &["MAIN_ONLY", "LOCAL_OFFSETS", "SINGLE_VIEW"];
 fn shade_flags(adaptive: bool) -> &'static [&'static str] {
     if adaptive {
         &[
+            "WINDOWED",
             "PACKED",
             "LOCAL_OFFSETS",
             "SKIP_EMPTY",
@@ -159,7 +178,13 @@ fn shade_flags(adaptive: bool) -> &'static [&'static str] {
             "RECOVER",
         ]
     } else {
-        &["PACKED", "LOCAL_OFFSETS", "SKIP_EMPTY", "SINGLE_VIEW"]
+        &[
+            "WINDOWED",
+            "PACKED",
+            "LOCAL_OFFSETS",
+            "SKIP_EMPTY",
+            "SINGLE_VIEW",
+        ]
     }
 }
 
@@ -182,7 +207,7 @@ fn shade_bindings(adaptive: bool, routing: &[&str]) -> &'static [Entry] {
 }
 
 pub(super) fn required_storage_buffers(adaptive: bool, routing: &[&str]) -> u32 {
-    // Shading is the widest stage. Only Draw is a uniform.
+    // Shading is the widest stage. Only ShadeRect is a uniform.
     u32::try_from(shade_bindings(adaptive, routing).len() - 1).unwrap_or(u32::MAX)
 }
 

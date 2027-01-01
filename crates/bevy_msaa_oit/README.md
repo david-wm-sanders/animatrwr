@@ -2,7 +2,7 @@
 
 Experimental order-independent transparency for Bevy 0.20.1. Two translucent panes can cross each other in a single view and swap which one is in front within the same triangle. The plugin evaluates depth and colour separately at each of four MSAA samples.
 
-This private workspace crate runs without the voxel plugin. The normal animatrwr viewer and exports do not enable it.
+This private workspace crate runs without the voxel plugin. The animatrwr viewer installs `MsaaOitPlugin` once. Cameras opt in individually with `MsaaOit`. The viewer adds it to eligible High and Ultra cameras by default, including interactive LAB BENCH. Use `--no-oit-fades` for a session without ordering. Timed benchmarks and export cameras stay opted out.
 
 ## Try the crossing
 
@@ -54,11 +54,13 @@ fn main() {
 - Use a full-target HDR 3D camera with 4× RGBA16F colour and sampleable 4× Depth32Float. Keep Bevy's native OIT on a separate, single-sample camera.
 - Use CPU-readable triangle lists with `Float32x3` positions and constant, unlit `StandardMaterial` base colour with `AlphaMode::Blend`. Textures, vertex colours, lighting, skinning, morphs, transmission and depth bias are outside the verified scope.
 - Opaque depth occludes participants. Ordinary transparent draws stay in Bevy's phase and do not share the participant order. Include both panes if they intersect.
-- The [experimental provider](src/experimental.rs) allows one additional source per render view. It supplies a second bind group, shader traversal, a gather callback and a standalone path. The voxel test adapter reads compact winners from one point page. The interface can change.
+- The [experimental provider](src/experimental.rs) allows one additional source per render view. The [voxel provider](../bevy_voxel_anim/src/render/raster/fades.rs) can supply many independently fading characters through that one source. Adding a participating mesh interleaves its fragments with the character surfaces at each sample. The interface can change.
 
 ## Capacity and failures
 
-The device needs fragment storage writes and atomics, multisampled depth reads and compute. The mesh path uses bindings 0–5, up to three storage buffers per stage and 8 × 8 workgroups. The voxel trial adds a group with five more storage buffers and indices up to 13. Check both the buffer size and storage binding limits. The output alone uses 32 bytes per pixel plus 8 bytes, about 63 MiB at 1080p and 253 MiB at 4K per view.
+The device needs fragment storage writes and atomics, multisampled depth reads and compute. The mesh path uses bindings 0–5, up to three storage buffers per stage and 8 × 8 workgroups. The live voxel provider adds two storage bindings for saved surfaces and actor descriptors. Check both buffer size and storage binding limits.
+
+Mixed output uses 32 bytes per pixel plus 8 bytes, about 63 MiB at 1080p and 253 MiB at 4K per view. With only voxel participants, the provider draws directly over the scene and skips that output and the mesh pool. See [camera fades](../bevy_voxel_anim/docs/render-architecture.md#multiple-fades) for the separate cost of saved surfaces.
 
 A 16 × 16 tile reuses the fragment pool. Its 32 KiB minimum reserves one record per sample. The 256 KiB default leaves space for 7,168 additional records shared across the tile. More than eight layers use exact replay. A dense tile can still exhaust the pool.
 

@@ -3,7 +3,7 @@
 //! variant binds a second input only on explicitly selected render views.
 
 mod rectangles;
-pub use crate::render::retained_outputs;
+pub use crate::render::{Scene as OitScene, retained_outputs};
 use crate::{MsaaOitError, render::Report};
 use bevy::{
     prelude::{Component, Entity, URect, UVec2, World},
@@ -312,6 +312,7 @@ pub enum QueueReplay {
 pub struct ProviderView {
     pub(crate) input: &'static Registration,
     pub(crate) bounds: Option<URect>,
+    pub(crate) regions: Vec<URect>,
     pub(crate) trial: Option<Box<TileBuilder>>,
     pub(crate) queue: Option<(u32, Box<QueuePreparation>)>,
     pub(crate) defer_bins: bool,
@@ -337,6 +338,7 @@ impl ProviderView {
                 }
             },
             bounds: None,
+            regions: Vec::new(),
             trial: None,
             queue: None,
             defer_bins: false,
@@ -428,7 +430,15 @@ impl ProviderView {
     /// Update the half-open cloud rectangle before this view's preparation.
     /// Passing None restores full-view coverage without changing the provider.
     pub fn set_bounds(&mut self, bounds: Option<URect>) {
+        self.regions.clear();
         self.bounds = bounds;
+    }
+
+    /// Restrict CPU bins to the union of conservative half-open pixel regions.
+    /// Empty input restores full coverage. Multiple regions use CPU bins.
+    pub fn set_regions(&mut self, regions: Vec<URect>) {
+        self.bounds = None;
+        self.regions = regions;
     }
 
     /// Restrict additional tiles to a conservative, half-open screen rectangle.

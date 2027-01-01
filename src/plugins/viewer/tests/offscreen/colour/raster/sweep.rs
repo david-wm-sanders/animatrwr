@@ -147,10 +147,26 @@ fn capture(world: &mut World, index: usize, sender: mpsc::Sender<(usize, Vec<u8>
 }
 
 #[test]
-#[ignore = "supervised High or Ultra mixed-model fade with the installed vanilla pair"]
+#[ignore = "supervised High or Ultra opt-out control with the installed vanilla pair"]
 fn mixed_model_fade() {
     assert!(matches!(profile().as_str(), "high" | "ultra"));
-    let (mut app, cam, snow, panda) = pair_with("soldier_snowman");
+    sweep_pair(false);
+}
+
+#[test]
+#[ignore = "supervised High or Ultra default ordering with the installed vanilla pair"]
+fn oit_pair_fade() {
+    assert!(matches!(profile().as_str(), "high" | "ultra"));
+    sweep_pair(true);
+}
+
+fn sweep_pair(trial: bool) {
+    let (mut app, cam, snow, panda) =
+        arrange_pair("soldier_snowman", start_configured(true, true, SIZE, trial));
+    assert_eq!(
+        app.world().get::<bevy_msaa_oit::MsaaOit>(cam).is_some(),
+        trial
+    );
     for (actor, x) in [(snow, -32.5), (panda, 32.5)] {
         app.world_mut()
             .entity_mut(actor)
@@ -181,60 +197,163 @@ fn mixed_model_fade() {
             "private fade pending"
         );
     }
-    for fixed in [false, true] {
-        if fixed {
+    // At +6 the snowman is 39.78 units away and the panda 28.32.
+    // Only automatic reach makes both partial. Enter and leave that
+    // position on the same view with each policy, including fade off.
+    for (mode, centre, crossing) in [("automatic", 1, 2), ("fixed", 0, 1), ("disabled", 0, 0)] {
+        if mode == "fixed" {
             app.world_mut()
                 .entity_mut(cam)
                 .insert(VoxelCameraFadeRange::default());
-        }
-        // At +6 the snowman is 39.78 units away and the panda 28.32.
-        // Both automatic ranges overlap, so check fallback and then
-        // recovery at the centre without recreating the view.
-        if !fixed {
+        } else if mode == "disabled" {
             app.world_mut()
                 .entity_mut(cam)
-                .insert(Transform::from_xyz(6.5, 28., 10.5));
-            for _ in 0..20 {
-                app.update();
-            }
-            let status = app.world().resource::<VoxelRenderStatus>();
-            let view = status.view(cam).unwrap();
-            assert_eq!(
-                (view.expected, view.compute, view.indirect),
-                (2, 2, 0),
-                "{view:?}"
-            );
-            assert!(!status.standard(cam));
-            if let Some(r) = status.raster(cam) {
-                assert_eq!(r.fallback, Some(VoxelPath::ComputeDirect));
-                assert!(r.issue.is_some(), "{r:?}");
-            }
+                .remove::<(VoxelCameraFade, VoxelCameraFadeRange)>();
         }
-        let auto = usize::from(!fixed);
+        let near = usize::from(mode != "disabled");
         for (dx, partial) in [
-            (0., auto),
-            (-3., auto),
-            (3., auto),
-            (-6., 1),
-            (8., 1),
-            (0., auto),
+            (0., centre),
+            (6., crossing),
+            (0., centre),
+            (-3., centre),
+            (3., centre),
+            (-6., near),
+            (8., near),
+            (0., centre),
         ] {
             app.world_mut()
                 .entity_mut(cam)
                 .insert(Transform::from_xyz(0.5 + dx, 28., 10.5));
-            settle(&mut app, cam, 2..=2);
-            let status = app.world().resource::<VoxelRenderStatus>();
-            if let Some(r) = status.raster(cam) {
-                assert!(r.matches_request());
-                assert_eq!(r.partial, partial, "{fixed} {dx}: {r:?}");
-            } else {
-                assert!(status.standard(cam));
-                let r = status.view(cam).unwrap();
-                assert!(r.issue.is_none(), "{r:?}");
-                assert_eq!(r.compute as usize, partial, "{fixed} {dx}: {r:?}");
-            }
+            check_pair_route(&mut app, cam, mode, dx, partial, trial);
         }
     }
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+fn check_pair_route(app: &mut App, cam: Entity, mode: &str, dx: f32, partial: usize, trial: bool) {
+    let fallback = partial == 2 && !trial;
+    if fallback {
+        // The ordinary fallback cannot satisfy settle's native path check.
+        for _ in 0..20 {
+            app.update();
+        }
+    } else {
+        settle(app, cam, 2..=2);
+    }
+    let status = app.world().resource::<VoxelRenderStatus>();
+    let raster = status.raster(cam);
+    let view = status.view(cam);
+    eprintln!(
+        "pair,{mode},{dx},expected_partial={partial},standard={},view={view:?},raster={raster:?}",
+        status.standard(cam)
+    );
+    assert_eq!(raster.is_some(), profile() == "ultra");
+    if fallback {
+        let r = view.unwrap();
+        assert_eq!((r.expected, r.compute, r.indirect), (2, 2, 0), "{r:?}");
+        assert!(!status.standard(cam));
+        if let Some(r) = raster {
+            assert_eq!(r.fallback, Some(VoxelPath::ComputeDirect));
+            assert!(r.issue.is_some(), "{r:?}");
+        }
+    } else if let Some(r) = raster {
+        assert!(r.matches_request());
+        assert_eq!(r.partial, partial, "{mode} {dx}: {r:?}");
+    } else {
+        assert!(status.standard(cam));
+        let r = view.unwrap();
+        assert!(r.issue.is_none(), "{r:?}");
+        assert_eq!(r.compute as usize, partial, "{mode} {dx}: {r:?}");
+    }
+}
+
+#[test]
+#[ignore = "supervised High or Ultra OIT overlap with unequal opacity and participating glass"]
+fn oit_pair_overlap() {
+    use bevy_msaa_oit::{MsaaOitDiagnostics, MsaaOitParticipant};
+    assert!(matches!(profile().as_str(), "high" | "ultra"));
+    let (mut app, cam, front, back) = arrange_pair("soldier_cowboy_pink", host(true));
+    let handle = prepare_pair(&mut app, cam, front, back);
+    let world = app.world_mut();
+    let (centre, half) = bind_axis(
+        world
+            .resource::<Assets<VoxelModelAsset>>()
+            .get(&handle)
+            .unwrap(),
+    );
+    let eye = world.get::<Transform>(cam).unwrap().translation;
+    let mut delta = eye - centre;
+    delta.y -= delta.y.clamp(-half, half);
+    let t = delta.length() / 200.;
+    let alpha = t * t * (3. - 2. * t);
+    assert!((0.1..0.5).contains(&alpha));
+    world.entity_mut(cam).insert((
+        VoxelCameraFade,
+        VoxelCameraFadeRange::new(0., 200.).unwrap(),
+    ));
+    let pair = frame(&mut app, cam, "oit-pair", 2);
+    let status = app.world().resource::<VoxelRenderStatus>();
+    if profile() == "ultra" {
+        assert_eq!(status.raster(cam).unwrap().partial, 2);
+    } else {
+        assert!(status.standard(cam));
+        assert_eq!(status.view(cam).unwrap().compute, 2);
+    }
+
+    // Exercise the mixed pipeline on the same camera with a red foreground pane.
+    let glass = panel(&mut app, cam, true);
+    app.world_mut().entity_mut(glass).insert(MsaaOitParticipant);
+    let mixed = frame(&mut app, cam, "oit-mixed", 2);
+    assert_eq!(
+        app.world().resource::<MsaaOitDiagnostics>().rendered(cam),
+        Some(Ok(()))
+    );
+    app.world_mut().despawn(glass);
+    assert!(frame(&mut app, cam, "oit-restored", 2) == pair);
+
+    // Both controls use the existing single-actor routes. Compare solid
+    // foreground interiors so partial MSAA coverage cannot skew the oracle.
+    app.world_mut().entity_mut(front).insert(Visibility::Hidden);
+    let rear = frame(&mut app, cam, "oit-rear", 1);
+    app.world_mut()
+        .entity_mut(front)
+        .insert(Visibility::Inherited);
+    app.world_mut().entity_mut(back).insert(Visibility::Hidden);
+    app.world_mut().entity_mut(cam).remove::<VoxelCameraFade>();
+    let opaque = frame(&mut app, cam, "oit-front", 1);
+    let rgb = |image: &[u8], i: usize| {
+        let p = &image[i * 4..][..3];
+        LinearRgba::from(Srgba::rgb_u8(p[0], p[1], p[2]))
+            .to_vec4()
+            .truncate()
+    };
+    let background = rgb(&opaque, 0);
+    let mut checked = 0;
+    for y in 1..599 {
+        for x in 1..799 {
+            let i = y * 800 + x;
+            let a = rgb(&opaque, i);
+            let b = rgb(&rear, i);
+            if a.distance(background) < 0.1
+                || b.distance(background) < 0.1
+                || a.distance(b) < 0.1
+                || [i - 1, i + 1, i - 800, i + 800]
+                    .iter()
+                    .any(|&j| rgb(&opaque, j) != a)
+            {
+                continue;
+            }
+            assert!(
+                rgb(&pair, i).abs_diff_eq(b.lerp(a, alpha), 0.015),
+                "overlap ({x}, {y})"
+            );
+            checked += 1;
+        }
+    }
+    eprintln!("pair overlap pixels={checked}, front opacity={alpha}");
+    assert!(checked > 100);
+    let middle = 300 * 800 + 400;
+    assert!(rgb(&mixed, middle).abs_diff_eq(rgb(&pair, middle).lerp(Vec3::X, 0.5), 0.015));
     gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
 }
 

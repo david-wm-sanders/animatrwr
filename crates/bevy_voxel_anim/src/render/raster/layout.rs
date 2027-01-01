@@ -108,8 +108,8 @@ impl Layout {
 
     pub fn buffers(self, size: UVec2) -> [(Slot, u64); 20] {
         use Slot::{
-            Centres, Cursors, Draw, DrawSize, Headers, Ids, Jobs, Output, Paint, Ranges, Raw,
-            Records, Rect, Region, Scene, Sources, Status, Sums, Table,
+            Centres, ContourRect, Cursors, Headers, Ids, Jobs, Output, Paint, Ranges, Raw, Records,
+            Rect, Region, Scene, ShadeRect, Sources, Status, Sums, Table,
         };
         let n = u64::from(self.points);
         let tiles = u64::from(self.tiles.element_product());
@@ -118,8 +118,8 @@ impl Layout {
         [
             (Rect, 16),
             (Slot::Opacity, 4),
-            (DrawSize, 8),
-            (Draw, 208),
+            (ContourRect, 32),
+            (ShadeRect, 16),
             (Region, 32),
             (Paint, u64::from(self.actors) * 20),
             (Table, u64::from(self.actors) * 208),
@@ -207,6 +207,18 @@ impl Reservation {
             inputs,
             private,
         })
+    }
+
+    // Pass zero owns the camera attachments and the three screen planes.
+    // Later passes overwrite the planes after presentation or the atlas copy.
+    pub fn follower(mut self) -> Self {
+        self.private -= u64::from(self.target.element_product()) * 68;
+        for (slot, bytes) in self.layout.buffers(self.size) {
+            if slot.shared_plane() {
+                self.private -= bytes;
+            }
+        }
+        self
     }
 
     pub fn same_scratch(self, mut previous: Self) -> bool {

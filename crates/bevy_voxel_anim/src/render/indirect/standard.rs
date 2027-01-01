@@ -3,8 +3,14 @@
 mod filter;
 use super::{DrawGroups, DrawState, hybrid::Hybrid};
 use crate::render::{
-    BillboardDraw, characters::CharacterTable, glow::Surface,
-    shared_index_buffer::SharedIndexBuffer, standard::ViewColour, status::Audit, surface::Surfaces,
+    BillboardDraw,
+    characters::CharacterTable,
+    glow::Surface,
+    raster::fades::{Pages, Pool},
+    shared_index_buffer::SharedIndexBuffer,
+    standard::ViewColour,
+    status::Audit,
+    surface::Surfaces,
 };
 use bevy::{
     core_pipeline::{
@@ -80,7 +86,8 @@ struct Frame {
     selection: crate::render::glow::Owners,
     direct: bool,
     opaque: Vec<Draw>,
-    private: Vec<(Draw, Buffer)>,
+    private: Vec<(Entity, Draw)>,
+    solo_opacity: Option<Buffer>,
     compact: RenderPipeline,
     ordinary: RenderPipeline,
     filter: filter::Ready,
@@ -98,6 +105,8 @@ struct CameraState {
 pub(in crate::render) struct Standard {
     variants:
         bevy::platform::collections::HashMap<(MeshPipelineKey, usize), CachedRenderPipelineId>,
+    #[cfg(test)]
+    pub(in crate::render) full_private: bool,
     filters: Option<filter::Pipelines>,
     cameras: bevy::ecs::entity::EntityHashMap<CameraState>,
     pub(super) requested: Option<Entity>,
@@ -152,6 +161,8 @@ type CameraData = (
 );
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    pages: Query<'w, 's, &'static Pages>,
+    pool: Res<'w, Pool>,
     selection: Res<'w, crate::render::glow::Selection>,
     outlines: Res<'w, crate::VoxelOutlineSettings>,
     cache: Res<'w, PipelineCache>,
@@ -164,6 +175,7 @@ struct Inputs<'w, 's> {
     indices: Res<'w, SharedIndexBuffer>,
     groups: Res<'w, DrawGroups>,
     hybrid: Res<'w, Hybrid>,
+    fades: Res<'w, crate::render::surface::Requests>,
     surfaces: Res<'w, Surfaces>,
     keys: Res<'w, ViewKeyCache>,
     billboard: Res<'w, crate::render::BillboardPipeline>,
@@ -186,13 +198,36 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
         camera.presented.store(false, Relaxed);
         let extracted = view.1;
         camera.frame = standard.prepare(&input, view, &mut camera.scratch);
+        let pages = input.pages.get(view.0).ok();
         camera.glow = input.selection.prepare(
             camera.glow.take(),
             extracted,
             camera.frame.as_ref().map_or_default(|f| f.selection),
             true,
+            pages,
             (&input.device, &input.queue, &input.server, &input.cache),
         );
+        if let (Some(glow), Some(frame)) = (&mut camera.glow, &camera.frame) {
+            glow.order(frame.private.iter().map(|d| d.0));
+        }
+        if let (Some(frame), Some(scratch)) = (&camera.frame, &mut camera.scratch) {
+            let regions = frame.private.iter().map(|(draw, _)| {
+                #[cfg(test)]
+                if standard.full_private {
+                    return URect::from_corners(UVec2::ZERO, extracted.viewport.zw());
+                }
+                crate::render::standard::private_contours(
+                    extracted,
+                    *draw,
+                    &input.fades,
+                    camera.glow.as_ref(),
+                )
+            });
+            let regions = regions
+                .enumerate()
+                .map(|(i, r)| (r, pages.map_or_default(|p| p.page(i))));
+            scratch.windows(regions, &input.device, &input.queue);
+        }
         if camera.frame.is_none() {
             camera.scratch = None;
         }
@@ -270,7 +305,8 @@ impl Standard {
         scratch: &mut Option<filter::Scratch>,
     ) -> Option<Frame> {
         let size = view.viewport.zw();
-        if !Self::supported(input, view, *msaa, depth) {
+        if input.pool.rejected.contains_key(&camera) || !Self::supported(input, view, *msaa, depth)
+        {
             return None;
         }
         let draws = visible.get::<BillboardDraw>()?;
@@ -320,9 +356,9 @@ impl Standard {
                 styles.resize(slot as usize + 1, style);
             }
             styles[slot as usize] = style;
-            let surface = if let Some((order, alpha)) = fade {
+            let surface = if let Some((_, alpha)) = fade {
                 let alpha = alpha?;
-                private.push((order, draw, alpha));
+                private.push((main, entity, draw, alpha));
                 Surface::Fading(alpha)
             } else {
                 by_main.insert(main, draw);
@@ -334,31 +370,24 @@ impl Standard {
                 input.selection.consider(&mut selection, entity, surface);
             }
         }
-        if private.len() > 1
+        let pages = input.pages.get(camera).ok();
+        if (private.len() > 1 && pages.is_none())
             || styles.is_empty()
             || (!direct && by_main.len() != groups.members.len())
             || hidden + private.len() + by_main.len() != draws.entities_cpu_culling.len()
         {
             return None;
         }
-        let opaque = if direct {
-            by_main.into_values().collect()
-        } else {
-            groups
-                .members
-                .iter()
-                .map(|m| {
-                    by_main
-                        .remove(&m.main)
-                        .filter(|d| d.slot == m.slot && d.count == m.index_count)
-                })
-                .collect::<Option<Vec<_>>>()?
-        };
+        let opaque = ordered_draws(groups, by_main, direct)?;
         private.sort_by_key(|p| p.0);
-        let private = private
-            .into_iter()
-            .map(|(_, d, alpha)| (d, filter::opacity(&input.device, alpha)))
-            .collect();
+        if pages.is_some_and(|p| !p.matches(private.iter().map(|d| (d.1, d.3)))) {
+            return None;
+        }
+        let solo_opacity = private
+            .first()
+            .filter(|_| pages.is_none())
+            .map(|d| filter::opacity(&input.device, d.3));
+        let private = private.into_iter().map(|(_, id, d, _)| (id, d)).collect();
         selection.mark(&mut styles);
         Self::scratch(scratch, size, &input.device).upload(&input.device, &input.queue, &styles);
         Some(Frame {
@@ -366,11 +395,31 @@ impl Standard {
             direct,
             opaque,
             private,
+            solo_opacity,
             compact,
             ordinary,
             filter,
         })
     }
+}
+
+fn ordered_draws(
+    groups: &DrawGroups,
+    mut by_main: bevy::platform::collections::HashMap<bevy::render::sync_world::MainEntity, Draw>,
+    direct: bool,
+) -> Option<Vec<Draw>> {
+    if direct {
+        return Some(by_main.into_values().collect());
+    }
+    groups
+        .members
+        .iter()
+        .map(|m| {
+            by_main
+                .remove(&m.main)
+                .filter(|d| d.slot == m.slot && d.count == m.index_count)
+        })
+        .collect()
 }
 
 type Presentation = (
@@ -380,6 +429,7 @@ type Presentation = (
     &'static MeshViewBindGroup,
     &'static RenderVisibleEntities,
     Option<&'static crate::BillboardCapture>,
+    Option<&'static Pages>,
 );
 
 fn compose(
@@ -390,7 +440,7 @@ fn compose(
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
-    let (id, target, depth, mesh, visible, capture) = view.into_inner();
+    let (id, target, depth, mesh, visible, capture, pages) = view.into_inner();
     let Some(state) = standard.cameras.get(&id) else {
         return;
     };
@@ -399,17 +449,10 @@ fn compose(
     };
     let counts = audit.view(id);
     let colour = ViewColour::new(target, state.glow.as_ref(), !frame.private.is_empty());
-    let halos = |ctx: &mut RenderContext, private| {
+    let halos = |ctx: &mut RenderContext, private, ink: &Buffer| {
         if let Some(glow) = &state.glow {
             let source = crate::render::glow::Source::Hardware(&scratch.depth);
-            glow.record(
-                ctx,
-                &device,
-                &colour,
-                depth,
-                (&scratch.output, source),
-                private,
-            );
+            glow.record(ctx, &device, &colour, depth, (ink, source), private);
         }
     };
     if !frame.opaque.is_empty() {
@@ -438,24 +481,38 @@ fn compose(
             }
         }
         drop(pass);
-        scratch.filter(&mut ctx, &device, depth, &frame.filter);
+        scratch.filter(
+            &mut ctx,
+            &device,
+            depth,
+            &frame.filter,
+            None,
+            &scratch.output,
+        );
         scratch.present(&mut ctx, &device, &colour, depth, &frame.filter, None);
-        halos(&mut ctx, false);
+        halos(&mut ctx, None, &scratch.output);
     }
-    for (draw, alpha) in &frame.private {
+    for (i, (draw_id, draw)) in frame.private.iter().enumerate() {
         let mut pass = scratch.begin(&mut ctx);
         draw.direct(&mut pass, mesh, &frame.ordinary);
         drop(pass);
-        scratch.filter(&mut ctx, &device, depth, &frame.filter);
-        halos(&mut ctx, true);
-        scratch.present(
-            &mut ctx,
-            &device,
-            &colour,
-            depth,
-            &frame.filter,
-            Some(alpha),
-        );
+        let ink = pages.map_or(&scratch.output, |p| p.output(&scratch.output));
+        scratch.filter(&mut ctx, &device, depth, &frame.filter, Some(i), ink);
+        halos(&mut ctx, Some(*draw_id), ink);
+        if let Some(pages) = pages {
+            #[cfg(test)]
+            pages.copy_if_requested(ctx.command_encoder(), i, &scratch.output);
+            pages.finish(i);
+        } else {
+            scratch.present(
+                &mut ctx,
+                &device,
+                &colour,
+                depth,
+                &frame.filter,
+                frame.solo_opacity.as_ref(),
+            );
+        }
         if let Some(c) = counts {
             c.record(crate::VoxelPath::ComputeDirect, 1);
         }
