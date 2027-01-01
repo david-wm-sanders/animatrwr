@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3A verified · Awaiting review
+**Status** — 3A approved · 3B.1 next
 
-**Handover** — Review the [3A inventory](#3a-inventory) on `feature/typed-point-and-pose-formats` over `5f3653e`. After approval, [3B](#3b--describe-a-cloud) will adapt the RWR renderer to a private description with optional pose inputs. Checkpoint C remains open until the fixtures pass.
+**Handover** — Start [3B.1](#3b1--define-private-cloud-inputs) on `feature/typed-point-and-pose-formats` from the [verified 3A baseline](#3a-inventory) at `5007676`. Adapt the existing RWR path and stop at Review 3B. Test generic point allocations with the second format in 3C. Checkpoint C remains open until the fixtures pass.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -19,7 +19,8 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2.5 | [High and Ultra](#stage-25--separate-high-and-ultra) · [Profile selection](#25a--give-ultra-its-own-request) · [Standard on High](#25b--give-high-standard-contours) · [Effects](#25c--qualify-effects-and-fallback) · [Promotion](#25d--review-promotion) | [Review D](#25-results--based-on-1504829) · approved, promotion deferred |
 | 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
-| 3A–B | [Terminology](#3a--name-the-renderer-data) · [Internal description](#3b--describe-a-cloud) | Review 3A pending |
+| 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
+| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | 3B.1 next · Review after 3B.5 |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Pending |
 | 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
@@ -576,14 +577,38 @@ The [slot guide](../../crates/bevy_voxel_anim/docs/render-architecture.md#which-
 
 ### 3B — Describe a cloud
 
-- [ ] Use existing components where possible. Describe an immutable point page and range, optional pose page and slot, layout, stable owner, transform, conservative bounds and appearance. Pin allocation lifetimes through extraction, reload and readback. Keep camera-dependent state out of immutable geometry.
-- [ ] Adapt current RWR data first. Trace the mandatory pose handle in `BillboardBuffers`, pose selection through `MeshTag` and packing from `SkinnedUniforms`. Keep optional bindings and layout metadata outside the 64-byte row where possible. Measure any proposed change separately.
-- [ ] Use a small private enum for the first fixtures. Validate offsets, lengths, counts, alignment, bounds and source opacity before quantisation. Preserve typed errors and per-view fallback. Confirm unchanged vanilla uploads and no extra per-frame geometry copies.
+Use a temporary, borrowed description during extraction. Keep the public plugin API, existing ECS ownership, 64-byte GPU row and rendering algorithms unchanged. Static drawing belongs to 3C and the 32-matrix trial to 3D.
+
+#### 3B.1 — Define private cloud inputs
+
+- [ ] Sketch `CloudInput<'a>` with immutable geometry and range, deformation, transform and appearance. Identify where the stable owner and conservative bounds come from. Reuse Bevy’s existing transform, visibility and bounds data without duplicating persistent components.
+- [ ] Use a private enum to distinguish static geometry from an explicit pose page and local slot. Start with `VoxelPoint8` and the current 17-matrix layout. Keep camera state out of geometry and layout metadata outside `GpuCloudInstance`.
+
+#### 3B.2 — Adapt RWR extraction
+
+- [ ] Map [existing draws](../../crates/bevy_voxel_anim/src/render/extract.rs), `BillboardBuffers`, `MeshTag` and `SkinnedUniforms` into the description. Preserve live outline overrides, frozen appearance and pose selection.
+- [ ] Pack validated inputs into the existing instance row. Keep rows across temporary culling and clear stale draws when inputs disappear. A missing required pose remains an invalid animated draw. Only explicitly static inputs may omit a pose.
+
+#### 3B.3 — Retain geometry and optional poses
+
+- [ ] Separate borrowed inputs from resources retained by the render world. Keep strong ownership of the exact [point allocation](../../crates/bevy_voxel_anim/src/point_pool.rs) and any selected pose page through the last consuming frame, including reload and capture readback.
+- [ ] Preserve binding reuse for current page pairs. Track layout and binding requirements during preparation. Route unsupported combinations through existing per-view fallback or explicit failure. Avoid dummy pose buffers.
+
+#### 3B.4 — Test validation and lifetimes
+
+- [ ] Check format, alignment, range arithmetic, point counts and bone indices at upload or binding. Classify source opacity before quantisation. Test invalid bounds, mismatched layouts, missing pages and out-of-range slots with typed errors. Reuse validated metadata during extraction without rescanning source points.
+- [ ] Cover temporary invisibility, removal, slot and offset reuse, buffer growth, reload and a frozen capture surviving its source. Check that static descriptions need no pose and malformed animated inputs cannot reuse stale bindings.
+
+#### 3B.5 — Verify renderer parity
+
+- [ ] Repeat the [3A checks](#3a-inventory) against `5007676` on Vulkan and DX12. Compare approved hashes first. Exercise Low, Medium, High and Ultra, including visibility, fades, glow, F12 and CLI exports. Record actual paths and any skips.
+- [ ] Compare allocations, uploaded bytes and dirty writes for shared, paused and moving instances. Confirm unchanged vanilla strides and no new per-frame geometry copies. Record commands, results and remaining RWR dependencies before Review 3B.
 
 **Review 3B** — Agree the smallest handoff shared by RWR and synthetic inputs. Record remaining dependencies before introducing types for external hosts.
 
 ### 3C — Render a static cloud
 
+- [ ] With `PositionColour` as the second format, compare a private `PointAllocation<P>` with separate typed allocations. Test reuse of pooling, range recycling, revision tracking and device recovery. Keep offsets in the correct record units for 8-byte and 16-byte pages. Preserve the existing public allocation API and measure any extra copying or storage.
 - [ ] Build a standalone Bevy example with a procedural coloured torus and a small, independently checkable set of fractional points. Use `PositionColour` with three local `f32` coordinates and one packed linear RGBA8 word, 16 bytes total. Start with opaque input and a uniform point width.
 - [ ] Start on **Ultra**. Project directly from source positions. Verify no skeleton, identity pose row, pose binding, pose upload, skinning dispatch or intermediate skinned centres for the static fixture. Report the actual route so billboard fallback cannot pass this check.
 - [ ] Add **Low** as an independent hardware reference. Compare body coverage, depth and colour against known positions, including viewport edges and an occluding wall. Check Classic and Standard outlines against their own controls. Exercise Ultra selection glow and teardown.
@@ -813,7 +838,8 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 2.5 · Profile rollout | `1504829` · Medium hosts the opt-in prototype. High uses compacted Classic billboards. | Move compute rasterisation to Ultra. Require Standard or better on High and Ultra. See the [profile comparison](#25-results--based-on-1504829). Review D approved. Keep Ultra opt-in for now and prefer it for eligible interactive Auto views at promotion. |
 | 2.6 · Build availability | [Build audit](#stage-26--build-ultra-into-every-release) at `4400b68` and [qualification](#26c-results--63fbe4a) at `63fbe4a` plus F7 fix | Approved the scope on 28 December 2026. Signed off after the two F7 fixes through `7b73f89`. Keep Ultra available in all builds, selected explicitly, with Auto on Low. |
 | Stage 3 direction | `585ae94` · Review of Plans 20, 25, 34, 46 and 47 | Approved 3A–I. Start privately with Ultra then Low, one renderer, typed layout registration and specialised projection into shared candidates. Defer 64 bones. |
-| 3A · Renderer names | [Inventory and verification](#3a-inventory) over `5f3653e` | Awaiting review. Recommend retaining the packed row and describing optional pose inputs separately in 3B. |
+| 3A · Renderer names | [Inventory and verification](#3a-inventory) · `5007676` | Approved. Retain the packed row, adapt RWR through borrowed inputs in 3B and investigate generic point allocations in 3C. |
+| 3B · Cloud description | | |
 | C · Typed layouts | | |
 | D · Generalised strategies | | |
 | E · Crate boundary | | |
