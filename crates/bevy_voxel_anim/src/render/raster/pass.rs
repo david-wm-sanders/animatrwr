@@ -116,6 +116,7 @@ impl CameraPass {
                 BufferUsages::STORAGE
             };
             let usage = if slot == Slot::Output
+                || (cfg!(test) && slot == Slot::Centres)
                 || (feedback.is_some() && matches!(slot, Slot::Headers | Slot::Sums | Slot::Status))
             {
                 usage | BufferUsages::COPY_SRC

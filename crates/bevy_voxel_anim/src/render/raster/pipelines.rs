@@ -10,6 +10,26 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderCacheError;
 
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub(super) enum Source {
+    #[default]
+    Static,
+    Matrix17,
+    #[cfg(test)]
+    Matrix32,
+}
+
+impl Source {
+    fn skin_flags(self) -> &'static [&'static str] {
+        match self {
+            #[cfg(test)]
+            Self::Matrix32 => &["VIEW_BATCH", "MATRIX32"],
+            Self::Matrix17 => &["VIEW_BATCH"],
+            Self::Static => unreachable!("static points skip skinning"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub(super) enum Slot {
     Rect,
@@ -242,7 +262,7 @@ impl Pipelines {
         adaptive: bool,
         routing: &[&'static str],
     ) -> Self {
-        Self::queue_source(cache, server, adaptive, routing, false)
+        Self::queue_source(cache, server, adaptive, routing, Source::Matrix17)
     }
 
     pub(super) fn queue_source(
@@ -250,7 +270,7 @@ impl Pipelines {
         server: &AssetServer,
         adaptive: bool,
         routing: &[&'static str],
-        unposed: bool,
+        source: Source,
     ) -> Self {
         let mut stages = Vec::new();
         let mut stage = |shader: Handle<Shader>,
@@ -280,7 +300,7 @@ impl Pipelines {
                 id,
             });
         };
-        let camera = Self::kernels(server, adaptive, routing, unposed, &mut stage);
+        let camera = Self::kernels(server, adaptive, routing, source, &mut stage);
         Self {
             stages,
             present: super::super::standard::present(cache, &camera, false),
@@ -292,7 +312,7 @@ impl Pipelines {
         server: &AssetServer,
         adaptive: bool,
         routing: &[&str],
-        unposed: bool,
+        source: Source,
         mut stage: impl FnMut(
             Handle<Shader>,
             &'static str,
@@ -317,7 +337,7 @@ impl Pipelines {
             &[(0, Rect, Uniform), (1, Depth, Texture), (2, Scene, Write)],
             |l| l.tiles.extend(1),
         );
-        if unposed {
+        if source == Source::Static {
             stage(
                 bins.clone(),
                 "project",
@@ -329,7 +349,7 @@ impl Pipelines {
             stage(
                 server.load("embedded://bevy_voxel_anim/skin_centres.wesl"),
                 "skin_centres",
-                &["VIEW_BATCH"],
+                source.skin_flags(),
                 &[
                     (0, Points, Read),
                     (1, Poses, Read),

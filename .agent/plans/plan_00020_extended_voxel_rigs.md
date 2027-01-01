@@ -40,6 +40,8 @@ Validate the bone index against the actual rig before packing. An 18-stick rig u
 
 ## Pose table design
 
+[Plan 27 Stage 3D](plan_00027_point_cloud_render_strategies.md#3d--supply-independent-poses) verified both strides with one 8-byte point decoder on Vulkan and DX12. The external arm fixture changed one row at a time (1,088 or 2,048 bytes) and preserved a frozen row across the 17-to-18 switch in a separate buffer test. Reuse those controls when extending playback. Loader compatibility, live ECS ownership and mixed-layout views remain open.
+
 Each current skin matrix takes 64 bytes. The CPU also holds a second matrix array for bone transforms. The following figures cover only the GPU skin matrix payload, assuming 266 occupied contiguous slots and a full prefix update. They exclude spare capacity, CPU arrays, snapshots and any extra lookup tables.
 
 | Fixed row | Bytes per pose | 266 poses | 65,536 poses |

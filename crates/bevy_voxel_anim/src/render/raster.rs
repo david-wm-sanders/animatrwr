@@ -4,6 +4,8 @@
 pub(in crate::render) mod audit;
 mod capacity;
 pub(super) mod fades;
+#[cfg(test)]
+mod independent;
 mod layout;
 mod pass;
 mod pipelines;
@@ -33,6 +35,7 @@ use bevy::{
         view::{ExtractedView, RenderVisibleEntities},
     },
 };
+use pipelines::Source;
 use std::sync::atomic::Ordering::Relaxed;
 
 /// Request the Standard compute rasteriser on this perspective HDR
@@ -148,6 +151,8 @@ pub(super) struct Views {
     capacity_override: Option<capacity::Policy>,
     pipes: Option<pipelines::Pipelines>,
     static_pipes: Option<pipelines::Pipelines>,
+    #[cfg(test)]
+    extended_pipes: Option<pipelines::Pipelines>,
     states: EntityHashMap<Layers>,
     routes: EntityHashMap<Result<(), Issue>>,
 }
@@ -243,6 +248,8 @@ struct Inputs<'w, 's> {
     draws: Query<'w, 's, &'static BillboardBuffers>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     uploads: Res<'w, Uploads>,
+    #[cfg(test)]
+    independent: Option<Res<'w, independent::Arms>>,
     #[cfg(feature = "static-cloud")]
     statics: Option<Res<'w, static_cloud::Clouds>>,
     #[cfg(feature = "static-cloud")]
@@ -251,6 +258,7 @@ struct Inputs<'w, 's> {
 }
 #[derive(Default)]
 struct Partition {
+    source: Source,
     selection: super::glow::Owners,
     rows: Vec<GpuCloudInstance>,
     counts: Vec<u32>,
@@ -273,6 +281,10 @@ impl Inputs<'_, '_> {
         let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
         if !members.entities_gpu_culling.is_empty() {
             return Err(Issue::Subject);
+        }
+        #[cfg(test)]
+        if let Some(arms) = &self.independent {
+            return arms.batch(self, visible);
         }
         #[cfg(feature = "static-cloud")]
         if let Some(cloud) = self.statics.as_ref().and_then(|c| c.0.get(&draw)) {
@@ -365,6 +377,7 @@ impl Inputs<'_, '_> {
             _ => {}
         }
         Ok(Partition {
+            source: Source::Matrix17,
             selection,
             rows,
             counts,
@@ -503,7 +516,7 @@ impl Views {
             pipelines::required_storage_buffers(adaptive, routing),
         )?;
         let (source, batch) = inputs.batch(id, visible)?;
-        let unposed = source.poses.is_none();
+        let format = batch.source;
         let selection = capture.map_or(batch.selection, |photo| {
             super::glow::Owners::photograph(photo, 0)
         });
@@ -516,7 +529,7 @@ impl Views {
             let fade = alpha.is_some();
             let mut layout =
                 layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
-            if unposed {
+            if format == Source::Static {
                 layout.jobs = 0;
                 layout.skin_groups = UVec3::ZERO;
             }
@@ -534,10 +547,11 @@ impl Views {
             };
             let (reservation, extra) =
                 capacity::admit(layout, old, adaptive, reserved, budget, estimate)?;
-            let cache = if unposed {
-                &mut self.static_pipes
-            } else {
-                &mut self.pipes
+            let cache = match format {
+                Source::Static => &mut self.static_pipes,
+                Source::Matrix17 => &mut self.pipes,
+                #[cfg(test)]
+                Source::Matrix32 => &mut self.extended_pipes,
             };
             let pipes = cache.get_or_insert_with(|| {
                 debug!(
@@ -549,7 +563,7 @@ impl Views {
                     &inputs.server,
                     adaptive,
                     routing,
-                    unposed,
+                    format,
                 )
             });
             // Both routes scan the full reservation. Flat uses the first

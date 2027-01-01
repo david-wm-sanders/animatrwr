@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3C verified · 3D next
+**Status** — 3D verified · Review before 3E
 
-**Handover** — [3C](#3c--render-a-static-cloud) verified against `fc4fa69`. Recommend one allocator implementation with separate typed pools. Next, test externally supplied 17- and 32-matrix poses in 3D. Keep the new renderer boundary private for now.
+**Handover** — [3D](#3d--supply-independent-poses) verified on Vulkan and DX12 from `a649c2e` plus the fixture changes. Recommend retaining separate typed pages and one point decoder. Next, compare [3E registration](#3e--register-typed-layouts) with the private source enum. No public API or RWR loader change.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -21,7 +21,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
 | 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
 | 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | Approved |
-| 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | 3C verified · 3D next |
+| 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Both verified |
 | 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
 | 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Conditional · D |
@@ -712,10 +712,37 @@ ultra-torus-outline    6093834b3cc1ddaf2334da97cd0f3a8fbcbeaacbe4ed7e1f2c652aaa1
 
 ### 3D — Supply independent poses
 
-- [ ] Drive a segmented arm with externally supplied matrices. Share one immutable packed point range between stationary, moving, paused and independently timed instances. Change one pose at a time and compare GPU positions to a CPU reference. Confirm unchanged slots stay clean.
-- [ ] Add a separate 32-matrix page using the same eight-byte point decoder. Use bones 0, 16, 17 and 31 with distinguishable motions. Verify slots zero and one in **both** tables, including the second row where a wrong stride becomes visible. Test the layouts separately before combining them in 3G.
-- [ ] Address poses by page, stride and local 16-bit slot. Bound each table by device limits. Never allocate the larger page in a vanilla-only scene. Test slot recycling, growth and a frozen old pose during a switch between 17 and 18 active matrices. Reject out-of-rig indices, including 32, before packing.
-- [ ] Measure the two page sizes and independent upload costs. Do not widen the vanilla table or change the asset loader for this trial. Five bits address 32 matrices. Defer 64 bones until a wider point format is justified.
+- [x] Drive a segmented arm with externally supplied matrices. Share one immutable packed point range between stationary, moving, paused and independently timed instances. Change one pose at a time and compare GPU positions to a CPU reference. Confirm unchanged slots stay clean.
+- [x] Add a separate 32-matrix page using the same eight-byte point decoder. Use bones 0, 16, 17 and 31 with distinguishable motions. Verify slots zero and one in **both** tables, including the second row where a wrong stride becomes visible. Test the layouts separately before combining them in 3G.
+- [x] Address poses by page, stride and local 16-bit slot. Bound each table by device limits. Never allocate the larger page in a vanilla-only scene. Test slot recycling, growth and a frozen old pose during a switch between 17 and 18 active matrices. Reject out-of-rig indices, including 32, before packing.
+- [x] Measure the two page sizes and independent upload costs. Do not widen the vanilla table or change the asset loader for this trial. Five bits address 32 matrices. Defer 64 bones until a wider point format is justified.
+
+**3D results · base `a649c2e`** — The supervised arm fixture in `bevy_voxel_anim/src/render/raster/independent.rs` supplies final matrices and instance rows directly to Ultra. It exercises real pooled geometry, skinning jobs, projection and composition. The test host replaces normal input admission. It creates no RWR skeleton. The 32-matrix route is test-only.
+
+Four arms share 72 packed points (576 bytes). Slots 0 and 2 hold rest and paused poses. Slots 1 and 3 move in separate steps. Each frame checked 288 local GPU centres against CPU transforms within 0.00001 units per component. Only the changing actor's image region differed. All three 512 × 192 HDR, 4× MSAA frames matched exactly across the two layouts and both backends. Separate runs used bones 0/5/11/16 and 0/16/17/31. Mixed layouts in one camera remain for 3G.
+
+| Layout | Four live rows | One changed row | Vulkan enqueue | DX12 enqueue |
+| --- | ---: | ---: | ---: | ---: |
+| Matrix17 | 4,352 B | 1,088 B | 3.1 µs | 8.5 µs |
+| Matrix32 | 8,192 B | 2,048 B | 2.6 µs | 11.5 µs |
+
+Unchanged rows wrote zero bytes. Times are diagnostic medians of 101 host comparison and enqueue calls per page in one test run. Submission and GPU waits ran outside the timer. Avoid ranking the layouts by these timings. The separate buffer test froze a copy before switching to 18 active matrices, recycled slot zero in both tables, grew both to four rows and verified exact GPU contents. Device binding and buffer limits cap rows at 65,536. No extended allocation preceded the switch.
+
+**Verification** — Formatting, strict crate Clippy, 312 library and 15 playback tests passed. Of 152 ignored library tests, four were run explicitly on both APIs. The initial arm pilot lacked a raster budget and the first direct buffer check lacked a completed frame between guard boundaries. Both were corrected and rerun. All eight review runs recovered on RTX 5070 Ti driver 617.42, peaking 188–335 MiB above the first idle reading. Local evidence under `target/typed-point-and-pose/a649c2e/3d/review-*`.
+
+Run `cargo test --locked -p bevy_voxel_anim --lib --test playback --features static-cloud,bevy/statically-linked-dxc`. Use the resulting library test executable for each backend. Set `RWR_ARM_DIR` to a fresh existing directory for raw captures. Substitute `arm32` and `switch_pages` for `arm17`. Also run `render::raster::tests::plugin::verify_bevy_plugin` with `RWR_VIEW_WIDTH=320` and `RWR_VIEW_HDR=1`.
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case arm17 --backend vulkan --output target/3d-repeat/guard --peak-mib 1024 --resize-mib 0 --reserve-mib 2048 --deadline 100 -- $testExe --ignored --exact render::raster::independent::arm17 --nocapture
+```
+
+The rebuilt 3C Ultra torus with glow also matched its saved hash on both backends. The following raw RGBA8 SHA-256 values cover either arm layout on either backend.
+
+```text
+initial     bb9be376520fbd3421376451503a6319afb650083ebf20ec83536be3adf6d46c
+moving      5b66608e167af980d981976e8bd4a72216289021156b355c2dd461f614be5633
+independent aa1892910668d83bcf164b43d2df2ab8b807ee57a45b155e99bc1e1ec7d88cbb
+```
 
 ### 3E — Register typed layouts
 

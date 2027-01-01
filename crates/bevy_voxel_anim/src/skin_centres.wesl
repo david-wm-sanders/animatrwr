@@ -3,7 +3,11 @@ import bevy_voxel_anim::shaders::animation::skinning::skin_position;
 
 // Group each dispatch by point page and pose buffer. Each workgroup
 // processes one character independently of its cameras and both layers.
+// A dispatch binds one page. The slot remains local to that page.
+@if(!MATRIX32)
 const MAX_BONES: u32 = 17u;
+@if(MATRIX32)
+const MAX_BONES: u32 = 32u;
 // Both slots are single words, but address different tables.
 struct PoseSlot { value: u32, }
 @if(MASKED_SKINNING)
