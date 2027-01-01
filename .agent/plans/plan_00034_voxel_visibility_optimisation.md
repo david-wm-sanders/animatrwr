@@ -1,8 +1,8 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Stage 3C approved · Profile Standard contours next · High with Standard contours · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
+**Status** — Stage 3D approved · Opaque High integration next · High with Standard contours · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
 
-**Handover** — [Stage 3C](#3c--qualify-and-review) qualified `34fe670` against `20c4c2e` on Vulkan and DX12. Retain body-only visibility for Standard and both layers for Classic. [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) next. Stage 4 is deferred.
+**Handover** — [Stage 3C](#3c--qualify-and-review) qualified `34fe670` against `20c4c2e` on Vulkan and DX12. Retain body-only visibility for Standard and both layers for Classic. [Stage 3D](#3d--profile-the-standard-contour-filter) identified a faster order for High’s MSAA workgroups. Integrate it for opaque High and qualify the change in [3E](#3e--qualify-the-new-workgroup-order). Stage 4 is deferred.
 
 Can High skip tests for the Classic outline without losing a single visible body sample? Measure the whole frame, including the resulting change in hardware overdraw. A smaller visibility workload alone does not establish a win.
 
@@ -13,7 +13,8 @@ Can High skip tests for the Classic outline without losing a single visible body
 | 1 | [Measure the work](#stage-1--measure-the-work) | Historical two-layer results · Remaining checks assigned below |
 | 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Checkpoint A if resumed |
 | 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) verified · [3C review](#3c--qualify-and-review) approved |
-| 3D | [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) | Next · Review before optimisation |
+| 3D | [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) | Approved |
+| 3E | [Qualify the new workgroup order](#3e--qualify-the-new-workgroup-order) | Next · Review before wider use |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Deferred · B if resumed |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
 | 6 | [Reduce competing atomic writes](#stage-6--reduce-competing-atomic-writes) | Proposed · C |
@@ -324,9 +325,66 @@ All three pairs favoured the candidate for each playing and paused statistic. No
 
 ### 3D — Profile the Standard contour filter
 
-- [ ] Trace High's filter dispatch, sample reads and output. Check which earlier outline experiments apply.
-- [ ] Separate the cost of processing the whole viewport from work around occupied pixels. Compare the cowboy and both grids on Vulkan and DX12 with the 3C settings.
-- [ ] Recommend the smallest next experiment. Preserve per-sample depth, foreground outlines over other actors and exact output when revisiting dispatch.
+- [x] Trace High's filter dispatch, sample reads and output. Check which earlier outline experiments apply.
+- [x] Separate the cost of processing the whole viewport from work around occupied pixels. Compare the cowboy and both grids on Vulkan and DX12 with the 3C settings.
+- [x] Recommend the smallest next experiment. Preserve per-sample depth, foreground outlines over other actors and exact output when revisiting dispatch.
+
+**What runs.** The [timestamp](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) covers only the opaque [compute filter](../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs). The hardware draw, presentation and private fades are separate. For each of four MSAA sample planes, every 16 × 16 output block loads a 24 × 24 depth and owner neighbourhood, including the 4 px halo. That gives 7,600 workgroups at 800 × 600 and 32,640 at 1920 × 1080. At 1080p there are 18,800,640 neighbourhood entries including padding and 8,294,400 destination samples. A full 8-byte output write is 63.28 MiB before any cache effects.
+
+[The shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) rejects bodies behind scene depth, searches same-owner interior rings or exterior rings and then checks whether another actor's ink wins in front. An empty region can search all 48 exterior neighbours before finding nothing. [Plan 38](archive/plan_00038_subgroup_and_wave_research.md#7c-whole-view-results) established the ordered rings. High has multisampled attachments in place of Ultra's tile headers, so its empty-region test needs a different input. A block is safe to clear only when its whole neighbourhood lacks eligible depth on that sample plane.
+
+#### 3D results · `bacc5e8` · Isolated High experiments
+
+**Recommendation.** Test the new workgroup order in High first. Leave the sample layout, rings, foreground search and four-sample coverage alone. Keep the production shader unchanged pending review.
+
+**Why order matters.** Each group writes one 8-byte record every 32 bytes because the four samples of a pixel are adjacent. The original Z coordinate selects a whole sample plane. Other groups can traverse a large part of the viewport before returning to write the adjacent records. Arrange four consecutive logical X values around the same block instead. Hardware still chooses execution order. The controls implicate write locality, but do not establish cache misses, transaction counts or the source of all GPU time.
+
+The experimental [contour entry point](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) takes `@builtin(num_workgroups) dimensions: vec3<u32>`. Replace just the initial group mapping for opaque hardware draws with Z = 4.
+
+```wgsl
+let packed_x = dispatched.z * dimensions.x + dispatched.x;
+var group = vec3<u32>(
+    vec2<u32>(packed_x / 4u, dispatched.y) + window.rect.xy,
+    packed_x % 4u
+);
+```
+
+For a dispatch width W, the four Z slices enumerate 0 through 4W − 1 once per row. Division and remainder recover every block/sample pair exactly once, even at W = 50. Add the window origin after decoding. Keep the other mappings for compact queues and multi-actor Z dispatches.
+
+**GPU timings.** Each value is the mean of two run medians in µs, current → reordered. The paired filter change is relative to the current order. The final column is the same eight-stage GPU sum as 3C. These are headless timestamps, not displayed frame times.
+
+| API | Size | Workload | Standard filter | Change | GPU sum |
+| --- | --- | --- | ---: | ---: | ---: |
+| Vulkan | 1920 × 1080 | Cowboy at 160 | 811 → 300 | −63% | 1,394 → 870 |
+| Vulkan | 1920 × 1080 | Cowboy at 6 | 863 → 331 | −62% | 1,150 → 613 |
+| Vulkan | 1920 × 1080 | Full grid | 822 → 337 | −59.0% | 1,124 → 625 |
+| Vulkan | 1920 × 1080 | Partial grid | 855 → 433 | −49.3% | 1,566 → 1,123 |
+| DX12 | 1920 × 1080 | Cowboy at 160 | 819 → 404 | −51% | 1,581 → 1,127 |
+| DX12 | 1920 × 1080 | Cowboy at 6 | 863 → 455 | −47% | 1,190 → 759 |
+| DX12 | 1920 × 1080 | Full grid | 828 → 440 | −46.8% | 1,203 → 766 |
+| DX12 | 1920 × 1080 | Partial grid | 858 → 525 | −38.8% | 1,708 → 1,324 |
+| Vulkan | 800 × 600 | Full / partial | 93 → 94 / 126 → 125 | +0.8% / −0.6% | 235 → 236 / 328 → 327 |
+| DX12 | 800 × 600 | Full / partial | 114 → 114 / 151 → 149 | +0.1% / −1.0% | 285 → 285 / 395 → 394 |
+
+Both 1080p pairs improved at all five stops on each API, with at most 2 µs between baseline repeats. At 800 × 600 the grid differences were below 2 µs. Two pairs are exploratory. Presentation also became faster at 1080p, so the measured savings did not simply move to the next stage.
+
+**Controls.** The first control copied body colour and depth directly. The second used the original neighbourhood without painting outlines. Their packed outputs matched in all 20 paused comparisons. Expanding the occupied body by four pixels on all sides of each block found 97.2% empty sample groups for the 1080p cowboy at 160 units, 87.9% for the full grid, 56.3% for the partial grid and 5.5% at six units. Those are paused snapshots. The timed grids played at a fixed 60 Hz.
+
+- A workgroup flag set by any surviving depth in the patch let empty groups clear their output and return. All 20 paused comparisons matched. At 1080p this saved only 1.2–1.3% on a full grid and 0.1–0.3% on a partial grid. At 800 × 600 the full grid saved 22–25%, but the DX12 close-up regressed 3.7%. Reserve this for another comparison after reordering.
+- On the 1080p partial grid, direct body copy still took 813/821 µs (Vulkan/DX12). Omitting only the foreground ink search took 847/850 µs. These controls intentionally lose outlines.
+- Writing zeros to the same destinations took 727/716 µs. Adding just one texture read raised that to roughly 748–771 µs in a separate series. Reordering the clear reduced it to 167/164 µs. A contiguous clear with each 8 × 8 tile split into sample planes took 69/66 µs. Writing only one entry per group took 31/32 µs. These probes isolate costs. A real layout change would also need compatible reads in presentation, glow and fade consumers.
+
+**Evidence.** The scratch release build used the 3C sweep, an empty feature to isolate Cargo artefacts, a WESL source override before pipeline creation and optional post-render readback. SHA-256 of the executable was `8188ab7534ce9ac2fbdc43e03a9324bc3a45c5578f0e6a37936e344471b39b7f`. Local scripts and logs are in `target/voxel-visibility/bacc5e8/3d/`. Run `study.py verify`, `study.py times`, `loads.py` and `order.py` with Python UTF-8 mode against fresh output paths. Use the 3C serial supervisor command with 3,584/256/2,048 MiB peak/resize/reserve, `--mode gpu --cutoff 16 --distances 160,90,6`, adding `--large` for 1080p. Use 64 samples per stop for the first controls and 48 for load/order controls, with `--playing`. Run forward then reverse on each backend. Hash the entire packed output buffer halfway through each stop in separate runs of 16 paused or 32 playing samples. The reordered variant matched 40/40 SHA-256 comparisons within each API, including the moving grids. The cowboy stays paused in both routes.
+
+All 124 measured or verification processes passed supervision. Maximum sampled board growth above idle was 748 MiB. An earlier pilot and its failed override were excluded. The shader loader rejected a non-UTF-8 comment, the supervisor stopped that launch and memory recovered. Regenerated the controls as UTF-8.
+
+### 3E — Qualify the new workgroup order
+
+- [ ] Integrate the approved mapping for opaque High only. Keep private windows, Ultra and photo paths unchanged for this first test.
+- [ ] Compare packed samples and resolved pixels against the original order. Include non-aligned viewports, walls, F7, glow, overlapping fades and simultaneous capture.
+- [ ] Repeat the 3D controls at 800 × 600 and 1080p, then qualify 1440p and 4K on both APIs. Check startup, filter, presentation and full frame times separately.
+
+**Review** — Decide whether to keep the change and which other pass merits a separate trial. Consider tile-local sample planes only if the remaining cost warrants changing the consumers.
 
 ### Deferred Classic experiment
 
@@ -387,6 +445,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 | 3A · Reference and baseline | `6fe16e1` plus instrumentation · 20 supervised processes · both APIs lost the same eight samples | Approved · Use unfiltered Standard as the reference. Match visibility layers to the actual draw in 3B. |
 | 3B · Body-only candidate | `20c4c2e` plus change · Vulkan and DX12 exact sample parity · zero outline work across 96 stops | Keep for 3C qualification. Frame cost remains unmeasured. |
 | 3C · Body-only visibility | `34fe670` · 17 exact comparisons per API · 72 headless measurements and 40 windowed checks | Approved · Retain body only for Standard, defer Stage 4 and profile contours next. |
+| 3D · Standard filter | `bacc5e8` · 40 matching reordered captures · two APIs | Approved · Test neighbouring MSAA groups on opaque High. |
 | B · Interior coverage | | |
 | C · Depth and contention | | |
 | D · Combined results | | |
