@@ -41,7 +41,7 @@ enum ViewerMode {
     Interactive {
         window_size: Option<(u32, u32)>,
         show_rot_cycle: bool,
-        oit_fades: bool,
+        no_oit_fades: bool,
         graphics: Option<GraphicsProfile>,
         vsync: Option<bool>,
         near_camera_fade: Option<bool>,
@@ -279,11 +279,11 @@ fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), Selectio
     if matches!(
         request.mode,
         ViewerMode::Interactive {
-            oit_fades: true,
+            no_oit_fades: true,
             ..
         }
     ) {
-        app.insert_resource(animatrwr::plugins::viewer::OitFadeTrial);
+        app.insert_resource(animatrwr::plugins::viewer::DisableOitFades);
     }
     if let Some(startup) = &request.startup {
         app.insert_resource(startup.clone());
@@ -401,7 +401,7 @@ mod tests {
         let interactive = |window_size| ViewerMode::Interactive {
             window_size,
             show_rot_cycle: false,
-            oit_fades: false,
+            no_oit_fades: false,
             graphics: None,
             vsync: None,
             near_camera_fade: None,

@@ -147,14 +147,14 @@ fn capture(world: &mut World, index: usize, sender: mpsc::Sender<(usize, Vec<u8>
 }
 
 #[test]
-#[ignore = "supervised High or Ultra mixed-model fade with the installed vanilla pair"]
+#[ignore = "supervised High or Ultra opt-out control with the installed vanilla pair"]
 fn mixed_model_fade() {
     assert!(matches!(profile().as_str(), "high" | "ultra"));
     sweep_pair(false);
 }
 
 #[test]
-#[ignore = "supervised High or Ultra OIT trial with the installed vanilla pair"]
+#[ignore = "supervised High or Ultra default ordering with the installed vanilla pair"]
 fn oit_pair_fade() {
     assert!(matches!(profile().as_str(), "high" | "ultra"));
     sweep_pair(true);
@@ -272,10 +272,7 @@ fn check_pair_route(app: &mut App, cam: Entity, mode: &str, dx: f32, partial: us
 fn oit_pair_overlap() {
     use bevy_msaa_oit::{MsaaOitDiagnostics, MsaaOitParticipant};
     assert!(matches!(profile().as_str(), "high" | "ultra"));
-    let (mut app, cam, front, back) = arrange_pair(
-        "soldier_cowboy_pink",
-        start_configured(true, true, SIZE, true),
-    );
+    let (mut app, cam, front, back) = arrange_pair("soldier_cowboy_pink", host(true));
     let handle = prepare_pair(&mut app, cam, front, back);
     let world = app.world_mut();
     let (centre, half) = bind_axis(

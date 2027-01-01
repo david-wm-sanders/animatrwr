@@ -223,7 +223,7 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: None,
                 show_rot_cycle: false,
-                oit_fades: false,
+                no_oit_fades: false,
                 graphics: None,
                 vsync: None,
                 near_camera_fade: None,
@@ -251,7 +251,7 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: Some((800, 600)),
                 show_rot_cycle: true,
-                oit_fades: false,
+                no_oit_fades: false,
                 graphics: None,
                 vsync: None,
                 near_camera_fade: None,
@@ -261,32 +261,54 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
 }
 
 #[test]
-fn fade_trial_is_exclusive_to_high_and_ultra_viewers() {
+fn ordered_fades_default_on_and_allow_a_session_opt_out() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("media/packages")).unwrap();
-    for (args, enabled) in [
-        ("view --graphics ultra --oit-pair", true),
-        ("view --graphics high --oit-fades", true),
+    let dir = root.path().join("animatrwr");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("settings.toml"), "[display]\ngraphics='ultra'\n").unwrap();
+    for (args, disabled) in [
+        ("", false),
+        ("--no-oit-fades", true),
+        ("view --graphics ultra --oit-pair", false),
+        ("view --graphics high --oit-fades", false),
         ("view --graphics ultra", false),
         ("view --graphics high", false),
+        ("view --graphics ultra --no-oit-fades", true),
+        ("view --graphics high --no-oit-fades", true),
     ] {
-        let mut request = viewer(args);
+        let mut request = viewer_with_root(args, || Some(root.path().into()));
+        assert!(request.ultra || request.preferences.compacts_voxels());
         request.package.discovery.rwr_dir = Some(root.path().into());
         let mut app = App::new();
         crate::configure_settings(&mut app, &mut request);
         crate::prepare_viewer(&mut app, &request).unwrap();
         assert_eq!(
             app.world()
-                .contains_resource::<animatrwr::plugins::viewer::OitFadeTrial>(),
-            enabled
+                .contains_resource::<animatrwr::plugins::viewer::DisableOitFades>(),
+            disabled,
+            "{args}"
         );
     }
-    for args in [
-        "view --graphics medium",
-        "view --graphics low",
-        "benchmark --graphics ultra",
-    ] {
-        assert!(parse_from(format!("animatrwr {args} --oit-pair").split_whitespace()).is_err());
+}
+
+#[test]
+fn ordered_fade_switches_are_exclusive_to_high_and_ultra_viewers() {
+    for flag in ["--oit-fades", "--oit-pair", "--no-oit-fades"] {
+        for args in [
+            "view --graphics medium",
+            "view --graphics low",
+            "view --graphics auto",
+            "benchmark --graphics ultra",
+            "render shot costume_panda --graphics ultra -o panda.png",
+        ] {
+            assert!(parse_from(format!("animatrwr {args} {flag}").split_whitespace()).is_err());
+        }
+    }
+    for flag in ["--oit-fades", "--oit-pair"] {
+        let args = format!("animatrwr view --graphics high {flag} --no-oit-fades");
+        let error = parse_from(args.split_whitespace()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
     }
 }
 

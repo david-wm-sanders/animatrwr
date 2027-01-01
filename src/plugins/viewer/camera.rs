@@ -282,9 +282,9 @@ pub(super) fn configure_camera_colour(
     adapter: Option<Res<RenderAdapter>>,
     preferences: Res<VoxelRenderPreferences>,
     benchmark: Option<Res<super::BenchmarkPreset>>,
-    (raster, trial): (
+    (raster, disable_oit): (
         Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
-        Option<Res<super::OitFadeTrial>>,
+        Option<Res<super::DisableOitFades>>,
     ),
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -318,7 +318,10 @@ pub(super) fn configure_camera_colour(
             .entity(*camera)
             .insert((standard_camera(), VoxelRasterCamera));
     }
-    if (raster.is_some() || preferences.compacts_voxels()) && trial.is_some() && benchmark.is_none()
+    // Mark the interactive camera once so live fade toggles need no camera rebuild.
+    if (raster.is_some() || preferences.compacts_voxels())
+        && disable_oit.is_none()
+        && benchmark.is_none()
     {
         commands
             .entity(*camera)

@@ -16,12 +16,12 @@ fn start_view(external: bool, timed: bool) -> (App, Entity) {
     start_sized(external, timed, SIZE)
 }
 fn start_sized(external: bool, timed: bool, size: UVec2) -> (App, Entity) {
-    start_configured(external, timed, size, false)
+    start_configured(external, timed, size, true)
 }
 fn start_configured(external: bool, timed: bool, size: UVec2, oit_fades: bool) -> (App, Entity) {
     let mut app = App::new();
-    if oit_fades {
-        app.insert_resource(crate::plugins::viewer::OitFadeTrial);
+    if !oit_fades {
+        app.insert_resource(crate::plugins::viewer::DisableOitFades);
     }
     if external {
         let root = PathBuf::from(env::var_os("RWR_DIR").expect("set RWR_DIR"));

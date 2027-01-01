@@ -1,8 +1,8 @@
 # animatrwr — Multiple fading characters on High and Ultra
 
-**Status** — [Checkpoint E](#checkpoint-e--default-adoption) approved · High and Ultra default adoption pending implementation · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
+**Status** — [Checkpoint E](#checkpoint-e--default-adoption) approved · Ordered fades enabled by default on High and Ultra · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — [6D](#6d--adoption-benchmarks) verified the retained C+D build at `bf1effe` on Vulkan and DX12. Both profiles are approved. Next, agree on the viewer CLI transition and enable ordered fades by default on eligible High and Ultra views. The current viewer still requires `--oit-fades`. Retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range). [Deep-stack research](#future-research--deep-stacks) can wait.
+**Handover** — [Production adoption](#stage-7--production-adoption) passed automated verification over `6531f48` and the user approved the interactive review. All planned stages are complete. Retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range). [Deep-stack research](#future-research--deep-stacks) can wait.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -12,6 +12,7 @@
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
 | 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | Complete · Checkpoint E approved |
+| 7 | [Production adoption](#stage-7--production-adoption) | Complete · Interactive review approved |
 
 ## What we already have
 
@@ -755,6 +756,18 @@ At zero and one fade both routes use the existing fast paths. No trial frame in 
 - **Ultra** — All eight 4K solo entries across both routes and APIs stayed native on the first submitted frame. Nine-fade 4K medians fell from 48.04–49.37 ms to 11.07–12.22 ms.
 - Keep existing limits, explicit recovery tests and the GPU-built indirect exception. These results cover one GPU and a controlled ten-actor workload. Keep an ordinary comparison route for troubleshooting. Agree on the viewer and CLI transition before changing defaults.
 
+## Stage 7 — Production adoption
+
+- [x] Enable ordering on eligible interactive High and Ultra cameras at startup. Keep timed benchmarks and exports separate. Preserve the existing memory limits and fallback paths.
+- [x] Document the session-only `--no-oit-fades` comparison route. Keep `--oit-fades` and `--oit-pair` as hidden compatibility options.
+- [x] Verify saved and explicit profiles, CLI conflicts, default and opt-out overlap behaviour, image parity and pressure recovery.
+
+**Implementation · 1 January 2027.** The [viewer camera](../../src/plugins/viewer/camera.rs) adds `MsaaOit` once on eligible High and Ultra views, including interactive LAB BENCH. Toggling proximity does not rebuild the camera. The [CLI](../../src/cli/view.rs) resolves saved and explicit profiles before validating switches. The session opt-out inserts `DisableOitFades` and leaves solo fades available. It conflicts with either legacy switch. Camera eligibility, zero and solo fast paths, budgets and shaders are unchanged.
+
+**Verification.** Build the viewer as in [Stage 1](#reproduction). Run the [sweeps](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs) `oit_pair_fade` and `oit_pair_overlap` with default ordering and `mixed_model_fade` with the opt-out. Repeat the 4K `zoom` check on both profiles and Ultra `solo` on both routes. The historical `trial` label now means the shipping default and `control` requests the opt-out. All 20 supervised Vulkan and DX12 processes passed both boundaries and process recovery. All 20 overlap images and four solo-glow images matched the approved hashes. All four zoom cases reported `Binding` at 10 units, kept every actor and recovered on return. Logs are under `target/gpu-benchmark/47-default-6531f48-{viewer,pressure}`. See the [review log](#review-log) for the subsequent interactive sign-off.
+
+`cargo fmt --all --check`, locked workspace all-target checks, the two focused CLI tests and the locked workspace suite passed (723 passed, 202 ignored by default). Standard viewer and CLI Clippy completed with warnings. Strict workspace and standalone catalogue Clippy remain blocked by existing findings in `hollowrwr` and `rwr_catalog`. Focused strict viewer checks also report existing lints, including the length of `start_configured`, which did not change.
+
 ## Future research — Deep stacks
 
 Leave this work outside the adoption decision. Dense nine-actor ordering took 0.178–0.194 ms at 4K in [6C.3c](#6c3c--d--restrict-actor-search-by-region), roughly 2% of a frame in that fixture. First measure how many samples actually exceed eight hits in representative scenes. The letters below refer only to these follow-ups.
@@ -781,3 +794,4 @@ Compare each change separately on both APIs with shallow controls and 8, 9, 10, 
 | D · Adoption | [Stage 5 review](#stage-5-review) · Visual pass on both profiles · 106 supervised runs | Approved 31 December 2026. Keep both profiles opt-in. Pursue prewarming, Ultra allocation reuse and narrower contour dispatch before reconsidering defaults. |
 | 6C.3 · Winner storage and ordering | [Direct writes](#6c3b--c--write-winners-directly) and [regional search](#6c3c--d--restrict-actor-search-by-region) | Approved 1 January 2027. Retain C+D on High and Ultra. Defer finer region lists and wider masks. Default adoption remains open. |
 | E · Default adoption | [6D](#6d--adoption-benchmarks) · `bf1effe` · 128 timing and eight pressure or recovery runs, 24 image hashes | Approved 1 January 2027 for both High and Ultra. Retain memory limits, fallback and a troubleshooting opt-out. |
+| Production sign-off | [Stage 7](#stage-7--production-adoption) · Automated checks and user review | User approved the interactive viewer on 1 January 2027. Keep ordered fades enabled by default on High and Ultra. |

@@ -29,10 +29,9 @@ pub use stress_test::ToggleGrid;
 #[derive(Resource)]
 pub struct ShowRotationCycle;
 
-/// Session-only trial for simultaneous camera fades on High and Ultra.
-#[doc(hidden)]
+/// Insert before startup to compare High or Ultra with ordinary overlap fallback.
 #[derive(Resource)]
-pub struct OitFadeTrial;
+pub struct DisableOitFades;
 
 /// Viewer preferences for the controls panel and skeleton overlay.
 #[derive(Resource)]
