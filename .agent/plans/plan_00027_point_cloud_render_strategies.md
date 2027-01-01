@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3B.4 verified · 3B.5 next
+**Status** — Review 3B approved · 3C next
 
-**Handover** — [3B.4](#3b4--test-validation-and-lifetimes) verified page validation, reuse and frozen capture ownership. Next, [3B.5](#3b5--verify-renderer-parity) compares renderer output and upload behaviour against `5007676`. Stop at Review 3B before static rendering in 3C.
+**Handover** — [3B.5](#3b5--verify-renderer-parity) matched all 86 reference images and both additional Medium shots. Approved the private input and retention boundary. Next up is [3C](#3c--render-a-static-cloud). Start 3C by comparing typed allocations for the 8-byte and 16-byte formats. No public API decision yet.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -20,7 +20,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
 | 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
-| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | 3B.5 next · Review after 3B.5 |
+| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | Approved |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Pending |
 | 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
@@ -619,10 +619,34 @@ The [extraction tests](../../crates/bevy_voxel_anim/src/render/extract/tests.rs)
 
 #### 3B.5 — Verify renderer parity
 
-- [ ] Repeat the [3A checks](#3a-inventory) against `5007676` on Vulkan and DX12. Compare approved hashes first. Exercise Low, Medium, High and Ultra, including visibility, fades, glow, F12 and CLI exports. Record actual paths and any skips.
-- [ ] Compare allocations, uploaded bytes and dirty writes for shared, paused and moving instances. Confirm unchanged vanilla strides and no new per-frame geometry copies. Record commands, results and remaining RWR dependencies before Review 3B.
+- [x] Repeat the [3A checks](#3a-inventory) against `5007676` on Vulkan and DX12. Compare approved hashes first. Exercise Low, Medium, High and Ultra, including visibility, fades, glow, F12 and CLI exports. Record actual paths and any skips.
+- [x] Compare allocations, uploaded bytes and dirty writes for shared, paused and moving instances. Confirm unchanged vanilla strides and no new per-frame geometry copies. Record commands, results and remaining RWR dependencies before Review 3B.
 
-**Review 3B** — Agree the smallest handoff shared by RWR and synthetic inputs. Record remaining dependencies before introducing types for external hosts.
+**3B.5 instance checks · `5e93a20` plus a test.** The [two-actor regression](../../crates/bevy_voxel_anim/src/render/instances/tests.rs) compares each borrowed row byte for byte with the direct packer used at `5007676`. Both actors retain the same allocation and pose page with independent slots. The production write planner gives the following instance payloads. These exclude pose uploads, allocator overhead and driver traffic.
+
+| Two actors sharing geometry | Writes | Bytes |
+| --- | ---: | ---: |
+| Initial rows | 1 | 128 |
+| Paused, unchanged | 0 | 0 |
+| One transform changes | 1 | 64 |
+| Both transforms change | 1 | 128 |
+
+On both revisions, the five `gpu_instance_table_` tests checked GPU contents, reuse, growth and recovery. The two skinning tests checked shared geometry with a frozen pose and sparse visibility with recycled slots. All seven passed on each API with `WGPU_BACKEND=vulkan` and `dx12`, using `--ignored --test-threads=1`. The 129-point fixture shares one body allocation across two live draws and a photo with its own pose page. Point, pose and instance strides remain 8, 1,088 and 64 bytes. Extraction clones the allocation lease and pose handle without copying model records. The [3A inventory](#3a-inventory) still applies, including RWR bone validation, bounds, palette and 17-matrix skinning.
+
+**3B.5 image checks.** Reused the 3A working-tree captures recorded under `5f3653e/3a` for the change committed as `5007676`. Hashed the existing files before comparison. All 60 original supervised cases passed on the new build across Vulkan and DX12. All 58 decoded PNGs and 28 raw viewer frames matched by relative path and SHA-256. All 42 shared index allocation log entries matched. Each of the four fade-stack checks reproduced all 19 winner reports.
+
+| Profile | Verified paths |
+| --- | --- |
+| Low | Vertex-direct Classic shot |
+| Medium | Compute-direct Classic shot, added because 3A had no Medium image. Both builds matched on each API for `soldier_cowboy_pink`, `running` at 0.2 s, 320 × 240, target `0,28,0`, distance 100. |
+| High | Compact indirect, compute-direct bypass and private opacity surfaces in the viewer. Compute-direct Standard capture. |
+| Ultra | Compute rasterisation with Standard after pipeline warm-up. Verified recovery, fading and selection glow. |
+
+High and Ultra covered Standard and glowing F12, shots, sequences and catalogues. The first DX12 viewer peaks rose by 2.06 MiB on High and 7.06 MiB on Ultra. Repeated the selection/fade workload in ABBA order with the saved and fresh host binaries. All 56 repeat frames matched. Ultra peaked at 181.00–181.13 MiB for A and 180.94 MiB for B. High measured 191.75–191.94 MiB for A and 189.81–192.44 MiB for B. No consistent increase reproduced. These are whole-device wgpu allocator reports for the test app. Vulkan peaks differed by less than 2 KiB.
+
+**Reproduction.** Built the static-DXC release library as in 3A, plus `cargo test --release --locked -p animatrwr --lib --features static-dxc --no-run` and `cargo build --release --locked --bin animatrwr --features static-dxc`. Local `target/typed-point-and-pose/5e93a20/3b5/` contains `verify.py` (run separately with `library`, `viewer`, `photos`), `compare.py` (baseline, comparison and Medium) and `repeat.py` (DX12). Release library passed 309 tests before adding the CPU regression. The final debug library passed 310. Both ignored 148 by default. Workspace formatting and strict crate Clippy passed, including a library run with `visibility-probe`. Probe tests were compile-only. No interactive checks or timings.
+
+**Review 3B** — Recommend keeping borrowed geometry, optional deformation, transform and resolved appearance private. Retain only the exact allocation and any required pose page beyond extraction. Leave identity, bounds and visibility with the host. Prove this with the static Ultra fixture before defining an external API.
 
 ### 3C — Render a static cloud
 
@@ -857,6 +881,7 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 2.6 · Build availability | [Build audit](#stage-26--build-ultra-into-every-release) at `4400b68` and [qualification](#26c-results--63fbe4a) at `63fbe4a` plus F7 fix | Approved the scope on 28 December 2026. Signed off after the two F7 fixes through `7b73f89`. Keep Ultra available in all builds, selected explicitly, with Auto on Low. |
 | Stage 3 direction | `585ae94` · Review of Plans 20, 25, 34, 46 and 47 | Approved 3A–I. Start privately with Ultra then Low, one renderer, typed layout registration and specialised projection into shared candidates. Defer 64 bones. |
 | 3A · Renderer names | [Inventory and verification](#3a-inventory) · `5007676` | Approved. Retain the packed row, adapt RWR through borrowed inputs in 3B and investigate generic point allocations in 3C. |
+| 3B · Cloud inputs | [Verification](#3b5--verify-renderer-parity) · `5e93a20` plus regression test | Approved. Keep CloudInput and RetainedCloud private. Leave identity, bounds and visibility with the host. |
 | 3B · Cloud description | | |
 | C · Typed layouts | | |
 | D · Generalised strategies | | |

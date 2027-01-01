@@ -146,6 +146,72 @@ fn budgeted_writes_minimise_rows_across_all_small_partitions() {
 }
 
 #[test]
+fn shared_clouds_preserve_instance_uploads_across_pause_and_motion() {
+    use crate::{
+        point_pool::{PointPool, tests::point},
+        render::input::{CloudDeformation, CloudInput, RetainedCloud},
+    };
+    use bevy::render::storage::ShaderBuffer;
+
+    let mut pages = Assets::default();
+    let points = PointPool::default()
+        .allocate(&[point(0), point(1)], &mut pages)
+        .unwrap();
+    let page = pages.add(ShaderBuffer::from(vec![
+        [Mat4::IDENTITY;
+            bevy_rwr_assets::MAX_BONES];
+        2
+    ]));
+    let mut world = World::new();
+    let actors = [world.spawn_empty().id(), world.spawn_empty().id()];
+    let appearance = crate::SkinnedUniforms::default();
+    let mut table = CloudInstanceTable::default();
+    let mut frame = |positions: [Vec3; 2]| {
+        for ((actor, slot), position) in actors.into_iter().zip(0_u16..).zip(positions) {
+            let transform = GlobalTransform::from_translation(position);
+            let input = CloudInput {
+                points: &points,
+                deformation: CloudDeformation::Matrix17 { page: &page, slot },
+                world_from_local: &transform,
+                appearance: &appearance,
+            };
+            let RetainedCloud::Matrix17(draw) = input.retain() else {
+                panic!("expected animated draw");
+            };
+            assert_eq!(draw.points, points);
+            assert_eq!(draw.poses, page);
+            let row = input.gpu_row(&pages).unwrap();
+            // The original RWR extraction packed the tag and offset directly.
+            let direct = GpuCloudInstance::new(
+                &transform,
+                u32::from(slot),
+                points.point_offset(),
+                &appearance,
+            )
+            .unwrap();
+            assert_eq!(bytemuck::bytes_of(&row), bytemuck::bytes_of(&direct));
+            table.request(actor, row);
+        }
+        table.sync(2);
+        let cost = budgeted_writes::<WRITE_BUDGET>(&table.dirty, MAX_GAP_ROWS).fold(
+            (0, 0),
+            |(calls, bytes), range| {
+                (
+                    calls + 1,
+                    bytes + range.len() * size_of::<GpuCloudInstance>(),
+                )
+            },
+        );
+        table.dirty.fill(false);
+        cost
+    };
+    assert_eq!(frame([Vec3::ZERO, Vec3::X]), (1, 128));
+    assert_eq!(frame([Vec3::ZERO, Vec3::X]), (0, 0));
+    assert_eq!(frame([Vec3::ZERO, Vec3::Y]), (1, 64));
+    assert_eq!(frame([Vec3::X, Vec3::Z]), (1, 128));
+}
+
+#[test]
 fn dirty_rows_follow_the_packed_instance_bytes() {
     use crate::SkinnedUniforms;
 
