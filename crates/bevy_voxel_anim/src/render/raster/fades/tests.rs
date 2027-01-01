@@ -1,6 +1,7 @@
 //! Read only the trial's saved surfaces. Independently sort and composite
 //! each sample over the black camera clear, including a known mesh plane.
 mod capacity;
+pub(super) mod profile;
 use super::*;
 use crate::{
     VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterBudget, VoxelRasterCamera,

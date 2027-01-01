@@ -31,6 +31,8 @@ use std::sync::{
 
 #[derive(Resource, Default)]
 pub(in crate::render) struct Pool {
+    #[cfg(test)]
+    trace: Option<Arc<tests::profile::Trace>>,
     pipeline: Option<Arc<OnceLock<RenderPipeline>>>,
     pub(super) charged: u64,
     pub(in crate::render) rejected: EntityHashMap<Issue>,
@@ -127,6 +129,10 @@ fn disjoint(rects: &[URect]) -> Vec<URect> {
 
 #[derive(Component)]
 pub(in crate::render) struct Pages {
+    #[cfg(test)]
+    trace: Option<Arc<tests::profile::Trace>>,
+    #[cfg(test)]
+    bounds: Vec<URect>,
     pipeline: RenderPipeline,
     strips: Vec<Strip>,
     regions: Vec<URect>,
@@ -153,6 +159,8 @@ impl Pages {
         output: &Buffer,
     ) {
         let s = &self.strips[index];
+        #[cfg(test)]
+        let start = self.trace.as_ref().map(|t| t.begin_copy(encoder));
         for row in 0..u64::from(s.rows) {
             encoder.copy_buffer_to_buffer(
                 output,
@@ -161,6 +169,10 @@ impl Pages {
                 s.offset + row * s.row_bytes,
                 s.row_bytes,
             );
+        }
+        #[cfg(test)]
+        if let (Some(trace), Some(start)) = (&self.trace, start) {
+            trace.end_copy(encoder, start);
         }
         if index + 1 == self.strips.len() {
             self.published.store(true, Relaxed);
@@ -392,6 +404,10 @@ impl Pool {
                     .get_or_init(|| pipeline(device))
                     .clone(),
                 strips: plan.strips,
+                #[cfg(test)]
+                trace: self.trace.clone(),
+                #[cfg(test)]
+                bounds: plan.regions,
                 regions,
                 hits: buffer(0, "Independent fade surfaces"),
                 rows,
@@ -468,6 +484,10 @@ fn standalone(world: &World, id: Entity, encoder: &mut CommandEncoder) {
         &BindGroupEntries::with_indices(((1, &depth.attachment.texture.default_view),)),
     );
     let actors = bind(world, id, &pipeline.get_bind_group_layout(1).into());
+    #[cfg(test)]
+    if let Some(trace) = &pages.trace {
+        trace.stamp(encoder);
+    }
     let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
         label: Some("Composite fading actors"),
         color_attachments: &[Some(target.get_color_attachment())],
@@ -479,6 +499,11 @@ fn standalone(world: &World, id: Entity, encoder: &mut CommandEncoder) {
     for region in &pages.regions {
         pass.set_scissor_rect(region.min.x, region.min.y, region.width(), region.height());
         pass.draw(0..3, 0..1);
+    }
+    #[cfg(test)]
+    if let Some(trace) = &pages.trace {
+        drop(pass);
+        trace.stamp(encoder);
     }
 }
 

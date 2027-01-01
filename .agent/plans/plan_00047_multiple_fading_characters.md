@@ -2,7 +2,7 @@
 
 **Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — Retain [6C.2 A+B](#6c2--bounded-private-shading-and-shared-depth) at `238f265`. Start [6C.3a](#6c3a--profile-copies-and-ordering) by measuring winner copies and ordering separately on High and Ultra. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until the separate adoption review.
+**Handover** — [6C.3a](#6c3a--profile-copies-and-ordering) profiled the retained `238f265` renderer. Review the recommendation to try [direct winner writes](#6c3b--c--write-winners-directly) first and reserve D for scattered and partially overlapping crowds. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until the separate adoption review.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–6C.2 retained · [6C.3](#6c3--winner-storage-and-spatial-ordering) next |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–6C.2 retained · [6C.3a](#6c3a--profile-copies-and-ordering) ready for review |
 
 ## What we already have
 
@@ -545,10 +545,77 @@ How much time goes into saving each character’s winning samples, and how much 
 
 #### 6C.3a — Profile copies and ordering
 
-- [ ] Repeat the supervised 6C.2 protocol on High and Ultra, Vulkan and DX12, at 1080p and 4K. Keep one fade as a control. Compare two and nine fades in dense, partially overlapping and scattered layouts. Match projected actor sizes where possible and report total saved tiles and the union of covered pixels.
-- [ ] Measure CPU command recording, copy commands and bytes per frame in [`Pages::save`](../../crates/bevy_voxel_anim/src/render/raster/fades.rs). Narrow rectangles need a copy per 8-pixel tile row. Full-width rectangles already use one copy.
-- [ ] Time GPU copies and [ordering](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) separately from uninstrumented median and p95 frame times. Count candidate checks and replay rounds in a separate diagnostic run. Distinguish voxel-only composition from mixed mesh work.
-- [ ] Review which costs scale with copied area, row count, actor count and actual overlap. Prioritise C or D accordingly and record any case where the expected saving is too small to justify a prototype.
+- [x] Repeat the supervised 6C.2 protocol on High and Ultra, Vulkan and DX12, at 1080p and 4K. Keep one fade as a control. Compare two and nine fades in dense, partially overlapping and scattered layouts. Match projected actor sizes where possible and report total saved tiles and the union of covered pixels.
+- [x] Measure CPU command recording, copy commands and bytes per frame in [`Pages::save`](../../crates/bevy_voxel_anim/src/render/raster/fades.rs). Narrow rectangles need a copy per 8-pixel tile row. Full-width rectangles already use one copy.
+- [x] Time GPU copies and [ordering](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) separately from uninstrumented median and p95 frame times. Count candidate checks and replay rounds in a separate diagnostic run. Distinguish voxel-only composition from mixed mesh work.
+- [x] Review which costs scale with copied area, row count, actor count and actual overlap. Prioritise C or D accordingly and record any case where the expected saving is too small to justify a prototype.
+
+**Fixture over `238f265`.** The [supervised costs test](../../crates/bevy_voxel_anim/src/render/raster/fades/tests/profile.rs) uses the 6C.2 serial protocol with a controlled layout. Ten copies of `game/vanilla`’s `soldier_cowboy_pink` hold `running` at 0.2 s in a renderer-only HDR view with 4× MSAA. Compare layouts within this fixture. The previous ten-model viewer includes different models and host work.
+
+Keep the camera at +100 Z with a 60° vertical field of view. Centre the fading actors at −95 Z and place the opaque remainder behind them to one side. One fade bypasses both copies and ordering. Two fades share a row. Nine form a 3 × 3 grid. Use coincident actors for dense, 14 × 24 world units between centres for partial and 110 × 68 for spread. Fixed depth preserves projected scale, although conservative bounds expand towards the viewport edges.
+
+Build with `cargo test --locked -p bevy_voxel_anim --lib --release --features bevy/statically-linked-dxc,bevy/multi_threaded --no-run -j 6`. Use the [supervisor](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) on Vulkan and DX12 with `--peak-mib 4864 --resize-mib 1024 --reserve-mib 2048 --deadline 300`, `RWR_DIR` set to the game and `RWR_VIEW_PROFILE` matching the first field. Run `--ignored --exact --nocapture --test-threads=1 render::raster::fades::tests::profile::costs`. Cases use `{high,ultra}-{1080,2160}-{dense,partial,spread}-{2,9}-{wall,split,census}`, plus `{high,ultra}-{1080,2160}-dense-1-wall` and `{high,ultra}-glass-dense-{2,9}-split`.
+
+**Stage costs.** Each cell shows median CPU copy recording / GPU copies / GPU ordering in ms over 12 settled frames. Sum the intervals within a frame before taking medians. GPU timestamps bracket each actor’s row copies and the standalone composite pass, including its attachment operations. Dependencies and barriers can fall inside these intervals. They are not predictions of achievable savings. Keep timestamps and readbacks outside wall runs.
+
+| Size · layout | Fades | High Vulkan | High DX12 | Ultra Vulkan | Ultra DX12 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p · dense | 2 | 0.009 / 0.079 / 0.035 | 0.010 / 0.010 / 0.034 | 0.008 / 0.079 / 0.031 | 0.009 / 0.008 / 0.039 |
+| 1080p · partial | 2 | 0.009 / 0.081 / 0.036 | 0.011 / 0.010 / 0.035 | 0.007 / 0.078 / 0.031 | 0.011 / 0.008 / 0.040 |
+| 1080p · spread | 2 | 0.009 / 0.092 / 0.038 | 0.009 / 0.012 / 0.038 | 0.007 / 0.089 / 0.035 | 0.011 / 0.010 / 0.041 |
+| 1080p · dense | 9 | 0.032 / 0.400 / 0.071 | 0.035 / 0.046 / 0.061 | 0.030 / 0.403 / 0.068 | 0.040 / 0.038 / 0.062 |
+| 1080p · partial | 9 | 0.031 / 0.406 / 0.065 | 0.036 / 0.048 / 0.056 | 0.034 / 0.406 / 0.065 | 0.040 / 0.039 / 0.057 |
+| 1080p · spread | 9 | 0.032 / 0.488 / 0.097 | 0.038 / 0.060 / 0.091 | 0.027 / 0.481 / 0.098 | 0.032 / 0.051 / 0.094 |
+| 4K · dense | 2 | 0.017 / 0.192 / 0.112 | 0.019 / 0.027 / 0.114 | 0.016 / 0.190 / 0.121 | 0.019 / 0.024 / 0.116 |
+| 4K · partial | 2 | 0.016 / 0.194 / 0.117 | 0.017 / 0.026 / 0.116 | 0.014 / 0.188 / 0.121 | 0.019 / 0.024 / 0.118 |
+| 4K · spread | 2 | 0.015 / 0.209 / 0.124 | 0.018 / 0.033 / 0.122 | 0.016 / 0.208 / 0.127 | 0.020 / 0.030 / 0.122 |
+| 4K · dense | 9 | 0.060 / 0.960 / 0.189 | 0.064 / 0.121 / 0.183 | 0.051 / 0.951 / 0.191 | 0.059 / 0.112 / 0.186 |
+| 4K · partial | 9 | 0.058 / 0.976 / 0.192 | 0.065 / 0.121 / 0.185 | 0.060 / 0.959 / 0.193 | 0.065 / 0.111 / 0.185 |
+| 4K · spread | 9 | 0.062 / 1.268 / 0.306 | 0.077 / 0.171 / 0.300 | 0.056 / 1.216 / 0.306 | 0.074 / 0.160 / 0.299 |
+
+**Glass control.** A separate 256 × 256 view adds one participating glass pane. Across High and Ultra the 256 compute resolve batches summed to 1.82–1.83 ms with two fades and 2.03–2.04 ms with nine on Vulkan. DX12 took 0.86–0.88 ms and 1.25–1.27 ms respectively. These timings exclude mesh capture and final blending. Each short batch has timestamp overhead. The initial glass pilot exhausted a single query set and exited with process recovery confirmed. The measured build chains query sets and repeats the full workload.
+
+**Coverage.** All four profile/API combinations agreed on the CPU census of the saved voxel pages. Union counts pixels within the disjoint scissors. Covered and overlap count MSAA samples with at least one or two valid hits respectively. Deep counts samples with nine hits, each requiring two extra eight-key replay rounds after the first traversal. With no intervening opaque geometry, the CPU can reconstruct logical actor checks from those hits and the shader loops. The last column compares the current count with an estimate using only actors that intersect each existing region. It excludes GPU helper lanes and list construction.
+
+| Height · layout · fades | Copies | Tiles | MiB | Union px | Regions | Covered | Overlap | Deep | Checks in millions, current → regional |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1080-dense-2 | 78 | 1560 | 3.05 | 46818 | 1 | 59130 | 59130 | 0 | 0.37 → 0.37 |
+| 1080-dense-9 | 351 | 7020 | 13.71 | 46818 | 1 | 59130 | 59130 | 59130 | 2.75 → 2.75 |
+| 1080-partial-2 | 78 | 1560 | 3.05 | 70074 | 1 | 108597 | 9841 | 0 | 0.56 → 0.56 |
+| 1080-partial-9 | 351 | 7137 | 13.94 | 172630 | 5 | 362591 | 139589 | 0 | 6.21 → 3.37 |
+| 1080-spread-2 | 78 | 1950 | 3.81 | 117198 | 2 | 124764 | 0 | 0 | 0.94 → 0.47 |
+| 1080-spread-9 | 381 | 10414 | 20.34 | 636444 | 9 | 596688 | 0 | 0 | 22.91 → 2.55 |
+| 2160-dense-2 | 150 | 5550 | 10.84 | 169312 | 1 | 237797 | 237797 | 0 | 1.35 → 1.35 |
+| 2160-dense-9 | 675 | 24975 | 48.78 | 169312 | 1 | 237797 | 237797 | 237797 | 10.38 → 10.38 |
+| 2160-partial-2 | 150 | 5400 | 10.55 | 257520 | 1 | 436282 | 39918 | 0 | 2.06 → 2.06 |
+| 2160-partial-9 | 675 | 24975 | 48.78 | 650983 | 5 | 1454344 | 562830 | 0 | 23.44 → 12.52 |
+| 2160-spread-2 | 150 | 6975 | 13.62 | 429792 | 2 | 501746 | 0 | 0 | 3.44 → 1.72 |
+| 2160-spread-9 | 732 | 37820 | 73.87 | 2342520 | 9 | 2399995 | 0 | 0 | 84.33 → 9.37 |
+
+**Offscreen wall times.** Median / p95 in ms, averaging two 121-update processes in opposite case order after at least 30 settled updates. No timestamps or winner readbacks during these runs. Across the 56 cells the median absolute difference between repeated medians was 0.14 ms and the largest was 0.50 ms. Small differences need matched before/after runs.
+
+| Size · layout | Fades | High Vulkan | High DX12 | Ultra Vulkan | Ultra DX12 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p · solo | 1 | 2.66 / 3.03 | 3.14 / 3.56 | 3.03 / 3.52 | 3.39 / 3.96 |
+| 1080p · dense | 2 | 2.85 / 3.22 | 3.29 / 3.82 | 3.37 / 3.81 | 3.65 / 4.33 |
+| 1080p · partial | 2 | 2.96 / 3.35 | 3.29 / 3.81 | 3.38 / 3.85 | 3.71 / 4.26 |
+| 1080p · spread | 2 | 2.93 / 3.37 | 3.36 / 3.80 | 3.29 / 3.77 | 3.61 / 4.07 |
+| 1080p · dense | 9 | 3.83 / 4.34 | 3.94 / 4.46 | 5.38 / 5.92 | 5.94 / 6.59 |
+| 1080p · partial | 9 | 3.80 / 4.32 | 3.91 / 4.44 | 5.36 / 5.92 | 6.01 / 6.63 |
+| 1080p · spread | 9 | 4.11 / 4.74 | 4.07 / 4.58 | 5.46 / 6.09 | 6.07 / 6.83 |
+| 4K · solo | 1 | 6.79 / 7.28 | 7.60 / 8.26 | 7.16 / 7.70 | 7.43 / 8.12 |
+| 4K · dense | 2 | 7.08 / 7.56 | 8.04 / 8.62 | 7.91 / 8.50 | 8.05 / 8.67 |
+| 4K · partial | 2 | 7.08 / 7.66 | 8.12 / 8.87 | 7.75 / 8.33 | 8.15 / 8.86 |
+| 4K · spread | 2 | 7.14 / 7.63 | 8.21 / 8.80 | 7.80 / 8.57 | 8.17 / 8.73 |
+| 4K · dense | 9 | 8.71 / 9.22 | 9.01 / 9.75 | 11.23 / 11.84 | 11.47 / 12.10 |
+| 4K · partial | 9 | 8.69 / 9.21 | 9.01 / 9.64 | 11.34 / 12.05 | 11.49 / 12.15 |
+| 4K · spread | 9 | 9.41 / 10.01 | 9.36 / 10.04 | 11.55 / 12.27 | 11.71 / 12.42 |
+
+**Review recommendation.** Try C first with nine actors, especially on Vulkan. At 4K the dense and partial cases copied exactly the same bytes in 675 commands despite very different overlap. The scattered case used 732 commands and 51% more bytes. CPU recording stayed under 0.08 ms, while GPU copy intervals reached 1.22–1.27 ms on Vulkan and 0.16–0.17 ms on DX12. The timings do not isolate bandwidth from synchronisation. Measure the entire frame and check DX12 for regressions before retaining a direct writer.
+
+Reserve D for a cheap region-based trial with nine partially overlapping or scattered actors. At 4K it could remove 47% or 89% of logical checks respectively, but the entire standalone ordering pass took at most 0.31 ms. Dense stacks have no regional saving. Keep the pair shortcut and defer finer tile lists. Neither C nor D explains most of Ultra’s additional frame cost relative to High.
+
+**Verification.** All 216 measured processes (112 wall, 56 split, 48 census) passed path checks, both boundaries and process recovery. Pilot runs are excluded. Logs under `target/gpu-benchmark/47-6c3a-f1a8762-*` use the RTX 5070 Ti, static DXC and release test binary SHA-256 `D665A37D9C3B86B8D5643034D3971F49C48622A09A3BF7BDB14AC8C228BC5705`. Peak sampled board growth was 2,048 MiB. Board changes at recovery ranged from −141 to +164 MiB. Formatting, locked workspace all-target checks, strict renderer Clippy and release renderer unit tests passed (301 passed, 145 ignored by default). All new instrumentation is test-only.
 
 #### 6C.3b — C · Write winners directly
 

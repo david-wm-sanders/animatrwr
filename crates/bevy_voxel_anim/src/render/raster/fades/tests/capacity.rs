@@ -3,7 +3,7 @@ use super::*;
 use crate::render::test_support::{device, supervised_with, target};
 use gpu_benchmark::supervision;
 
-fn setup() -> App {
+pub(super) fn setup() -> App {
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
     let mut app = supervised_with(&device(), configure);
     supervision::admit(&mut app, "startup").unwrap();
@@ -11,7 +11,7 @@ fn setup() -> App {
     app
 }
 
-fn camera(app: &mut App, order: isize, size: UVec2) -> Entity {
+pub(super) fn camera(app: &mut App, order: isize, size: UVec2) -> Entity {
     let high = app
         .world()
         .resource::<VoxelRenderPreferences>()
@@ -39,7 +39,7 @@ fn camera(app: &mut App, order: isize, size: UVec2) -> Entity {
     id
 }
 
-fn crowd(app: &mut App, count: usize) -> Vec<Entity> {
+pub(super) fn crowd(app: &mut App, count: usize) -> Vec<Entity> {
     let (model, clip) = running_cowboy();
     (0..count)
         .map(|_| spawn_actor(app, model.clone(), clip.clone(), 0.2))
