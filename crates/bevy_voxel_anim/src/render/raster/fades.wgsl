@@ -37,13 +37,22 @@ struct Cursor {
     sample_id: vec3u,
     actor: u32,
     link: u32,
+    remaining: u32,
 }
 
 fn begin_sample(id: vec3u, head: u32) -> Cursor {
-    return Cursor(id, 0u, head);
+    return Cursor(id, 0u, head, 0u);
 }
 
 fn next_key(cursor: ptr<function, Cursor>) -> Key {
+    // Replay starts from a fresh copy of the same cursor. Never renumber
+    // the sparse actors: their original indices also settle depth ties.
+    while (*cursor).remaining != 0u {
+        let bits = (*cursor).remaining;
+        (*cursor).remaining = bits & (bits - 1u);
+        let hit = surface_key((*cursor).sample_id, firstTrailingBit(bits));
+        if hit.depth >= 0. { return hit; }
+    }
     while (*cursor).actor < arrayLength(&actors) {
         let key = surface_key((*cursor).sample_id, (*cursor).actor);
         (*cursor).actor++;
@@ -60,15 +69,30 @@ fn colour(key: Key) -> vec4f {
 // Voxel-only views need neither a mesh pool nor a compute dispatch.
 // Use the same eight-key sort and exact replay as the mixed path.
 // The pair shortcut avoids a second scan on the common overlap.
+struct RegionVertex {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) mask: u32,
+}
+@vertex
+fn region_vertex(@builtin(vertex_index) v: u32, @builtin(instance_index) mask: u32) -> RegionVertex {
+    let p = array(vec2f(-1.,-1.), vec2f(3.,-1.), vec2f(-1.,3.));
+    return RegionVertex(vec4f(p[v], 0., 1.), mask);
+}
+
 @fragment
-fn standalone(@builtin(position) position: vec4f, @builtin(sample_index) lane: u32) -> @location(0) vec4f {
-    let id = vec3u(vec2u(position.xy), lane);
+fn standalone(input: RegionVertex, @builtin(sample_index) lane: u32) -> @location(0) vec4f {
+    let id = vec3u(vec2u(input.position.xy), lane);
     let count = arrayLength(&actors);
-    if count == 2u {
-        let a = surface_key(id, 0u);
-        let b = surface_key(id, 1u);
+    let bits = input.mask;
+    let members = select(count, countOneBits(bits), bits != 0u);
+    if members == 1u { return surface_colour(surface_key(id, select(0u, firstTrailingBit(bits), bits != 0u))); }
+    if members == 2u {
+        let a = surface_key(id, select(0u, firstTrailingBit(bits), bits != 0u));
+        let b = surface_key(id, select(1u, firstLeadingBit(bits), bits != 0u));
         if before(a, b) { return over(surface_colour(b), surface_colour(a)); }
         return over(surface_colour(a), surface_colour(b));
     }
-    return ordered(begin_sample(id, 0u));
+    // For a subset, start the linear cursor at its end. Mixed meshes
+    // always use begin_sample, so their links and global ranks are unchanged.
+    return ordered(Cursor(id, select(0u, count, bits != 0u), 0u, bits));
 }

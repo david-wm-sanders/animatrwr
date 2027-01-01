@@ -46,6 +46,60 @@ pub(super) fn crowd(app: &mut App, count: usize) -> Vec<Entity> {
         .collect()
 }
 
+#[test]
+#[ignore = "Supervised regional ordering against full actor scans"]
+fn verify_regions() {
+    let mut app = setup();
+    supervision::admit(&mut app, "regions").unwrap();
+    let cam = camera(&mut app, 0, UVec2::new(512, 287));
+    let (model, clip) = running_cowboy();
+    let actors = (0..10u8)
+        .map(|i| {
+            let mut tinted = model.clone();
+            for point in &mut tinted.points {
+                point.color = LinearRgba::new(f32::from(i) / 10., 0.1, 1. - f32::from(i) / 10., 1.);
+            }
+            spawn_actor(&mut app, tinted, clip.clone(), 0.2)
+        })
+        .collect::<Vec<_>>();
+    wait(&mut app, cam, 10, false);
+    let centre = app.world().get::<Transform>(actors[0]).unwrap().translation;
+    supervision::admit_timing(&mut app, "regions").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    // Split equal-depth actors into two groups. Leave holes in the ranks,
+    // move them between frames and exercise replay with nine of ten actors.
+    for group in [1, 2, 3, 5, 9] {
+        for (i, &actor) in actors.iter().enumerate() {
+            let x = if (i * 3 + 4) % 10 < group { -70. } else { 70. };
+            app.world_mut()
+                .get_mut::<Transform>(actor)
+                .unwrap()
+                .translation = centre + Vec3::new(x, 0., -95.);
+        }
+        let capture = |app: &mut App, full| {
+            app.sub_app_mut(RenderApp)
+                .world_mut()
+                .resource_mut::<Pool>()
+                .full_scan = full;
+            wait(app, cam, 10, false);
+            let image = screenshot(app, cam);
+            let p = pages(app, cam).unwrap();
+            assert_eq!(p.regions.len(), 2);
+            for (s, n) in p.regions.iter().zip([group, 10 - group]) {
+                assert_eq!(s.mask.count_ones() as usize, if full { 0 } else { n });
+            }
+            image
+        };
+        let expected = capture(&mut app, true);
+        assert!(expected.as_chunks::<4>().0.iter().any(|px| px[0] > 90));
+        assert!(
+            capture(&mut app, false) == expected,
+            "Rank mismatch for {group} actors"
+        );
+    }
+    supervision::boundary(&mut app, "after").unwrap();
+}
+
 fn capture_window(
     app: &mut App,
     cam: Entity,

@@ -112,17 +112,43 @@ fn scissors_cover_the_union_exactly_once() {
         URect::new(4, 4, 9, 10),
         URect::new(11, 0, 13, 5),
     ];
-    let bands = disjoint(&rects);
+    let bands = disjoint(&rects, true);
+    for band in &bands {
+        for (i, r) in rects.iter().enumerate() {
+            assert_eq!(
+                band.mask & (1 << i) != 0,
+                !band.rect.intersect(*r).is_empty()
+            );
+        }
+    }
     for x in 0..15 {
         for y in 0..12 {
             let covers =
                 |r: &URect| (r.min.x..r.max.x).contains(&x) && (r.min.y..r.max.y).contains(&y);
             assert_eq!(
-                bands.iter().copied().filter(covers).count(),
+                bands.iter().map(|s| s.rect).filter(covers).count(),
                 usize::from(rects.iter().any(covers))
             );
         }
     }
+}
+
+#[test]
+fn region_mask_preserves_global_rank_or_requests_a_complete_scan() {
+    let mut actors = [URect::new(2, 0, 4, 2); 33];
+    actors[31] = URect::new(10, 0, 11, 2);
+    let bands = disjoint(&actors[..32], true);
+    assert_eq!(bands[0].mask, (1 << 31) - 1u32);
+    assert_eq!(bands[1].mask, 1 << 31);
+    for (bounds, standalone) in [
+        (&actors[..2], true),
+        (&actors[..32], false),
+        (&actors[..], true),
+    ] {
+        assert!(disjoint(bounds, standalone).iter().all(|s| s.mask == 0));
+    }
+    actors[31] = actors[0];
+    assert_eq!(disjoint(&actors[..32], true)[0].mask, 0);
 }
 
 const SIDE: usize = 256;

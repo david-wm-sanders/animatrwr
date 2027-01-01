@@ -2,7 +2,7 @@
 
 **Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — [6C.3b](#6c3b--c--write-winners-directly) verified direct writes over `f7820e5`. C is approved on both profiles. Next, [6C.3c](#6c3c--d--restrict-actor-search-by-region) tests regional search for scattered and partially overlapping crowds. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until the separate adoption review.
+**Handover** — C+D approved for High and Ultra. [6C.3c](#6c3c--d--restrict-actor-search-by-region) verified regional search over `99cb465`. Next, repeat the [Stage 5 viewer comparisons](#stage-5-method) with the retained changes and review default adoption separately for each profile. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until then.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–6C.2 retained · [6C.3b](#6c3b--c--write-winners-directly) retained · 6C.3c next |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | Retained through [6C.3c](#6c3c--d--restrict-actor-search-by-region) · Viewer comparisons next |
 
 ## What we already have
 
@@ -334,7 +334,7 @@ Live allocations come from the wgpu allocator after settling. Sampled board grow
 - [x] **6C · Per-actor work** — Restrict High contour dispatch to padded coverage. Profile Ultra’s private passes before deciding where to reduce work. Preserve ink and glow at the edges.
 - [x] **6C.1 · Ultra private contours** — Compare bounded and full dispatch before changing any other stage.
 - [x] **6C.2 · Shading and depth** — Measure A alone, then the incremental effect of B. Review the combination.
-- [ ] **6C.3 · Winner storage and spatial ordering** — [Profile](#6c3a--profile-copies-and-ordering), then test [direct writes](#6c3b--c--write-winners-directly) and [regional actor lists](#6c3c--d--restrict-actor-search-by-region) independently and together.
+- [x] **6C.3 · Winner storage and spatial ordering** — [Profile](#6c3a--profile-copies-and-ordering), then test [direct writes](#6c3b--c--write-winners-directly) and [regional actor lists](#6c3c--d--restrict-actor-search-by-region) independently and together.
 - [ ] Repeat affected Stage 5 comparisons, image checks and forced failures. Review default adoption separately for High and Ultra.
 
 ### 6A — Pipeline prewarming
@@ -649,10 +649,35 @@ All 80 timed processes passed route, boundary and recovery checks. Peak observed
 
 #### 6C.3c — D · Restrict actor search by region
 
-- [ ] Start with the existing disjoint scissor regions. Retain the stable global indices of all actors intersecting each region. Keep the exact per-sample bounds and depth tests, the two-actor shortcut, mesh tie order and eight-key replay.
-- [ ] Include list construction, uploads and draw count in the cost. Compare against scanning all actors, especially when every actor overlaps. Try finer bands or per-tile lists only if broad regions still waste significant work. Keep the mixed mesh path as a correctness control until it has equivalent coverage information.
+- [x] Start with the existing disjoint scissor regions. Retain the stable global indices of all actors intersecting each region. Keep the exact per-sample bounds and depth tests, the two-actor shortcut, mesh tie order and eight-key replay.
+- [x] Include list construction, uploads and draw count in the cost. Compare against scanning all actors, especially when every actor overlaps. Try finer bands or per-tile lists only if broad regions still waste significant work. Keep the mixed mesh path as a correctness control until it has equivalent coverage information.
 
-**Review.** Compare the baseline, C, D and C+D in reversed run order for the candidates that warrant testing. Require matching reference images and sample ordering, including glass, equal depths, nine-layer replay, glow, viewport edges and recovery after forced refusal. Record memory and binding changes. Choose what to retain per profile before revisiting Stage 5 adoption.
+**Trial over `99cb465`.** Merge a 32-bit membership mask alongside each existing horizontal interval. Bit `i` always names the same global actor, even when its neighbours miss the scissor. Pass the mask as the first instance of the existing fullscreen triangle. Zero selects the ordinary scan for pairs, complete overlap, mixed mesh batches and views above 32 actors. This limits the optimisation only. There is no new transparency limit. Each region gains one CPU word, with no extra draw, GPU buffer, binding or separate queue write. The shader handles singletons directly, uses the pair shortcut for two members and visits set bits in stable order for larger subsets. Replay restarts from the original mask.
+
+**Measurement.** Repeat the [6C.3a fixture](#6c3a--profile-copies-and-ordering) on the RTX 5070 Ti using the supervised static DXC release renderer tests and the same memory limits. Use `render::raster::fades::tests::profile::costs` with `{high|ultra}-{2160-spread-9|2160-partial-9|2160-dense-9|1080-partial-2}-{split|wall}`, glow off. Compare the retained C executable at `99cb465` (SHA-256 `8F0A56A6646FDCDA2169E3B7C93EE634BA1F14CFF5D2778A3C090BA76A55B5A3`) with C+D (`FDA7C8E74995D62CE13E917514184C2ADC72AE6EB827B667FC770AC0447B867E`). Set `RWR_COPY_REFERENCE=1` on each for the original row-copy baseline and D alone. The four-way spread runs used baseline, D, C, C+D and then the reverse order. Other layouts compared C and C+D in both orders. Reverse scene order on the return run.
+
+Ordering is the median GPU time across 12 samples in a separate instrumented process for each case. Whole-frame columns show the mean of two run medians / mean of two p95s, each from 121 uninstrumented serial updates. All values are ms, C → C+D. The whole frame includes CPU preparation, command encoding and GPU work. These offscreen timings do not predict displayed FPS.
+
+| API | Layout · fades | High ordering | Ultra ordering | High frame | Ultra frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Vulkan | 4K spread · 9 | 0.298 → 0.171 | 0.301 → 0.173 | 7.70 / 8.37 → 7.55 / 8.23 | 9.71 / 10.37 → 9.45 / 10.06 |
+| Vulkan | 4K partial · 9 | 0.178 → 0.168 | 0.182 → 0.172 | 7.35 / 8.11 → 7.29 / 8.01 | 9.72 / 10.38 → 9.73 / 10.35 |
+| Vulkan | 4K dense · 9 | 0.175 → 0.178 | 0.186 → 0.182 | 7.29 / 8.01 → 7.33 / 8.00 | 9.74 / 10.45 → 9.65 / 10.27 |
+| Vulkan | 1080p partial · 2 | 0.034 → 0.035 | 0.030 → 0.031 | 2.71 / 3.38 → 2.80 / 3.32 | 3.20 / 3.75 → 3.09 / 3.75 |
+| DX12 | 4K spread · 9 | 0.300 → 0.212 | 0.299 → 0.213 | 8.37 / 8.90 → 8.30 / 8.91 | 10.50 / 11.11 → 10.43 / 11.12 |
+| DX12 | 4K partial · 9 | 0.181 → 0.177 | 0.187 → 0.183 | 8.10 / 8.77 → 8.03 / 8.63 | 10.25 / 10.94 → 10.30 / 10.93 |
+| DX12 | 4K dense · 9 | 0.183 → 0.189 | 0.186 → 0.194 | 8.06 / 8.66 → 8.13 / 8.75 | 10.30 / 11.05 → 10.20 / 10.85 |
+| DX12 | 1080p partial · 2 | 0.034 → 0.033 | 0.040 → 0.040 | 3.40 / 4.04 → 3.22 / 3.68 | 3.44 / 3.91 → 3.35 / 3.84 |
+
+With the older row copies, spread medians / p95s went from 9.47 / 10.13 to 9.33 / 9.93 on Vulkan High and 11.36 / 11.93 to 11.18 / 11.96 on Vulkan Ultra. DX12 went from 9.02 / 9.60 to 8.90 / 9.44 and 11.10 / 11.84 to 11.05 / 11.70 respectively. The 80 whole-frame and 32 ordering processes under `target/gpu-benchmark/47-6c3c-99cb465-{runs,gpu}*` passed the path, timing boundary and process recovery checks. Peak sampled board growth was 2,051 MiB.
+
+**Interpretation.** All nine spread scissors reduced to one actor each. Four of five partial scissors used subsets, with the central band still scanning all nine. Dense and pair controls kept one draw and a full scan. For the spread case D cut ordering by about 42% on Vulkan and 29% on DX12. Median frame time improved in all eight paired spread comparisons, though DX12 p95 was essentially flat. Partial overlap saved just 0.004–0.010 ms in ordering despite the projected 47% reduction in actor checks. Reducing checks cannot remove the remaining sample, sorting and blending work.
+
+**Approved 1 January 2027.** Keep C+D on both opt-in profiles for its repeatable spread benefit. Treat the pair and dense results as controls. Dense High medians increased by 0.04 ms on Vulkan and 0.07 ms on DX12, while Ultra decreased on both. Vulkan High pair medians rose by 0.09 ms, although the ordering measurement changed by less than 0.001 ms. Avoid attributing all frame variation to the shader. Defer finer bands, per-tile lists and expanding the mask. Revisit if a representative workload has enough partially overlapping fades to make ordering a material cost.
+
+**Correctness.** The [regional test](../../crates/bevy_voxel_anim/src/render/raster/fades/tests/capacity.rs) split ten differently coloured, equal-depth actors into two separated groups. Membership changed between frames with non-contiguous global ranks. All 20 comparisons against forced full scans matched byte for byte, including nine actors in one subset. The 32nd bit, complete masks and 33-actor fallback have CPU coverage. The largest live mask test used ten actors. All 76 CPU ordering comparisons including glass stayed within one colour step. Edge, glow, resize and capacity checks passed.
+
+Sixteen supervised renderer processes and 18 viewer processes under `-checks`, `-viewer` and `-pressure` passed both boundaries and recovery. The 20 Stage 5 overlap captures and four Stage 6B solo glow images matched the approved references. Both APIs recovered from deliberate 4K binding rejection. Formatting, locked workspace all-target checks, strict renderer Clippy and the release renderer suite passed (303 passed, 146 ignored by default). No interactive review was run.
 
 ## Review log
 
@@ -662,3 +687,4 @@ All 80 timed processes passed route, boundary and recovery checks. Peak observed
 | B · Native composition | Stage 3 over `0c0afa1` · 20 matched captures and 48 CPU comparisons across High and Ultra on Vulkan and DX12 | Approved 31 December 2026. Retain the opt-in provider for storage and pressure tests. Use controlled overlaps alongside ordinary LAB BENCH. |
 | C · Capacity and replay | [Stage 4 results](#stage-4-results) over `14aa727` · 76 CPU comparisons and 20 matched viewer images | Approved 31 December 2026. Keep shared scratch, independent tiled winners, eight-key replay, existing budgets and whole-overlay rejection on overflow. Verify high-resolution demand in Stage 5. |
 | D · Adoption | [Stage 5 review](#stage-5-review) · Visual pass on both profiles · 106 supervised runs | Approved 31 December 2026. Keep both profiles opt-in. Pursue prewarming, Ultra allocation reuse and narrower contour dispatch before reconsidering defaults. |
+| 6C.3 · Winner storage and ordering | [Direct writes](#6c3b--c--write-winners-directly) and [regional search](#6c3c--d--restrict-actor-search-by-region) | Approved 1 January 2027. Retain C+D on High and Ultra. Defer finer region lists and wider masks. Default adoption remains open. |

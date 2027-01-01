@@ -156,13 +156,16 @@ fn census(app: &App, cam: Entity, size: UVec2) {
     let mut visits = 0;
     let mut regional = 0;
     let mut overflow = 0;
-    for region in &p.regions {
+    for &Scissor { rect: region, mask } in &p.regions {
         let area = region.width() * region.height();
         let members = p
             .bounds
             .iter()
-            .filter(|r| !r.intersect(*region).is_empty())
+            .filter(|r| !r.intersect(region).is_empty())
             .count();
+        if mask != 0 {
+            assert_eq!(mask.count_ones() as usize, members);
+        }
         let mut deep = 0u32;
         if p.strips.len() > 8 {
             for y in region.min.y..region.max.y {
@@ -315,6 +318,11 @@ fn costs() {
     wait(&mut app, cam, count, mixed);
     for _ in 0..30 {
         app.update();
+    }
+    if let Some(p) = pages(&app, cam) {
+        let subsets = p.regions.iter().filter(|s| s.mask != 0).count();
+        assert_eq!(subsets > 0, !mixed && count > 2 && layout != "dense");
+        eprintln!("regions={} subsets={subsets}", p.regions.len());
     }
     let mut frame = verify(&app, cam, count, mixed);
     if std::env::var_os("RWR_PAIR_GLOW").is_some() {

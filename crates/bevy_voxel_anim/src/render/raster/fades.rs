@@ -34,6 +34,8 @@ pub(in crate::render) struct Pool {
     #[cfg(test)]
     copy_reference: bool,
     #[cfg(test)]
+    full_scan: bool,
+    #[cfg(test)]
     trace: Option<Arc<tests::profile::Trace>>,
     pipeline: Option<Arc<OnceLock<RenderPipeline>>>,
     pub(super) charged: u64,
@@ -97,13 +99,22 @@ impl Plan {
     }
 }
 
+// The direct draw's first instance carries stable global actor bits. Zero
+// requests the ordinary scan. It also avoids a u32::MAX + 1 instance range
+// when all 32 actors intersect the same scissor.
+struct Scissor {
+    rect: URect,
+    mask: u32,
+}
+
 // Split the union into disjoint bands. Drawing overlapping scissors would
 // blend the same MSAA samples twice. The glow pass owns its separate halo.
-fn disjoint(rects: &[URect]) -> Vec<URect> {
+fn disjoint(rects: &[URect], standalone: bool) -> Vec<Scissor> {
+    let masked = standalone && (3..=32).contains(&rects.len());
     let mut edges: Vec<_> = rects.iter().flat_map(|r| [r.min.y, r.max.y]).collect();
     edges.sort_unstable();
     edges.dedup();
-    let mut result: Vec<URect> = Vec::new();
+    let mut result: Vec<Scissor> = Vec::new();
     let mut intervals = Vec::new();
     for span in edges.windows(2) {
         let (top, bottom) = (span[0], span[1]);
@@ -111,18 +122,30 @@ fn disjoint(rects: &[URect]) -> Vec<URect> {
         intervals.extend(
             rects
                 .iter()
-                .filter(|r| r.min.y <= top && r.max.y >= bottom)
-                .map(|r| (r.min.x, r.max.x)),
+                .enumerate()
+                .filter(|(_, r)| r.min.y <= top && r.max.y >= bottom)
+                .map(|(i, r)| (r.min.x, r.max.x, if masked { 1u32 << i } else { 0 })),
         );
         intervals.sort_unstable();
-        for &(left, right) in &intervals {
+        for &(left, right, mask) in &intervals {
             if let Some(last) = result.last_mut()
-                && last.min.y == top
-                && left <= last.max.x
+                && last.rect.min.y == top
+                && left <= last.rect.max.x
             {
-                last.max.x = last.max.x.max(right);
+                last.rect.max.x = last.rect.max.x.max(right);
+                last.mask |= mask;
             } else {
-                result.push(URect::new(left, top, right, bottom));
+                result.push(Scissor {
+                    rect: URect::new(left, top, right, bottom),
+                    mask,
+                });
+            }
+        }
+    }
+    if masked {
+        for region in &mut result {
+            if region.mask.count_ones() as usize == rects.len() {
+                region.mask = 0;
             }
         }
     }
@@ -141,7 +164,7 @@ pub(in crate::render) struct Pages {
     bounds: Vec<URect>,
     pipeline: RenderPipeline,
     strips: Vec<Strip>,
-    regions: Vec<URect>,
+    regions: Vec<Scissor>,
     hits: Buffer,
     rows: Buffer,
     // High can still reject its opaque batch after mesh preparation.
@@ -303,7 +326,7 @@ pub(super) fn prepare(
                     )?;
                     requests.budget.saturating_sub(used)
                 };
-                pool.allocate(&device, &queue, plan, old, available)
+                pool.allocate(&device, &queue, plan, old, available, !mixed)
             };
             match prepare() {
                 Ok(bundle) => {
@@ -364,10 +387,13 @@ impl Pool {
         plan: Plan,
         old: Option<&Pages>,
         budget: u64,
+        standalone: bool,
     ) -> Result<(Pages, ProviderView), Issue> {
         let mut provider = ProviderView::new::<Pages>(device).map_err(|_| Issue::Binding)?;
-        let regions = disjoint(&plan.regions);
-        provider.set_regions(regions.clone());
+        #[cfg(test)]
+        let standalone = standalone && !self.full_scan;
+        let regions = disjoint(&plan.regions, standalone);
+        provider.set_regions(regions.iter().map(|s| s.rect).collect());
         let limits = device.limits();
         let data = bytemuck::cast_slice(&plan.rows);
         let sizes = [plan.bytes, data.len() as u64, 24];
@@ -513,9 +539,9 @@ fn standalone(world: &World, id: Entity, encoder: &mut CommandEncoder) {
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &*scene, &[]);
     pass.set_bind_group(1, &*actors, &[]);
-    for region in &pages.regions {
-        pass.set_scissor_rect(region.min.x, region.min.y, region.width(), region.height());
-        pass.draw(0..3, 0..1);
+    for &Scissor { rect, mask } in &pages.regions {
+        pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+        pass.draw(0..3, mask..mask + 1);
     }
     #[cfg(test)]
     if let Some(trace) = &pages.trace {
@@ -546,7 +572,7 @@ fn pipeline(device: &RenderDevice) -> RenderPipeline {
         layout: None,
         vertex: RawVertexState {
             module: &module,
-            entry_point: Some("fullscreen"),
+            entry_point: Some("region_vertex"),
             buffers: &[],
             compilation_options: default(),
         },
