@@ -13,6 +13,12 @@ parallel-playback = ["bevy/multi_threaded"]
 # Private render targets, ownership replay and instrumented camera sweeps.
 # Live compaction and asynchronous HUD counts are available without this feature.
 visibility-probe = []
+# Private static renderer fixture. No general-purpose host API yet.
+static-cloud = ["bevy/bevy_window", "bevy/bevy_log"]
+
+[[example]]
+name = "static_cloud"
+required-features = ["static-cloud"]
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }

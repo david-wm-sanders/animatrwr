@@ -128,6 +128,13 @@ impl Ready {
     }
 }
 
+const STATIC_PROJECT: &[Entry] = &[
+    (0, Table, Read),
+    (19, Ranges, Read),
+    (20, Sources, Write),
+    (2, Points, Read),
+    (3, Records, Write),
+];
 const PROJECT: &[Entry] = &[
     (0, Table, Read),
     (19, Ranges, Read),
@@ -228,11 +235,22 @@ impl Pipelines {
         Self::queue_with(cache, server, adaptive, REGIONAL_64)
     }
 
+    #[cfg(test)]
     pub(super) fn queue_with(
         cache: &PipelineCache,
         server: &AssetServer,
         adaptive: bool,
         routing: &[&'static str],
+    ) -> Self {
+        Self::queue_source(cache, server, adaptive, routing, false)
+    }
+
+    pub(super) fn queue_source(
+        cache: &PipelineCache,
+        server: &AssetServer,
+        adaptive: bool,
+        routing: &[&'static str],
+        unposed: bool,
     ) -> Self {
         let mut stages = Vec::new();
         let mut stage = |shader: Handle<Shader>,
@@ -262,7 +280,7 @@ impl Pipelines {
                 id,
             });
         };
-        let camera = Self::kernels(server, adaptive, routing, &mut stage);
+        let camera = Self::kernels(server, adaptive, routing, unposed, &mut stage);
         Self {
             stages,
             present: super::super::standard::present(cache, &camera, false),
@@ -274,6 +292,7 @@ impl Pipelines {
         server: &AssetServer,
         adaptive: bool,
         routing: &[&str],
+        unposed: bool,
         mut stage: impl FnMut(
             Handle<Shader>,
             &'static str,
@@ -298,25 +317,35 @@ impl Pipelines {
             &[(0, Rect, Uniform), (1, Depth, Texture), (2, Scene, Write)],
             |l| l.tiles.extend(1),
         );
-        stage(
-            server.load("embedded://bevy_voxel_anim/skin_centres.wesl"),
-            "skin_centres",
-            &["VIEW_BATCH"],
-            &[
-                (0, Points, Read),
-                (1, Poses, Read),
-                (2, Jobs, Read),
-                (3, Centres, Write),
-            ],
-            |l| l.skin_groups,
-        );
-        stage(
-            bins.clone(),
-            "project",
-            &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH"],
-            PROJECT,
-            |l| l.projection_groups,
-        );
+        if unposed {
+            stage(
+                bins.clone(),
+                "project",
+                &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH", "STATIC_POINTS"],
+                STATIC_PROJECT,
+                |l| l.projection_groups,
+            );
+        } else {
+            stage(
+                server.load("embedded://bevy_voxel_anim/skin_centres.wesl"),
+                "skin_centres",
+                &["VIEW_BATCH"],
+                &[
+                    (0, Points, Read),
+                    (1, Poses, Read),
+                    (2, Jobs, Read),
+                    (3, Centres, Write),
+                ],
+                |l| l.skin_groups,
+            );
+            stage(
+                bins.clone(),
+                "project",
+                &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH"],
+                PROJECT,
+                |l| l.projection_groups,
+            );
+        }
         stage(atlas.clone(), "count_actor_tiles", FLAGS, BIN, |l| {
             l.bin_groups
         });

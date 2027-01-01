@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Review 3B approved · 3C next
+**Status** — 3C verified · 3D next
 
-**Handover** — [3B.5](#3b5--verify-renderer-parity) matched all 86 reference images and both additional Medium shots. Approved the private input and retention boundary. Next up is [3C](#3c--render-a-static-cloud). Start 3C by comparing typed allocations for the 8-byte and 16-byte formats. No public API decision yet.
+**Handover** — [3C](#3c--render-a-static-cloud) verified against `fc4fa69`. Recommend one allocator implementation with separate typed pools. Next, test externally supplied 17- and 32-matrix poses in 3D. Keep the new renderer boundary private for now.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -21,7 +21,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
 | 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
 | 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | Approved |
-| 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Pending |
+| 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | 3C verified · 3D next |
 | 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
 | 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Conditional · D |
@@ -646,14 +646,46 @@ High and Ultra covered Standard and glowing F12, shots, sequences and catalogues
 
 **Reproduction.** Built the static-DXC release library as in 3A, plus `cargo test --release --locked -p animatrwr --lib --features static-dxc --no-run` and `cargo build --release --locked --bin animatrwr --features static-dxc`. Local `target/typed-point-and-pose/5e93a20/3b5/` contains `verify.py` (run separately with `library`, `viewer`, `photos`), `compare.py` (baseline, comparison and Medium) and `repeat.py` (DX12). Release library passed 309 tests before adding the CPU regression. The final debug library passed 310. Both ignored 148 by default. Workspace formatting and strict crate Clippy passed, including a library run with `visibility-probe`. Probe tests were compile-only. No interactive checks or timings.
 
-**Review 3B** — Recommend keeping borrowed geometry, optional deformation, transform and resolved appearance private. Retain only the exact allocation and any required pose page beyond extraction. Leave identity, bounds and visibility with the host. Prove this with the static Ultra fixture before defining an external API.
+**Review 3B** — Approved keeping borrowed geometry, optional deformation, transform and resolved appearance private. Retain only the exact allocation and any required pose page beyond extraction. Leave identity, bounds and visibility with the host.
 
 ### 3C — Render a static cloud
 
-- [ ] With `PositionColour` as the second format, compare a private `PointAllocation<P>` with separate typed allocations. Test reuse of pooling, range recycling, revision tracking and device recovery. Keep offsets in the correct record units for 8-byte and 16-byte pages. Preserve the existing public allocation API and measure any extra copying or storage.
-- [ ] Build a standalone Bevy example with a procedural coloured torus and a small, independently checkable set of fractional points. Use `PositionColour` with three local `f32` coordinates and one packed linear RGBA8 word, 16 bytes total. Start with opaque input and a uniform point width.
-- [ ] Start on **Ultra**. Project directly from source positions. Verify no skeleton, identity pose row, pose binding, pose upload, skinning dispatch or intermediate skinned centres for the static fixture. Report the actual route so billboard fallback cannot pass this check.
-- [ ] Add **Low** as an independent hardware reference. Compare body coverage, depth and colour against known positions, including viewport edges and an occluding wall. Check Classic and Standard outlines against their own controls. Exercise Ultra selection glow and teardown.
+- [x] With `PositionColour` as the second format, compare a private `PointAllocation<P>` with separate typed allocations. Test reuse of pooling, range recycling, revision tracking and device recovery. Keep offsets in the correct record units for 8-byte and 16-byte pages. Preserve the existing public allocation API and measure any extra copying or storage.
+- [x] Build a standalone Bevy example with a procedural coloured torus and a small, independently checkable set of fractional points. Use `PositionColour` with three local `f32` coordinates and one packed linear RGBA8 word, 16 bytes total. Start with opaque input and a uniform point width.
+- [x] Start on **Ultra**. Project directly from source positions. Verify no skeleton, identity pose row, pose binding, pose upload, skinning dispatch or intermediate skinned centres for the static fixture. Report the actual route so billboard fallback cannot pass this check.
+- [x] Add **Low** as an independent hardware reference. Compare body coverage, depth and colour against known positions, including viewport edges and an occluding wall. Check Classic and Standard outlines against their own controls. Exercise Ultra selection glow and teardown.
+
+**3C findings · base `fc4fa69`** — Share the allocation and upload algorithms through `Lease<P>`, `Pool<P>` and `PageUploads<P>`. Separate typed pages keep offsets in records. The existing `PointAllocation` name selects the 8-byte format. The 3,584-point torus uses 56 KiB each for the original retained box and GPU page, compared with 28 KiB each at 8 bytes. Pointer identity confirmed no additional retained copy. Direct projection avoids 56 KiB of posed centres and 32 bytes of job data.
+
+The standalone `bevy_voxel_anim/examples/static_cloud.rs` example installs the animation plugin but supplies no skeleton or pose. Ultra reported direct static projection without fallback, pose or centre bindings, jobs or skinning work. Teardown released the point asset and view resources. Scope is one opaque static draw per Ultra view. Low is an independent fixed-camera hardware reference using CPU-expanded indexed quads. A production Low adapter and mixed clouds remain open.
+
+**Verification** — All 20 supervised captures passed on an RTX 5070 Ti, driver 617.42, at 320 × 256 with 4× MSAA, camera Z 8 and 90° FOV. Vulkan and DX12 matched byte for byte in all ten cases. Low and Ultra matched exactly without outlines for the torus and six fractional probes, including edge clipping, overlapping points and partial wall occlusion. Classic changed 3,088 torus pixels and Standard changed 1,733 relative to the body. Glow changed 11,552 relative to Standard.
+
+`cargo test --locked -p bevy_voxel_anim --lib --test playback` passed 310 library and 15 playback tests with 148 ignored. With `--lib --features static-cloud`, 311 passed and 149 were ignored. Separate release checks passed on both APIs for GPU growth, range reuse, device recreation, static page recovery and the animated plugin fixture (`RWR_VIEW_WIDTH=320`, `RWR_VIEW_HDR=1`). Formatting and strict crate Clippy passed with and without the feature, including the example. No interactive review or performance claim.
+
+Reproduce from the workspace root with a fresh output directory for each case. Use `low` or `ultra`, `probes` or `torus`, and `body`, `outline` or Ultra-only `glow`. Local captures are under `target/typed-point-and-pose/fc4fa69/3c/`.
+
+```powershell
+cargo build --release --locked -p bevy_voxel_anim --example static_cloud --features static-cloud,bevy/statically-linked-dxc
+python -B tools/gpu-benchmark/supervise.py --case static-ultra-torus-glow --backend vulkan --output target/3c-repeat/guard --peak-mib 1024 --resize-mib 0 --reserve-mib 2048 --deadline 100 -- target/release/examples/static_cloud.exe ultra torus glow target/3c-repeat/image.rgba
+```
+
+<details>
+<summary>3C raw RGBA8 SHA-256 values for both backends</summary>
+
+```text
+low-probes-body         d2f124dc83bbedbd1a5aa10e9747c0d46894d4a2d45d70263c7b594eb876866a
+low-probes-outline      e598451ef73213fcd1d404e34b6fe6992dc396202d7ae42c3b3dcacc8b9a3a7c
+low-torus-body          9a7c844b2f7bdeda62c309a7b88061c7a4e7e21135a4b479a10eca3091c22925
+low-torus-outline       52bedb9e10e4a8dea4a75acec263d38d25528c04d0fd6b6d328dc07631c12a40
+ultra-probes-body       d2f124dc83bbedbd1a5aa10e9747c0d46894d4a2d45d70263c7b594eb876866a
+ultra-probes-glow       de5057fb600212670b952ff071ebf11df2f6ddcccedd4ef01f9a945b8c8cbfa7
+ultra-probes-outline    c61099e1940feec1cd7c8a7783d5beb29584d5adc3718374b52716292050512c
+ultra-torus-body        9a7c844b2f7bdeda62c309a7b88061c7a4e7e21135a4b479a10eca3091c22925
+ultra-torus-glow        75fd7244949c35ece1f68d7553bf31de6c2325eb825e19c59b6918f4e6d5b497
+ultra-torus-outline     d07ecf6d0db5cc4176d5dfc0208f1c236dccfed6b0c7484964c1482911e97aab
+```
+</details>
 
 ### 3D — Supply independent poses
 
@@ -882,7 +914,7 @@ These are independent follow-ups. None is required for Checkpoint C.
 | Stage 3 direction | `585ae94` · Review of Plans 20, 25, 34, 46 and 47 | Approved 3A–I. Start privately with Ultra then Low, one renderer, typed layout registration and specialised projection into shared candidates. Defer 64 bones. |
 | 3A · Renderer names | [Inventory and verification](#3a-inventory) · `5007676` | Approved. Retain the packed row, adapt RWR through borrowed inputs in 3B and investigate generic point allocations in 3C. |
 | 3B · Cloud inputs | [Verification](#3b5--verify-renderer-parity) · `5e93a20` plus regression test | Approved. Keep CloudInput and RetainedCloud private. Leave identity, bounds and visibility with the host. |
-| 3B · Cloud description | | |
+| 3C · Static cloud | [Results](#3c--render-a-static-cloud) | Recommend keeping the per-format pools and static projector. |
 | C · Typed layouts | | |
 | D · Generalised strategies | | |
 | E · Crate boundary | | |

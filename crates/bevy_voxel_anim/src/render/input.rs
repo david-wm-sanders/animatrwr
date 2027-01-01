@@ -3,7 +3,7 @@
 //! Bevy already supplies visibility from the child's padded `Aabb`. Frozen
 //! captures can opt out of frustum culling and have no such component.
 use super::{BillboardBuffers, GpuCloudInstance};
-use crate::{PointAllocation, SkinnedUniforms, point_buffer::VoxelPoint8, poses::Pose};
+use crate::{SkinnedUniforms, point_buffer::VoxelPoint8, point_pool::Lease, poses::Pose};
 use bevy::{
     prelude::*,
     render::storage::{ShaderBuffer, ShaderBufferData},
@@ -13,7 +13,7 @@ use bevy::{
 pub(super) enum CloudInputError {
     #[error("Missing point page")]
     MissingPoints,
-    #[error("Point page cannot hold the allocated VoxelPoint8 range")]
+    #[error("Point page cannot hold the allocated point range")]
     InvalidRange,
     #[error("Missing pose page")]
     MissingPoses,
@@ -27,10 +27,10 @@ pub(super) enum CloudInputError {
     InvalidAppearance,
 }
 
-/// The allocation already identifies a `VoxelPoint8` page, range and revision.
+/// The allocation already identifies a typed page, range and revision.
 /// Retaining those resources beyond extraction is a separate responsibility.
-pub(super) struct CloudInput<'a> {
-    pub points: &'a PointAllocation,
+pub(super) struct CloudInput<'a, P = VoxelPoint8> {
+    pub points: &'a Lease<P>,
     pub deformation: CloudDeformation<'a>,
     pub world_from_local: &'a GlobalTransform,
     /// Resolved appearance, including live overrides or a frozen capture style.
@@ -39,11 +39,8 @@ pub(super) struct CloudInput<'a> {
 
 pub(super) enum CloudDeformation<'a> {
     #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Only fixtures supply static clouds until Stage 3C"
-        )
+        not(any(test, feature = "static-cloud")),
+        expect(dead_code, reason = "Static clouds are supplied by the opt-in fixture")
     )]
     Static,
     Matrix17 {
@@ -55,7 +52,7 @@ pub(super) enum CloudDeformation<'a> {
 /// Own the range itself. A page handle alone would allow the pool to reuse
 /// its offset while an extracted draw still reads the previous contents.
 pub(super) enum RetainedCloud {
-    Static(PointAllocation),
+    Static(Lease<VoxelPoint8>),
     Matrix17(BillboardBuffers),
 }
 
@@ -87,7 +84,9 @@ impl CloudInput<'_> {
             }),
         }
     }
+}
 
+impl<P: bytemuck::Pod> CloudInput<'_, P> {
     /// Only the local slot goes into the row. The batch must still select
     /// the matching shader and page, even when the slot bits are all zero.
     pub fn gpu_row(
@@ -99,7 +98,7 @@ impl CloudInput<'_> {
         // The pool checked the range at allocation. A host can still remove or
         // resize its page. Only consult metadata here, never scan the points.
         let page = pages.get(self.points.id()).ok_or(Error::MissingPoints)?;
-        let stride = size_of::<VoxelPoint8>() as u64;
+        let stride = size_of::<P>() as u64;
         let end = u64::from(self.points.point_offset()) + self.points.point_count() as u64;
         if !page.buffer_size().is_multiple_of(stride) || end > page.buffer_size() / stride {
             return Err(Error::InvalidRange);

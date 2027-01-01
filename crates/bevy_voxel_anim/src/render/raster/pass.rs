@@ -80,21 +80,23 @@ impl CameraPass {
     pub fn new(
         device: &RenderDevice,
         reservation: Reservation,
-        inputs: [Buffer; 2],
+        inputs: impl Into<super::layout::Pages<Buffer>>,
         ready: Ready,
         ids: Option<Buffer>,
         feedback: Option<Feedback>,
         planes: Option<&Self>,
     ) -> Self {
         use Slot::{ContourRect, Points, Poses, Rect, ShadeRect};
-        let [points, poses] = inputs;
+        let super::layout::Pages { points, poses } = inputs.into();
         let mut buffers = HashMap::new();
         buffers.insert(Points, points);
-        buffers.insert(Poses, poses);
+        if let Some(poses) = poses {
+            buffers.insert(Poses, poses);
+        }
         let ids = ids.unwrap_or_else(|| Self::allocate_ids(device, reservation.layout.ids));
         buffers.insert(Slot::Ids, ids);
         for (slot, size) in reservation.layout.buffers(reservation.size) {
-            if slot == Slot::Ids {
+            if slot == Slot::Ids || size == 0 {
                 continue;
             }
             // Queue-written inputs and per-pass feedback must remain unique.
@@ -247,14 +249,16 @@ impl CameraPass {
             table.push(draw);
             paints.push(style);
             ranges.extend((0..count.div_ceil(128)).map(|i| [actor, i * 128]));
-            for i in 0..count.div_ceil(CHUNK) {
-                let start = i * CHUNK;
-                jobs.push([
-                    row.point_offset + start,
-                    first + start,
-                    (count - start).min(CHUNK),
-                    row.packed_pose_palette_bias & super::super::POSE_SLOT_MASK,
-                ]);
+            if layout.jobs > 0 {
+                for i in 0..count.div_ceil(CHUNK) {
+                    let start = i * CHUNK;
+                    jobs.push([
+                        row.point_offset + start,
+                        first + start,
+                        (count - start).min(CHUNK),
+                        row.packed_pose_palette_bias & super::super::POSE_SLOT_MASK,
+                    ]);
+                }
             }
             first += count;
         }
@@ -269,7 +273,9 @@ impl CameraPass {
         }
         write(Slot::Paint, bytemuck::cast_slice(&paints));
         write(Slot::Region, bytemuck::bytes_of(&region));
-        write(Slot::Jobs, bytemuck::cast_slice(&jobs));
+        if !jobs.is_empty() {
+            write(Slot::Jobs, bytemuck::cast_slice(&jobs));
+        }
     }
 
     fn bind(

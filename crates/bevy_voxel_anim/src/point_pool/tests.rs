@@ -18,6 +18,73 @@ pub(crate) fn point(x: i32) -> VoxelPoint {
 }
 
 #[test]
+#[cfg(feature = "static-cloud")]
+fn typed_ranges_reuse_offsets_in_records_without_copying() {
+    use crate::static_cloud::PositionColour;
+    let mut pages = Assets::default();
+    let mut packed = PointPool::default();
+    let mut wide = Pool::<PositionColour>::default();
+    packed.configure_renderer(32, 32);
+    wide.configure_renderer(32, 32);
+    assert_eq!((packed.limit, wide.limit), (4, 2));
+    let compact = packed.allocate(&[point(1)], &mut pages).unwrap();
+    let record = PositionColour {
+        position: [1.25, -0.5, 0.125],
+        colour: u32::MAX,
+    };
+    let original = Box::new([record]);
+    let ptr = original.as_ptr();
+    let a = wide.insert(1, &mut pages, || (original, true)).unwrap();
+    assert_eq!(ptr, a.0.records.as_ptr());
+    let b = wide
+        .insert(1, &mut pages, || (Box::new([record]), true))
+        .unwrap();
+    assert_ne!(compact.id(), a.id());
+    assert_eq!(a.id(), b.id());
+    assert_eq!(pages.get(b.id()).unwrap().buffer_size(), 32);
+    assert_eq!(b.point_offset(), 1);
+    let revision = a.revision();
+    drop(a);
+    let replacement = wide
+        .insert(1, &mut pages, || (Box::new([record]), true))
+        .unwrap();
+    assert_eq!(replacement.point_offset(), 0);
+    assert_eq!(replacement.id(), b.id());
+    assert!(replacement.revision() > revision);
+}
+
+#[test]
+#[cfg(feature = "static-cloud")]
+#[ignore = "requires a graphics adapter"]
+fn gpu_static_page_recovers_both_ranges_in_record_order() {
+    use crate::static_cloud::PositionColour;
+    let mut assets = Assets::default();
+    let mut pool = Pool::default();
+    let records = [1.25, -0.125].map(|x| PositionColour {
+        position: [x, 0.5, 1.75],
+        colour: 0xff12_3456,
+    });
+    let [first, second] = records.map(|p| {
+        pool.insert(1, &mut assets, || (Box::new([p]), true))
+            .unwrap()
+    });
+    assert_eq!(first.id(), second.id());
+    for _ in 0..2 {
+        let gpu = new_device();
+        let mut pages = RenderAssets::default();
+        let mut uploads = PageUploads::default();
+        prepare(&gpu, &mut pages, &assets, first.id());
+        uploads.collect(&pool);
+        uploads.write(&pages, &gpu.1);
+        assert!(uploads.ready_page(&second, &pages).is_some());
+        assert_eq!(
+            read(&gpu, pages.get(first.id()).unwrap()),
+            bytemuck::cast_slice::<_, u8>(&records)
+        );
+    }
+}
+
+#[test]
 fn opacity_is_per_allocation_and_checked_before_quantisation() {
     let mut pool = PointPool::default();
     let mut buffers = Assets::default();
@@ -34,9 +101,9 @@ fn opacity_is_per_allocation_and_checked_before_quantisation() {
 
 #[test]
 fn device_limits_and_failed_allocations() {
-    assert_eq!(page_limit(80, 47), 5);
-    assert_eq!(page_limit(47, 80), 5);
-    assert_eq!(page_limit(0, 80), 0);
+    assert_eq!(page_limit::<VoxelPoint8>(80, 47), 5);
+    assert_eq!(page_limit::<VoxelPoint8>(47, 80), 5);
+    assert_eq!(page_limit::<VoxelPoint8>(0, 80), 0);
     let mut pool = PointPool::default();
     let mut buffers = Assets::default();
     pool.configure_renderer(16, 80);

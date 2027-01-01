@@ -128,7 +128,7 @@ impl Layout {
             (Ranges, u64::from(self.ranges) * 8),
             (Sources, n * 8),
             (Jobs, u64::from(self.jobs) * 16),
-            (Centres, n * 16),
+            (Centres, if self.jobs == 0 { 0 } else { n * 16 }),
             (Records, n * 24),
             (Cursors, bins * 4),
             (Headers, bins * 8),
@@ -143,11 +143,38 @@ impl Layout {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Pages<T> {
+    pub points: T,
+    pub poses: Option<T>,
+}
+
+impl<T> From<[T; 2]> for Pages<T> {
+    fn from([points, poses]: [T; 2]) -> Self {
+        Self {
+            points,
+            poses: Some(poses),
+        }
+    }
+}
+
+impl<T> Pages<T> {
+    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> Pages<U> {
+        Pages {
+            points: f(self.points),
+            poses: self.poses.map(f),
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        std::iter::once(&self.points).chain(self.poses.iter())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Reservation {
     pub layout: Layout,
     pub size: UVec2,
     pub target: UVec2,
-    pub inputs: [(BufferId, u64); 2],
+    pub inputs: Pages<(BufferId, u64)>,
     pub(super) private: u64,
 }
 
@@ -173,9 +200,10 @@ impl Reservation {
         rect: UVec4,
         target: UVec2,
         layout: Layout,
-        inputs: [(BufferId, u64); 2],
+        inputs: impl Into<Pages<(BufferId, u64)>>,
         limits: &WgpuLimits,
     ) -> Result<Self, Issue> {
+        let inputs = inputs.into();
         let size = rect.zw();
         if target.max_element() > limits.max_texture_dimension_2d
             || size.cmpgt(target).any()
@@ -273,7 +301,7 @@ pub(super) fn charge(views: impl Iterator<Item = Reservation>, limit: u64) -> Re
     let mut sum = 0_u64;
     for view in views {
         sum = sum.checked_add(view.private).ok_or(Issue::Budget)?;
-        for (id, bytes) in view.inputs {
+        for &(id, bytes) in view.inputs.iter() {
             if seen.insert(id) {
                 sum = sum.checked_add(bytes).ok_or(Issue::Budget)?;
             }

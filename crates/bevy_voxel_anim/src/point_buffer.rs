@@ -9,7 +9,7 @@ const _: () = assert!(VoxelPosition::MIN == -256 && VoxelPosition::MAX == 255);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, ShaderType)]
-pub(super) struct VoxelPoint8 {
+pub struct VoxelPoint8 {
     position_and_bone: u32,
     packed_color: u32,
 }

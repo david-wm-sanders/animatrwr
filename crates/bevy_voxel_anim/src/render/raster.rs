@@ -7,6 +7,8 @@ pub(super) mod fades;
 mod layout;
 mod pass;
 mod pipelines;
+#[cfg(feature = "static-cloud")]
+pub mod static_cloud;
 
 use super::{BillboardBuffers, BillboardDraw, GpuCloudInstance, instances::CloudInstanceTable};
 use crate::{VoxelPath, VoxelViewReport, point_pool::Uploads};
@@ -145,6 +147,7 @@ pub(super) struct Views {
     #[cfg(any(test, feature = "visibility-probe"))]
     capacity_override: Option<capacity::Policy>,
     pipes: Option<pipelines::Pipelines>,
+    static_pipes: Option<pipelines::Pipelines>,
     states: EntityHashMap<Layers>,
     routes: EntityHashMap<Result<(), Issue>>,
 }
@@ -240,6 +243,10 @@ struct Inputs<'w, 's> {
     draws: Query<'w, 's, &'static BillboardBuffers>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     uploads: Res<'w, Uploads>,
+    #[cfg(feature = "static-cloud")]
+    statics: Option<Res<'w, static_cloud::Clouds>>,
+    #[cfg(feature = "static-cloud")]
+    static_uploads: Option<Res<'w, static_cloud::Uploads>>,
     fades: Option<Res<'w, super::surface::Requests>>,
 }
 #[derive(Default)]
@@ -251,6 +258,37 @@ struct Partition {
     hidden: usize,
 }
 impl Inputs<'_, '_> {
+    fn batch(
+        &self,
+        id: Entity,
+        visible: &RenderVisibleEntities,
+    ) -> Result<
+        (
+            layout::Pages<&bevy::render::render_resource::Buffer>,
+            Partition,
+        ),
+        Issue,
+    > {
+        let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
+        let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
+        if !members.entities_gpu_culling.is_empty() {
+            return Err(Issue::Subject);
+        }
+        #[cfg(feature = "static-cloud")]
+        if let Some(cloud) = self.statics.as_ref().and_then(|c| c.0.get(&draw)) {
+            return self.static_batch(visible, draw, cloud);
+        }
+        let buffers = self.draws.get(draw).map_err(|_| Issue::Pending)?;
+        let points = &self
+            .pages
+            .get(buffers.points.id())
+            .ok_or(Issue::Pending)?
+            .buffer;
+        let poses = &self.pages.get(&buffers.poses).ok_or(Issue::Pending)?.buffer;
+        let batch = self.partition(id, visible, buffers, poses.size())?;
+        Ok(([points, poses].into(), batch))
+    }
+
     fn partition(
         &self,
         id: Entity,
@@ -464,23 +502,8 @@ impl Views {
             limits,
             pipelines::required_storage_buffers(adaptive, routing),
         )?;
-        let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
-        let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
-        if !members.entities_gpu_culling.is_empty() {
-            return Err(Issue::Subject);
-        }
-        let buffers = inputs.draws.get(draw).map_err(|_| Issue::Pending)?;
-        let points = &inputs
-            .pages
-            .get(buffers.points.id())
-            .ok_or(Issue::Pending)?
-            .buffer;
-        let poses = &inputs
-            .pages
-            .get(&buffers.poses)
-            .ok_or(Issue::Pending)?
-            .buffer;
-        let batch = inputs.partition(id, visible, buffers, poses.size())?;
+        let (source, batch) = inputs.batch(id, visible)?;
+        let unposed = source.poses.is_none();
         let selection = capture.map_or(batch.selection, |photo| {
             super::glow::Owners::photograph(photo, 0)
         });
@@ -493,6 +516,10 @@ impl Views {
             let fade = alpha.is_some();
             let mut layout =
                 layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
+            if unposed {
+                layout.jobs = 0;
+                layout.skin_groups = UVec3::ZERO;
+            }
             let role = adaptive.then_some(fade);
             let previous = layers.matching(i, role);
             let old = previous.as_ref().map(|p| p.reservation);
@@ -500,19 +527,30 @@ impl Views {
             #[cfg(test)]
             let selector = self.test_flat.as_ref().map(|_| layers.selector(i, role));
             let target = camera.physical_target_size.ok_or(Issue::Extent)?;
-            let pages = [points, poses].map(|b| (b.id(), b.size()));
+            let pages = source.map(|b| (b.id(), b.size()));
             let estimate = |l| {
                 let r = layout::Reservation::with_layout(view.viewport, target, l, pages, limits)?;
                 Ok(if i == 0 { r } else { r.follower() })
             };
             let (reservation, extra) =
                 capacity::admit(layout, old, adaptive, reserved, budget, estimate)?;
-            let pipes = self.pipes.get_or_insert_with(|| {
+            let cache = if unposed {
+                &mut self.static_pipes
+            } else {
+                &mut self.pipes
+            };
+            let pipes = cache.get_or_insert_with(|| {
                 debug!(
                     "Ultra tile capacity: {policy:?} ({} storage buffers per stage)",
                     limits.max_storage_buffers_per_shader_stage
                 );
-                pipelines::Pipelines::queue_with(&inputs.cache, &inputs.server, adaptive, routing)
+                pipelines::Pipelines::queue_source(
+                    &inputs.cache,
+                    &inputs.server,
+                    adaptive,
+                    routing,
+                    unposed,
+                )
             });
             // Both routes scan the full reservation. Flat uses the first
             // non-fine header as its global bin and leaves the rest empty.
@@ -531,7 +569,7 @@ impl Views {
                 );
                 reserved.push(extra);
             }
-            layers.install(i, device, [points, poses], ready, reservation, role);
+            layers.install(i, device, source, ready, reservation, role);
             let pass = &mut layers.passes[i];
             #[cfg(test)]
             if let Some(feedback) = &mut pass.feedback {
@@ -636,7 +674,7 @@ impl Layers {
         &mut self,
         i: usize,
         device: &RenderDevice,
-        pages: [&bevy::render::render_resource::Buffer; 2],
+        pages: layout::Pages<&bevy::render::render_resource::Buffer>,
         ready: pipelines::Ready,
         reservation: layout::Reservation,
         role: Option<bool>,
