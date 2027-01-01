@@ -687,6 +687,29 @@ ultra-torus-outline     d07ecf6d0db5cc4176d5dfc0208f1c236dccfed6b0c7484964c14829
 ```
 </details>
 
+**3C palette follow-up (base `47e7fd9`)**
+
+- [x] Replace both index ramps with periodic hue and brightness in `torus`. Add `solid` for a uniform purple control using identical geometry. Use the command above with either shape. The original torus hashes apply to the example at `47e7fd9` only. Probes are unchanged.
+- [x] Repeat the five torus cases per palette and backend. All 20 supervised captures passed, including recovery. Vulkan matched DX12 and Low matched Ultra for bodies. All foreground masks (pixels differing from the background) matched the corresponding original captures. At (106, 52), Ultra outline and glow both changed from `#80D1BE` to `#A645D7` for the gradient and `#7F00BE` for solid. The pale ticks disappeared without shader changes. Formatting and strict example Clippy passed.
+
+<details>
+<summary>Periodic and solid raw RGBA8 SHA-256 values for both backends</summary>
+
+```text
+low-solid-body         fb8e62c2b9ee4852a2cd3191d52d771f532939edf3fd07496f1e947259d87beb
+low-solid-outline      27b5be1d303510a7310275597ed803834672ba7080f64f9293eee283ed9a6c7f
+low-torus-body         c08a8ba996f7cd5512acfb6432c5fcc4b7ddde75b72e0890ca61dc365d0aa628
+low-torus-outline      04daff1b9ec9813a26542b2fc1f9e0c92d5a6b85fecfdc1f09eee9d43cfec96e
+ultra-solid-body       fb8e62c2b9ee4852a2cd3191d52d771f532939edf3fd07496f1e947259d87beb
+ultra-solid-glow       015ad65077452b592a24293e25273ec1618b7b13cc91cd6c23056d7c36a8c5e8
+ultra-solid-outline    bd125b39f8aa0aded01def75f5dd9793318d2425c37c4575525d83f402627071
+ultra-torus-body       c08a8ba996f7cd5512acfb6432c5fcc4b7ddde75b72e0890ca61dc365d0aa628
+ultra-torus-glow       cb55db12c2a5a76a00eecd10035f7c4c95765c1cffa933a2a0d44266f8a4d5e3
+ultra-torus-outline    6093834b3cc1ddaf2334da97cd0f3a8fbcbeaacbe4ed7e1f2c652aaa1558e099
+```
+
+</details>
+
 ### 3D — Supply independent poses
 
 - [ ] Drive a segmented arm with externally supplied matrices. Share one immutable packed point range between stationary, moving, paused and independently timed instances. Change one pose at a time and compare GPU positions to a CPU reference. Confirm unchanged slots stay clean.

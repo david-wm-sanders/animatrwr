@@ -1,5 +1,5 @@
 //! Headless 320 x 256 RGBA8 reference. Run with --features static-cloud.
-//! Arguments: ultra|low, torus|probes, body|outline|glow, output.rgba.
+//! Arguments: ultra|low, torus|solid|probes, body|outline|glow, output.rgba.
 use bevy::{
     app::PluginsState,
     camera::{Hdr, RenderTarget, primitives::Aabb},
@@ -31,7 +31,23 @@ fn point(p: Vec3, rgb: [u8; 3]) -> PositionColour {
     }
 }
 
-fn torus() -> Vec<PositionColour> {
+// Both angles wrap. Keep the hue continuous around the ring and vary
+// brightness smoothly around the tube, including its outer silhouette.
+fn gradient(a: f32, b: f32) -> [u8; 3] {
+    let hue = a - TAU / 12.;
+    let brightness = 0.8 + 0.2 * b.cos();
+    let channel = |phase: f32| brightness * (0.5 + 0.48 * phase.cos());
+    let [r, g, b, _] = LinearRgba::new(
+        channel(hue),
+        channel(hue + TAU / 3.),
+        channel(hue - TAU / 3.),
+        1.,
+    )
+    .to_u8_array();
+    [r, g, b]
+}
+
+fn torus(colour: fn(f32, f32) -> [u8; 3]) -> Vec<PositionColour> {
     let mut points = Vec::new();
     for i in 0..112_u16 {
         let a = TAU * f32::from(i) / 112.;
@@ -41,14 +57,7 @@ fn torus() -> Vec<PositionColour> {
             let p = Quat::from_rotation_x(0.72)
                 * Vec3::new(r * a.cos(), r * a.sin(), 1.4 * b.sin())
                 - Vec3::Z * 2.;
-            points.push(point(
-                p,
-                [
-                    u8::try_from(i * 2).unwrap_or_default(),
-                    u8::try_from(j * 7).unwrap_or_default(),
-                    175,
-                ],
-            ));
+            points.push(point(p, colour(a, b)));
         }
     }
     points
@@ -120,7 +129,7 @@ fn receive(event: On<ScreenshotCaptured>, mut commands: Commands) {
 fn setup(
     app: &mut App,
     ultra: bool,
-    test: bool,
+    shape: &str,
     style: &str,
 ) -> Result<(Entity, Entity, Handle<Image>), Box<dyn std::error::Error>> {
     let world = app.world_mut();
@@ -152,8 +161,12 @@ fn setup(
         view.insert(VoxelRasterCamera);
     }
     let camera = view.id();
-    let points = if test { probes() } else { torus() };
-    let width = if test { 1. } else { 0.375 };
+    let (points, width) = match shape {
+        "probes" => (probes(), 1.),
+        "torus" => (torus(gradient), 0.375),
+        "solid" => (torus(|_, _| [72, 0, 175]), 0.375),
+        _ => return Err("unsupported shape".into()),
+    };
     let root = world
         .spawn((Transform::IDENTITY, Visibility::default()))
         .id();
@@ -194,7 +207,7 @@ fn setup(
             world.entity_mut(ink).insert(ChildOf(root));
         }
     }
-    if test {
+    if shape == "probes" {
         // Right half of the magenta square lies behind the grey wall.
         mesh(
             world,
@@ -232,11 +245,10 @@ fn check_probes(bytes: &[u8]) -> Result<(), String> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [route, shape, style, path] = args.as_slice() else {
-        return Err("expected ultra|low torus|probes body|outline|glow output.rgba".into());
+        return Err("expected ultra|low torus|solid|probes body|outline|glow output.rgba".into());
     };
     let ultra = route == "ultra";
     if !(ultra || route == "low")
-        || !matches!(shape.as_str(), "torus" | "probes")
         || !(matches!(style.as_str(), "body" | "outline") || ultra && style == "glow")
     {
         return Err("unsupported fixture".into());
@@ -259,7 +271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.finish();
     app.cleanup();
     gpu_benchmark::supervision::admit(&mut app, "static cloud")?;
-    let (camera, root, image) = setup(&mut app, ultra, shape == "probes", style)?;
+    let (camera, root, image) = setup(&mut app, ultra, shape, style)?;
     let start = Instant::now();
     app.update();
     let guarded = std::env::var_os("RWR_GPU_GUARD").is_some();
