@@ -64,6 +64,14 @@ fn sample_xy(pixel: vec2<u32>, lane: u32) -> vec2<u32> {
     return pixel * 256u + select(vec2<u32>(128u), locations[lane], draw.samples == 4u);
 }
 
+// Common 24-byte projected record for packed and static input.
+struct Candidate {
+    lo: vec2<u32>,
+    hi: vec2<u32>,
+    depth: u32,
+    color: u32,
+}
+
 struct Square {
     lo: vec2<u32>,
     hi: vec2<u32>,

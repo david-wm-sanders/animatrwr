@@ -144,9 +144,6 @@ fn register_paths(app: &mut App) {
             && app
                 .world()
                 .contains_resource::<visibility::VoxelVisibilityProbe>());
-    // Both the vertex-only and compute paths consume these libraries.
-    bevy::shader::load_shader_library!(app, "shaders/formats/voxel8.wesl");
-    bevy::shader::load_shader_library!(app, "shaders/animation/skinning.wesl");
     bevy::shader::load_shader_library!(app, "shaders/common/colour.wesl");
     let surfaces = matches!(
         request.path(),
@@ -200,20 +197,25 @@ pub(super) fn register(app: &mut App) {
     bevy::asset::embedded_asset!(app, "shaders/raster/contours.wesl");
     bevy::asset::embedded_asset!(app, "shaders/raster/selection.wesl");
     bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
+    // Raster registration retains the libraries shared by the selected layouts.
+    bevy::asset::embedded_asset!(app, "shaders/formats/voxel8.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/animation/skinning.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/raster/compact.wesl");
+    #[cfg(feature = "static-cloud")]
+    {
+        bevy::asset::embedded_asset!(app, "shaders/formats/position_colour.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/raster/project_static.wesl");
+    }
     if app.get_sub_app(RenderApp).is_none() {
         // Asset-only hosts may install ShaderLoader later. Embed without loading.
-        bevy::asset::embedded_asset!(app, "shaders/formats/voxel8.wesl");
-        bevy::asset::embedded_asset!(app, "shaders/animation/skinning.wesl");
         bevy::asset::embedded_asset!(app, "shaders/common/colour.wesl");
         bevy::asset::embedded_asset!(app, "shaders/raster/footprint.wesl");
         bevy::asset::embedded_asset!(app, "shaders/raster/candidate.wesl");
-        bevy::asset::embedded_asset!(app, "shaders/raster/compact.wesl");
         bevy::asset::embedded_asset!(app, "shaders/raster/atlas.wesl");
         return;
     }
     bevy::shader::load_shader_library!(app, "shaders/raster/footprint.wesl");
     bevy::shader::load_shader_library!(app, "shaders/raster/candidate.wesl");
-    bevy::shader::load_shader_library!(app, "shaders/raster/compact.wesl");
     bevy::shader::load_shader_library!(app, "shaders/raster/atlas.wesl");
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));

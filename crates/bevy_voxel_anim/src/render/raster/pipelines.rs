@@ -373,7 +373,7 @@ impl Pipelines {
                 |l| l.skin_groups,
             );
             stage(
-                bins.clone(),
+                server.load(source.project),
                 "project",
                 &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH"],
                 PROJECT,
@@ -381,9 +381,9 @@ impl Pipelines {
             );
         } else {
             stage(
-                bins.clone(),
+                server.load(source.project),
                 "project",
-                &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH", "STATIC_POINTS"],
+                &["DRAW_TABLE"],
                 STATIC_PROJECT,
                 |l| l.projection_groups,
             );
@@ -532,6 +532,7 @@ mod tests {
                         stages,
                     )
                 };
+                let start = std::time::Instant::now();
                 let a = queue(registry.get::<Vanilla>().unwrap().id(), &mut shared);
                 let count = shared.compute.len();
                 let b = queue(registry.get::<Extended>().unwrap().id(), &mut shared);
@@ -557,9 +558,75 @@ mod tests {
                     "shared kernels: {count} initial, {} total",
                     shared.compute.len()
                 );
-                app.update();
+                crate::render::test_support::update_until(app, |app| {
+                    let cache = app
+                        .sub_app(bevy::render::RenderApp)
+                        .world()
+                        .resource::<PipelineCache>();
+                    shared
+                        .compute
+                        .values()
+                        .all(|id| cache.get_compute_pipeline(*id).is_some())
+                        && cache.get_render_pipeline(a.present).is_some()
+                        && cache.get_render_pipeline(a.fade).is_some()
+                });
+                eprintln!("all pipelines ready in {:?}", start.elapsed());
             },
         );
+    }
+
+    const STATIC_ENTRY: &str = include_str!("../../shaders/raster/project_static.wesl");
+
+    #[test]
+    fn static_projection_requires_only_its_own_decoder() {
+        use crate::render::test_support::shader::{POSITION_COLOUR, compile_modules};
+        let project =
+            |decoder| compile_modules(STATIC_ENTRY, Some("DRAW_TABLE"), None, None, decoder);
+        assert!(project(None).unwrap_err().contains("position_colour"));
+        project(Some(POSITION_COLOUR)).unwrap();
+    }
+
+    #[test]
+    fn layout_bindings_and_array_strides_match_the_selected_entry() {
+        use crate::render::test_support::shader::SKIN_CENTRES;
+        let stride = |module: &naga::Module, slot| {
+            let (_, var) = module
+                .global_variables
+                .iter()
+                .find(|(_, var)| var.binding.as_ref().is_some_and(|b| b.binding == slot))
+                .unwrap();
+            let naga::TypeInner::Array { stride, .. } = module.types[var.ty].inner else {
+                panic!("expected array")
+            };
+            stride
+        };
+        let host = |entries: &[Entry]| {
+            let mut slots: Vec<_> = entries.iter().map(|entry| entry.0).collect();
+            slots.sort_unstable();
+            slots
+        };
+        for (source, flags, bindings, bytes) in [
+            (STATIC_ENTRY, "DRAW_TABLE", STATIC_PROJECT, 16),
+            (
+                include_str!("../../shaders/raster/compact.wesl"),
+                "DRAW_TABLE,POINT_RANGES,VIEW_BATCH",
+                PROJECT,
+                8,
+            ),
+        ] {
+            let module = validate(source, Some(flags)).unwrap();
+            assert_eq!(kernel_bindings(&module, "project"), host(bindings));
+            assert_eq!(stride(&module, 2), bytes);
+        }
+        let wrong = STATIC_ENTRY.replace("@binding(2)", "@binding(12)");
+        let module = validate(&wrong, Some("DRAW_TABLE")).unwrap();
+        assert_ne!(kernel_bindings(&module, "project"), host(STATIC_PROJECT));
+        for (flags, matrices) in [("VIEW_BATCH", 17), ("VIEW_BATCH,MATRIX32", 32)] {
+            let module = validate(SKIN_CENTRES, Some(flags)).unwrap();
+            assert_eq!(kernel_bindings(&module, "skin_centres"), [0, 1, 2, 3]);
+            assert_eq!(stride(&module, 0), 8);
+            assert_eq!(stride(&module, 1), 64 * matrices);
+        }
     }
 
     #[test]

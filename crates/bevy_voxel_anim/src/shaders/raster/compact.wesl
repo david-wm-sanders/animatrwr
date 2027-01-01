@@ -1,26 +1,8 @@
 // Flat bins for the isolated raster experiment. A record retains its original
 // zero-based rank, even when clipped. Only scatter order is nondeterministic.
 import bevy_voxel_anim::shaders::raster::footprint::{Draw, draw, sample_xy};
-import bevy_voxel_anim::shaders::raster::candidate::{Candidate, project_candidate};
-import bevy_voxel_anim::shaders::raster::footprint::square_at;
-
-// The static projector reads a 16-byte local position and linear RGBA8.
-// Both projectors hand identical records to the regional tile lists.
-@if(STATIC_POINTS)
-struct PositionColour {
-    position: vec3<f32>,
-    colour: u32,
-}
-@if(STATIC_POINTS)
-@group(0) @binding(2) var<storage, read> static_points: array<PositionColour>;
-
-@if(STATIC_POINTS)
-fn project_static(i: u32) -> Candidate {
-    let p = static_points[draw.point_start + i];
-    let b = square_at(draw.world_from_local * vec4<f32>(p.position, 1.0), 0u);
-    return Candidate(b.lo, b.hi, b.depth, p.colour);
-}
-
+import bevy_voxel_anim::shaders::raster::candidate::project_candidate;
+import bevy_voxel_anim::shaders::raster::footprint::Candidate;
 const TILE = 8u;
 const BLOCK = 256u;
 
@@ -95,8 +77,7 @@ fn project(@builtin(global_invocation_id) thread: vec3<u32>,
     @if(CULL)
     if (visibility[draw.phase >> 5u] & (1u << (draw.phase & 31u))) == 0u { return; }
     let id = draw.rank_start + layer * draw.count + point;
-    @if(STATIC_POINTS) let candidate = project_static(point);
-    @if(!STATIC_POINTS) let candidate = project_candidate(point, layer);
+    let candidate = project_candidate(point, layer);
     records[id] = candidate;
     @if(VIEW_BATCH) sources[id] = vec2<u32>(ranges[range_id].x, candidate.color);
 }

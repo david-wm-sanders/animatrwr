@@ -767,8 +767,9 @@ impl Layers {
 }
 
 pub(super) fn register(app: &mut App) {
+    let registry = Registry::load(app.world().resource::<AssetServer>());
     app.sub_app_mut(RenderApp)
-        .insert_resource(Registry::builtins())
+        .insert_resource(registry)
         .init_resource::<Requests>()
         .init_gpu_resource::<Views>()
         .init_gpu_resource::<fades::Pool>()

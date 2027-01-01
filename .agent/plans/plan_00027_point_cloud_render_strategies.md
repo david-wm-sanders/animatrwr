@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3E approved · 3F next
+**Status** — 3E approved · 3F ready for review
 
-**Handover** — [3E](#3e--register-typed-layouts) matched all 38 reference images on Vulkan and DX12 against 3C, 3D and the `c6423c6` cowboy control. Approved the private registry and shared stage cache. Next up is [3F](#3f--separate-decoding-and-deformation). Host shader registration and mixed-layout views remain open.
+**Handover** — [3F](#3f--separate-decoding-and-deformation) matched 38 reference images across Vulkan and DX12. Review the explicit WESL entry points before [3G](#3g--render-mixed-layouts) combines layouts in one view. Registration remains private.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -23,7 +23,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | Approved |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Both verified |
 | 3E | [Registration](#3e--register-typed-layouts) · [1 Contracts](#3e1--define-format-contracts) · [2 Registry](#3e2--register-layouts) · [3 Handles](#3e3--validate-typed-handles) · [4 Ultra](#3e4--select-ultra-pipelines) · [5 Parity](#3e5--verify-parity) · [6 Review](#3e6--review-the-boundary) | Approved |
-| 3F | [WESL](#3f--separate-decoding-and-deformation) | Pending |
+| 3F | [WESL](#3f--separate-decoding-and-deformation) | Ready for review |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
 | 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
@@ -858,9 +858,28 @@ trait PoseFormat {
 }
 ```
 
-- [ ] At registration, resolve the libraries and retain their shader handles. Start with explicit WESL entry points that import the selected functions. Rust selects a compatible entry point when specialising the pipeline. A module path alone cannot change a compiled import.
-- [ ] Reuse the packed decoder across 17- and 32-matrix layouts. Let `NoPose` select a static entry point with no skinning import or pose binding. Verify each combination against the existing fixtures below.
-- [ ] Test missing imports and incompatible bindings. Measure compile time and cached variants. Compare generated roots or a custom resolver only if built-in wrappers become difficult to maintain. Reserve a downstream `SurveyCloud` shader trial for a future extension.
+- [x] At registration, resolve the libraries and retain their shader handles. Start with explicit WESL entry points that import the selected functions. Rust selects a compatible entry point when specialising the pipeline. A module path alone cannot change a compiled import.
+- [x] Reuse the packed decoder across 17- and 32-matrix layouts. Let `NoPose` select a static entry point with no skinning import or pose binding. Verify each combination against the existing fixtures.
+- [x] Test missing imports and incompatible bindings. Measure compile time and cached variants. Compare generated roots or a custom resolver only if built-in wrappers become difficult to maintain. Reserve a downstream `SurveyCloud` shader trial for a future extension.
+
+#### 3F results · based on `638b897`
+
+The [registry](../../crates/bevy_voxel_anim/src/render/raster/registry.rs) keeps strong shader handles by embedded path. Both matrix layouts share the 8-byte decoder and posed projector. The static projector in `shaders/raster/project_static.wesl` imports only the 16-byte position and colour decoder and the common footprint module. Both projectors emit the same `Candidate` and owner records.
+
+`cargo test --locked -p bevy_voxel_anim --lib --test playback` passed 330 tests with 152 ignored. Adding `--features static-cloud,bevy/statically-linked-dxc` passed 331 with 153 ignored. Strict Clippy passed for both configurations and `cargo fmt --all --check` passed.
+
+The static entry compiled with both packed decoding and skinning absent. Removing its own decoder failed as expected. Naga reflection checked reachable bindings, detected a deliberately moved point binding, and confirmed 8/16-byte points and 1,088/2,048-byte poses.
+
+Repeated the 3E supervised fixtures under `target/typed-point-and-pose/638b897/3f/`. All 34 jobs exited and recovered. All 38 hashes matched across both APIs, including 12 arm captures, 18 static controls and eight cowboy views. The shared-stage check now waits for all pipelines to compile.
+
+| API | Vanilla compute | With Matrix32 | With static | Shared presentation | Queue to ready |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 10 | 11 | 12 | 2 | 664 ms |
+| DX12 | 10 | 11 | 12 | 2 | 457 ms |
+
+These single startup observations include Bevy updates, shader processing, driver work and 10 ms polling. Driver caches were uncontrolled. Use them only to confirm readiness. No frame-time comparison was made.
+
+**Recommendation** — Keep explicit entry points and the private allowlist through 3G. Matrix32 remains test-only and static input requires `static-cloud`. Downstream imports and arbitrary host layouts still need a separate trial.
 
 ### 3G — Render mixed layouts
 

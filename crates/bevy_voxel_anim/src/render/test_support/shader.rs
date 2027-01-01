@@ -19,11 +19,29 @@ pub(in crate::render) fn compile(
     feature: Option<&str>,
     decoder: Option<&str>,
 ) -> Result<String, String> {
+    compile_modules(
+        entry,
+        feature,
+        decoder,
+        Some(SKINNING),
+        Some(POSITION_COLOUR),
+    )
+}
+
+pub(in crate::render) const POSITION_COLOUR: &str =
+    include_str!("../../shaders/formats/position_colour.wesl");
+
+pub(in crate::render) fn compile_modules(
+    entry: &str,
+    feature: Option<&str>,
+    decoder: Option<&str>,
+    skinning: Option<&str>,
+    position: Option<&str>,
+) -> Result<String, String> {
     let mut resolver = VirtualResolver::new();
     let root: wesl::syntax::ModulePath = "bevy_voxel_anim::skin_centres".parse().unwrap();
     resolver.add_module(root.clone(), entry.into());
     for (path, source) in [
-        ("bevy_voxel_anim::shaders::animation::skinning", SKINNING),
         (
             "bevy_voxel_anim::shaders::common::colour",
             include_str!("../../shaders/common/colour.wesl"),
@@ -47,8 +65,17 @@ pub(in crate::render) fn compile(
     ] {
         resolver.add_module(path.parse().unwrap(), source.into());
     }
-    if let Some(source) = decoder {
-        resolver.add_module(DECODER_MODULE.parse().unwrap(), source.into());
+    for (path, module) in [
+        (DECODER_MODULE, decoder),
+        ("bevy_voxel_anim::shaders::animation::skinning", skinning),
+        (
+            "bevy_voxel_anim::shaders::formats::position_colour",
+            position,
+        ),
+    ] {
+        if let Some(source) = module {
+            resolver.add_module(path.parse().unwrap(), source.into());
+        }
     }
     // Match Bevy's package imports and conditional compilation rules.
     let mut options = CompileOptions {

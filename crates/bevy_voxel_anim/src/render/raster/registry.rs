@@ -1,18 +1,22 @@
 //! Immutable CPU-side layout contracts. Only registration and binding use Rust
 //! types. Ultra batches carry a small registry-local index across that boundary.
 use crate::{point_buffer::VoxelPoint8, point_pool::Lease};
-use bevy::prelude::Resource;
+use bevy::{
+    platform::collections::HashMap,
+    prelude::{AssetServer, Handle, Resource, Shader},
+};
 use std::{any::TypeId, marker::PhantomData};
 
 pub(super) trait PointFormat: bytemuck::Pod {
-    const INDEXED: bool;
+    const DECODE_MODULE: &'static str;
 }
 
 impl PointFormat for VoxelPoint8 {
-    const INDEXED: bool = true;
+    const DECODE_MODULE: &'static str = PACKED;
 }
 
 pub(super) trait PoseFormat {
+    const SKIN_MODULE: Option<&'static str>;
     const MATRICES: usize;
     fn accepts(self, required: u32) -> bool;
 }
@@ -26,6 +30,7 @@ pub(super) struct MatrixPose<const N: usize> {
 }
 
 impl<const N: usize> PoseFormat for MatrixPose<N> {
+    const SKIN_MODULE: Option<&'static str> = Some(DEFORM);
     const MATRICES: usize = N;
     fn accepts(self, required: u32) -> bool {
         let stride = size_of::<[bevy::prelude::Mat4; N]>() as u64;
@@ -44,6 +49,10 @@ pub(super) trait CloudLayout: 'static {
 
 pub(super) type Vanilla = (VoxelPoint8, MatrixPose<17>);
 const SKIN: &str = "embedded://bevy_voxel_anim/skin_centres.wesl";
+const PACKED: &str = "embedded://bevy_voxel_anim/shaders/formats/voxel8.wesl";
+const DEFORM: &str = "embedded://bevy_voxel_anim/shaders/animation/skinning.wesl";
+const POSITION: &str = "embedded://bevy_voxel_anim/shaders/formats/position_colour.wesl";
+const STATIC: &str = "embedded://bevy_voxel_anim/shaders/raster/project_static.wesl";
 const PROJECT: &str = "embedded://bevy_voxel_anim/shaders/raster/compact.wesl";
 
 impl CloudLayout for Vanilla {
@@ -65,23 +74,24 @@ impl CloudLayout for Extended {
 #[cfg(feature = "static-cloud")]
 mod fixed {
     use super::super::static_cloud::PositionColour;
-    use super::{CloudLayout, PROJECT, PointFormat, PoseFormat};
+    use super::{CloudLayout, POSITION, PointFormat, PoseFormat, STATIC};
 
     pub(crate) struct NoPose;
     impl PoseFormat for NoPose {
+        const SKIN_MODULE: Option<&'static str> = None;
         const MATRICES: usize = 0;
         fn accepts(self, required: u32) -> bool {
             required == 0
         }
     }
     impl PointFormat for PositionColour {
-        const INDEXED: bool = false;
+        const DECODE_MODULE: &'static str = POSITION;
     }
     pub(crate) type StaticCloud = (PositionColour, NoPose);
     impl CloudLayout for StaticCloud {
         type Point = PositionColour;
         type Pose = NoPose;
-        const SHADER: &'static str = PROJECT;
+        const SHADER: &'static str = STATIC;
     }
 }
 #[cfg(feature = "static-cloud")]
@@ -106,11 +116,17 @@ impl<L: CloudLayout> CloudHandle<L> {
 
 #[derive(Clone, Copy)]
 pub(super) struct Descriptor {
+    decoder: &'static str,
+    deformation: Option<&'static str>,
+    pub project: &'static str,
     pub skin: Option<(&'static str, &'static [&'static str])>,
 }
 
 impl Descriptor {
     pub const VANILLA: Self = Self {
+        decoder: PACKED,
+        deformation: Some(DEFORM),
+        project: PROJECT,
         skin: Some((SKIN, &["VIEW_BATCH"])),
     };
 }
@@ -129,12 +145,31 @@ pub(super) enum Error {
     Binding,
 }
 
-/// This trial accepts the two existing embedded entry modules only. 3F
-/// will address host-provided modules. Never load a speculative asset path.
+// An entry explicitly imports its libraries. A path cannot rewrite WESL imports.
+// Keep strong handles in the CPU registry across render-device recreation.
 #[derive(Resource, Default)]
-pub(super) struct Registry(Vec<(TypeId, Descriptor)>);
+pub(super) struct Registry {
+    entries: Vec<(TypeId, Descriptor)>,
+    libraries: HashMap<&'static str, Handle<Shader>>,
+}
 
 impl Registry {
+    pub fn load(server: &AssetServer) -> Self {
+        let mut registry = Self::builtins();
+        for (_, entry) in &registry.entries {
+            for path in [Some(entry.project), Some(entry.decoder), entry.deformation]
+                .into_iter()
+                .flatten()
+            {
+                registry
+                    .libraries
+                    .entry(path)
+                    .or_insert_with(|| server.load(path));
+            }
+        }
+        registry
+    }
+
     pub fn builtins() -> Self {
         let mut registry = Self::default();
         registry.install::<Vanilla>();
@@ -155,30 +190,48 @@ impl Registry {
         if self.get::<L>().is_some() {
             return Err(Error::Duplicate);
         }
+        let decoder = L::Point::DECODE_MODULE;
+        let deformation = L::Pose::SKIN_MODULE;
         let shader = L::SHADER;
-        if !matches!(shader, SKIN | PROJECT) {
-            return Err(Error::MissingShader(shader));
+        for path in [Some(decoder), deformation, Some(shader)]
+            .into_iter()
+            .flatten()
+        {
+            if !matches!(path, PACKED | POSITION | DEFORM | SKIN | STATIC) {
+                return Err(Error::MissingShader(path));
+            }
         }
-        let descriptor = match (
-            L::Point::INDEXED,
+        let contract = (
+            decoder,
             size_of::<L::Point>(),
+            deformation,
             L::Pose::MATRICES,
             shader,
-        ) {
-            (true, 8, 17, SKIN) => Descriptor::VANILLA,
-            (true, 8, 32, SKIN) => Descriptor {
+        );
+        let descriptor = match contract {
+            (PACKED, 8, Some(DEFORM), 17, SKIN) => Descriptor::VANILLA,
+            (PACKED, 8, Some(DEFORM), 32, SKIN) => Descriptor {
                 skin: Some((SKIN, &["VIEW_BATCH", "MATRIX32"])),
+                ..Descriptor::VANILLA
             },
-            (false, 16, 0, PROJECT) => Descriptor { skin: None },
+            (POSITION, 16, None, 0, STATIC) => Descriptor {
+                decoder,
+                deformation,
+                project: STATIC,
+                skin: None,
+            },
             _ => return Err(Error::Pair),
         };
-        u16::try_from(self.0.len()).map_err(|_| Error::Full)?;
-        self.0.push((TypeId::of::<L>(), descriptor));
+        u16::try_from(self.entries.len()).map_err(|_| Error::Full)?;
+        self.entries.push((TypeId::of::<L>(), descriptor));
         Ok(())
     }
 
     pub fn get<L: CloudLayout>(&self) -> Option<CloudHandle<L>> {
-        let index = self.0.iter().position(|(ty, _)| *ty == TypeId::of::<L>())?;
+        let index = self
+            .entries
+            .iter()
+            .position(|(ty, _)| *ty == TypeId::of::<L>())?;
         Some(CloudHandle(
             u16::try_from(index).ok().map(LayoutId)?,
             PhantomData,
@@ -186,7 +239,7 @@ impl Registry {
     }
 
     pub fn descriptor(&self, id: LayoutId) -> Descriptor {
-        self.0[usize::from(id.0)].1
+        self.entries[usize::from(id.0)].1
     }
 }
 

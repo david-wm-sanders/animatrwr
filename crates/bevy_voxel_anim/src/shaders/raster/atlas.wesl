@@ -3,7 +3,7 @@
 // covering the same screen pixel never share a header or a winner.
 import bevy_voxel_anim::shaders::raster::compact::{TILE, records, tile_header, ids, cursors, failed, rejected, keys, headers};
 import bevy_voxel_anim::shaders::raster::footprint::{draw, locations, sample_xy};
-import bevy_voxel_anim::shaders::raster::candidate::Candidate;
+import bevy_voxel_anim::shaders::raster::footprint::Candidate;
 
 struct Region {
     origin: vec2<u32>, // screen tiles, inclusive

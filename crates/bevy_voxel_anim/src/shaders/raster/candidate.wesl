@@ -1,14 +1,7 @@
-import bevy_voxel_anim::shaders::raster::footprint::{draw, project_square, Square};
+import bevy_voxel_anim::shaders::raster::footprint::{draw, project_square, Square, Candidate};
 import bevy_voxel_anim::shaders::formats::voxel8::{VoxelPoint8, voxel_position, voxel_bone};
 import bevy_voxel_anim::shaders::animation::skinning::skin_position;
 import bevy_voxel_anim::shaders::common::colour::{constraint_color, use_bone_color};
-
-struct Candidate {
-    lo: vec2<u32>,
-    hi: vec2<u32>,
-    depth: u32,
-    color: u32,
-}
 
 @group(0) @binding(2) var<storage, read> points: array<VoxelPoint8>;
 

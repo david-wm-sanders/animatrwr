@@ -1,7 +1,8 @@
 // A bin has one bit for every ordered point/layer in this test scene.
 // The dense mask bounds the worst case even when every square covers a tile.
 import bevy_voxel_anim::shaders::raster::footprint::{draw, sample_xy};
-import bevy_voxel_anim::shaders::raster::candidate::{Candidate, project_candidate};
+import bevy_voxel_anim::shaders::raster::candidate::project_candidate;
+import bevy_voxel_anim::shaders::raster::footprint::Candidate;
 
 const TILE = 8u;
 
