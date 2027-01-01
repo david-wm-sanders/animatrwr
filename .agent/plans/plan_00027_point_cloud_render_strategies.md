@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3B.3 verified · 3B.4 next
+**Status** — 3B.4 verified · 3B.5 next
 
-**Handover** — [3B.3](#3b3--retain-geometry-and-optional-poses) separates retained resources from borrowed inputs. Next, [3B.4](#3b4--test-validation-and-lifetimes) extends validation and lifetime coverage through reload and frozen capture. Keep static rendering for 3C. Stop at Review 3B after 3B.5.
+**Handover** — [3B.4](#3b4--test-validation-and-lifetimes) verified page validation, reuse and frozen capture ownership. Next, [3B.5](#3b5--verify-renderer-parity) compares renderer output and upload behaviour against `5007676`. Stop at Review 3B before static rendering in 3C.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -20,7 +20,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
 | 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
-| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | 3B.4 next · Review after 3B.5 |
+| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | 3B.5 next · Review after 3B.5 |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Pending |
 | 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
@@ -608,8 +608,14 @@ The [extraction tests](../../crates/bevy_voxel_anim/src/render/extract/tests.rs)
 
 #### 3B.4 — Test validation and lifetimes
 
-- [ ] Check format, alignment, range arithmetic, point counts and bone indices at upload or binding. Classify source opacity before quantisation. Test invalid bounds, mismatched layouts, missing pages and out-of-range slots with typed errors. Reuse validated metadata during extraction without rescanning source points.
-- [ ] Cover temporary invisibility, removal, slot and offset reuse, buffer growth, reload and a frozen capture surviving its source. Check that static descriptions need no pose and malformed animated inputs cannot reuse stale bindings.
+- [x] Check format, alignment, range arithmetic, point counts and bone indices at upload or binding. Classify source opacity before quantisation. Test invalid bounds, mismatched layouts, missing pages and out-of-range slots with typed errors. Reuse validated metadata during extraction without rescanning source points.
+- [x] Cover temporary invisibility, removal, slot and offset reuse, buffer growth, reload and a frozen capture surviving its source. Check that static descriptions need no pose and malformed animated inputs cannot reuse stale bindings.
+
+**3B.4 results · working tree over `fa89f5f`.** [CloudInput](../../crates/bevy_voxel_anim/src/render/input.rs) checks the point page stride and exclusive range end, finite transform, pose alignment, capacity and initialised rows. A fallible cast prevents malformed pose bytes from panicking during extraction. Existing upload checks validate bones and classify opacity before packing. The checks establish byte compatibility only. Future formats with identical strides still need explicit layout identity.
+
+[Extraction tests](../../crates/bevy_voxel_anim/src/render/extract/tests.rs) verified that corrupting either page clears the draw and instance row and repairing it restores both. [Playback](../../crates/bevy_voxel_anim/tests/playback.rs) spawned a frozen draw after reload, source removal and eviction, checked its original allocation and independent pose, then verified buffer release. Existing tests covered visibility, reused slots, invalid bones and bounds.
+
+`cargo fmt --all --check` and `cargo clippy --locked -p bevy_voxel_anim --lib --tests -- -D warnings` passed. `cargo test --locked -p bevy_voxel_anim --lib --test playback` passed 309 library and 15 integration tests, with 148 ignored. The separate `gpu_growth_reuse_and_device_recreation` run with `--ignored --test-threads=1` passed.
 
 #### 3B.5 — Verify renderer parity
 

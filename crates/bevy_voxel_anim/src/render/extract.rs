@@ -54,7 +54,7 @@ pub(super) fn extract_billboards(
                 world_from_local: world,
                 appearance: &appearance,
             };
-            if let Some(instance) = input.gpu_row(&assets) {
+            if let Ok(instance) = input.gpu_row(&assets) {
                 if visible.get() {
                     match BillboardBuffers::try_from(input.retain()) {
                         Ok(draw) => {

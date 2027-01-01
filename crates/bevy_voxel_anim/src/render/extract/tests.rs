@@ -105,6 +105,30 @@ fn outline_settings_only_affect_live_draws() {
 }
 
 #[test]
+fn malformed_pages_clear_draw_and_row_until_repaired() {
+    let (mut render, entity, source) = extracted_draw();
+    let buffers = render.get::<BillboardBuffers>(entity).unwrap().clone();
+    for id in [buffers.poses.id(), buffers.points.id()] {
+        let resize = |render: &mut World, size| {
+            let mut main = render.resource_mut::<MainWorld>();
+            let mut pages = main.resource_mut::<Assets<ShaderBuffer>>();
+            let mut page = pages.get_mut(id).unwrap();
+            let previous = page.buffer_size();
+            page.resize(size);
+            previous
+        };
+        let original = resize(&mut render, 1);
+        check_extraction(&mut render, entity, false, false);
+        resize(&mut render, original);
+        check_extraction(&mut render, entity, true, true);
+    }
+    render.resource_mut::<MainWorld>().despawn(source);
+    // Render-world entity removal is handled separately by Bevy's sync system.
+    render.despawn(entity);
+    check_extraction(&mut render, entity, false, false);
+}
+
+#[test]
 fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
     let (mut render, entity, source) = extracted_draw();
     let bindings = render.get::<BillboardBuffers>(entity).unwrap().clone();

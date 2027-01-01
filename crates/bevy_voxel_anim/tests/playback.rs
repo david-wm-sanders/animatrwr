@@ -780,11 +780,44 @@ fn model_events_evict_only_the_affected_geometry() {
             .resource::<Assets<ShaderBuffer>>()
             .contains(snapshot.points())
     );
-    drop(snapshot);
+    check_frozen_after_eviction(&mut app, snapshot).expect("missing frozen draw");
+}
+
+fn check_frozen_after_eviction(
+    app: &mut App,
+    snapshot: bevy_voxel_anim::VoxelSnapshot,
+) -> Option<()> {
+    let original = snapshot.point_count();
+    let offset = snapshot.allocation().point_offset();
+    let page = snapshot.points();
+    let frozen = snapshot.spawn_frozen(&mut app.world_mut().commands(), default());
+    app.world_mut().flush();
+    app.update();
+    let bindings = app.world().get::<BillboardBuffers>(frozen)?;
+    assert_eq!(bindings.points.id(), page);
+    assert_eq!(bindings.points.point_offset(), offset);
+    assert_eq!(bindings.points.point_count(), original);
+    assert_eq!(
+        app.world()
+            .get::<bevy::mesh::MeshTag>(frozen)
+            .map(|tag| tag.value),
+        Some(0)
+    );
+    let pages = app.world().resource::<Assets<ShaderBuffer>>();
+    assert!(pages.contains(page));
+    assert_eq!(
+        pages
+            .get(&bindings.poses)
+            .and_then(ShaderBuffer::cast_slice::<Mat4>)
+            .map(<[Mat4]>::len),
+        Some(bevy_rwr_assets::MAX_BONES)
+    );
+    app.world_mut().despawn(frozen);
     for _ in 0..5 {
         app.update();
     }
     assert!(app.world().resource::<Assets<ShaderBuffer>>().is_empty());
+    Some(())
 }
 
 #[test]
