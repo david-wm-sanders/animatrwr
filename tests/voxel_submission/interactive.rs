@@ -1,8 +1,25 @@
 //! Same viewer as F12, driving a deterministic camera instead of window input.
 use super::*;
 use animatrwr::plugins::viewer::ViewerStartup;
+use bevy_rwr_assets::VoxelModelAsset;
 use bevy_voxel_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading};
-use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences, VoxelRenderStatus};
+use bevy_voxel_anim::{
+    VoxelFallback, VoxelPath, VoxelRenderPreferences, VoxelRenderStatus, VoxelStandardCamera,
+};
+
+fn points(catalog: &LoadedCatalog, models: &Assets<VoxelModelAsset>) -> (u32, u32) {
+    let count =
+        |h: &Handle<VoxelModelAsset>| u32::try_from(models.get(h).unwrap().point_count).unwrap();
+    let (_, cowboy) = catalog
+        .models
+        .iter()
+        .find(|(name, _)| name == "soldier_cowboy_pink")
+        .unwrap();
+    (
+        count(cowboy),
+        catalog.models.iter().map(|(_, h)| count(h)).sum(),
+    )
+}
 
 #[test]
 #[ignore = "requires Vulkan or DX12 indirect draws and the vanilla catalogue"]
@@ -84,6 +101,8 @@ fn playing_partial_grid_keeps_refreshing_visibility_counts() {
     let mut missing = 0;
     let observe = move |mut camera: Single<(Entity, &mut Transform), With<Camera3d>>,
                         status: Res<VoxelRenderStatus>,
+                        catalog: Res<LoadedCatalog>,
+                        models: Res<Assets<VoxelModelAsset>>,
                         live: Res<VisibilityDiagnostics>,
                         phase: Option<ResMut<Phase>>,
                         mut grid: MessageWriter<ToggleGrid>,
@@ -113,14 +132,21 @@ fn playing_partial_grid_keeps_refreshing_visibility_counts() {
             status.standard(camera.0),
             "expected single-layer Standard draws"
         );
-        assert!(report.matches_request() && (2..266).contains(&report.compacted));
+        assert!(
+            report.matches_request()
+                && (2..catalog.models.len()).contains(&report.expected)
+                && report.compacted == report.indirect
+                && report.indirect > 0
+        );
         sizes.insert(report.compacted);
         if let VisibilityReading::Sample {
             retained,
             submitted,
         } = live.reading
         {
-            assert!(0 < retained && retained <= submitted && submitted < 562_442);
+            assert!(
+                0 < retained && retained <= submitted && submitted < points(&catalog, &models).1
+            );
             readings.insert((retained, submitted));
         } else {
             missing += 1;
@@ -150,6 +176,16 @@ fn render(request: VoxelRenderPreferences, paused: bool) -> Vec<Vec<u8>> {
         SHOTS
     };
     let mut app = viewer(request, paused);
+    // Medium uses Classic. Exercise the same two layers on High for this comparison.
+    // Standard has its own full-draw control in the renderer tests.
+    app.add_systems(
+        Last,
+        |mut commands: Commands, cams: Query<Entity, With<VoxelStandardCamera>>| {
+            for cam in &cams {
+                commands.entity(cam).remove::<VoxelStandardCamera>();
+            }
+        },
+    );
     if !paused {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             Duration::from_millis(16),
@@ -183,6 +219,33 @@ fn synchronise_playback(sequence: Res<Sequence>, mut players: Query<&mut Animati
     }
 }
 
+fn check_reading(
+    i: usize,
+    reading: VisibilityReading,
+    catalog: &LoadedCatalog,
+    models: &Assets<VoxelModelAsset>,
+    partial: bool,
+) {
+    let (cowboy, total) = points(catalog, models);
+    let valid = match reading {
+        VisibilityReading::Bypassed => i == 4,
+        VisibilityReading::Sample {
+            submitted,
+            retained,
+        } if i != 4 => {
+            assert!(retained > 0 && retained <= submitted);
+            match i {
+                5 => submitted == total,
+                // Both the closer camera and portrait aspect cull characters.
+                6 | 8 => partial && submitted > cowboy && submitted < total,
+                _ => submitted == cowboy,
+            }
+        }
+        _ => false,
+    };
+    assert!(valid, "unexpected live visibility at shot {i}: {reading:?}");
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Drive the camera and check both render reports for each capture"
@@ -191,6 +254,8 @@ fn drive(
     mut commands: Commands,
     mut sequence: ResMut<Sequence>,
     loading: Res<CatalogLoading>,
+    catalog: Res<LoadedCatalog>,
+    models: Res<Assets<VoxelModelAsset>>,
     mut images: ResMut<Assets<Image>>,
     camera: Single<
         (
@@ -271,33 +336,21 @@ fn drive(
                 sequence.wait = Some(0);
                 return;
             }
-            let valid = match settings.reading {
-                VisibilityReading::Bypassed => i == 4,
-                VisibilityReading::Sample {
-                    submitted,
-                    retained,
-                } if i != 4 => {
-                    assert!(retained > 0 && retained <= submitted);
-                    match i {
-                        5 => submitted == 562_442,
-                        // Both the closer camera and portrait aspect cull characters.
-                        6 | 8 => {
-                            status.view(id).is_some_and(|r| r.expected < 266)
-                                && submitted > 1923
-                                && submitted < 562_442
-                        }
-                        _ => submitted == 1923,
-                    }
-                }
-                _ => false,
-            };
-            assert!(
-                valid,
-                "unexpected live visibility at shot {i}: {:?}",
-                settings.reading
+            check_reading(
+                i,
+                settings.reading,
+                &catalog,
+                &models,
+                status
+                    .view(id)
+                    .is_some_and(|r| r.expected < catalog.models.len()),
             );
         }
         let report = status.view(id);
+        assert!(
+            !status.standard(id),
+            "Classic comparison must draw both layers"
+        );
         let compact = *request == VoxelRenderPreferences::compacted() && i != 4;
         assert!(
             report.is_some_and(|r| r.matches_request()

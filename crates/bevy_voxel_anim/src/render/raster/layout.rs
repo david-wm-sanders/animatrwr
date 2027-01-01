@@ -21,6 +21,7 @@ pub(super) struct Layout {
     pub jobs: u32,
     pub ranges: u32,
     pub blocks: u32,
+    pub group_limit: u32,
     pub skin_groups: UVec3,
     pub projection_groups: UVec3,
     pub bin_groups: UVec3,
@@ -99,6 +100,7 @@ impl Layout {
             jobs,
             ranges,
             blocks,
+            group_limit: limit,
             skin_groups: linear_dispatch(jobs, limit)?,
             projection_groups: linear_dispatch(ranges, limit)?,
             // Count and scatter traverse the dense ranks across all actors.

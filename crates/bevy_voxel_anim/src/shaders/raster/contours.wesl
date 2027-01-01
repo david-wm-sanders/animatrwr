@@ -316,12 +316,19 @@ fn foreground_ink(centre: i32, wall: f32, base: Painted, lane: u32) -> Painted {
 
 @compute @workgroup_size(16, 16)
 fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
+            @if(VIEW_BATCH && !COMPACT) @builtin(num_workgroups) grid: vec3<u32>,
             @builtin(local_invocation_id) local: vec3<u32>,
             @builtin(local_invocation_index) thread: u32) {
     // Keep full-view coordinates for halo reads and empty-block checks.
     // Only store_sample translates into an actor-local output page.
     let size = window.rect.zw;
     var group = vec3<u32>(dispatched.xy + window.rect.xy, dispatched.z);
+    // Dense Standard windows pack the sample into the low two X bits. Decode
+    // before checking the block's bins, so all four groups test the same halo.
+    @if(VIEW_BATCH && !COMPACT) if grid.z == 1u {
+        let block = vec2<u32>(dispatched.x / 4u, dispatched.y);
+        group = vec3<u32>(block + window.rect.xy, dispatched.x % 4u);
+    }
     @if(COMPACT) {
         let entry = active_blocks[dispatched.x];
         group = vec3<u32>(entry.y & 65535u, entry.y >> 16u, entry.x*4u + dispatched.y);

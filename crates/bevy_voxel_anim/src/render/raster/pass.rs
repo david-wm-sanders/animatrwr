@@ -6,7 +6,7 @@ use super::{
     layout::{CHUNK, Reservation},
     pipelines::{Entry, Ready, Slot},
 };
-use crate::render::standard::ViewColour;
+use crate::render::standard::{ViewColour, contour_groups};
 use bevy::{
     platform::collections::HashMap,
     prelude::*,
@@ -183,7 +183,10 @@ impl CameraPass {
             0,
             bytemuck::bytes_of(&shade),
         );
-        self.ready.set_surface_extents(tiles.size(), rect.size());
+        self.ready.set_surface_extents(
+            tiles.size(),
+            contour_groups(rect.size(), self.reservation.layout.group_limit),
+        );
         // Snapshot and presentation uniforms still describe the full viewport.
         // Exclude stale pixels left by earlier surfaces from the solo blend.
         self.scissor = URect {

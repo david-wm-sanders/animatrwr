@@ -5585,7 +5585,7 @@ The [threading investigation](#bevy-threading-overhead) is deferred and no longe
 
 **Review method.** Compared the recorded results with the merged CLI, app budget and capacity policy. `git diff 5282142 e1b9ba5 -- crates/bevy_voxel_anim src Cargo.toml Cargo.lock` was empty. The research tip is tagged `renderer-research-5282142`. No new GPU timings or image captures were taken.
 
-**Next** — Continue with [Plan 46](plan_00046_enhanced_outlines.md#stage-1--recover-the-visual-reference), then revisit [High visibility](../plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) before the reusable renderer fixtures.
+**Next** — Continue with [Plan 46](plan_00046_enhanced_outlines.md#stage-1--recover-the-visual-reference), then revisit [High visibility](../plan_00034_voxel_visibility_optimisation.md#stage-3--match-visibility-to-the-draw) before the reusable renderer fixtures.
 
 ## Research references
 

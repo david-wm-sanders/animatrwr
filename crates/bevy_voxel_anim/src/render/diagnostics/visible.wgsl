@@ -8,6 +8,9 @@
 override VISIBILITY_CUTOFF_PX: f32;
 const MAX_EDGE_PX = 127.0;
 override COUNT_WORK: bool = false;
+// Standard contours are generated after drawing. Only Classic's second
+// billboard can contribute coverage or occlude another body here.
+override LAYERS: u32 = 2u;
 
 // Match visibility::COUNTERS. Reduce per-invocation totals before touching
 // global counters. Reject overflowing measurements instead of wrapping silently.
@@ -28,10 +31,10 @@ fn retain(job: Job, point: u32) {
 
 @compute @workgroup_size(128)
 fn visible(@builtin(global_invocation_id) id: vec3<u32>) {
-    let job = jobs[id.y >> 1u];
+    let job = jobs[id.y / LAYERS];
     let point = id.x;
     if point >= job.count { return; }
-    let layer = id.y & 1u;
+    let layer = id.y % LAYERS;
     let inset = cam.pass_id == 0u;
     if COUNT_WORK && inset && point == 0u && layer == 0u { count(0u, job.count); }
     let ch = characters[job.slot];
@@ -91,7 +94,7 @@ fn visible(@builtin(global_invocation_id) id: vec3<u32>) {
                     let upper = edge(tl, tr, pos) && edge(tr, br, pos) && edge(br, tl, pos);
                     if lower || upper { atomicMax(&scratch[first + lane], z); }
                 } else if z + 4u >= atomicLoad(&scratch[first + lane]) {
-                    // One surviving sample on either layer retains the point.
+                    // One surviving sample on any drawn layer retains the point.
                     if COUNT_WORK {
                         count(8u, visits);
                         count(9u + layer, 1u);

@@ -117,14 +117,14 @@ pub(super) struct Ready {
 }
 
 impl Ready {
-    pub fn set_surface_extents(&mut self, tiles: UVec2, pixels: UVec2) {
+    pub fn set_surface_extents(&mut self, tiles: UVec2, contour_groups: UVec3) {
         let [.., (_, shade, shade_groups), (_, ink, ink_groups)] = self.stages.as_mut_slice()
         else {
             unreachable!("Ultra finishes with shading and contours");
         };
         debug_assert!(shade[0].1 == Slot::ShadeRect && ink[0].1 == Slot::ContourRect);
         *shade_groups = tiles.extend(1);
-        *ink_groups = pixels.map(|n| n.div_ceil(16)).extend(4);
+        *ink_groups = contour_groups;
     }
 }
 
@@ -369,7 +369,7 @@ impl Pipelines {
             "contours",
             &["RINGS", "REJECT_EMPTY", "SINGLE_VIEW", "VIEW_BATCH"],
             CONTOUR,
-            |l| l.tiles.map(|n| n.div_ceil(2)).extend(4),
+            |l| crate::render::standard::contour_groups(l.tiles * 8, l.group_limit),
         );
         camera
     }

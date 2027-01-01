@@ -50,11 +50,25 @@ Use this workflow when an experiment also needs evidence of rendering correctnes
 3. Compare B with the manifest. On a match, skip rebuilding A for image checks. On a difference, check the inventory and settings first. Use the [viewer regression checks](../photographrwr/SKILL.md#viewer-regression-checks) for pixels and the [visibility comparator](../../../tools/voxel-visibility/compare.py) for counters and slot mappings.
 4. Record the manifest and comparison paths, matched cases, exceptions and conclusion in the plan. Keep timing CSVs, logs and run settings separately. [Archive independent captures](../smart-cargo-target-dir-cleaning-strategy/references/captures.md#archive-and-restore-captures) when the original files matter.
 
+## Reuse measured VRAM peaks
+
+For repeat workloads, especially with Liftoff, Factorio or Running With Rifles open, size the **additional** allocation from comparable successful runs before asking the user to close a game. The supervisor already counts the game in current adapter use. Never subtract its memory or relax the 85% stop, free reserve (at least 2 GiB), recovery checks or resize allowance. A busy GPU can still distort timings. Use idle runs for performance decisions.
+
+1. Match the adapter, driver, backend, renderer, roster, camera sweep, resolution, MSAA, pacing and readback behaviour. Verify the requested route ran. Include both variants and the heaviest stop. Keep captures separate from timing. For new workloads or changing allocations start from the resource estimate and a small supervised pilot.
+2. Select at least two complete reports from accepted runs. The [read-only estimator](estimate_peak.py) checks completion, boundaries, recovery, adapter, driver, backend and pacing. Check workload equivalence yourself. Use explicit run patterns when a series contains rejected attempts.
+
+```powershell
+python -B .agent/skills/benchmark-lab-bench/estimate_peak.py $previousSeries 'attempt-*/result.json'
+```
+
+3. Take the largest `peak_used_mib - idle_adapter.used`, add the larger of 50% or 512 MiB, then round up to 256 MiB. This margin is a starting estimate for sampled board readings. Use the higher of that result and the known allocation requirement. Budget additional simultaneous resize copies separately. If another process released memory during sampling or evidence is missing, use the conservative resource estimate.
+4. Record the reports, maximum growth and chosen budget in the plan. Keep the same budget for both sides. A new estimate requires a fresh series. If admission still fails, inspect the stop and wait for headroom.
+
 ## Run matched comparisons
 
 Use PowerShell, Python 3.11+ (`python` or `python3`), a current instrumented release and NVIDIA's `nvidia-smi` on PATH. Run from the repository root. Vulkan is the default. Select `-Backend dx12` in a separate series. On multi-GPU systems, use `nvidia-smi -L` and `-GpuUuid` to select the monitor. The renderer must independently match that board. Stop if telemetry is unavailable or ambiguous.
 
-**Budget first.** Estimate the largest additional allocation across both variants (`-PeakMiB`) and any extra overlap while replacing resources (`-ResizeMiB`, explicitly zero if none). Use [the qualified Low full-grid example](../../plans/archive/plan_00036_gpu_benchmark_harness.md#4d-serial-pilot--a95eb04) below only for a comparable workload. For new workloads, estimate memory and qualify one small case before a series. Never lower an estimate just to pass admission.
+**Budget first.** [Reuse measured VRAM peaks](#reuse-measured-vram-peaks) for `-PeakMiB` and estimate overlap while replacing resources (`-ResizeMiB`, explicitly zero if none). Use [the qualified Low full-grid example](../../plans/archive/plan_00036_gpu_benchmark_harness.md#4d-serial-pilot--a95eb04) below only for a comparable workload. Never lower an estimate just to pass admission.
 
 ```powershell
 $compare = '.\scripts\Compare-LabBench.ps1'

@@ -22,10 +22,6 @@ pub struct Job {
     pub mask_start: u32,
 }
 
-pub fn pipeline(device: &RenderDevice) -> ComputePipeline {
-    layer_pipeline(device, 2)
-}
-
 pub(crate) fn layer_pipeline(device: &RenderDevice, layers: u32) -> ComputePipeline {
     let source = concat!(include_str!("job.wgsl"), "\n", include_str!("compact.wgsl"));
     let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {

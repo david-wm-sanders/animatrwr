@@ -1,5 +1,6 @@
 //! Hardware writes multisampled integer attachments. Contour generation
 //! and presentation use the same tile order and shader as the compute camera.
+use crate::render::standard::contour_groups;
 use bevy::render::render_resource::binding_types::{
     storage_buffer, storage_buffer_read_only, texture_2d_multisampled,
     texture_depth_2d_multisampled, uniform_buffer,
@@ -135,6 +136,11 @@ fn storage(device: &RenderDevice, size: u64) -> Buffer {
     })
 }
 impl Scratch {
+    #[cfg(test)]
+    pub(super) fn samples(&self) -> (UVec2, [&TextureView; 3]) {
+        (self.size, [&self.owner, &self.colour, &self.depth])
+    }
+
     pub fn new(device: &RenderDevice, size: UVec2) -> Self {
         let attachment = |format| {
             device
@@ -239,10 +245,12 @@ impl Scratch {
         private: Option<usize>,
         output: &Buffer,
     ) {
-        let (params, size) = private.map_or((&self.rect, self.size), |i| {
+        let (params, size) = if let Some(i) = private {
             let window = &self.private[i];
             (&window.params, window.rect.size())
-        });
+        } else {
+            (&self.rect, self.size)
+        };
         let filter = &ready.filter;
         let group = device.create_bind_group(
             "Filter Standard",
@@ -266,7 +274,8 @@ impl Scratch {
                 });
             pass.set_pipeline(filter);
             pass.set_bind_group(0, &*group, &[]);
-            pass.dispatch_workgroups(size.x.div_ceil(16), size.y.div_ceil(16), 4);
+            let groups = contour_groups(size, device.limits().max_compute_workgroups_per_dimension);
+            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
         }
     }
     pub fn present(

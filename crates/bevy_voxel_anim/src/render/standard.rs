@@ -40,6 +40,27 @@ pub(super) fn contour_params(rect: URect, size: UVec2) -> UVec4 {
     UVec4::new(rect.min.x / 16, rect.min.y / 16, size.x, size.y)
 }
 
+/// Keep a block's four MSAA samples adjacent along X for dense Standard
+/// windows. The shader recognises the original planar layout by its four
+/// Z slices when the wider dispatch would exceed the device limit.
+pub(super) fn contour_groups(pixels: UVec2, limit: u32) -> UVec3 {
+    let blocks = pixels.map(|n| n.div_ceil(16));
+    if blocks.x * 4 <= limit {
+        UVec3::new(blocks.x * 4, blocks.y, 1)
+    } else {
+        blocks.extend(4)
+    }
+}
+
+#[test]
+fn contour_dispatch_uses_the_window_width_and_respects_the_device_limit() {
+    let groups = |width| contour_groups(UVec2::new(width, 17), 12);
+    assert_eq!(groups(1), UVec3::new(4, 2, 1));
+    assert_eq!(groups(47), UVec3::new(12, 2, 1));
+    assert_eq!(groups(48), UVec3::new(12, 2, 1));
+    assert_eq!(groups(49), UVec3::new(4, 2, 4));
+}
+
 #[test]
 fn private_windows_cover_complete_tiles_up_to_the_view_edge() {
     let size = UVec2::new(333, 195);

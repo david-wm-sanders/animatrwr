@@ -1,4 +1,5 @@
 //! A headless, deterministic 4× MSAA comparison. See README.md for the complete matrix.
+mod fixture;
 mod metrics;
 
 use animatrwr::{
@@ -23,7 +24,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const GRID: usize = 266;
 const WARMUP: u32 = 40;
 
 #[derive(Resource, Parser)]
@@ -63,9 +63,9 @@ enum Scene {
 }
 
 impl Scene {
-    fn count(self) -> usize {
+    fn count(self, grid: usize) -> usize {
         match self {
-            Self::Full | Self::Partial => GRID,
+            Self::Full | Self::Partial => grid,
             Self::Controls => 2,
             _ => 1,
         }
@@ -112,6 +112,8 @@ impl Scene {
 #[derive(Resource, Default)]
 struct Run {
     ready: bool,
+    models: usize,
+    points: usize,
     wait: u32,
     tick: u16,
     other: Option<Entity>,
@@ -145,7 +147,10 @@ fn init(
     mut state: ResMut<Run>,
     opts: Res<Options>,
     (loading, catalog): (Res<CatalogLoading>, Res<LoadedCatalog>),
-    models: Res<Assets<VoxelModelAsset>>,
+    (models, clips): (
+        Res<Assets<VoxelModelAsset>>,
+        Res<Assets<VoxelAnimationAsset>>,
+    ),
     mut players: Query<(&VoxelModelRef, &AnimationSet, &mut AnimationPlayer)>,
     mut grid: MessageWriter<ToggleGrid>,
 ) -> Result {
@@ -158,14 +163,10 @@ fn init(
     let Some((name, _)) = catalog.models.iter().find(|(_, h)| h == &model.0) else {
         return Err("missing vanilla model".into());
     };
-    if catalog.models.len() != GRID
-        || name != "soldier_agent_female"
-        || models.get(&model.0).map(|m| m.point_count) != Some(2009)
-    {
-        return Err(
-            "the reference requires 266 vanilla models and soldier_agent_female with 2,009 voxels"
-                .into(),
-        );
+    state.models = catalog.models.len();
+    state.points = fixture::record(&opts.output.join("fixture.tsv"), &catalog, &models, &clips)?;
+    if name != "soldier_agent_female" || models.get(&model.0).map(|m| m.point_count) != Some(2009) {
+        return Err("the reference requires soldier_agent_female with 2,009 voxels".into());
     }
     player.playing = false;
     player.time = 0.35;
@@ -210,7 +211,7 @@ fn frame(
     mut exit: MessageWriter<AppExit>,
 ) -> Result {
     let scene = opts.scene;
-    if !state.ready || players.iter().len() != scene.count() {
+    if !state.ready || players.iter().len() != scene.count(state.models) {
         return Ok(());
     }
     if let Some(label) = &state.pending {
@@ -218,14 +219,20 @@ fn frame(
             return Ok(());
         };
         let expected = match scene {
-            Scene::Partial => result.draws.len(),
+            Scene::Partial => {
+                assert!((2..state.models).contains(&result.draws.len()));
+                result.draws.len()
+            }
             Scene::Controls if state.tick == 4 => 0,
             Scene::Controls if matches!(state.tick, 0 | 3 | 5) => 1,
-            _ => scene.count(),
+            _ => scene.count(state.models),
         };
         assert_eq!(result.draws.len(), expected);
         if scene == Scene::Full {
-            assert_eq!(result.draws.iter().map(|d| d.points).sum::<u32>(), 562_442);
+            assert_eq!(
+                result.draws.iter().map(|d| d.points).sum::<u32>() as usize,
+                state.points
+            );
         }
         assert_eq!(result.redraw.is_some(), opts.redraw);
         metrics::save(

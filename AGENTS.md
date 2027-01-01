@@ -6,8 +6,8 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| 1 · Voxel visibility | [00034 · Stage 3](.agent/plans/plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) · Revisit the two-footprint test for High. |
-| 2 · Reusable renderer | [00027 · Stage 3](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats) · Prove static and animated non-RWR inputs before considering extraction. |
+| Conditional · Voxel visibility | [00034 · Stage 3H](.agent/plans/plan_00034_voxel_visibility_optimisation.md#3h--compare-tile-local-sample-planes) · Revisit sample storage only if profiling warrants it. |
+| Later · Reusable renderer | [00027 · Stage 3](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats) · Prove static and animated non-RWR inputs before considering extraction. |
 
 Follow the user's current request. Check the handover and review log against the working tree.
 

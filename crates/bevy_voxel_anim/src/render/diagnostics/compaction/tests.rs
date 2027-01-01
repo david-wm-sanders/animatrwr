@@ -8,7 +8,7 @@ use crate::point_pool::tests::{new_device, read_buffer};
 fn compact_points_and_commands_across_batches_and_views() {
     let gpu = new_device();
     let device = &gpu.0;
-    let pipeline = pipeline(device);
+    let pipeline = layer_pipeline(device, 2);
     let mut capacity = 1;
     let mut words = 3;
     let mut jobs = Vec::new();

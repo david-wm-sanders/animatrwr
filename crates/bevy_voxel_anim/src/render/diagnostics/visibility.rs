@@ -26,7 +26,31 @@ pub struct VisibilitySweep {
     pub count_work: bool,
 }
 
-pub fn pipeline(device: &RenderDevice, cutoff_px: f64, count_work: bool) -> ComputePipeline {
+// The dispatch, shader row decoding, indirect instance count and delayed
+// readback must all describe the same layers for this view.
+pub struct Kernels {
+    visible: ComputePipeline,
+    pub scan: ComputePipeline,
+    pub layers: u32,
+}
+
+impl Kernels {
+    pub fn new(device: &RenderDevice, cutoff_px: f64, count_work: bool, layers: u32) -> Self {
+        assert!(matches!(layers, 1 | 2));
+        Self {
+            visible: pipeline(device, cutoff_px, count_work, layers),
+            scan: super::compaction::layer_pipeline(device, layers),
+            layers,
+        }
+    }
+}
+
+fn pipeline(
+    device: &RenderDevice,
+    cutoff_px: f64,
+    count_work: bool,
+    layers: u32,
+) -> ComputePipeline {
     let source = concat!(
         include_str!("job.wgsl"),
         "\n",
@@ -47,6 +71,7 @@ pub fn pipeline(device: &RenderDevice, cutoff_px: f64, count_work: bool) -> Comp
             constants: &[
                 ("VISIBILITY_CUTOFF_PX", cutoff_px),
                 ("COUNT_WORK", f64::from(count_work)),
+                ("LAYERS", f64::from(layers)),
             ],
             ..default()
         },
@@ -85,8 +110,7 @@ pub struct Dispatch<'a> {
 impl Dispatch<'_> {
     pub fn record_compacted(
         &self,
-        visible: &ComputePipeline,
-        scan: &ComputePipeline,
+        kernels: &Kernels,
         jobs: &[Job],
         recorder: Option<&DiagnosticsRecorder>,
     ) -> CommandEncoder {
@@ -94,10 +118,10 @@ impl Dispatch<'_> {
         let clear = recorder.time_span(&mut enc, "voxel_clear");
         enc.clear_buffer(self.scratch, 0, None);
         clear.end(&mut enc);
-        self.record(&mut enc, visible, jobs, recorder);
+        self.record(&mut enc, kernels, jobs, recorder);
         let scan_time = recorder.time_span(&mut enc, "voxel_scan");
         self.compact
-            .dispatch(self.device, &mut enc, scan, self.scratch);
+            .dispatch(self.device, &mut enc, &kernels.scan, self.scratch);
         scan_time.end(&mut enc);
         enc
     }
@@ -105,11 +129,11 @@ impl Dispatch<'_> {
     pub fn record(
         &self,
         enc: &mut CommandEncoder,
-        kernel: &ComputePipeline,
+        kernels: &Kernels,
         jobs: &[Job],
         recorder: Option<&DiagnosticsRecorder>,
     ) {
-        let layout = BindGroupLayout::from(kernel.get_bind_group_layout(0));
+        let layout = BindGroupLayout::from(kernels.visible.get_bind_group_layout(0));
         let groups = [0, 1].map(|id| {
             let params = self.device.create_buffer_with_data(&BufferInitDescriptor {
                 label: Some("Voxel visibility camera"),
@@ -134,9 +158,9 @@ impl Dispatch<'_> {
             .max()
             .unwrap_or_default()
             .div_ceil(128);
-        let height = u32::try_from(jobs.len()).unwrap_or_default() * 2;
+        let height = u32::try_from(jobs.len()).unwrap_or_default() * kernels.layers;
         let mut pass = enc.begin_compute_pass(&default());
-        pass.set_pipeline(kernel);
+        pass.set_pipeline(&kernels.visible);
         for (group, label) in groups.iter().zip(["voxel_depth", "voxel_mask"]) {
             let span = recorder.time_span(&mut pass, label);
             pass.set_bind_group(0, &**group, &[]);
