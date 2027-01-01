@@ -1,8 +1,8 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Stage 3D approved · Priorities 3E → 3F → 3G · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
+**Status** — Stage 3E approved · 3F next · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
 
-**Handover** — [Stage 3C](#3c--qualify-and-review) qualified `34fe670` against `20c4c2e` on Vulkan and DX12. Retain body-only visibility for Standard and both layers for Classic. [Stage 3D](#3d--profile-the-standard-contour-filter) identified a faster order for High’s MSAA workgroups. Start with [opaque High](#3e--qualify-the-new-workgroup-order), then test [opaque Ultra](#3f--test-opaque-ultra) and [fades and captures](#3g--qualify-fades-and-captures). Review each result before widening use. Stage 4 remains deferred.
+**Handover** — Retain the [opaque High order](#3e--qualify-the-new-workgroup-order). All 70 paired captures matched. Both grids improved from 1080p through 4K on Vulkan and DX12. Test [opaque Ultra](#3f--test-opaque-ultra) independently, then [fades and captures](#3g--qualify-fades-and-captures). Stage 4 remains deferred.
 
 Can we cut Standard contour time by scheduling the four sample groups of each block closer together? Keep sample storage and shading identical while testing dispatch order. Measure the whole frame as well as the filter.
 
@@ -14,8 +14,8 @@ Can we cut Standard contour time by scheduling the four sample groups of each bl
 | 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Checkpoint A if resumed |
 | 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) verified · [3C review](#3c--qualify-and-review) approved |
 | 3D | [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) | Approved |
-| 3E | [Qualify the new workgroup order](#3e--qualify-the-new-workgroup-order) | Priority 1 · Opaque High |
-| 3F | [Test opaque Ultra](#3f--test-opaque-ultra) | Priority 2 · After 3E review |
+| 3E | [Qualify the new workgroup order](#3e--qualify-the-new-workgroup-order) | Approved · Opaque High |
+| 3F | [Test opaque Ultra](#3f--test-opaque-ultra) | Next · Independent review |
 | 3G | [Qualify fades and captures](#3g--qualify-fades-and-captures) | Priority 3 · After 3F review |
 | 3H | [Compare tile-local sample planes](#3h--compare-tile-local-sample-planes) | Conditional · Only if sample traffic still warrants it |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Deferred · B if resumed |
@@ -383,11 +383,48 @@ All 124 measured or verification processes passed supervision. Maximum sampled b
 
 ### 3E — Qualify the new workgroup order
 
-- [ ] Integrate the approved mapping for opaque High only. Keep private windows, Ultra and photo paths unchanged for this first test.
-- [ ] Compare packed samples and resolved pixels against the original order. Include non-aligned viewports, walls, F7, glow, overlapping fades and simultaneous capture.
-- [ ] Repeat the 3D controls at 800 × 600 and 1080p, then qualify 1440p and 4K on both APIs. Check startup, filter, presentation and full frame times separately.
+- [x] Integrate the approved mapping for opaque High only. Keep private windows, Ultra and photo paths unchanged for this first test.
+- [x] Compare packed samples and resolved pixels against the original order. Include non-aligned viewports, walls, F7, glow, overlapping fades and simultaneous capture.
+- [x] Repeat the 3D controls at 800 × 600 and 1080p, then qualify 1440p and 4K on both APIs. Check startup, filter, presentation and full frame times separately.
 
 **Review 3E** — Retain the mapping for opaque High only if samples match and the gain survives integration. Record both APIs and any small-viewport regressions. Use this decision as the baseline for 3F.
+
+#### 3E integration · Based on `2c963b6`
+
+The [hardware filter](../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) sends four consecutive X groups per 16 × 16 block for opaque High. For W × H blocks, the dispatch changes from (W, H, 4) to (4W, H, 1). This keeps even a partial final block’s samples together within one row. The [shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) recognises one Z slice on hardware, divides X by four for the block and takes the remainder for the sample. At 4K this gives 960 × 135 × 1 groups. The record layout, windows, ring searches and memory allocations stay the same.
+
+Private fades and direct captures still dispatch four Z slices. The [unfiltered control](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/visibility.rs) also uses the direct order, so it checks the live mapping against the original one. Ultra omits the hardware branch at shader compilation.
+
+**Sample checks.** All 70 comparisons matched within their respective APIs, both the packed contour buffer and resolved RGBA16F pixels without row padding. Each pair covered the cowboy at 160, 90 and 6 units, then full and partial grids. On Vulkan and DX12, compare paused and moving grids at 800 × 600 and 1920 × 1080, then moving grids at 1003 × 711, 2560 × 1440 and 3840 × 2160. All 40 cases shared with 3D also reproduced the original packed hashes. The odd viewport covers 63 × 45 blocks with partial blocks on both axes.
+
+The production tests `standard_visibility` and `visibility_layers` passed on both APIs. All 17 comparisons per API matched owner, depth, colour and resolved pixels, including a one-sample gap, a wall and cutoff crossings. Resizing Standard → Classic → Standard retained 160 → 193 → 160 of 193 points.
+
+**Viewer checks.** Repeated the [3C viewer commands](#3c--qualify-and-review) except the moving snowman sweep. All 43 saved RGBA frames per API matched 3C, including F7, altered ink, grid selection, glow and overlapping fades. The moving partial-grid F7 check, fade transitions and pair route also passed. Added `f12_standard_reference` and `f12_glow_reference` on High. Both cameras completed together and the four decoded shots matched [Plan 46’s pixel hashes](archive/plan_00046_enhanced_outlines.md#stage-4-evidence).
+
+**Build and comparison method.** Use the [3D sweep](#3d--profile-the-standard-contour-filter) with the same 274-model fixture. The local release probe adds a viewport override, a startup timestamp after Standard becomes ready and 16 warm-up updates, and optional post-render readback. For A, load the `2c963b6` shader and use the original dispatch. For B, use the integrated shader and dispatch. During verification only, hash the entire packed buffer and the resolved linear colour texture without padding halfway through each stop. Use 16 frames per paused stop or 32 for the moving route. Keep diagnostics out of wall timing.
+
+Use a unique Cargo feature for the instrumented renderer and verify the compiled inputs before running. An earlier probe reused 3D’s library and produced only one hash. Excluded that series and rebuilt with a distinct feature and mandatory paired hashes. Rebuilt the viewer tests after invalidating a stale renderer dependency record pointing into a 3C scratch checkout. The ordinary release renderer suite passed 303 tests with 148 ignored. The four supervised renderer runs above are separate. Workspace formatting and strict renderer Clippy with and without `visibility-probe` passed.
+
+Run `python -B -X utf8 run.py verify` then `python -B -X utf8 run.py times` using the local script under `target/voxel-visibility/2c963b6/3e/` from the workspace root. Accepted sweeps live in `integrated/` and production regressions in `checks/`. The executable SHA-256 is `41eee727cdfe3dfb0643d13dcbc995ba092af47abe57b2f3d171db12f3655264`. For reproduction use the 3C serial supervisor command with `--playing --cutoff 16 --distances 160,90,6`. Use peak 3,584 MiB through 1080p and 6,144 MiB above that, resize 256 MiB and reserve 2,048 MiB. Require complete native High and 4× MSAA at every measured stop. Set the offscreen size explicitly for the odd and larger viewports.
+
+**Timing method.** RTX 5070 Ti, driver 617.42, vanilla `running`, no F7 or readback during timing. Run A B B A separately per API, viewport and mode. Use `--mode gpu --samples 64` for timestamps and `--mode frames --samples 96` for whole headless frames. The cowboy stays paused at 0.35 s and the grids play at fixed 60 Hz. Compare means of two run medians. These are exploratory serial timings with a GPU wait after each frame. Small differences need more pairs and a windowed check before drawing conclusions.
+
+**Results.** Each cell gives the original → integrated time. Filter and presentation are GPU timestamps in µs. Whole frames are in ms.
+
+| API | Size | Filter full | Filter partial | Present full / partial | Frame full | Frame partial |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 800 × 600 | 93 → 93 | 125 → 124 | 19 → 19 / 22 → 22 | 2.88 → 2.81 | 2.96 → 2.94 |
+| Vulkan | 1080p | 821 → 339 | 855 → 436 | 112 → 90 / 131 → 107 | 3.99 → 3.41 | 4.47 → 4.12 |
+| Vulkan | 1440p | 728 → 590 | 855 → 739 | 118 → 98 / 134 → 110 | 4.12 → 3.87 | 5.11 → 4.92 |
+| Vulkan | 4K | 3,352 → 1,271 | 3,436 → 1,568 | 445 → 404 / 490 → 461 | 7.83 → 5.47 | 9.77 → 7.89 |
+| DX12 | 800 × 600 | 114 → 114 | 151 → 147 | 20 → 20 / 24 → 24 | 3.37 → 3.28 | 3.39 → 3.34 |
+| DX12 | 1080p | 828 → 437 | 858 → 523 | 133 → 94 / 150 → 118 | 4.38 → 3.82 | 4.87 → 4.42 |
+| DX12 | 1440p | 1,490 → 765 | 1,530 → 892 | 223 → 177 / 240 → 215 | 5.52 → 4.62 | 6.54 → 5.63 |
+| DX12 | 4K | 3,370 → 1,675 | 3,443 → 1,916 | 446 → 403 / 481 → 457 | 8.39 → 6.31 | 10.68 → 8.61 |
+
+Both orders of comparison favoured the new mapping for filter, presentation and whole frames on both grids from 1080p through 4K. At 800 × 600 the grids saved under 4 µs in the filter. For the Vulkan cowboy at that size, mean frame times rose 1.4–3.1% but the two pairs disagreed on direction at every distance. At 1440p the Vulkan cowboy at 160 units rose 4.7% overall (+446 and −75 µs) while filter time fell 1.5 µs. Treat both as inconclusive. All cowboy distances improved in both pairs on both APIs at 1080p and 4K.
+
+Median startup across 16 launches per variant was 605 → 574 ms on Vulkan and 716 → 744 ms on DX12. The ranges overlapped substantially and included loading and warm-up. All 28 comparison, 24 production test and 64 timing processes passed both supervisor boundaries and recovery. Maximum sampled board growth was 1,885 MiB. **Recommend keeping the new order for opaque High** without a size threshold. Review before 3F.
 
 ### 3F — Test opaque Ultra
 
@@ -473,7 +510,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 | 3B · Body-only candidate | `20c4c2e` plus change · Vulkan and DX12 exact sample parity · zero outline work across 96 stops | Keep for 3C qualification. Frame cost remains unmeasured. |
 | 3C · Body-only visibility | `34fe670` · 17 exact comparisons per API · 72 headless measurements and 40 windowed checks | Approved · Retain body only for Standard, defer Stage 4 and profile contours next. |
 | 3D · Standard filter | `bacc5e8` · 40 matching reordered captures · two APIs | Approved · Test neighbouring MSAA groups on opaque High. |
-| 3E · Opaque High | | |
+| 3E · Opaque High | `2c963b6` plus integration · 70 matching sample and colour comparisons · 116 supervised processes | Approved · Retain for opaque High at all sizes. |
 | 3F · Opaque Ultra | | |
 | 3G · Fades and captures | | |
 | B · Interior coverage | | |

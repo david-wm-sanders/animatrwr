@@ -116,6 +116,12 @@ struct Window {
     params: Buffer,
 }
 
+pub(super) enum Surface {
+    Opaque,
+    Direct,
+    Private(usize),
+}
+
 pub(super) struct Scratch {
     pub size: UVec2,
     private: Vec<Window>,
@@ -241,13 +247,15 @@ impl Scratch {
         device: &RenderDevice,
         depth: &ViewDepthStencilTexture,
         ready: &Ready,
-        private: Option<usize>,
+        surface: Surface,
         output: &Buffer,
     ) {
-        let (params, size) = private.map_or((&self.rect, self.size), |i| {
+        let (params, size) = if let Surface::Private(i) = surface {
             let window = &self.private[i];
             (&window.params, window.rect.size())
-        });
+        } else {
+            (&self.rect, self.size)
+        };
         let filter = &ready.filter;
         let group = device.create_bind_group(
             "Filter Standard",
@@ -271,7 +279,15 @@ impl Scratch {
                 });
             pass.set_pipeline(filter);
             pass.set_bind_group(0, &*group, &[]);
-            pass.dispatch_workgroups(size.x.div_ceil(16), size.y.div_ceil(16), 4);
+            let x = size.x.div_ceil(16);
+            let y = size.y.div_ceil(16);
+            // Adjacent samples share an output tile. For live opaque High
+            // group them along X. Direct photos and fades keep Z per sample.
+            if matches!(surface, Surface::Opaque) {
+                pass.dispatch_workgroups(x * 4, y, 1);
+            } else {
+                pass.dispatch_workgroups(x, y, 4);
+            }
         }
     }
     pub fn present(

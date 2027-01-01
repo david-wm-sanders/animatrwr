@@ -507,7 +507,12 @@ fn compose(
         #[cfg(feature = "visibility-probe")]
         let filter = diagnostics.time_span(ctx.command_encoder(), "standard_filter");
         let output = &scratch.output;
-        scratch.filter(&mut ctx, &device, depth, &frame.filter, None, output);
+        let surface = if compact {
+            filter::Surface::Opaque
+        } else {
+            filter::Surface::Direct
+        };
+        scratch.filter(&mut ctx, &device, depth, &frame.filter, surface, output);
         #[cfg(feature = "visibility-probe")]
         filter.end(ctx.command_encoder());
         #[cfg(feature = "visibility-probe")]
@@ -522,7 +527,8 @@ fn compose(
         draw.direct(&mut pass, mesh, &frame.ordinary);
         drop(pass);
         let ink = pages.map_or(&scratch.output, |p| p.output(&scratch.output));
-        scratch.filter(&mut ctx, &device, depth, &frame.filter, Some(i), ink);
+        let surface = filter::Surface::Private(i);
+        scratch.filter(&mut ctx, &device, depth, &frame.filter, surface, ink);
         halos(&mut ctx, Some(*draw_id), ink);
         if let Some(pages) = pages {
             #[cfg(test)]
