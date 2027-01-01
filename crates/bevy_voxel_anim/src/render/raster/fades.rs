@@ -270,7 +270,7 @@ pub(super) fn prepare(
         for (id, view, camera, settings, msaa, visible, high, capture, manual) in &cameras {
             if capture
                 || manual
-                || !fades.requested(id)
+                || (!fades.requested(id) && (high || requests.effects.is_empty()))
                 || (high && high_count > 1)
                 || !(high || requests.cameras.get(&id) == Some(&true))
             {
@@ -285,17 +285,19 @@ pub(super) fn prepare(
             let Some(draws) = visible.get::<BillboardDraw>() else {
                 continue;
             };
-            let factors: EntityHashMap<_> = fades
-                .factors(id)
-                .filter(|&(_, a)| a > 0. && a < 1.)
-                .collect();
-            if factors.is_empty() {
-                continue;
-            }
+            let factors: EntityHashMap<_> = fades.factors(id).collect();
             let mut actors: Vec<_> = draws
                 .entities_cpu_culling
                 .iter()
-                .filter_map(|&(draw, main)| Some((main, draw, *factors.get(&draw)?)))
+                .filter_map(|&(draw, main)| {
+                    let alpha = factors.get(&draw).copied().unwrap_or(1.);
+                    let band = !high
+                        && requests
+                            .effects
+                            .get(&draw)
+                            .is_some_and(|fx| fx.band.is_some());
+                    (alpha > 0. && (alpha < 1. || band)).then_some((main, draw, alpha))
+                })
                 .collect();
             if actors.is_empty() || (!mixed && actors.len() == 1) {
                 continue;

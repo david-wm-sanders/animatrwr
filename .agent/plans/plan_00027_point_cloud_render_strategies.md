@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3F approved · 3G ready for review
+**Status** — 3H approved · 3I next
 
-**Handover** — [3G](#3g--render-mixed-layouts) combined three layouts in one Ultra view. Mixed and homogeneous controls matched on both APIs, including moving depth crossings and four fades. Review the grouped producer path before [3H](#3h--separate-appearance-from-geometry). Registration remains private.
+**Handover** — [3H](#3h--separate-appearance-from-geometry) passed on Vulkan and DX12. The private tint and posed-height contract is approved. Continue with [3I](#3i--qualify-the-boundary). The 38 reference hashes matched. Registration stays private.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -24,8 +24,9 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Both verified |
 | 3E | [Registration](#3e--register-typed-layouts) · [1 Contracts](#3e1--define-format-contracts) · [2 Registry](#3e2--register-layouts) · [3 Handles](#3e3--validate-typed-handles) · [4 Ultra](#3e4--select-ultra-pipelines) · [5 Parity](#3e5--verify-parity) · [6 Review](#3e6--review-the-boundary) | Approved |
 | 3F | [WESL](#3f--separate-decoding-and-deformation) | Approved |
-| 3G | [Mixed layouts](#3g--render-mixed-layouts) | Ready for review |
-| 3H–I | [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
+| 3G | [Mixed layouts](#3g--render-mixed-layouts) | Approved |
+| 3H | [Appearance](#3h--separate-appearance-from-geometry) | Approved |
+| 3I | [Qualification](#3i--qualify-the-boundary) | Pending · C |
 | 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
@@ -932,7 +933,7 @@ Reservations include the camera estimate and raster scratch, excluding source pa
 
 **Verification.** All 36 final supervised jobs passed and recovered. The 12 arm, eight cowboy and 18 release static controls matched the recorded hashes. Repeated the 3F commands. Default tests passed 330 with 152 ignored, extended tests passed 331 with 154 ignored. The supervised runs exercised selected ignored tests separately. Strict Clippy passed in both configurations and workspace formatting passed. No interactive review or large-scene timing was performed.
 
-**Recommendation** — Retain grouped producers and one opaque resolve. Keep the 32-matrix path test-only and static inputs behind `static-cloud`. Review [3H](#3h--separate-appearance-from-geometry) before adding per-point appearance or exposing host layouts.
+**Recommendation** — Retain grouped producers and one opaque resolve. Keep the 32-matrix path test-only and static inputs behind `static-cloud`. Approved before 3H. Host registration stays private.
 
 ### 3H — Separate appearance from geometry
 
@@ -940,9 +941,25 @@ Reservations include the camera estimate and raster scratch, excluding source pa
 
 Use [Plan 25 · 6B.5](archive/plan_00025_compute_rasterisation.md#6b5--evaluate-per-point-effects-during-projection) as prior evidence for evaluating height-based appearance during projection. Keep the RWR palette, skeleton overlays and model-specific proximity policy in the adapter or host. Pass the resulting style and opacity to the renderer.
 
-- [ ] Distinguish source alpha before packing, instance opacity and per-point effects. Test a value just below one that rounds to 255. Current opaque admission must reject unsupported source transparency. A working instance fade alone does not qualify arbitrary point alpha.
-- [ ] Check tint and height fade on static and animated inputs. Specify bind, posed or world coordinates and optional inputs explicitly. Reject a bone-dependent effect for `NoPose`. Keep coverage, depth, ownership and composition under renderer control.
-- [ ] Evaluate shared appearance once per point where possible. Compile an effects-free WESL variant. Keep time, intensity, identity and colour out of pipeline keys. Check live toggles, variant readiness, transparent captures and frozen F12 effects. Keep candidate precision and direct-traversal fallback internal.
+- [x] Distinguish source alpha before packing, instance opacity and per-point effects. Test a value just below one that rounds to 255. Current opaque admission must reject unsupported source transparency. A working instance fade alone does not qualify arbitrary point alpha.
+- [x] Check tint and height fade on static and animated inputs. Specify bind, posed or world coordinates and optional inputs explicitly. Reject a bone-dependent effect for `NoPose`. Keep coverage, depth, ownership and composition under renderer control.
+- [x] Evaluate shared appearance once per point where possible. Compile an effects-free WESL variant. Keep time, intensity, identity and colour out of pipeline keys. Check live toggles, variant readiness, transparent captures and frozen F12 effects. Keep candidate precision and direct-traversal fallback internal.
+
+#### 3H results · based on `db919d0`
+
+**Contract.** The private `PointEffect` in `render/raster/appearance.rs` takes a linear RGB multiplier in [0, 1] and an optional finite, increasing height interval. Static points use local Y. Animated points use skinned local Y before the world transform. Height opacity is one below the interval, zero above and follows reversed smoothstep between them. A bone palette requires pose input. Neither effect changes coverage, rank or depth.
+
+**Execution.** The [Ultra renderer](../../crates/bevy_voxel_anim/src/render/raster.rs) applies the effect once in the [projection shader](../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl) and keeps the existing RGBA8 candidates for tiled and direct recovery. Tint alone shares the opaque pass. A height band requires an independent surface even at full instance opacity. Only the nearest point contributes, exterior ink follows surface opacity and the compositor applies instance opacity once. Multiple private surfaces require the existing OIT host. The effect variant adds 2,304 bytes of contour workgroup storage. The ordinary variant compiles without this scratch space or the appearance calculation. One Boolean selects the variant per pass. Ultra checks pipeline readiness before taking ownership of the view. Changing tint, band values or actor identity needs no new shader key.
+
+**Checks.** Repeat the 3G supervised commands with `render::raster::mixed::point_appearance` and `render::raster::mixed::frozen_appearance`. Evidence under `target/typed-point-and-pose/db919d0/3h/`.
+
+- Both APIs matched the 17-matrix control across static, 17- and 32-matrix layouts. Half tint preserved raw depth and ranks, including a matching image after forced overflow. One through four height bands matched, including four-surface CPU replay and combined camera opacity.
+- Moving one bone by two units raised the centre from Y = 0 to Y = 2. Its alpha dropped from 127–128 to 66 out of 255 while the other panels stayed at 127–128. Moving the band fully below the panels removed all ink. Removing effects restored the original pixels without growing the warmed pipeline set.
+- A frozen transparent cowboy matched the live effect byte for byte after the live actor reverted. The fixture exercised the snapshot and capture path used by F12. A source alpha of 0.999 rounds to byte 255 but still disqualified the opaque input. Invalid bands, invalid tint and a bone palette without a pose failed validation.
+
+**Verification.** `cargo fmt --all --check`, strict plugin Clippy with `--lib --tests -- -D warnings` and `cargo test --locked -p bevy_voxel_anim --lib --test playback` passed. Default ran 316 library and 15 playback tests (152 ignored). With `--features static-cloud,bevy/statically-linked-dxc` the counts were 317 and 15 (156 ignored). Separately, all 40 supervised jobs completed with recovery. Eight cowboy, 12 arm and 18 release static hashes matched the prior controls.
+
+**Recommendation.** Carry the private Ultra variant into 3I. Keep arbitrary source alpha unsupported. The tests covered frozen transparent output through the renderer, leaving interactive F12, combined glow with height fade and other profiles for qualification. No timing claim or public effect API.
 
 ### 3I — Qualify the boundary
 

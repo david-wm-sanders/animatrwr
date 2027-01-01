@@ -1,6 +1,6 @@
 // Flat bins for the isolated raster experiment. A record retains its original
 // zero-based rank, even when clipped. Only scatter order is nondeterministic.
-import bevy_voxel_anim::shaders::raster::footprint::{Draw, draw, sample_xy};
+import bevy_voxel_anim::shaders::raster::footprint::{Draw, draw, sample_xy, centres, point_appearance};
 import bevy_voxel_anim::shaders::raster::candidate::project_candidate;
 import bevy_voxel_anim::shaders::raster::footprint::Candidate;
 const TILE = 8u;
@@ -77,7 +77,11 @@ fn project(@builtin(global_invocation_id) thread: vec3<u32>,
     @if(CULL)
     if (visibility[draw.phase >> 5u] & (1u << (draw.phase & 31u))) == 0u { return; }
     let id = draw.rank_start + layer * draw.count + point;
-    let candidate = project_candidate(point, layer);
+    var candidate = project_candidate(point, layer);
+    @if(POINT_EFFECTS) {
+        let local_y = centres[draw.centre_start_or_layers + point].y;
+        candidate.color = point_appearance(candidate.color, local_y);
+    }
     records[id] = candidate;
     @if(VIEW_BATCH) sources[id] = vec2<u32>(ranges[range_id].x, candidate.color);
 }

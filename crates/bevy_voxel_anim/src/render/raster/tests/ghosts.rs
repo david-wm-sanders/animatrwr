@@ -138,7 +138,7 @@ impl Cloud {
         self.pass.update(
             queue,
             view,
-            &[row],
+            &[(row, default())],
             &[u32::try_from(self.model.points.len()).unwrap()],
             default(),
             None,

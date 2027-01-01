@@ -117,6 +117,7 @@ pub struct VoxelDraws<'w, 's> {
     server: Res<'w, AssetServer>,
     draws: Query<'w, 's, LiveDraw, With<SkinnedBillboard>>,
     outlines: Option<Res<'w, crate::VoxelOutlineSettings>>,
+    effects: Query<'w, 's, &'static crate::render::raster::PointEffect>,
 }
 
 /// A frozen pose with independent uniforms and strong handles to shared geometry.
@@ -128,6 +129,7 @@ pub struct VoxelSnapshot {
     transform: Transform,
     server: AssetServer,
     pose: super::poses::Pose,
+    effect: Option<crate::render::raster::PointEffect>,
 }
 
 impl VoxelDraws<'_, '_> {
@@ -164,6 +166,7 @@ impl VoxelDraws<'_, '_> {
             draw: *draw,
             entity,
             uniforms: appearance,
+            effect: self.effects.get(entity).ok().copied(),
             transform: world.compute_transform(),
             points: buffers.points.clone(),
             server: self.server.clone(),
@@ -199,21 +202,23 @@ impl VoxelSnapshot {
         // Keep the captured row independent of live playback and slot reuse.
         // Retain it for re-extraction after device recovery.
         let frozen = self.server.add(ShaderBuffer::from(vec![self.pose]));
-        commands
-            .spawn((
-                MeshTag::new(0),
-                self.draw,
-                BillboardBuffers {
-                    points: self.points,
-                    poses: frozen,
-                },
-                self.uniforms,
-                self.transform,
-                layers,
-                NoAutoAabb,
-                NoFrustumCulling,
-            ))
-            .id()
+        let mut frozen_draw = commands.spawn((
+            MeshTag::new(0),
+            self.draw,
+            BillboardBuffers {
+                points: self.points,
+                poses: frozen,
+            },
+            self.uniforms,
+            self.transform,
+            layers,
+            NoAutoAabb,
+            NoFrustumCulling,
+        ));
+        if let Some(effect) = self.effect {
+            frozen_draw.insert(effect);
+        }
+        frozen_draw.id()
     }
 }
 

@@ -193,6 +193,33 @@ const BIN: &[Entry] = &[
     (16, Region, Read),
 ];
 const FLAGS: &[&str] = &["MAIN_ONLY", "LOCAL_OFFSETS", "SINGLE_VIEW"];
+fn animated_flags(effects: bool) -> &'static [&'static str] {
+    if effects {
+        &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH", "POINT_EFFECTS"]
+    } else {
+        &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH"]
+    }
+}
+fn static_flags(effects: bool) -> &'static [&'static str] {
+    if effects {
+        &["DRAW_TABLE", "POINT_EFFECTS"]
+    } else {
+        &["DRAW_TABLE"]
+    }
+}
+fn contour_flags(effects: bool) -> &'static [&'static str] {
+    if effects {
+        &[
+            "RINGS",
+            "REJECT_EMPTY",
+            "SINGLE_VIEW",
+            "VIEW_BATCH",
+            "POINT_EFFECTS",
+        ]
+    } else {
+        &["RINGS", "REJECT_EMPTY", "SINGLE_VIEW", "VIEW_BATCH"]
+    }
+}
 fn shade_flags(adaptive: bool) -> &'static [&'static str] {
     if adaptive {
         &[
@@ -265,6 +292,7 @@ impl Pipelines {
             cache,
             server,
             adaptive,
+            false,
             routing,
             Descriptor::VANILLA,
             &mut SharedStages::default(),
@@ -275,6 +303,7 @@ impl Pipelines {
         cache: &PipelineCache,
         server: &AssetServer,
         adaptive: bool,
+        effects: bool,
         routing: &'static [&'static str],
         source: Descriptor,
         shared: &mut SharedStages,
@@ -316,7 +345,7 @@ impl Pipelines {
                 id,
             });
         };
-        let camera = Self::kernels(server, adaptive, routing, source, &mut stage);
+        let camera = Self::kernels(server, adaptive, effects, routing, source, &mut stage);
         let (present, fade) = *shared.presentation.get_or_insert_with(|| {
             (
                 super::super::standard::present(cache, &camera, false),
@@ -333,6 +362,7 @@ impl Pipelines {
     fn kernels(
         server: &AssetServer,
         adaptive: bool,
+        effects: bool,
         routing: &[&str],
         source: Descriptor,
         mut stage: impl FnMut(
@@ -375,7 +405,7 @@ impl Pipelines {
             stage(
                 server.load(source.project),
                 "project",
-                &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH"],
+                animated_flags(effects),
                 PROJECT,
                 |l| l.projection_groups,
             );
@@ -383,7 +413,7 @@ impl Pipelines {
             stage(
                 server.load(source.project),
                 "project",
-                &["DRAW_TABLE"],
+                static_flags(effects),
                 STATIC_PROJECT,
                 |l| l.projection_groups,
             );
@@ -438,7 +468,7 @@ impl Pipelines {
         stage(
             module("contours"),
             "contours",
-            &["RINGS", "REJECT_EMPTY", "SINGLE_VIEW", "VIEW_BATCH"],
+            contour_flags(effects),
             CONTOUR,
             |l| crate::render::standard::contour_groups(l.tiles * 8, l.group_limit),
         );
@@ -527,6 +557,7 @@ mod tests {
                         world.resource::<PipelineCache>(),
                         world.resource::<AssetServer>(),
                         true,
+                        false,
                         REGIONAL_64,
                         registry.descriptor(id),
                         stages,
@@ -614,9 +645,11 @@ mod tests {
                 8,
             ),
         ] {
-            let module = validate(source, Some(flags)).unwrap();
-            assert_eq!(kernel_bindings(&module, "project"), host(bindings));
-            assert_eq!(stride(&module, 2), bytes);
+            for defs in [flags.to_owned(), format!("{flags},POINT_EFFECTS")] {
+                let module = validate(source, Some(&defs)).unwrap();
+                assert_eq!(kernel_bindings(&module, "project"), host(bindings));
+                assert_eq!(stride(&module, 2), bytes);
+            }
         }
         let wrong = STATIC_ENTRY.replace("@binding(2)", "@binding(12)");
         let module = validate(&wrong, Some("DRAW_TABLE")).unwrap();

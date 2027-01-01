@@ -95,6 +95,10 @@ fn opacity_is_per_allocation_and_checked_before_quantisation() {
     let solid = pool.allocate(&[point(0)], &mut buffers).unwrap();
     let mut almost = point(1);
     almost.color.alpha = 0.999;
+    assert_eq!(
+        crate::point_buffer::pack_color([0., 0., 0., almost.color.alpha]) >> 24,
+        255
+    );
     let mixed = pool
         .allocate(&[point(0), almost, point(2)], &mut buffers)
         .unwrap();

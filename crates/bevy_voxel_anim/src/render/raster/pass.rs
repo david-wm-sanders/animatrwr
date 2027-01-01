@@ -1,7 +1,7 @@
 //! Persistent resources for one view. The depth attachment belongs to Bevy
 //! and may change independently of the point and pose pages.
 use super::{
-    ExtractedView, GpuCloudInstance, RenderDevice, RenderQueue, Views,
+    ExtractedView, RenderDevice, RenderQueue, StyledRow, Views,
     capacity::Feedback,
     layout::{CHUNK, Reservation},
     pipelines::{Entry, Ready, Slot},
@@ -219,7 +219,7 @@ impl CameraPass {
         &mut self,
         queue: &RenderQueue,
         view: &ExtractedView,
-        rows: &[GpuCloudInstance],
+        rows: &[StyledRow],
         counts: &[u32],
         outlines: crate::VoxelOutlineSettings,
         selection: Option<crate::render::glow::Owners>,
@@ -236,7 +236,7 @@ impl CameraPass {
             jobs.resize(layout.jobs as usize, [0; 4]);
         }
         let mut first = 0;
-        for ((&row, &count), actor) in rows.iter().zip(counts).zip(0_u32..) {
+        for ((&(row, effect), &count), actor) in rows.iter().zip(counts).zip(0_u32..) {
             let world = Mat4::from_cols(
                 row.world_from_local[0],
                 row.world_from_local[1],
@@ -252,9 +252,11 @@ impl CameraPass {
                 centre_start: first,
                 count,
                 flags: row.packed_pose_palette_bias & super::super::FLAG_BONE_COLOR,
-                phase: 0,
+                // Main-only projection needs neither the legacy visibility phase
+                // nor the Classic depth shift. Reuse those words without growing Draw.
+                phase: effect.tint_word(),
                 rank_start: first,
-                outline_shift: [0.; 3],
+                outline_shift: effect.band.unwrap_or_default().extend(0.).to_array(),
                 outline_color: row.packed_outline_color,
                 right: camera.right().to_array(),
                 widths: row.packed_widths,

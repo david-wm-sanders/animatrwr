@@ -226,6 +226,7 @@ impl Views {
                 &inputs.cache,
                 &inputs.server,
                 key.adaptive,
+                key.effects,
                 key.routing,
                 inputs.registry.descriptor(key.layout),
                 shared,

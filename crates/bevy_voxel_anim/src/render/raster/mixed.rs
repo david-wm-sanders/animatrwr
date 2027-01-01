@@ -294,16 +294,19 @@ fn measure(app: &mut App, cam: Entity, mixed: bool, fades: usize) {
 
 // Move the same cluster behind, across and in front of the static surface.
 // Only the reference uses matrix 16. The extended page uses matrix 31.
+fn move_blue(app: &App, matrix: Mat4) {
+    let w = app.sub_app(RenderApp).world();
+    let fixture = w.resource::<Fixture>();
+    let queue = w.resource::<RenderQueue>();
+    for (page, bone) in [(&fixture.short, 16_u64), (&fixture.long, 31)] {
+        queue.write_buffer(page, 64 * bone, bytemuck::bytes_of(&matrix));
+    }
+}
 fn cross(app: &mut App, cam: Entity, fades: usize) {
     let mut pictures = vec![];
     for z in [-2., 2., 0.] {
         let matrix = Mat4::from_translation(Vec3::Z * z);
-        let w = app.sub_app(RenderApp).world();
-        let fixture = w.resource::<Fixture>();
-        let queue = w.resource::<RenderQueue>();
-        for (page, bone) in [(&fixture.short, 16_u64), (&fixture.long, 31)] {
-            queue.write_buffer(page, 64 * bone, bytemuck::bytes_of(&matrix));
-        }
+        move_blue(app, matrix);
         pictures.push(compare(app, cam, fades));
         if fades == 0 {
             verify_samples(app, cam);
@@ -429,6 +432,9 @@ fn trial(app: &mut App) {
 #[test]
 #[ignore = "supervised three-layout Ultra comparison"]
 fn three_layouts() {
+    run(trial);
+}
+fn run(test: fn(&mut App)) {
     supervised_device(
         |app, _| {
             app.insert_resource(crate::VoxelRenderPreferences::new(
@@ -442,6 +448,181 @@ fn three_layouts() {
                 static_cloud::StaticCloudPlugin,
             ));
         },
-        trial,
+        test,
     );
+}
+
+#[test]
+#[ignore = "supervised mixed point effects"]
+fn point_appearance() {
+    run(|app| {
+        let (cam, actors) = setup(app);
+        let base = compare(app, cam, 0);
+        let raw = read(app, cam, Slot::Raw);
+        let mut effect = PointEffect {
+            tint: Vec3::splat(0.5),
+            band: None,
+        };
+        for actor in actors {
+            app.world_mut().entity_mut(actor).insert(effect);
+        }
+        let tinted = compare(app, cam, 0);
+        assert!(tinted != base);
+        assert!(raw == read(app, cam, Slot::Raw));
+        assert!(capture(app, cam, true, Policy::Forced(1), 0) == tinted);
+        for pair in read(app, cam, Slot::Sources).as_chunks::<8>().0 {
+            assert!(pair[4..7].contains(&128));
+            assert_eq!(pair[7], 255);
+        }
+        effect.band = Some(Vec2::new(-6., 6.));
+        for (n, i) in [0, 2, 1, 3].into_iter().enumerate() {
+            app.world_mut().entity_mut(actors[i]).insert(effect);
+            assert!(compare(app, cam, n + 1) != tinted);
+        }
+        super::fades::tests::compare(app, cam, NUM, None);
+        let w = app.sub_app(RenderApp).world();
+        for p in &view(app, cam).passes {
+            let b = &p.buffers[&Slot::Sources];
+            let data = read_range_on(w.resource(), w.resource(), b, 0, b.size());
+            for col in data.as_chunks::<{ 8 * 13 }>().0 {
+                assert_eq!(col[7], 255);
+                assert!((127..=128).contains(&col[6 * 8 + 7]));
+                assert_eq!(col[12 * 8 + 7], 0);
+            }
+        }
+        let pipelines = w.resource::<Views>().pipes.len();
+        // Only the blue panel moves. Its centre row now has posed Y=2,
+        // so (1 - smoothstep(-6, 6, 2)) * 255 rounds to 66.
+        move_blue(app, Mat4::from_translation(Vec3::Y * 2.));
+        app.world_mut()
+            .entity_mut(actors[0])
+            .insert(crate::proximity::CameraCapsule::default());
+        compare(app, cam, NUM);
+        super::fades::tests::compare(app, cam, NUM, None);
+        let world = app.sub_app(RenderApp).world();
+        let mut mids: Vec<_> = view(app, cam)
+            .passes
+            .iter()
+            .map(|p| {
+                let b = &p.buffers[&Slot::Sources];
+                read_range_on(world.resource(), world.resource(), b, 0, b.size())[6 * 8 + 7]
+            })
+            .collect();
+        mids.sort_unstable();
+        assert_eq!(mids[0], 66);
+        assert!(mids[1..].iter().all(|a| (127..=128).contains(a)));
+        app.world_mut()
+            .entity_mut(actors[0])
+            .remove::<crate::proximity::CameraCapsule>();
+        move_blue(app, Mat4::IDENTITY);
+        effect.band = Some(Vec2::new(-10., -8.));
+        for actor in actors {
+            app.world_mut().entity_mut(actor).insert(effect);
+        }
+        assert!(
+            compare(app, cam, NUM)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[..3] == [0; 3])
+        );
+        for actor in actors {
+            app.world_mut().entity_mut(actor).remove::<PointEffect>();
+        }
+        assert!(compare(app, cam, 0) == base);
+        assert_eq!(
+            app.sub_app(RenderApp)
+                .world()
+                .resource::<Views>()
+                .pipes
+                .len(),
+            pipelines
+        );
+    });
+}
+
+#[test]
+#[ignore = "supervised frozen point appearance and source alpha admission"]
+fn frozen_appearance() {
+    use crate::render::test_support::scene::{child, running_cowboy, spawn_actor};
+    use bevy::{camera::visibility::RenderLayers, ecs::system::RunSystemOnce};
+    run(|app| {
+        let cam = camera_on(
+            app,
+            0,
+            viewport(0, 0, SIDE, SIDE),
+            Vec3::Z * 100.,
+            UVec2::splat(SIDE),
+        );
+        app.world_mut()
+            .entity_mut(cam)
+            .insert((Hdr, DebandDither::Disabled, VoxelRasterCamera));
+        app.world_mut().get_mut::<Camera>(cam).unwrap().clear_color = Color::NONE.into();
+        let (mut model, clip) = running_cowboy();
+        let y = model.rest_pose_center.y;
+        let actor = spawn_actor(app, model.clone(), clip.clone(), 0.2);
+        let ready = |a: &App, n| {
+            a.world()
+                .resource::<VoxelRenderStatus>()
+                .raster(cam)
+                .is_some_and(|r| r.matches_request() && r.partial == n)
+        };
+        update_until(app, |a| ready(a, 0));
+        let draw = child(app, actor);
+        app.world_mut().entity_mut(draw).insert(PointEffect {
+            tint: Vec3::splat(0.75),
+            band: Some(Vec2::new(y - 20., y + 20.)),
+        });
+        update_until(app, |a| ready(a, 1));
+        let live = screenshot(app, cam);
+        assert!(live.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
+        assert!(
+            live.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| (32..100).contains(&p[3]))
+        );
+        let snap = app
+            .world_mut()
+            .run_system_once(move |draws: crate::VoxelDraws, roots: Query<&Children>| {
+                draws.snapshot(roots.get(actor).unwrap()).unwrap()
+            })
+            .unwrap();
+        let frozen = snap.spawn_frozen(&mut app.world_mut().commands(), RenderLayers::layer(2));
+        app.world_mut().flush();
+        app.world_mut().entity_mut(draw).remove::<PointEffect>();
+        update_until(app, |a| ready(a, 0));
+        assert!(live != screenshot(app, cam));
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(RenderLayers::layer(2));
+        let id = render_id(app, cam);
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .entity_mut(id)
+            .insert(crate::BillboardCapture::new(frozen));
+        update_until(app, |a| {
+            ready(a, 1)
+                && a.sub_app(RenderApp)
+                    .world()
+                    .get::<crate::BillboardCapture>(id)
+                    .unwrap()
+                    .submitted(frozen)
+        });
+        assert!(live == screenshot(app, cam));
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .entity_mut(id)
+            .remove::<crate::BillboardCapture>();
+        app.world_mut().entity_mut(cam).remove::<RenderLayers>();
+        app.world_mut().despawn(actor);
+        model.points[0].color.alpha = 0.999;
+        spawn_actor(app, model, clip, 0.2);
+        update_until(app, |a| {
+            a.world()
+                .resource::<VoxelRenderStatus>()
+                .raster(cam)
+                .is_some_and(|r| r.issue == Some(Issue::Subject))
+        });
+    });
 }

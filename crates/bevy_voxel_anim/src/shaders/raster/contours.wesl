@@ -146,6 +146,10 @@ var<workgroup> depths: array<f32, 576>;
 // valid ink source, breaking equal-distance ties by depth, then rank.
 @if(VIEW_BATCH) var<workgroup> owners: array<u32, 576>;
 @if(VIEW_BATCH) var<private> ink_depth: f32;
+// Exterior ink follows the winning surface's opacity. A height sweep has
+// a private surface, so equal-depth seeds always belong to the same draw.
+@if(POINT_EFFECTS) var<workgroup> surface_alpha: array<f32, 576>;
+@if(POINT_EFFECTS) var<private> ink_alpha: f32;
 @if(VIEW_BATCH) var<private> ink_owner: u32;
 @if(GLOW) var<workgroup> blurred: array<vec2<f32>, 96>;
 
@@ -184,6 +188,13 @@ fn ring4(i: i32, a: i32, b: i32, z: f32, wall: f32, near: f32) -> f32 {
         let v = select(vec4<u32>(0u), ids, d == vec4<f32>(front));
         let owner = max(max(v.x, v.y), max(v.z, v.w));
         ink_owner = select(owner, max(owner, ink_owner), front == ink_depth);
+        @if(POINT_EFFECTS) {
+            let opacity = vec4<f32>(surface_alpha[i-a], surface_alpha[i+a],
+                                    surface_alpha[i-b], surface_alpha[i+b]);
+            let mask = select(vec4<f32>(0.), opacity, d == vec4<f32>(front));
+            let strength = max(max(mask.x, mask.y), max(mask.z, mask.w));
+            ink_alpha = select(strength, max(strength, ink_alpha), front == ink_depth);
+        }
         ink_depth = front;
     }
     return front;
@@ -276,6 +287,7 @@ fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32, lan
         return Painted(vec4<f32>(mix(body.rgb, INTERIOR_CONTOUR_COLOUR, ink.a*line), body.a), z);
     }
     @if(VIEW_BATCH) ink.a = select(0., 1., covers(brush, best, lane));
+    @if(POINT_EFFECTS) ink.a *= ink_alpha;
     @if(!VIEW_BATCH) ink.a *= clamp(brush.width+1.-ceil(sqrt(f32(best))), 0., 1.);
     return Painted(ink, select(0., source, ink.a > 0.));
 }
@@ -358,6 +370,7 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
         let p = start+vec2<u32>(i%24u, i/24u)-4u;
         var z = 0.;
         @if(VIEW_BATCH) owners[i] = 0u;
+        @if(POINT_EFFECTS) surface_alpha[i] = 0.;
         @if(HARDWARE) if all(p < size) {
             let pos = vec2<i32>(p);
             let sample = i32(lane);
@@ -372,7 +385,9 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
             z = max(0., bitcast<f32>(sample_hit.x));
             // Use a one-based draw ID so adjacent voxels share one owner.
             @if(VIEW_BATCH) if sample_hit.y != 0u {
-                owners[i] = sources[(sample_hit.y - 1u) >> 1u].x + 1u;
+                let source = sources[(sample_hit.y - 1u) >> 1u];
+                owners[i] = source.x + 1u;
+                @if(POINT_EFFECTS) surface_alpha[i] = f32(source.y >> 24u) / 255.;
             }
         }
         depths[i] = z;

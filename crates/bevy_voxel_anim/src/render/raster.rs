@@ -1,8 +1,11 @@
 //! Opt-in opaque compute rasterisation in the host's Core3d pass.
 //! Decide ownership once per view, before either opaque submission path queues.
+mod appearance;
 #[cfg(test)]
 pub(in crate::render) mod audit;
 mod capacity;
+pub(crate) use appearance::PointEffect;
+use appearance::StyledRow;
 pub(super) mod fades;
 mod groups;
 #[cfg(test)]
@@ -117,6 +120,7 @@ impl VoxelRasterReport {
 
 #[derive(Resource, Default)]
 struct Requests {
+    effects: EntityHashMap<PointEffect>,
     cameras: EntityHashMap<bool>,
     budget: u64,
 }
@@ -132,10 +136,15 @@ type Request = (
 fn extract(
     mut requests: ResMut<Requests>,
     cameras: Extract<Query<Request, With<VoxelRasterCamera>>>,
+    effects: Extract<Query<(RenderEntity, &PointEffect), With<BillboardDraw>>>,
     budget: Extract<Option<Res<VoxelRasterBudget>>>,
 ) {
     requests.budget = budget.as_deref().map_or(0, |b| b.0);
     requests.cameras.clear();
+    requests.effects.clear();
+    requests
+        .effects
+        .extend(effects.iter().map(|(e, fx)| (e, *fx)));
     for (id, projection, surface, capture, scaled) in &cameras {
         let projection =
             matches!(projection, Projection::Perspective(_)) && !(surface || capture || scaled);
@@ -145,6 +154,7 @@ fn extract(
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 struct PipelineKey {
+    effects: bool,
     layout: LayoutId,
     adaptive: bool,
     routing: &'static [&'static str],
@@ -249,6 +259,7 @@ impl Views {
 
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    requests: Res<'w, Requests>,
     providers: Query<'w, 's, &'static fades::Pages>,
     pool: Res<'w, fades::Pool>,
     selection: Res<'w, super::glow::Selection>,
@@ -280,9 +291,9 @@ struct Subject<'a> {
 struct Partition<'a> {
     sources: Vec<Source<'a>>,
     selection: super::glow::Owners,
-    rows: Vec<GpuCloudInstance>,
+    rows: Vec<StyledRow>,
     counts: Vec<u32>,
-    private: Vec<(Entity, Subject<'a>, f32)>,
+    private: Vec<(Entity, Subject<'a>, f32, PointEffect)>,
     hidden: usize,
 }
 impl Inputs<'_, '_> {
@@ -366,10 +377,17 @@ impl Inputs<'_, '_> {
         for member in members {
             let entity = member.0;
             let subject = self.subject(member)?;
-            match factors.get(&entity).copied() {
-                Some(0.) => hidden += 1,
-                Some(alpha) if alpha < 1. => {
-                    private.push((entity, subject, alpha));
+            let effect = self
+                .requests
+                .effects
+                .get(&entity)
+                .copied()
+                .unwrap_or_default();
+            effect.validate(&subject.row, subject.source.pages.poses.is_some())?;
+            match factors.get(&entity).copied().unwrap_or(1.) {
+                0. => hidden += 1,
+                alpha if alpha < 1. || effect.band.is_some() => {
+                    private.push((entity, subject, alpha, effect));
                     self.selection.consider(
                         &mut selection,
                         entity,
@@ -385,7 +403,7 @@ impl Inputs<'_, '_> {
                     );
                     sources.push(subject.source);
                     counts.push(subject.count);
-                    rows.push(subject.row);
+                    rows.push((subject.row, effect));
                 }
             }
         }
@@ -394,7 +412,7 @@ impl Inputs<'_, '_> {
             return Err(issue);
         }
         match self.providers.get(id) {
-            Ok(pages) if !pages.matches(private.iter().map(|(draw, _, a)| (*draw, *a))) => {
+            Ok(pages) if !pages.matches(private.iter().map(|(draw, _, a, _)| (*draw, *a))) => {
                 return Err(Issue::Incomplete);
             }
             Err(_) if private.len() > 1 => return Err(Issue::Subject),
@@ -421,12 +439,12 @@ type CameraInput = (
 );
 
 fn prepare(
-    requests: Res<Requests>,
     inputs: Inputs,
     mut views: ResMut<Views>,
     mut reserved: Local<Vec<layout::Reservation>>,
     cameras: Query<CameraInput>,
 ) {
+    let requests = &inputs.requests;
     let views = &mut *views;
     views.routes.clear();
     if requests.cameras.is_empty() && views.states.is_empty() {
@@ -517,6 +535,7 @@ impl Views {
         self.pipes.insert(
             PipelineKey {
                 layout: id,
+                effects: false,
                 adaptive: true,
                 routing: self.test_routing.unwrap(),
             },
@@ -552,9 +571,7 @@ impl Views {
             pipelines::required_storage_buffers(adaptive, routing),
         )?;
         let batch = inputs.batch(id, visible)?;
-        let selection = capture.map_or(batch.selection, |photo| {
-            super::glow::Owners::photograph(photo, 0)
-        });
+        let selection = batch.owners(capture);
         // Admit the complete view before suppressing ordinary draws. Reuse
         // each allocation when dimensions, pages and work counts are stable.
         let layers = self.states.entry(id).or_default();
@@ -568,6 +585,7 @@ impl Views {
             let source = sources[0].pages;
             let key = PipelineKey {
                 layout: sources[0].id,
+                effects: rows.iter().any(|(_, e)| *e != PointEffect::default()),
                 adaptive,
                 routing,
             };
@@ -643,19 +661,20 @@ impl Views {
     }
 }
 
-type PassInputs<'a> = (
-    Vec<GpuCloudInstance>,
-    Vec<u32>,
-    Vec<Source<'a>>,
-    Option<f32>,
-);
+type PassInputs<'a> = (Vec<StyledRow>, Vec<u32>, Vec<Source<'a>>, Option<f32>);
 impl<'a> Partition<'a> {
+    fn owners(&self, capture: Option<&crate::BillboardCapture>) -> super::glow::Owners {
+        capture.map_or(self.selection, |photo| {
+            super::glow::Owners::photograph(photo, 0)
+        })
+    }
+
     fn passes(self) -> impl Iterator<Item = PassInputs<'a>> {
         let opaque =
             (!self.rows.is_empty()).then_some((self.rows, self.counts, self.sources, None));
-        let fading = self.private.into_iter().map(|(_, subject, alpha)| {
+        let fading = self.private.into_iter().map(|(_, subject, alpha, effect)| {
             (
-                vec![subject.row],
+                vec![(subject.row, effect)],
                 vec![subject.count],
                 vec![subject.source],
                 Some(alpha),

@@ -78,6 +78,20 @@ struct Square {
     depth: u32,
 }
 
+// The main-only variant supplies linear RGB8 in phase and a height
+// interval in outline_shift.xy. Preserve coverage even for zero alpha:
+// deeper points from the same owner must not become visible.
+fn point_appearance(packed: u32, local_y: f32) -> u32 {
+    let colour = unpack4x8unorm(packed);
+    let tint = unpack4x8unorm(draw.phase).rgb;
+    let band = draw.outline_shift.xy;
+    var alpha = colour.a;
+    if band.y > band.x {
+        alpha *= 1.0 - smoothstep(band.x, band.y, local_y);
+    }
+    return pack4x8unorm(vec4<f32>(colour.rgb * tint, alpha));
+}
+
 fn project_square(i: u32, layer: u32) -> Square {
     let world = draw.world_from_local * centres[draw.centre_start_or_layers + i];
     return square_at(world, layer);
