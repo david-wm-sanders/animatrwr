@@ -40,6 +40,24 @@ pub(super) fn contour_params(rect: URect, size: UVec2) -> UVec4 {
     UVec4::new(rect.min.x / 16, rect.min.y / 16, size.x, size.y)
 }
 
+/// One group per 16 × 16 block and sample. The dense contour shader
+/// recognises adjacent samples by the single Z slice.
+#[derive(Clone, Copy)]
+pub(super) enum ContourOrder {
+    Adjacent,
+    Planes,
+}
+
+impl ContourOrder {
+    pub fn groups(self, pixels: UVec2) -> UVec3 {
+        let blocks = pixels.map(|n| n.div_ceil(16));
+        match self {
+            Self::Adjacent => UVec3::new(blocks.x * 4, blocks.y, 1),
+            Self::Planes => blocks.extend(4),
+        }
+    }
+}
+
 #[test]
 fn private_windows_cover_complete_tiles_up_to_the_view_edge() {
     let size = UVec2::new(333, 195);

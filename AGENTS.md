@@ -6,8 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| 1 · Ultra contours | [00034 · Stage 3F](.agent/plans/plan_00034_voxel_visibility_optimisation.md#3f--test-opaque-ultra) · Test High’s MSAA workgroup order on opaque Ultra, including empty blocks and Regional 64 recovery. |
-| 2 · Fades and captures | [00034 · Stage 3G](.agent/plans/plan_00034_voxel_visibility_optimisation.md#3g--qualify-fades-and-captures) · Qualify private fade windows, F12 and Photographrwr independently. |
+| 1 · Fades and captures | [00034 · Stage 3G](.agent/plans/plan_00034_voxel_visibility_optimisation.md#3g--qualify-fades-and-captures) · Qualify private fade windows, F12 and Photographrwr independently against the approved opaque High and Ultra paths. |
 | Later · Reusable renderer | [00027 · Stage 3](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats) · Prove static and animated non-RWR inputs before considering extraction. |
 
 Follow the user's current request. Check the handover and review log against the working tree.

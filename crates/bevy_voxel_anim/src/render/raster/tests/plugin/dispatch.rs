@@ -27,6 +27,16 @@ fn capture(app: &mut App, camera: Entity, split: bool) -> [blake3::Hash; 4] {
     let pass = resident::pass(world, render_id(app, camera));
     let layout = pass.reservation.layout;
     assert_eq!(layout.actors, 35);
+    // The 32-group limit also forces the four samples back onto Z.
+    let groups = pass.ready.stages.last().unwrap().2;
+    assert_eq!(
+        groups,
+        if split {
+            UVec3::new(16, 16, 4)
+        } else {
+            UVec3::new(64, 16, 1)
+        }
+    );
     for (grid, count) in [
         (layout.skin_groups, layout.jobs),
         (layout.projection_groups, layout.ranges),

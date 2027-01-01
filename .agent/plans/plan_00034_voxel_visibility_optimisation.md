@@ -1,8 +1,8 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Stage 3E approved · 3F next · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
+**Status** — Stages 3E and 3F approved · 3G next
 
-**Handover** — Retain the [opaque High order](#3e--qualify-the-new-workgroup-order). All 70 paired captures matched. Both grids improved from 1080p through 4K on Vulkan and DX12. Test [opaque Ultra](#3f--test-opaque-ultra) independently, then [fades and captures](#3g--qualify-fades-and-captures). Stage 4 remains deferred.
+**Handover** — Keep adjacent sample groups for [opaque High](#3e--qualify-the-new-workgroup-order) and [opaque Ultra](#3f-integration--based-on-f3d01a0). All 84 Ultra comparisons matched. Next qualify [fades and captures](#3g--qualify-fades-and-captures). Keep 16 px and 4× MSAA. The small DX12 regression, Stage 4, adaptive bypass and caching remain deferred.
 
 Can we cut Standard contour time by scheduling the four sample groups of each block closer together? Keep sample storage and shading identical while testing dispatch order. Measure the whole frame as well as the filter.
 
@@ -15,8 +15,8 @@ Can we cut Standard contour time by scheduling the four sample groups of each bl
 | 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) verified · [3C review](#3c--qualify-and-review) approved |
 | 3D | [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) | Approved |
 | 3E | [Qualify the new workgroup order](#3e--qualify-the-new-workgroup-order) | Approved · Opaque High |
-| 3F | [Test opaque Ultra](#3f--test-opaque-ultra) | Next · Independent review |
-| 3G | [Qualify fades and captures](#3g--qualify-fades-and-captures) | Priority 3 · After 3F review |
+| 3F | [Test opaque Ultra](#3f--test-opaque-ultra) | Approved · Small DX12 regression deferred |
+| 3G | [Qualify fades and captures](#3g--qualify-fades-and-captures) | Next |
 | 3H | [Compare tile-local sample planes](#3h--compare-tile-local-sample-planes) | Conditional · Only if sample traffic still warrants it |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Deferred · B if resumed |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
@@ -428,11 +428,61 @@ Median startup across 16 launches per variant was 605 → 574 ms on Vulkan and 7
 
 ### 3F — Test opaque Ultra
 
-- [ ] Compare Ultra against its own original order. Its [raster pipelines](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) supply storage winners and Regional 64 empty-block information where High reads hardware attachments.
-- [ ] Share the [WESL mapping](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) for eligible dense four-sample dispatches. Decode before checking for empty blocks and apply the window origin once. Preserve compact queues, actor-indexed Z dispatches and private windows.
-- [ ] Match packed samples and resolved pixels on Vulkan and DX12. Exercise odd block counts, partial edge blocks, clearing reused outputs after motion, regional overflow and recovery. Verify the active route and repeat the 3E timing matrix with sparse and dense coverage.
+- [x] Compare Ultra against its own original order. Its [raster pipelines](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) supply storage winners and Regional 64 empty-block information where High reads hardware attachments.
+- [x] Share the [WESL mapping](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) for eligible dense four-sample dispatches. Decode before checking for empty blocks and apply the window origin once. Preserve compact queues, actor-indexed Z dispatches and private windows.
+- [x] Match packed samples and resolved pixels through 1080p on Vulkan and DX12. Exercise odd block counts, partial edge blocks, clearing reused outputs after motion, regional overflow and recovery. Verify the active route.
+- [x] Complete 1440p and 4K image comparisons, then repeat the 3E timing matrix with sparse and dense coverage.
 
 **Review 3F** — Decide independently whether to enable the order on opaque Ultra. Record filter and frame costs alongside the High result.
+
+#### 3F integration · Based on `f3d01a0`
+
+[High and Ultra](../../crates/bevy_voxel_anim/src/render/standard.rs) share the conversion from pixels to workgroup counts. For [Ultra](../../crates/bevy_voxel_anim/src/render/raster.rs), keep the four Z planes for private windows, captures and widths where four groups per block exceed the device X limit. The dense shader decodes the block and sample before testing the Regional 64 bins. Neither the storage layout nor the early clear changes.
+
+**Comparison method.** Use the 3E sweep with the Ultra camera, Regional 64 and 4× MSAA. Require a fresh complete raster report with no hidden actors, fades or billboards at every measured stop. The isolated release build uses the original shader and Z planes for A, the integrated shader and adjacent groups for B. During verification assert the dispatched Z count and regional routing, then hash the packed contour records and resolved RGBA16F pixels without row padding. Return the paused cowboy to 160 units after 160 → 90 → 6 to expose stale pixels. Finish with full and partial grids.
+
+From the workspace root set `$d = 'target/voxel-visibility/f3d01a0/3f'`. Run `python -B -X utf8 "$d/run.py" verify` and `python -B -X utf8 "$d/check.py"` for the production tests. Use `run.py times` separately for the 3E timing matrix without image readbacks. The local sweep executable SHA-256 is `38b74e4727bad4fe068c127f9a1f2d0904f8e2cffe7cf0e24f1a642f30bc806c`. The supervisor reserves 2,048 MiB with 1,024 MiB resize allowance and peak estimates of 4,864 MiB through 1080p or 7,680 MiB above it.
+
+**Verified through 4K.** All 84 pairs matched on their respective APIs. Checked paused and moving grids at 800 × 600 and 1920 × 1080 and moving grids at 1003 × 711, 2560 × 1440 and 3840 × 2160. The distant cowboy reproduced both original hashes on return in all 28 processes.
+
+The 12 supervised production tests also passed. [Split dispatch](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/dispatch.rs) compared 64 × 16 × 1 against 16 × 16 × 4 and matched rank, winner, outlined samples and image. [Adaptive routing](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/routing.rs) covered zoom at width 320 and zoom, full, giant and fade at 1920. Forced shortages exercised regional and global recovery. Both APIs reproduced the [recorded 1080p hashes](ref/plan_00025_97_production.csv) for full, zoom and fade.
+
+`cargo test --release --locked -p bevy_voxel_anim --lib --features bevy/statically-linked-dxc` passed 304 tests with 148 ignored, including the new CPU boundary check among the passes. The supervised cases above ran separately. Workspace formatting and strict library Clippy passed with and without `visibility-probe`.
+
+**Interrupted run.** With Liftoff open, the first Vulkan 1440p attempt failed the supervisor headroom check before any measured frame. The process exited and memory recovered to idle. Preserved `integrated/vulkan-2560-verify-0A` and reran in `-retry` with the original guards after Liftoff closed. Only correctness checks used the busy GPU. All frame and filter comparisons followed closure.
+
+**3F timings.** Same RTX 5070 Ti, driver 617.42, 274-model fixture, serial headless A B B A order and sampling as 3E. Each cell gives the original → adjacent mean of two run medians. Filter and presentation use GPU timestamps in µs. Whole frames use separate runs in ms. See `$d/times.csv` and `$d/integrated/` for the original matrix and raw evidence.
+
+| API | Size | Filter full | Filter partial | Present full / partial | Frame full | Frame partial |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 800 × 600 | 70 → 64 | 132 → 129 | 19 → 19 / 23 → 23 | 2.83 → 2.84 | 3.18 → 2.96 |
+| Vulkan | 1080p | 840 → 219 | 1,042 → 408 | 112 → 92 / 124 → 113 | 4.76 → 3.47 | 4.73 → 3.72 |
+| Vulkan | 1440p | 1,471 → 374 | 1,773 → 642 | 210 → 176 / 231 → 212 | 5.42 → 4.11 | 5.97 → 4.48 |
+| Vulkan | 4K | 3,298 → 807 | 3,830 → 1,261 | 447 → 401 / 478 → 461 | 8.36 → 5.43 | 9.24 → 6.63 |
+| DX12 | 800 × 600 | 84 → 79 | 158 → 156 | 21 → 21 / 24 → 24 | 3.19 → 3.41 | 3.29 → 3.60 |
+| DX12 | 1080p | 843 → 271 | 1,041 → 499 | 133 → 94 / 138 → 118 | 4.41 → 4.10 | 4.67 → 4.47 |
+| DX12 | 1440p | 1,478 → 463 | 1,785 → 793 | 221 → 172 / 232 → 212 | 5.67 → 4.31 | 6.10 → 4.73 |
+| DX12 | 4K | 3,307 → 987 | 3,860 → 1,588 | 451 → 401 / 471 → 454 | 8.37 → 5.88 | 9.22 → 6.68 |
+
+From 1080p through 4K the grid filter saved 52–76% on Ultra. The [High comparison](#3e-integration--based-on-2c963b6) saved 19–62% across those sizes. At 1440p and 4K every Ultra grid pair improved, with mean frame savings of 22–35%. The paused cowboy at all three distances saved 14–36% per frame at those two resolutions. Median startup across 16 launches per side was 643 → 637 ms on Vulkan and 765 → 741 ms on DX12.
+
+**Small DX12 follow-up.** `python -B -X utf8 "$d/repeat.py"` added four A launches and a B A A B repeat at each of 800 × 600 and 1080p. Across all four comparison pairs the smaller full grid rose 3.27 → 3.38 ms and the partial grid 3.35 → 3.53 ms. The partial grid slowed in every pair (+5.6%, +13.8%, +2.8%, +0.4%). A/A averaged +0.6%. The filter alone saved 2 µs, so these measurements cannot attribute the whole-frame regression to the filter. At 1080p the combined means improved 12% full and 9% partial, with mixed directions across pairs.
+
+**Decision** — Retain adjacent groups for opaque Ultra without a viewport size threshold. Keep captures and private surfaces on the original order pending 3G.
+
+**Deferred investigation** — The 800 × 600 DX12 partial grid took 5.6% longer per headless frame across four pairs. The cause remains open. When revisiting, repeat the comparison in a window and separate CPU frame costs from GPU timings before considering a size threshold.
+
+**Future VRAM estimates.** All 120 accepted processes reached both boundaries and recovered, including 28 verification, 12 production, 64 timing and 16 follow-up runs. Maximum sampled growth over idle was 2,310 MiB. For comparable sweeps use the [measured peak workflow](../skills/benchmark-lab-bench/SKILL.md#reuse-measured-vram-peaks). Compute each backend and mode separately, then use the larger estimate for a shared budget. Include follow-ups, exclude the rejected preflight and retain the successful retry. These estimates in MiB precede known allocation floors and resize overlap.
+
+| Size | Peak growth with readback | Peak growth during timing | Suggested PeakMiB for both |
+| --- | ---: | ---: | ---: |
+| 800 × 600 | 490 | 551 | 1,280 |
+| 1003 × 711 | 483 | — | 1,024 for verification |
+| 1080p | 1,000 | 1,104 | 1,792 |
+| 1440p | 1,247 | 1,257 | 2,048 |
+| 4K | 2,310 | 2,282 | 3,584 |
+
+For example, at 1440p the measured estimate plus the original 1,024 MiB overlap would have fit alongside the observed 5,215 MiB board use. Recheck live telemetry on every run. Keep the 85% stop and 2 GiB free reserve.
 
 ### 3G — Qualify fades and captures
 
@@ -511,7 +561,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 | 3C · Body-only visibility | `34fe670` · 17 exact comparisons per API · 72 headless measurements and 40 windowed checks | Approved · Retain body only for Standard, defer Stage 4 and profile contours next. |
 | 3D · Standard filter | `bacc5e8` · 40 matching reordered captures · two APIs | Approved · Test neighbouring MSAA groups on opaque High. |
 | 3E · Opaque High | `2c963b6` plus integration · 70 matching sample and colour comparisons · 116 supervised processes | Approved · Retain for opaque High at all sizes. |
-| 3F · Opaque Ultra | | |
+| 3F · Opaque Ultra | `f3d01a0` plus integration · 84 matching comparisons · 120 successful supervised processes | Approved · Retain at all sizes. Defer investigation of the 800 × 600 DX12 partial-grid regression. |
 | 3G · Fades and captures | | |
 | B · Interior coverage | | |
 | C · Depth and contention | | |

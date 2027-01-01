@@ -149,6 +149,7 @@ impl Cloud {
             view.viewport,
             URect::from_corners(UVec2::ZERO, EXTENT),
             UVec4::ZERO,
+            crate::render::standard::ContourOrder::Planes,
         );
 
         // Expand the projected bounds for Standard contours. A near-plane

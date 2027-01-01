@@ -1,5 +1,6 @@
 //! Hardware writes multisampled integer attachments. Contour generation
 //! and presentation use the same tile order and shader as the compute camera.
+use crate::render::standard::ContourOrder;
 use bevy::render::render_resource::binding_types::{
     storage_buffer, storage_buffer_read_only, texture_2d_multisampled,
     texture_depth_2d_multisampled, uniform_buffer,
@@ -279,15 +280,12 @@ impl Scratch {
                 });
             pass.set_pipeline(filter);
             pass.set_bind_group(0, &*group, &[]);
-            let x = size.x.div_ceil(16);
-            let y = size.y.div_ceil(16);
-            // Adjacent samples share an output tile. For live opaque High
-            // group them along X. Direct photos and fades keep Z per sample.
-            if matches!(surface, Surface::Opaque) {
-                pass.dispatch_workgroups(x * 4, y, 1);
-            } else {
-                pass.dispatch_workgroups(x, y, 4);
-            }
+            let order = match surface {
+                Surface::Opaque => ContourOrder::Adjacent,
+                Surface::Direct | Surface::Private(_) => ContourOrder::Planes,
+            };
+            let groups = order.groups(size);
+            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
         }
     }
     pub fn present(
