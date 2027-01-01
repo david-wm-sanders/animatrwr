@@ -193,6 +193,7 @@ fn standard_visibility() {
     set(&mut app, front, 0., 0., 1.88, 0.2, 2.5);
     set(&mut app, rear, 1.5, -5., 0.22, 0., 0.);
     let bare = compare(&mut app, cam, "oversize", 2);
+    check_cutoff_and_fallback(&mut app, cam, &bare);
     panel(
         &mut app,
         Vec3::new(0., 1., 10.),
@@ -216,6 +217,38 @@ fn standard_visibility() {
     let status = app.world().resource::<VoxelRenderStatus>();
     assert!(status.view(cam).is_none() && !status.standard(cam));
     supervision::boundary(&mut app, "after").unwrap();
+}
+
+fn check_cutoff_and_fallback(app: &mut App, cam: Entity, bare: &Capture) {
+    // Move through the per-axis cutoff in both directions without a fade.
+    // The front body covers 15.56 px at 28 units and 16.14 px at 27.
+    for distance in [28_u16, 27, 20, 27, 28, 30] {
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(Transform::from_xyz(0., 1., f32::from(distance)));
+        let view = compare(app, cam, &format!("distance {distance}"), 2);
+        if distance == 30 {
+            assert!(view.samples == bare.samples && view.rgba == bare.rgba);
+        }
+    }
+    // An unsupported sample count must submit both draws without compaction.
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .remove_resource::<UnfilteredStandard>();
+    app.world_mut().entity_mut(cam).insert(Msaa::Off);
+    update_until(app, |app| {
+        let s = app.world().resource::<VoxelRenderStatus>();
+        !s.standard(cam)
+            && s.view(cam)
+                .is_some_and(|r| r.compacted == 0 && r.submitted() == 2)
+    });
+    app.world_mut().entity_mut(cam).insert(Msaa::Sample4);
+    update_until(app, |app| {
+        let s = app.world().resource::<VoxelRenderStatus>();
+        s.standard(cam) && s.view(cam).is_some_and(|r| r.compacted == 2)
+    });
+    let restored = compare(app, cam, "restored", 2);
+    assert!(restored.samples == bare.samples && restored.rgba == bare.rgba);
 }
 
 // Coincident points have equal depth. The first and last jobs must survive.

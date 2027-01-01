@@ -1,8 +1,8 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Stage 3B verified · 3C next · High with Standard contours · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
+**Status** — Stage 3C approved · Profile Standard contours next · High with Standard contours · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
 
-**Handover** — [Stage 3B](#3b--test-only-the-body-for-standard) restored the eight missing rear-body samples on Vulkan and DX12. [Qualify the candidate in 3C](#3c--qualify-and-review) against the unfiltered Standard reference and compare timings with `20c4c2e`. Keep Classic for two-layer parity. Adoption remains open.
+**Handover** — [Stage 3C](#3c--qualify-and-review) qualified `34fe670` against `20c4c2e` on Vulkan and DX12. Retain body-only visibility for Standard and both layers for Classic. [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) next. Stage 4 is deferred.
 
 Can High skip tests for the Classic outline without losing a single visible body sample? Measure the whole frame, including the resulting change in hardware overdraw. A smaller visibility workload alone does not establish a win.
 
@@ -12,8 +12,9 @@ Can High skip tests for the Classic outline without losing a single visible body
 | --- | --- | --- |
 | 1 | [Measure the work](#stage-1--measure-the-work) | Historical two-layer results · Remaining checks assigned below |
 | 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Checkpoint A if resumed |
-| 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) verified · [3C review](#3c--qualify-and-review) next |
-| 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Conditional on sample cost · B |
+| 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) verified · [3C review](#3c--qualify-and-review) approved |
+| 3D | [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) | Next · Review before optimisation |
+| 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Deferred · B if resumed |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
 | 6 | [Reduce competing atomic writes](#stage-6--reduce-competing-atomic-writes) | Proposed · C |
 | 7 | [Give each tile one owner](#stage-7--give-each-tile-one-owner) | Conditional |
@@ -252,11 +253,80 @@ All four counter processes and the four final GPU checks (`strict-final/` and `s
 
 ### 3C — Qualify and review
 
-- [ ] Require zero missing reference winners, identical resolved images and stable command order on each API. Use [viewer checks](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) for F7 counts and previews, partial-grid playback, disabled outlines, width extremes and selection glow. Check approaching and retreating through the cutoff with fade disabled, then restore automatic and fixed ranges. Exercise [two simultaneous fades](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs), all-fading notices and return to opaque. Verify capture isolation and ordinary fallback independently.
-- [ ] Alternate matched release runs against shipping High. Establish same-build variance. Record median and p95 frame times, clear, depth, mask, scan, hardware draw, contour and presentation costs, CPU preparation and peak scratch. Collect visits, cutoff skips, survivor counts and extra hardware work separately from timings. Check meaningful changes windowed before adoption.
-- [ ] Record the decision and smallest permanent regression test. Retain a correctness fix even if it costs time, subject to review. For a speed-only change require a reproducible gain without a material regression elsewhere. If the remaining cost is outside visibility, stop or redirect instead of automatically starting Stage 4.
+- [x] Require zero missing reference winners, identical resolved images and stable command order on each API. Use [viewer checks](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) for F7 counts and previews, partial-grid playback, disabled outlines, width extremes and selection glow. Check approaching and retreating through the cutoff with fade disabled, then restore automatic and fixed ranges. Exercise [two simultaneous fades](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs), all-fading notices and return to opaque. Verify capture isolation and ordinary fallback independently.
+- [x] Alternate matched release runs against shipping High. Establish same-build variance. Record median and p95 frame times, clear, depth, mask, scan, hardware draw, contour and presentation costs, CPU preparation and peak scratch. Collect visits, cutoff skips, survivor counts and extra hardware work separately from timings. Check meaningful changes windowed before adoption.
+- [x] Record the recommendation and smallest permanent regression test for review. Retain a correctness fix even if it costs time, subject to review. For a speed-only change require a reproducible gain without a material regression elsewhere. If the remaining cost is outside visibility, stop or redirect instead of automatically starting Stage 4.
 
 **3C review** — Decide whether to keep body-only visibility and which measured cost to address next. Leave Stage 2 deferred unless the new evidence changes the decision.
+
+#### 3C qualification · `20c4c2e` → `34fe670`
+
+The two builds answer a cost question. The unfiltered Standard draw answers the correctness question. A pixel match to `20c4c2e` would preserve its missing samples.
+
+**Image checks.** The [renderer regression](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/visibility.rs) ran 17 comparisons per API. Each matched all four samples in owner, depth bits and packed colour, with zero lost winners and zero differences after resolving. That includes moving from 28 to 27 units through the 16 px cutoff and back, forcing ordinary submission with MSAA off and recovering Standard on its return. The equal-depth case still spans two ordered page runs.
+
+The [High viewer checks](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) exercised F7 Counts → Points → Depth → Off, hidden ink, 1–2 and 2–4 px clamps, matching approach and retreat images, glow during fades and grid selection, and isolation of a simultaneous capture. Both moving partial grids published eight distinct F7 readings with zero missed frames. [Two-surface cases](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs) covered overlap, reversal and disabling fades. For the moving snowman, SHA-256 comparison of automatic versus fixed distances matched all 506 rear and opaque control frames per API. Only the intended fade pass changed (187 of 253 frames). Local byte inventories are under `experiments/voxel-visibility/34fe670/3c/`.
+
+A cold Vulkan launch exposed a test assumption. After twelve updates the viewer could still report the temporary vertex path as pending. [Wait for High](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) before starting F7 transitions. Keep the subsequent route assertions strict. Both APIs then reported 4,033 of 4,837 points, 2,260 of 2,914 during one fade, `Bypassed` during the solo fade, `Empty` when hidden and 4,033 of 4,837 again.
+
+**Reproduce.** Run the 3B renderer test `standard_visibility` and build viewer checks with `cargo test --locked --release -p animatrwr --lib --test voxel_submission --features visibility-probe,static-dxc --no-run`. Use the GPU supervisor with each ignored test separately, `--exact --nocapture --test-threads=1`, a fresh `RWR_CAMERA_OUTPUT`, `RWR_VIEW_PROFILE=high` and `RWR_DIR` set to the installed game. Run `interactive::playing_partial_grid_keeps_refreshing_visibility_counts` and the viewer's `raster_visibility_previews`, `raster_fade_visibility`, `raster_inspect`, `raster_selection_fade`, `selection_glow_follows_the_grid`, `sweep::oit_pair_fade`, `sweep::oit_pair_overlap` and `sweep::moving_fade` (snowman with `RWR_FADE_SHARED` absent then set to 1). Use `RWR_FADE_MODEL=soldier_snowman` for the moving checks.
+
+**Work and memory.** Rechecked the 3A and 3B count files against the same ordered fixture. Both APIs agree at every stop. At 1080p the paused full grid drops from 112,252 to 109,695 retained points (15,342 fewer indices). The partial grid rises from 125,596 to 130,055 (26,754 extra indices) even as depth and mask visits fall from 95,991,471 to 37,601,645. Neither grid skips oversized bodies. At 90 units all 1,923 cowboy bodies bypass the tests in both builds. Only the old build also tests the cutoff for 1,923 outlines.
+
+The [allocation rules](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) are unchanged. For the full grid, four depth words per pixel and 18,169 mask words need **7.39 MiB** at 800 × 600 and **31.71 MiB** at 1920 × 1080. Including the 577,013-entry remap and 274 job/command pairs gives **9.61 and 33.92 MiB** of peak visibility buffer payload respectively. This calculation excludes counter instrumentation, driver allocations and the separate contour targets.
+
+**Matched release measurements.** On the same RTX 5070 Ti, build each revision with `cargo build --locked --release --features visibility-probe,static-dxc --bin animatrwr --example visibility_sweep`. Keep separate executables. Use the 3A supervised sweep command at cutoff 16 in A B B A order per backend, resolution, motion and measurement. Use 32 samples per stop for the paused 22-distance route plus both grids, then 96 with `--playing --distances 160` for the grids. Use `--large` for 1080p. Keep `frames` and `gpu` separate and omit counters, F7 and UI. All 72 measured processes passed fixture, path, boundary and recovery checks including eight separate CPU probes. Raw results live under `target/voxel-visibility/34fe670/3c/`.
+
+Each cell gives **old / body only** in µs, averaged over two runs per revision. Frame and p95 are headless intervals. Spread is the absolute difference between each build's two frame medians. Visibility sums the four stage medians. GPU is the median per-frame sum of the eight measured stages. It excludes work outside those timestamps.
+
+| Backend · height | Grid | Frame | p95 | Spread | Visibility | GPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan · 600p | Paused full | 2727/2784 | 3267/3371 | 44/236 | 189/104 | 329/241 |
+| Vulkan · 600p | Paused partial | 2863/2816 | 3690/3554 | 74/228 | 311/146 | 504/338 |
+| Vulkan · 600p | Playing full | 2855/3030 | 3521/3601 | 2/566 | 187/101 | 322/236 |
+| Vulkan · 600p | Playing partial | 3088/3054 | 3811/3638 | 162/514 | 313/143 | 501/330 |
+| Vulkan · 1080p | Paused full | 3942/3660 | 4650/4464 | 360/220 | 274/145 | 1242/1111 |
+| Vulkan · 1080p | Paused partial | 5085/4071 | 5801/4702 | 389/62 | 1232/482 | 2312/1563 |
+| Vulkan · 1080p | Playing full | 4155/3937 | 4946/4684 | 202/234 | 273/144 | 1238/1108 |
+| Vulkan · 1080p | Playing partial | 5385/4614 | 6123/5427 | 26/200 | 1223/480 | 2301/1558 |
+| DX12 · 600p | Paused full | 3519/2872 | 4389/3737 | 933/220 | 229/126 | 397/295 |
+| DX12 · 600p | Paused partial | 3284/3028 | 4231/3689 | 226/135 | 387/176 | 608/399 |
+| DX12 · 600p | Playing full | 3296/3212 | 3924/3890 | 35/51 | 230/126 | 392/288 |
+| DX12 · 600p | Playing partial | 3431/3233 | 4069/3949 | 24/44 | 382/178 | 599/395 |
+| DX12 · 1080p | Paused full | 4136/3905 | 5012/4681 | 137/5 | 354/194 | 1345/1184 |
+| DX12 · 1080p | Paused partial | 5757/4414 | 6483/5235 | 424/203 | 1512/601 | 2611/1702 |
+| DX12 · 1080p | Playing full | 4520/4343 | 5382/5065 | 272/170 | 352/193 | 1343/1183 |
+| DX12 · 1080p | Playing partial | 5874/4831 | 6682/5631 | 179/63 | 1510/600 | 2612/1703 |
+
+Playing at 1080p, in µs. CPU measures only `try_dispatch` with `Instant` in separate release copies, taking 80 interior samples per grid. The first control reused an uninstrumented library and produced no CPU rows. Discarded it, gave the scratch crate a distinct empty feature and verified the timer and shader in the binary before measuring.
+
+| Grid | CPU | Clear | Depth | Mask | Scan | Opaque | Body draw | Contours | Present |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan full | 32/32 | 24/24 | 130/57 | 110/53 | 9/9 | 2/2 | 45/44 | 796/796 | 120/120 |
+| Vulkan partial | 32/33 | 24/24 | 754/284 | 434/162 | 11/11 | 2/2 | 87/89 | 845/845 | 142/142 |
+| DX12 full | 52/52 | 54/54 | 151/68 | 140/63 | 8/8 | <1/<1 | 50/49 | 805/805 | 136/136 |
+| DX12 partial | 53/50 | 54/54 | 773/292 | 675/247 | 8/8 | <1/<1 | 93/95 | 850/850 | 157/157 |
+
+**Cowboy.** The biggest GPU savings at 800 × 600 were at 102 units (201 µs Vulkan, 255 µs DX12). At 1080p they were at 160 units (157 and 210 µs). The worst increase across all 22 distances was about 3 µs. At six units both versions already skip expensive footprints. The measured GPU sums there were 194/194 and 218/216 µs at 800 × 600, then 1,150/1,149 and 1,188/1,189 µs at 1080p. The cutoff still matters.
+
+**Windowed cross-check.** Use [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with the two release binaries, `-Supervised -Windowed -RenderPath compact-indirect -Grid partial -BenchmarkArgs @('--package','game/vanilla')`, each backend and budgets of 4,096/1,024/2,048 MiB for peak/resize/reserve. The Quick pairs were exploratory (16 windows). The separate Standard series used `-Preset standard -Pairs 3` (24 windows). Negative deltas mean shorter frame times. Each noise figure is the largest absolute A/A delta.
+
+| Standard window | Median Δ / noise (ms) | p95 Δ / noise (ms) | Interpretation |
+| --- | ---: | ---: | --- |
+| Vulkan playing | −0.249 / 0.209 | −0.273 / 0.350 | Median improved 7.67%, p95 inconclusive |
+| Vulkan paused | −0.162 / 0.199 | −0.200 / 0.220 | Both within noise |
+| DX12 playing | −0.433 / 0.123 | −0.354 / 0.204 | Median improved 10.31%, p95 improved 7.26% |
+| DX12 paused | −0.372 / 0.041 | −0.402 / 0.030 | Median improved 10.06%, p95 improved 8.73% |
+
+All three pairs favoured the candidate for each playing and paused statistic. No transition showed a consistent slowdown. DX12 re-entry p95 was mixed. Avoid generalising the windowed result to other adapters, resolutions or the full grid.
+
+**Decision.** Keep the correction. The smallest permanent check places the rear body in the invisible Classic outline and requires exact Standard winners and resolved pixels, including the single surviving sample. Keep the two-page tie and Classic switch checks. On the moving partial grid the body draw added about 2 µs while visibility saved 743–910 µs at 1080p. CPU encoding varied by only a few microseconds between runs. The largest remaining measured GPU stage there is the Standard contour filter (845–850 µs). Profile its covered area and cost separately before changing it. Keep Stage 2 deferred and hold Stage 4 unless the 600p cowboy peak near the cutoff is a priority.
+
+### 3D — Profile the Standard contour filter
+
+- [ ] Trace High's filter dispatch, sample reads and output. Check which earlier outline experiments apply.
+- [ ] Separate the cost of processing the whole viewport from work around occupied pixels. Compare the cowboy and both grids on Vulkan and DX12 with the 3C settings.
+- [ ] Recommend the smallest next experiment. Preserve per-sample depth, foreground outlines over other actors and exact output when revisiting dispatch.
 
 ### Deferred Classic experiment
 
@@ -264,7 +334,7 @@ The original Stage 3 proposal still applies to compacted two-instance Classic. O
 
 ## Stage 4 — Simplify interior coverage
 
-Use the retained Stage 3 path. Start only if edge tests or sample visits remain expensive. Compare against the same unfiltered hardware reference, including on DX12.
+**Deferred after 3C.** Use the retained Stage 3 path. Start only if edge tests or sample visits remain expensive. Compare against the same unfiltered hardware reference, including on DX12.
 
 - [ ] Identify samples guaranteed to be inside the inset occluder. Skip triangle edge tests there only when the correct depth is known. Keep exact tests on boundaries and wherever the two triangles could yield different depths.
 - [ ] Preserve the expanded candidate footprint, reverse-Z comparison, clipping, sample positions and current 1/256 px margin and four-ULP depth allowance. Test fractional edges and diagonals. Measure narrow and wide billboards independently.
@@ -316,7 +386,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 | Stage 3 scope | Source review at `6fe16e1` | Establish an unfiltered Standard control before removing Classic footprint tests from High. No adoption decision. |
 | 3A · Reference and baseline | `6fe16e1` plus instrumentation · 20 supervised processes · both APIs lost the same eight samples | Approved · Use unfiltered Standard as the reference. Match visibility layers to the actual draw in 3B. |
 | 3B · Body-only candidate | `20c4c2e` plus change · Vulkan and DX12 exact sample parity · zero outline work across 96 stops | Keep for 3C qualification. Frame cost remains unmeasured. |
-| 3C · Body-only visibility | | |
+| 3C · Body-only visibility | `34fe670` · 17 exact comparisons per API · 72 headless measurements and 40 windowed checks | Approved · Retain body only for Standard, defer Stage 4 and profile contours next. |
 | B · Interior coverage | | |
 | C · Depth and contention | | |
 | D · Combined results | | |

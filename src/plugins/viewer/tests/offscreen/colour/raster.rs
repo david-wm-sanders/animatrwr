@@ -591,6 +591,63 @@ fn arrange_pair(subject: &str, (mut app, cam): (App, Entity)) -> (App, Entity, E
 
 #[test]
 #[ignore = "supervised High visibility on the vanilla pair"]
+fn raster_visibility_previews() {
+    use bevy_voxel_anim::{
+        VoxelCameraFade, VoxelOutlineSettings,
+        diagnostics::{VisibilityDiagnostics, VisibilityMode},
+    };
+
+    assert_eq!(profile(), "high");
+    let (mut app, cam, front, back) = pair();
+    app.world_mut().entity_mut(cam).remove::<VoxelCameraFade>();
+    for actor in [front, back] {
+        app.world_mut()
+            .entity_mut(actor)
+            .insert(Visibility::Inherited);
+    }
+    // Keep the pose fixed. F7 must only change the preview, and a round trip
+    // through the large-point bypass must restore the original composite.
+    let original = frame(&mut app, cam, "original", 2);
+    let mut preview = |mode, name| {
+        app.world_mut().resource_mut::<VisibilityDiagnostics>().mode = mode;
+        frame(&mut app, cam, name, 2)
+    };
+    assert!(original == preview(VisibilityMode::Counts, "counts"));
+    let points = preview(VisibilityMode::Points, "points");
+    let depth = preview(VisibilityMode::Depth, "depth");
+    assert!(points != original && depth != original && points != depth);
+    assert!(original == preview(VisibilityMode::Off, "off"));
+    let mut ink = |enabled, minimum_width, maximum_width, name| {
+        app.insert_resource(VoxelOutlineSettings {
+            enabled,
+            minimum_width,
+            maximum_width,
+            ..default()
+        });
+        frame(&mut app, cam, name, 2)
+    };
+    let bare = ink(false, 1., 4., "bare");
+    let thin = ink(true, 1., 2., "thin");
+    let thick = ink(true, 2., 4., "thick");
+    assert!(bare != thin && thin != thick);
+    app.insert_resource(VoxelOutlineSettings::default());
+    let mut route = vec![original];
+    for (index, distance) in [45., 30., 20., 30., 45., 67.].into_iter().enumerate() {
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(Transform::from_xyz(0., 27.5, distance));
+        let image = frame(&mut app, cam, &format!("route-{index}"), 2);
+        if index < 2 {
+            route.push(image);
+        } else if index > 2 {
+            assert!(route.pop().unwrap() == image, "return at {distance}");
+        }
+    }
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
+#[ignore = "supervised High visibility on the vanilla pair"]
 fn raster_fade_visibility() {
     use bevy_voxel_anim::{
         VoxelCount,
@@ -607,6 +664,10 @@ fn raster_fade_visibility() {
     world.entity_mut(front).insert(Visibility::Inherited);
     let rear_points = world.get::<VoxelCount>(back).unwrap().0;
     let both = rear_points + world.get::<VoxelCount>(front).unwrap().0;
+    // A cold start can still be drawing the temporary vertex fallback after
+    // twelve updates. Establish High before testing the F7 transitions.
+    world.entity_mut(back).insert(Visibility::Inherited);
+    settle(&mut app, cam, 2..=2);
     for (distance, rear, opaque) in [
         (35., true, both),
         (22.5, true, rear_points),
