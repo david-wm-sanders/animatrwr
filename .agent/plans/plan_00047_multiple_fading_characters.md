@@ -1,8 +1,8 @@
 # animatrwr — Multiple fading characters on High and Ultra
 
-**Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
+**Status** — [Checkpoint E](#checkpoint-e--default-adoption) approved · High and Ultra default adoption pending implementation · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — C+D approved for High and Ultra. [6C.3c](#6c3c--d--restrict-actor-search-by-region) verified regional search over `99cb465`. Next, repeat the [Stage 5 viewer comparisons](#stage-5-method) with the retained changes and review default adoption separately for each profile. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until then.
+**Handover** — [6D](#6d--adoption-benchmarks) verified the retained C+D build at `bf1effe` on Vulkan and DX12. Both profiles are approved. Next, agree on the viewer CLI transition and enable ordered fades by default on eligible High and Ultra views. The current viewer still requires `--oit-fades`. Retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range). [Deep-stack research](#future-research--deep-stacks) can wait.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | Retained through [6C.3c](#6c3c--d--restrict-actor-search-by-region) · Viewer comparisons next |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | Complete · Checkpoint E approved |
 
 ## What we already have
 
@@ -335,7 +335,9 @@ Live allocations come from the wgpu allocator after settling. Sampled board grow
 - [x] **6C.1 · Ultra private contours** — Compare bounded and full dispatch before changing any other stage.
 - [x] **6C.2 · Shading and depth** — Measure A alone, then the incremental effect of B. Review the combination.
 - [x] **6C.3 · Winner storage and spatial ordering** — [Profile](#6c3a--profile-copies-and-ordering), then test [direct writes](#6c3b--c--write-winners-directly) and [regional actor lists](#6c3c--d--restrict-actor-search-by-region) independently and together.
-- [ ] Repeat affected Stage 5 comparisons, image checks and forced failures. Review default adoption separately for High and Ultra.
+- [x] Recheck approved Stage 5 overlap and 6B solo-glow hashes against the retained C+D build.
+- [x] Repeat the Stage 5 viewer matrix in both orders and force pressure and recovery on each profile and API.
+- [x] Review default adoption separately for High and Ultra.
 
 ### 6A — Pipeline prewarming
 
@@ -679,6 +681,96 @@ With the older row copies, spread medians / p95s went from 9.47 / 10.13 to 9.33 
 
 Sixteen supervised renderer processes and 18 viewer processes under `-checks`, `-viewer` and `-pressure` passed both boundaries and recovery. The 20 Stage 5 overlap captures and four Stage 6B solo glow images matched the approved references. Both APIs recovered from deliberate 4K binding rejection. Formatting, locked workspace all-target checks, strict renderer Clippy and the release renderer suite passed (303 passed, 146 ignored by default). No interactive review was run.
 
+### 6D — Adoption benchmarks
+
+**Method.** Use the [Stage 5 workload](#stage-5-method) on `bf1effe` with the retained 6C.3c release binaries. The viewer SHA-256 is `FB05D792BB0E9CF84F5C7F6A5AFB6141BAF510153797DD9CE9E2638D51A0FE73`. Run both routes from the same executable in fresh processes. Start with control then trial for each count. Reverse the entire order for the second pass. Keep both APIs serial and use the 6,144 MiB peak, 2,048 MiB resize and 2,048 MiB reserve settings for timing and zoom. Run the [Stage 5 renderer recovery checks](#stage-5-review) with the [original supervisor limits](#reproduction).
+
+**Image checks.** Rechecked hashes under `target/gpu-benchmark/47-6c3c-99cb465-{viewer,pressure}` against the original Stage 5 overlap captures and Stage 6B solo-glow references. All 20 overlap images and four solo images matched. Reused the [same build’s](#6c3c--d--restrict-actor-search-by-region) edge, mixed glass and CPU ordering checks.
+
+**Results · 1 January 2027.** RTX 5070 Ti, driver 617.42, 274 vanilla models and 560 clips. All 128 timing processes completed 121 consecutive synchronised updates each (15,488 total) with the requested routes, both boundaries and successful process recovery. Local evidence is under `target/gpu-benchmark/47-adoption-bf1effe-{forward,reverse,pressure,recover}`. The tables average the two per-process medians and the two per-process p95s separately. Entry shows the range across both runs. These are serial viewer update times with a GPU wait.
+
+**Ordered trial · median / p95 in ms**
+
+| Viewer | 0 partial | 1 partial | 2 partial | 9 partial |
+| --- | ---: | ---: | ---: | ---: |
+| High Vulkan 1080p | 4.24 / 4.90 | 3.57 / 4.35 | 3.89 / 4.76 | 3.94 / 4.59 |
+| High DX12 1080p | 4.88 / 5.66 | 5.34 / 6.08 | 4.92 / 5.61 | 5.09 / 5.75 |
+| Ultra Vulkan 1080p | 3.95 / 4.64 | 3.69 / 4.50 | 3.69 / 4.37 | 5.27 / 6.06 |
+| Ultra DX12 1080p | 3.93 / 4.60 | 4.64 / 5.51 | 4.64 / 5.56 | 6.71 / 7.97 |
+| High Vulkan 4K | 8.19 / 8.94 | 8.16 / 8.88 | 8.27 / 9.04 | 8.83 / 9.49 |
+| High DX12 4K | 8.08 / 8.72 | 8.41 / 9.28 | 8.67 / 9.26 | 9.69 / 10.47 |
+| Ultra Vulkan 4K | 7.63 / 8.32 | 8.52 / 9.28 | 9.31 / 10.02 | 11.07 / 11.86 |
+| Ultra DX12 4K | 7.69 / 8.63 | 8.75 / 9.59 | 9.14 / 9.88 | 12.22 / 13.18 |
+
+**Current default · median / p95 in ms**
+
+| Viewer | 0 partial | 1 partial | 2 partial | 9 partial |
+| --- | ---: | ---: | ---: | ---: |
+| High Vulkan 1080p | 4.50 / 5.30 | 3.95 / 4.73 | 2.85 / 3.55 | 3.13 / 3.68 |
+| High DX12 1080p | 4.74 / 5.49 | 5.02 / 5.72 | 3.07 / 3.86 | 3.47 / 4.12 |
+| Ultra Vulkan 1080p | 3.77 / 4.46 | 3.85 / 4.52 | 2.56 / 3.10 | 3.22 / 3.91 |
+| Ultra DX12 1080p | 3.96 / 4.57 | 4.55 / 5.42 | 2.50 / 3.26 | 3.60 / 4.53 |
+| High Vulkan 4K | 7.68 / 8.74 | 7.96 / 8.75 | 3.49 / 4.15 | 5.63 / 6.37 |
+| High DX12 4K | 8.16 / 8.93 | 8.40 / 9.07 | 3.55 / 4.20 | 5.94 / 6.58 |
+| Ultra Vulkan 4K | 7.61 / 8.36 | 8.45 / 9.11 | 3.25 / 4.01 | 5.34 / 5.88 |
+| Ultra DX12 4K | 7.76 / 8.69 | 8.66 / 9.68 | 3.22 / 3.77 | 5.66 / 6.31 |
+
+At zero and one fade both routes use the existing fast paths. No trial frame in the measured window had a provider at those counts. The largest paired median change was +0.84 ms, with differences in both directions. Two passes cannot establish that small differences are repeatable. At two and nine fades the default switches to ordinary rendering without Standard outlines. Its lower cost comes with different output. Compare the trial with the [Stage 5 trial](#stage-5-timings) for the same requested appearance.
+
+**Trial entry after opaque warm-up · ms**
+
+| Viewer | 0 partial | 1 partial | 2 partial | 9 partial |
+| --- | ---: | ---: | ---: | ---: |
+| High Vulkan 1080p | 5.88–6.01 | 5.92–6.02 | 5.84–6.09 | 6.45–6.45 |
+| High DX12 1080p | 5.94–6.51 | 6.08–6.46 | 6.74–7.61 | 8.47–9.39 |
+| Ultra Vulkan 1080p | 5.10–5.20 | 5.56–5.86 | 5.87–6.01 | 7.54–8.47 |
+| Ultra DX12 1080p | 5.42–6.05 | 6.62–6.72 | 7.20–7.52 | 12.15–12.23 |
+| High Vulkan 4K | 8.33–8.91 | 10.21–10.36 | 12.35–12.61 | 13.49–14.06 |
+| High DX12 4K | 8.79–9.22 | 13.54–13.65 | 14.41–14.57 | 16.84–18.69 |
+| Ultra Vulkan 4K | 8.57–8.92 | 12.43–13.44 | 13.67–14.70 | 16.04–16.78 |
+| Ultra DX12 4K | 9.63–9.95 | 14.46–14.52 | 14.92–15.14 | 18.28–19.57 |
+
+**Variability.** For two High fades on DX12 at 1080p the median varied from 4.38 to 5.46 ms and p95 from 4.86 to 6.36 ms. This was the largest spread between trial overlap runs. The slowest individual overlap p95 was 10.74 ms on High and 13.31 ms on Ultra. Starting nine simultaneous fades at 4K could still exceed 16.67 ms on the first update. Startup itself was outside these timings.
+
+**Settled wgpu allocations · control → trial in MiB**
+
+| Viewer | 0 partial | 1 partial | 2 partial | 9 partial |
+| --- | ---: | ---: | ---: | ---: |
+| High Vulkan 1080p | 400 → 400 | 464 → 464 | 305 → 474 | 305 → 490 |
+| High DX12 1080p | 419 → 420 | 485 → 487 | 323 → 496 | 323 → 512 |
+| Ultra Vulkan 1080p | 375 → 375 | 440 → 440 | 271 → 451 | 271 → 470 |
+| Ultra DX12 1080p | 389 → 390 | 458 → 458 | 286 → 471 | 286 → 495 |
+| High Vulkan 4K | 1376 → 1376 | 1631 → 1631 | 995 → 1669 | 995 → 1724 |
+| High DX12 4K | 1391 → 1391 | 1647 → 1647 | 1010 → 1685 | 1010 → 1741 |
+| Ultra Vulkan 4K | 1255 → 1255 | 1512 → 1512 | 866 → 1552 | 866 → 1618 |
+| Ultra DX12 4K | 1267 → 1267 | 1526 → 1526 | 879 → 1567 | 879 → 1641 |
+
+**Pressure and recovery.** Sampled whole-board growth peaked at 2,382 MiB in the timing series and 2,700 MiB in the separate 4K zoom test. All eight additional processes passed the supervisor boundaries and process recovery. At 10 units all four zoom cases reported `Binding`, submitted all ten actors through fallback and restored native ordering on return to 100 units. High kept opaque-only F7 counts before and after rejection. The four renderer recovery checks restored both overlapping actors and the solo reference byte for byte. Both Ultra zero-budget refusals matched ordinary rendering.
+
+### Checkpoint E — Default adoption
+
+**Approved 1 January 2027.** Enable ordered fades by default on eligible High and Ultra viewer cameras.
+
+- **High** — DX12 4K two-fade entry fell from 91.28 ms in Stage 5 to 14.41–14.57 ms. The 4K nine-fade medians fell from 41.79–42.69 ms to 8.83–9.69 ms.
+- **Ultra** — All eight 4K solo entries across both routes and APIs stayed native on the first submitted frame. Nine-fade 4K medians fell from 48.04–49.37 ms to 11.07–12.22 ms.
+- Keep existing limits, explicit recovery tests and the GPU-built indirect exception. These results cover one GPU and a controlled ten-actor workload. Keep an ordinary comparison route for troubleshooting. Agree on the viewer and CLI transition before changing defaults.
+
+## Future research — Deep stacks
+
+Leave this work outside the adoption decision. Dense nine-actor ordering took 0.178–0.194 ms at 4K in [6C.3c](#6c3c--d--restrict-actor-search-by-region), roughly 2% of a frame in that fixture. First measure how many samples actually exceed eight hits in representative scenes. The letters below refer only to these follow-ups.
+
+The [eight-key sorter](../../crates/bevy_msaa_oit/src/mesh.wgsl) restarts at the beginning on the ninth hit. Grouped replay reads the stream once per group of eight. For 8, 9, 16 and 35 hits that means 8, 27, 41 and 184 successful key visits respectively, excluding misses and end checks. These are counts from the algorithm, not timings.
+
+**Preferred order · A → D → B**
+
+1. **A · Keep the ninth key.** Probe for a tenth. If the stream ends at nine, isolate the nearest key, sort the other eight with the existing network and blend the nearest last. Aim for nine successful visits instead of 27. Retain exact replay at ten and beyond. Check register pressure and the common one-to-eight path.
+2. **D · Read opaque depth once per sample.** Test carrying the lane’s depth in the [voxel cursor](../../crates/bevy_voxel_anim/src/render/raster/fades.wgsl) across candidates and replays. Check whether the compiler already reuses the load and whether eager reads cost more on sparse coverage.
+3. **B · Remember actual contributors.** Build a per-sample actor mask during the first complete scan and skip misses on later scans. The scissor mask only describes possible coverage. A scan stopped at nine cannot classify unseen actors. Preserve global ranks, mesh traversal and the full-scan path beyond 32 actors.
+
+**Other avenues.** C could stop front-to-back traversal at zero remaining transmission if it can avoid repeated nearest-key searches. Treat a 99.9% opacity cutoff as a separate approximate mode requiring explicit approval. E could try cooperative Vulkan subgroup and DX12 wave sorting for very deep stacks. Revisit [earlier replay results](archive/plan_00025_compute_rasterisation.md) first and retain a portable fallback.
+
+Compare each change separately on both APIs with shallow controls and 8, 9, 10, 16, 17 and 35 hits. Include ties, misses and intersecting glass. Check all four MSAA lanes against the CPU reference and preserve exact ordering without a fixed layer cap. Time ordering and whole frames separately.
+
 ## Review log
 
 | Checkpoint | Evidence | Decision |
@@ -688,3 +780,4 @@ Sixteen supervised renderer processes and 18 viewer processes under `-checks`, `
 | C · Capacity and replay | [Stage 4 results](#stage-4-results) over `14aa727` · 76 CPU comparisons and 20 matched viewer images | Approved 31 December 2026. Keep shared scratch, independent tiled winners, eight-key replay, existing budgets and whole-overlay rejection on overflow. Verify high-resolution demand in Stage 5. |
 | D · Adoption | [Stage 5 review](#stage-5-review) · Visual pass on both profiles · 106 supervised runs | Approved 31 December 2026. Keep both profiles opt-in. Pursue prewarming, Ultra allocation reuse and narrower contour dispatch before reconsidering defaults. |
 | 6C.3 · Winner storage and ordering | [Direct writes](#6c3b--c--write-winners-directly) and [regional search](#6c3c--d--restrict-actor-search-by-region) | Approved 1 January 2027. Retain C+D on High and Ultra. Defer finer region lists and wider masks. Default adoption remains open. |
+| E · Default adoption | [6D](#6d--adoption-benchmarks) · `bf1effe` · 128 timing and eight pressure or recovery runs, 24 image hashes | Approved 1 January 2027 for both High and Ultra. Retain memory limits, fallback and a troubleshooting opt-out. |
