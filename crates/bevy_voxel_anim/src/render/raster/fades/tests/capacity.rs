@@ -46,10 +46,37 @@ pub(super) fn crowd(app: &mut App, count: usize) -> Vec<Entity> {
         .collect()
 }
 
+fn capture_window(
+    app: &mut App,
+    cam: Entity,
+    ultra: bool,
+    count: usize,
+    full: bool,
+) -> (Vec<u8>, Option<Vec<[u32; 2]>>) {
+    let render = app.sub_app_mut(RenderApp).world_mut();
+    render.resource_mut::<Pool>().copy_reference = full;
+    if ultra {
+        render
+            .resource_mut::<crate::render::raster::Views>()
+            .full_private = full;
+    } else {
+        render
+            .resource_mut::<crate::render::indirect::standard::Standard>()
+            .full_private = full;
+    }
+    wait(app, cam, count, false);
+    let image = screenshot(app, cam);
+    let samples = pages(app, cam).map(|p| {
+        assert_eq!(p.copy_reference, full);
+        read_hits(app, p)
+    });
+    (image, samples)
+}
+
 #[test]
 #[ignore = "Supervised High and Ultra contours against full-view ink at the viewport edges"]
 fn verify_windows() {
-    use crate::{VoxelSelectionGlow, render::indirect::standard::Standard};
+    use crate::VoxelSelectionGlow;
 
     let mut app = setup();
     supervision::admit(&mut app, "edges").unwrap();
@@ -67,18 +94,27 @@ fn verify_windows() {
     crate::render::test_support::scene::ready(&mut app, cam, |image| image != unlit);
     supervision::admit_timing(&mut app, "compare").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
-    let capture = |app: &mut App, count, full| {
-        let render = app.sub_app_mut(RenderApp).world_mut();
-        if ultra {
-            render
-                .resource_mut::<crate::render::raster::Views>()
-                .full_private = full;
-        } else {
-            render.resource_mut::<Standard>().full_private = full;
-        }
-        wait(app, cam, count, false);
-        screenshot(app, cam)
-    };
+    let capture = |app: &mut App, count, full| capture_window(app, cam, ultra, count, full);
+    // Exercise the single-owner halo's direct ink read and the unlit path.
+    // The paired halo instead combines saved ownership masks.
+    for actor in [a, b] {
+        app.world_mut()
+            .entity_mut(actor)
+            .remove::<VoxelSelectionGlow>();
+        wait(&mut app, cam, 2, false);
+        crate::render::test_support::scene::ready(&mut app, cam, |image| {
+            (image != unlit) == (actor == a)
+        });
+        assert!(
+            capture(&mut app, 2, true) == capture(&mut app, 2, false),
+            "Direct winners or glow changed after deselecting {actor:?}"
+        );
+    }
+    for actor in [a, b] {
+        app.world_mut()
+            .entity_mut(actor)
+            .insert(VoxelSelectionGlow::default());
+    }
     // Move the same two glow owners between opposite edges. Push the
     // second into the opaque pass to exercise the solo scissor as well.
     for (x, y, count) in [

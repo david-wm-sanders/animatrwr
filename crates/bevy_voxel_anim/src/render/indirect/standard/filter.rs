@@ -38,7 +38,7 @@ impl Pipelines {
         let entries = BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
-                uniform_buffer::<UVec4>(false),
+                uniform_buffer::<[UVec4; 2]>(false),
                 texture_2d_multisampled(TextureSampleType::Uint),
                 texture_2d_multisampled(TextureSampleType::Uint),
                 storage_buffer_read_only::<[u32; 5]>(false),
@@ -111,6 +111,7 @@ pub(super) fn opacity(device: &RenderDevice, alpha: f32) -> Buffer {
     uniform(device, bytemuck::bytes_of(&alpha))
 }
 struct Window {
+    page: UVec4,
     rect: URect,
     params: Buffer,
 }
@@ -158,7 +159,7 @@ impl Scratch {
             private: Vec::new(),
             rect: uniform(
                 device,
-                bytemuck::bytes_of(&UVec4::new(0, 0, size.x, size.y)),
+                bytemuck::bytes_of(&[UVec4::new(0, 0, size.x, size.y), UVec4::ZERO]),
             ),
             owner: attachment(TextureFormat::R32Uint),
             colour: attachment(TextureFormat::R32Uint),
@@ -169,22 +170,27 @@ impl Scratch {
     }
     pub fn windows(
         &mut self,
-        regions: impl ExactSizeIterator<Item = URect>,
+        regions: impl ExactSizeIterator<Item = (URect, UVec4)>,
         device: &RenderDevice,
         queue: &RenderQueue,
     ) {
         // All draws share one submission. Keep one origin per dispatch so
         // later writes cannot change the origin used by an earlier draw.
         self.private.truncate(regions.len());
-        for (i, rect) in regions.enumerate() {
-            let params = crate::render::standard::contour_params(rect, self.size);
+        for (i, (rect, page)) in regions.enumerate() {
+            let params = [
+                crate::render::standard::contour_params(rect, self.size),
+                page,
+            ];
             if let Some(window) = self.private.get_mut(i) {
-                if window.rect.min != rect.min {
+                if window.rect.min != rect.min || window.page != page {
+                    window.page = page;
                     queue.write_buffer(&window.params, 0, bytemuck::bytes_of(&params));
                 }
                 window.rect = rect;
             } else {
                 self.private.push(Window {
+                    page,
                     rect,
                     params: uniform(device, bytemuck::bytes_of(&params)),
                 });
@@ -231,6 +237,7 @@ impl Scratch {
         depth: &ViewDepthStencilTexture,
         ready: &Ready,
         private: Option<usize>,
+        output: &Buffer,
     ) {
         let (params, size) = private.map_or((&self.rect, self.size), |i| {
             let window = &self.private[i];
@@ -246,7 +253,7 @@ impl Scratch {
                 &self.colour,
                 self.paint.as_entire_binding(),
                 &self.depth,
-                self.output.as_entire_binding(),
+                output.as_entire_binding(),
                 &depth.attachment.texture.default_view,
             )),
         );

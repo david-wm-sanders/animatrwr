@@ -13,6 +13,7 @@ struct Settings {
     save_ink: u32, // save coverage before another owner reuses scratch
     near_plane: f32,
     paired: u32,
+    page: vec4<u32>,
 }
 @group(0) @binding(0) var<uniform> cfg: Settings;
 @group(0) @binding(1) var<storage, read> ink: array<vec2<u32>>;
@@ -24,6 +25,16 @@ const TAG_MASK: u32 = 0xc0000000u;
 fn address(p: vec2<u32>, lane: u32) -> u32 {
     let tile = (p.y / 8u) * ((cfg.size.x + 7u) / 8u) + p.x / 8u;
     return (tile * 64u + (p.y % 8u) * 8u + p.x % 8u) * 4u + lane;
+}
+// Only filtered winners move into compact storage. Seed depth still uses
+// the full-view raw address. A glow can extend well beyond its actor page.
+fn read_ink(p: vec2<u32>, full: u32) -> vec2<u32> {
+    let page = cfg.page;
+    if page.z == 0u { return ink[full]; }
+    let tile = p / 8u - page.xy;
+    let extent = vec2<u32>(page.z & 65535u, page.z >> 16u);
+    if any(tile >= extent) { return vec2<u32>(0u); }
+    return ink[page.w + (tile.y * extent.x + tile.x) * 256u + full % 256u];
 }
 fn index_of(p: vec2<u32>, page: u32) -> u32 {
     return (page * cfg.extent.y + p.y) * cfg.extent.x + p.x;
@@ -41,7 +52,7 @@ fn seed(@builtin(global_invocation_id) id: vec3<u32>) {
         if any(p >= cfg.size) { continue; }
         for (var s = 0u; s < 4u; s++) {
             let at = address(p, s);
-            let surface = ink[at];
+            let surface = read_ink(p, at);
             let depth = surface.x & ~TAG_MASK;
             // The private pass contains a single actor and has no opaque slot.
             if surface.y == 0u || (cfg.fade == 0. && (surface.x & TAG_MASK) != cfg.tag) { continue; }
@@ -257,7 +268,9 @@ fn ordered(p: vec2<u32>, layer: u32, surface: vec2<u32>, lane: u32) -> Halo {
 @fragment
 fn halo(input: Triangle, @builtin(sample_index) lane: u32) -> Halo {
     let p = vec2<u32>(input.pos.xy) - cfg.viewport;
-    let surface = ink[address(p, lane)];
+    // A pair spanning private passes tests its saved ownership masks.
+    var surface = vec2<u32>(0u);
+    if cfg.save_ink == 0u { surface = read_ink(p, address(p, lane)); }
     @if(PAIR) let result = ordered(p, input.layer, surface, lane);
     @if(!PAIR) let result = attenuate(contribution(p, cfg, false, surface, lane), cfg);
     if result.colour.a <= 0. { discard; }

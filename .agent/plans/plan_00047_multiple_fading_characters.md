@@ -2,7 +2,7 @@
 
 **Status** — Checkpoint D approved · High and Ultra remain opt-in · 4× MSAA order-independent transparency (OIT) · Baseline `2bbd2ae`
 
-**Handover** — [6C.3a](#6c3a--profile-copies-and-ordering) profiled the retained `238f265` renderer. Review the recommendation to try [direct winner writes](#6c3b--c--write-winners-directly) first and reserve D for scattered and partially overlapping crowds. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until the separate adoption review.
+**Handover** — [6C.3b](#6c3b--c--write-winners-directly) verified direct writes over `f7820e5`. C is approved on both profiles. Next, [6C.3c](#6c3c--d--restrict-actor-search-by-region) tests regional search for scattered and partially overlapping crowds. Keep `--oit-fades` opt-in and retain [Plan 41’s fallback](plan_00041_smooth_gpu_indirect_and_model_fades.md#wider-automatic-range) until the separate adoption review.
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 3 | [Generalise the voxel provider](#stage-3--generalise-the-voxel-provider) | Complete · Checkpoint B approved |
 | 4 | [Bound memory and replay deep stacks](#stage-4--bound-memory-and-replay-deep-stacks) | Complete · Checkpoint C approved |
 | 5 | [Verify and adopt](#stage-5--verify-and-adopt) | Complete · Checkpoint D approved |
-| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–6C.2 retained · [6C.3a](#6c3a--profile-copies-and-ordering) ready for review |
+| 6 | [Address entry and overlap costs](#stage-6--address-entry-and-overlap-costs) | 6A–6C.2 retained · [6C.3b](#6c3b--c--write-winners-directly) retained · 6C.3c next |
 
 ## What we already have
 
@@ -619,8 +619,33 @@ Reserve D for a cheap region-based trial with nine partially overlapping or scat
 
 #### 6C.3b — C · Write winners directly
 
-- [ ] Test writing filtered samples from the [contour shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) directly into each actor’s compact page. Preserve all four MSAA samples, partial edge tiles and empty samples. Keep opaque and solo output unchanged.
-- [ ] Check both glow readers, binding limits and page lifetime. Publish only after every actor finishes. Reject incomplete output without exposing stale winners. Compare against row copies with glow off and with two selected actors.
+- [x] Test writing filtered samples from the [contour shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) directly into each actor’s compact page. Preserve all four MSAA samples, partial edge tiles and empty samples. Keep opaque and solo output unchanged.
+- [x] Check both glow readers, binding limits and page lifetime. Publish only after every actor finishes. Reject incomplete output without exposing stale winners. Compare against row copies with glow off and with two selected actors.
+
+**Implementation over `f7820e5`.** Both producers reuse the existing output binding. The contour and glow uniforms each gain 16 bytes for tile origin, packed tile dimensions and first sample. The contour writer keeps the original viewport addresses for neighbourhood, depth and raw winner reads. It translates stores into the actor’s 8 × 8 tile space, including clears, and skips writes outside it. This removes 675 or 732 row copies per frame in the dense or scattered nine-actor 4K fixtures. It saves no allocated winner memory. The scratch output stays available for opaque and solo presentation. Binding counts and admission limits stay unchanged.
+
+The [selection shader](../../crates/bevy_voxel_anim/src/shaders/raster/selection.wesl) treats missing tiles as empty when seeding and masking a single halo. A private pair saves both ownership masks before presentation. The producers validate actor order and opacity before recording. Each frame starts unpublished even when buffers are reused. Only the last private pass publishes the pages to standalone or mixed OIT.
+
+**Whole-frame comparison.** Repeat the [6C.3a fixture](#6c3a--profile-copies-and-ordering) with the same release binary, running copy, direct, direct, copy and reversing scene order on alternate runs. Set `RWR_COPY_REFERENCE=1` for the old row copies and leave it unset for direct. Set `RWR_PAIR_GLOW=1` for the first two actors and leave it unset otherwise. The lit runs check that the paired pipeline is ready. Use `costs` with `{high|ultra}-{2160-spread-9|2160-dense-9|1080-partial-2}-wall` and the same supervisor limits. Each cell gives the mean of two run medians / mean of two p95s in ms, copies → direct, 121 serial updates per run.
+
+| API | Size · layout · fades | Glow owners | High | Ultra |
+| --- | --- | --- | ---: | ---: |
+| Vulkan | 4K · spread · 9 | Off | 9.54 / 10.27 → 7.68 / 8.27 | 11.39 / 11.98 → 9.50 / 10.18 |
+| Vulkan | 4K · dense · 9 | Off | 8.74 / 9.30 → 7.26 / 7.84 | 11.11 / 11.66 → 9.54 / 10.21 |
+| Vulkan | 1080p · partial · 2 | Off | 2.86 / 3.32 → 2.75 / 3.15 | 3.20 / 3.60 → 3.11 / 3.58 |
+| Vulkan | 4K · spread · 9 | Two | 9.90 / 10.62 → 8.02 / 8.71 | 11.85 / 12.60 → 9.86 / 10.47 |
+| Vulkan | 1080p · partial · 2 | Two | 3.04 / 3.55 → 3.04 / 3.55 | 3.40 / 3.94 → 3.25 / 3.96 |
+| DX12 | 4K · spread · 9 | Off | 9.06 / 9.78 → 8.33 / 9.05 | 11.31 / 12.30 → 10.64 / 11.49 |
+| DX12 | 4K · dense · 9 | Off | 8.61 / 9.29 → 8.06 / 8.83 | 10.83 / 11.89 → 10.30 / 11.26 |
+| DX12 | 1080p · partial · 2 | Off | 3.24 / 3.74 → 3.21 / 3.85 | 3.57 / 4.16 → 3.41 / 4.01 |
+| DX12 | 4K · spread · 9 | Two | 9.36 / 10.10 → 8.73 / 9.34 | 11.52 / 12.48 → 10.69 / 11.78 |
+| DX12 | 1080p · partial · 2 | Two | 3.59 / 4.19 → 3.41 / 4.02 | 3.57 / 4.21 → 3.54 / 4.09 |
+
+All 80 timed processes passed route, boundary and recovery checks. Peak observed board growth was 2,095 MiB. Logs under `target/gpu-benchmark/47-6c3b-f7820e5-{off,lit}{copy,direct}*` use the RTX 5070 Ti and static DXC, test binary SHA-256 `B25ECB39C146FEF283A946F5A28A1DA5C971F8081E3B8E405F34C1E08032E85A`. The subsequent test cleanup isolates the old copy code and extends edge checks.
+
+**Approved 1 January 2027.** Keep C for both profiles in the opt-in trial. With nine fades the median and p95 improved in both orders across all tested combinations. The mean median saving was 1.48–1.99 ms on Vulkan and 0.53–0.83 ms on DX12. Two-fade gains were smaller and sometimes reversed. High DX12 without glow rose from 3.74 to 3.85 ms at p95. These are end-to-end results and cannot separate transfer costs from barriers or cache effects.
+
+**Verification.** The final release builds passed 14 supervised renderer and 18 offscreen viewer runs across Vulkan and DX12 (`-checks`, `-viewer`, `-pressure`). The [window test](../../crates/bevy_voxel_anim/src/render/raster/fades/tests/capacity.rs) compared every saved sample and the final image against full-view row copies, including zero, one and two glow owners, odd edges and changing opacity. All 76 CPU comparisons including ties, glass and nine-layer replay stayed within one colour step. All 20 Stage 5 overlap images and four Ultra solo glow captures matched their approved hashes. Both backends recovered after the deliberate 4K binding refusal. Capacity, resize and Standard coverage checks passed. Locked workspace all-target checks, strict renderer Clippy and the release renderer suite passed (302 passed, 145 ignored by default). Interactive review remains separate.
 
 #### 6C.3c — D · Restrict actor search by region
 

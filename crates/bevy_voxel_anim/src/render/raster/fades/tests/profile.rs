@@ -138,7 +138,9 @@ fn census(app: &App, cam: Entity, size: UVec2) {
     let mut depths = vec![0u8; (size.element_product() * 4) as usize];
     let mut commands = 0u32;
     for (rect, strip) in p.bounds.iter().zip(&p.strips) {
-        commands += strip.rows;
+        if p.copy_reference {
+            commands += strip.reference.rows;
+        }
         for y in rect.min.y..rect.max.y {
             for x in rect.min.x..rect.max.x {
                 let slot = ((y / 8 * size.x.div_ceil(8) + x / 8) * 64 + y % 8 * 8 + x % 8) * 4;
@@ -208,6 +210,11 @@ fn arrange(app: &mut App, cam: Entity, layout: &str, count: usize, glass: bool) 
         _ => panic!("unknown layout"),
     };
     for (i, actor) in actors.into_iter().enumerate() {
+        if i < 2 && std::env::var_os("RWR_PAIR_GLOW").is_some() {
+            app.world_mut()
+                .entity_mut(actor)
+                .insert(crate::VoxelSelectionGlow::default());
+        }
         let n = u16::try_from(i).unwrap();
         let offset = if i < count {
             let grid = match count {
@@ -288,6 +295,16 @@ fn costs() {
         _ => panic!("unknown extent"),
     };
     let mut app = capacity::setup();
+    let reference = std::env::var_os("RWR_COPY_REFERENCE").is_some();
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .resource_mut::<Pool>()
+        .copy_reference = reference;
+    let copies = if reference && (mixed || count > 1) {
+        count
+    } else {
+        0
+    };
     supervision::admit(&mut app, "actors").unwrap();
     let cam = capacity::camera(&mut app, 0, size);
     arrange(&mut app, cam, layout, count, mixed);
@@ -300,6 +317,9 @@ fn costs() {
         app.update();
     }
     let mut frame = verify(&app, cam, count, mixed);
+    if std::env::var_os("RWR_PAIR_GLOW").is_some() {
+        assert!(pages(&app, cam).unwrap().paired_glow.load(Relaxed));
+    }
     let trace = (phase == "split").then(|| Trace::install(&mut app, mixed));
     supervision::admit_timing(&mut app, &label).unwrap();
     supervision::boundary(&mut app, "before").unwrap();
@@ -326,7 +346,7 @@ fn costs() {
                 per_frame = end;
                 assert_eq!(per_frame % 2, 0);
                 if !mixed {
-                    assert_eq!(per_frame as usize, 2 * (count + 1));
+                    assert_eq!(per_frame as usize, 2 * (copies + 1));
                 }
             }
             assert_eq!(end as usize, (i + 1) * per_frame as usize);
@@ -337,7 +357,7 @@ fn costs() {
         iterations
     );
     if let Some(t) = trace {
-        t.report(&app, count, per_frame, cpu);
+        t.report(&app, copies, per_frame, cpu);
     } else if phase == "census" {
         assert!(!mixed);
         census(&app, cam, size);

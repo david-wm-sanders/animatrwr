@@ -243,6 +243,7 @@ impl Selection {
         view: &ExtractedView,
         owners: Owners,
         hardware: bool,
+        pages: Option<&super::raster::fades::Pages>,
         (device, queue, server, cache): (&RenderDevice, &RenderQueue, &AssetServer, &PipelineCache),
     ) -> Option<Pass> {
         let [Some(first), second] = owners.0 else {
@@ -276,13 +277,15 @@ impl Selection {
                 Surface::Opaque(_) => None,
                 Surface::Fading(alpha) => Some(alpha),
             };
+            let draw = match owner.source {
+                Subject::Live(id) if opacity.is_some() => Some(id),
+                _ => None,
+            };
             let settings = FieldSettings {
                 tag,
                 opacity,
-                draw: match owner.source {
-                    Subject::Live(id) if opacity.is_some() => Some(id),
-                    _ => None,
-                },
+                draw,
+                page: draw.and_then(|d| pages?.ink_page(d)).unwrap_or_default(),
                 save_ink: mixed && second.is_some(),
                 paired: second.is_some(),
             };
@@ -297,6 +300,12 @@ impl Selection {
         let present = cache
             .get_render_pipeline(pipelines.present[usize::from(second.is_some())])?
             .clone();
+        #[cfg(test)]
+        if let Some(pages) = pages {
+            pages
+                .paired_glow
+                .store(second.is_some(), std::sync::atomic::Ordering::Relaxed);
+        }
         Some(Pass {
             last_private: None,
             first,
@@ -307,6 +316,7 @@ impl Selection {
 }
 
 struct FieldSettings {
+    page: UVec4,
     tag: u32,
     opacity: Option<f32>,
     draw: Option<Entity>,
@@ -348,7 +358,7 @@ impl Actor {
                 rect,
                 params: device.create_buffer(&BufferDescriptor {
                     label: Some("Selection parameters"),
-                    size: 80,
+                    size: 96,
                     usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
@@ -383,6 +393,10 @@ impl Actor {
             u32::from(settings.save_ink),
             view.clip_from_view.w_axis.z.to_bits(),
             u32::from(settings.paired),
+            settings.page.x,
+            settings.page.y,
+            settings.page.z,
+            settings.page.w,
         ];
         queue.write_buffer(&pass.params, 0, bytemuck::cast_slice(&words));
         pass.rect = URect {
@@ -411,7 +425,7 @@ impl Pipelines {
         let entries = BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
-                uniform_buffer::<[UVec4; 5]>(false),
+                uniform_buffer::<[UVec4; 6]>(false),
                 storage_buffer_read_only::<UVec2>(false),
                 storage_buffer::<UVec2>(false),
                 depth,
@@ -453,7 +467,7 @@ impl Pipelines {
         let mut entries = BindGroupLayoutEntries::with_indices(
             ShaderStages::FRAGMENT,
             (
-                (0, uniform_buffer::<[UVec4; 5]>(false)),
+                (0, uniform_buffer::<[UVec4; 6]>(false)),
                 (1, storage_buffer_read_only::<UVec2>(false)),
                 (5, storage_buffer_read_only::<UVec2>(false)),
             ),
@@ -463,7 +477,7 @@ impl Pipelines {
             entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
                 ShaderStages::FRAGMENT,
                 (
-                    (6, uniform_buffer::<[UVec4; 5]>(false)),
+                    (6, uniform_buffer::<[UVec4; 6]>(false)),
                     (7, storage_buffer_read_only::<UVec2>(false)),
                     (8, texture_depth_2d_multisampled()),
                 ),

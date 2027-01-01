@@ -148,6 +148,7 @@ impl Cloud {
             queue,
             view.viewport,
             URect::from_corners(UVec2::ZERO, EXTENT),
+            UVec4::ZERO,
         );
 
         // Expand the projected bounds for Standard contours. A near-plane
@@ -350,7 +351,13 @@ fn dispatch(
 ) {
     let (pair, depth) = view.into_inner();
     for cloud in &pair.states {
-        cloud.pass.rasterise(&device, depth, &mut ctx, true);
+        cloud.pass.rasterise(
+            &device,
+            depth,
+            &mut ctx,
+            true,
+            &cloud.pass.buffers[&Slot::Output],
+        );
     }
 }
 

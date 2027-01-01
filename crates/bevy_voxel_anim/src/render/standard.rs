@@ -27,7 +27,7 @@ pub(super) fn private_contours(
     aligned(rect, view.viewport.zw())
 }
 
-// Outward rounding covers every 8 px tile copied into the OIT pages.
+// Outward rounding covers every 8 px tile in the OIT pages.
 // Clip only the final group to the viewport for hardware presentation.
 fn aligned(rect: URect, size: UVec2) -> URect {
     URect {

@@ -16,6 +16,77 @@ use crate::{
 use bevy::{camera::Hdr, core_pipeline::tonemapping::DebandDither, render::RenderApp};
 use bevy_msaa_oit::{MsaaOit, MsaaOitDiagnostics, MsaaOitParticipant, MsaaOitPlugin};
 
+// Keep the old full-view row copies as an independent addressing reference.
+// Full-width rows are contiguous, so their copy can use one command.
+#[derive(Debug)]
+pub(super) struct CopyRows {
+    source: u64,
+    offset: u64,
+    row_bytes: u64,
+    stride: u64,
+    rows: u32,
+}
+
+impl CopyRows {
+    pub(super) fn new(width: u32, first: UVec2, tiles: UVec2, offset: u64) -> Self {
+        let stride = u64::from(width.div_ceil(8)) * 2048;
+        let row_bytes = u64::from(tiles.x) * 2048;
+        let contiguous = row_bytes == stride;
+        Self {
+            source: u64::from(first.y) * stride + u64::from(first.x) * 2048,
+            offset,
+            stride,
+            row_bytes: if contiguous {
+                row_bytes * u64::from(tiles.y)
+            } else {
+                row_bytes
+            },
+            rows: if contiguous { 1 } else { tiles.y },
+        }
+    }
+}
+
+impl Pages {
+    pub(in crate::render) fn copy_if_requested(
+        &self,
+        encoder: &mut CommandEncoder,
+        index: usize,
+        output: &Buffer,
+    ) {
+        if !self.copy_reference {
+            return;
+        }
+        let s = &self.strips[index].reference;
+        let start = self.trace.as_ref().map(|t| t.begin_copy(encoder));
+        for row in 0..u64::from(s.rows) {
+            encoder.copy_buffer_to_buffer(
+                output,
+                s.source + row * s.stride,
+                &self.hits,
+                s.offset + row * s.row_bytes,
+                s.row_bytes,
+            );
+        }
+        if let (Some(trace), Some(start)) = (&self.trace, start) {
+            trace.end_copy(encoder, start);
+        }
+    }
+}
+
+#[test]
+fn compact_page_must_fit_both_tile_dimensions() {
+    let actor = Entity::PLACEHOLDER;
+    let limit = u32::from(u16::MAX) * 8;
+    for (w, h) in [(0, 8), (limit + 1, 8), (8, limit + 1)] {
+        let mut plan = Plan::default();
+        assert!(matches!(
+            plan.push(actor, 0.5, URect::new(0, 0, w, h), w),
+            Err(Issue::Binding)
+        ));
+        assert!(plan.strips.is_empty());
+    }
+}
+
 #[test]
 fn rectangles_preserve_partial_tiles_and_actor_order() {
     let mut plan = Plan::default();
@@ -23,13 +94,15 @@ fn rectangles_preserve_partial_tiles_and_actor_order() {
     let [a, b] = [(); 2].map(|()| world.spawn_empty().id());
     plan.push(a, 0.25, URect::new(2, 11, 16, 19), 17).unwrap();
     plan.push(b, 0.75, URect::new(0, 2, 17, 8), 17).unwrap();
-    assert_eq!(plan.strips[0].source, 3 * 2048);
-    assert_eq!(plan.strips[1].offset, 4 * 2048);
+    assert_eq!(plan.strips[0].page, UVec4::new(0, 1, 2 | (2 << 16), 0));
+    assert_eq!(plan.strips[1].page, UVec4::new(0, 0, 3 | (1 << 16), 1024));
+    assert_eq!(plan.strips[0].reference.source, 3 * 2048);
+    assert_eq!(plan.strips[1].reference.offset, 4 * 2048);
     assert_eq!(plan.rows[1], [0, 2, 17, 8, 4 * 256, 0.75f32.to_bits()]);
     assert_eq!(plan.bytes, 7 * 2048);
-    assert_eq!(plan.strips[0].rows, 2);
-    assert_eq!(plan.strips[0].row_bytes, 4096);
-    assert_eq!(plan.strips[0].stride, 6144);
+    assert_eq!(plan.strips[0].reference.rows, 2);
+    assert_eq!(plan.strips[0].reference.row_bytes, 4096);
+    assert_eq!(plan.strips[0].reference.stride, 6144);
 }
 
 #[test]
@@ -84,6 +157,7 @@ fn wait(app: &mut App, cam: Entity, count: usize, mixed: bool) {
 }
 
 fn saved_slot(strip: &Strip, slot: usize) -> Option<usize> {
+    let strip = &strip.reference;
     let local = (slot * 8).checked_sub(usize::try_from(strip.source).unwrap())?;
     let stride = usize::try_from(strip.stride).unwrap();
     let width = usize::try_from(strip.row_bytes).unwrap();

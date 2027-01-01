@@ -32,23 +32,23 @@ use std::sync::{
 #[derive(Resource, Default)]
 pub(in crate::render) struct Pool {
     #[cfg(test)]
+    copy_reference: bool,
+    #[cfg(test)]
     trace: Option<Arc<tests::profile::Trace>>,
     pipeline: Option<Arc<OnceLock<RenderPipeline>>>,
     pub(super) charged: u64,
     pub(in crate::render) rejected: EntityHashMap<Issue>,
 }
 
-// Copy only the actor's conservative rectangle of 8 × 8 tiles. Merge
-// contiguous rows when they cover the entire source width.
+// Page coordinates are in 8 × 8 tiles. The reference path also needs
+// the viewport stride for the old sequence of buffer copies.
 #[derive(Debug)]
 struct Strip {
     draw: Entity,
     alpha: f32,
-    source: u64,
-    offset: u64,
-    row_bytes: u64,
-    stride: u64,
-    rows: u32,
+    page: UVec4,
+    #[cfg(test)]
+    reference: tests::CopyRows,
 }
 
 #[derive(Default)]
@@ -61,34 +61,36 @@ struct Plan {
 
 impl Plan {
     fn push(&mut self, draw: Entity, alpha: f32, rect: URect, width: u32) -> Result<(), Issue> {
-        let stride = u64::from(width.div_ceil(8)) * 2048;
+        if rect.max.x > width || rect.is_empty() {
+            return Err(Issue::Binding);
+        }
         let first = rect.min / 8;
         let tiles = rect.max.map(|v| v.div_ceil(8)) - first;
+        if tiles.max_element() > u32::from(u16::MAX) {
+            return Err(Issue::Binding);
+        }
         let row_bytes = u64::from(tiles.x) * 2048;
         let bytes = u64::from(tiles.y) * row_bytes;
         let offset = self.bytes;
-        self.bytes = offset.checked_add(bytes).ok_or(Issue::Budget)?;
-        u32::try_from(self.bytes / 8).map_err(|_| Issue::Binding)?;
+        let end = offset.checked_add(bytes).ok_or(Issue::Budget)?;
+        u32::try_from(end / 8).map_err(|_| Issue::Binding)?;
+        self.bytes = end;
+        let base = u32::try_from(offset / 8).map_err(|_| Issue::Binding)?;
         self.rows.push([
             rect.min.x,
             rect.min.y,
             rect.max.x,
             rect.max.y,
-            u32::try_from(offset / 8).map_err(|_| Issue::Binding)?,
+            base,
             alpha.to_bits(),
         ]);
         self.strips.push(Strip {
             draw,
             alpha,
-            source: u64::from(first.y) * stride + u64::from(first.x) * 2048,
-            offset,
-            stride,
-            row_bytes: if row_bytes == stride {
-                bytes
-            } else {
-                row_bytes
-            },
-            rows: if row_bytes == stride { 1 } else { tiles.y },
+            // Same sample base as the compositor. Zero extent selects full-view ink.
+            page: UVec4::new(first.x, first.y, tiles.x | tiles.y << 16, base),
+            #[cfg(test)]
+            reference: tests::CopyRows::new(width, first, tiles, offset),
         });
         self.regions.push(rect);
         Ok(())
@@ -130,6 +132,10 @@ fn disjoint(rects: &[URect]) -> Vec<URect> {
 #[derive(Component)]
 pub(in crate::render) struct Pages {
     #[cfg(test)]
+    pub(in crate::render) paired_glow: AtomicBool,
+    #[cfg(test)]
+    copy_reference: bool,
+    #[cfg(test)]
     trace: Option<Arc<tests::profile::Trace>>,
     #[cfg(test)]
     bounds: Vec<URect>,
@@ -152,28 +158,35 @@ impl Pages {
             .eq(actors.map(|(id, alpha)| (id, alpha.to_bits())))
     }
 
-    pub(in crate::render) fn save(
-        &self,
-        encoder: &mut CommandEncoder,
-        index: usize,
-        output: &Buffer,
-    ) {
-        let s = &self.strips[index];
+    pub(in crate::render) fn page(&self, index: usize) -> UVec4 {
         #[cfg(test)]
-        let start = self.trace.as_ref().map(|t| t.begin_copy(encoder));
-        for row in 0..u64::from(s.rows) {
-            encoder.copy_buffer_to_buffer(
-                output,
-                s.source + row * s.stride,
-                &self.hits,
-                s.offset + row * s.row_bytes,
-                s.row_bytes,
-            );
+        if self.copy_reference {
+            return UVec4::ZERO;
         }
+        self.strips[index].page
+    }
+
+    pub(in crate::render) fn ink_page(&self, draw: Entity) -> Option<UVec4> {
+        self.strips
+            .iter()
+            .position(|s| s.draw == draw)
+            .map(|i| self.page(i))
+    }
+
+    // Use the same binding for the contour writer and both glow readers.
+    pub(in crate::render) fn output<'a>(&'a self, scratch: &'a Buffer) -> &'a Buffer {
         #[cfg(test)]
-        if let (Some(trace), Some(start)) = (&self.trace, start) {
-            trace.end_copy(encoder, start);
+        if self.copy_reference {
+            return scratch;
         }
+        #[cfg(not(test))]
+        let _ = scratch;
+        &self.hits
+    }
+
+    // The producers validate the complete ordered actor list before recording.
+    // Only the final dispatch makes this frame's pages available to OIT.
+    pub(in crate::render) fn finish(&self, index: usize) {
         if index + 1 == self.strips.len() {
             self.published.store(true, Relaxed);
         }
@@ -404,6 +417,10 @@ impl Pool {
                     .get_or_init(|| pipeline(device))
                     .clone(),
                 strips: plan.strips,
+                #[cfg(test)]
+                paired_glow: AtomicBool::new(false),
+                #[cfg(test)]
+                copy_reference: self.copy_reference,
                 #[cfg(test)]
                 trace: self.trace.clone(),
                 #[cfg(test)]

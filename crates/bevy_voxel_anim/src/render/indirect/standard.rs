@@ -198,11 +198,13 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
         camera.presented.store(false, Relaxed);
         let extracted = view.1;
         camera.frame = standard.prepare(&input, view, &mut camera.scratch);
+        let pages = input.pages.get(view.0).ok();
         camera.glow = input.selection.prepare(
             camera.glow.take(),
             extracted,
             camera.frame.as_ref().map_or_default(|f| f.selection),
             true,
+            pages,
             (&input.device, &input.queue, &input.server, &input.cache),
         );
         if let (Some(glow), Some(frame)) = (&mut camera.glow, &camera.frame) {
@@ -221,6 +223,9 @@ fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option
                     camera.glow.as_ref(),
                 )
             });
+            let regions = regions
+                .enumerate()
+                .map(|(i, r)| (r, pages.map_or_default(|p| p.page(i))));
             scratch.windows(regions, &input.device, &input.queue);
         }
         if camera.frame.is_none() {
@@ -444,17 +449,10 @@ fn compose(
     };
     let counts = audit.view(id);
     let colour = ViewColour::new(target, state.glow.as_ref(), !frame.private.is_empty());
-    let halos = |ctx: &mut RenderContext, private| {
+    let halos = |ctx: &mut RenderContext, private, ink: &Buffer| {
         if let Some(glow) = &state.glow {
             let source = crate::render::glow::Source::Hardware(&scratch.depth);
-            glow.record(
-                ctx,
-                &device,
-                &colour,
-                depth,
-                (&scratch.output, source),
-                private,
-            );
+            glow.record(ctx, &device, &colour, depth, (ink, source), private);
         }
     };
     if !frame.opaque.is_empty() {
@@ -483,18 +481,28 @@ fn compose(
             }
         }
         drop(pass);
-        scratch.filter(&mut ctx, &device, depth, &frame.filter, None);
+        scratch.filter(
+            &mut ctx,
+            &device,
+            depth,
+            &frame.filter,
+            None,
+            &scratch.output,
+        );
         scratch.present(&mut ctx, &device, &colour, depth, &frame.filter, None);
-        halos(&mut ctx, None);
+        halos(&mut ctx, None, &scratch.output);
     }
     for (i, (draw_id, draw)) in frame.private.iter().enumerate() {
         let mut pass = scratch.begin(&mut ctx);
         draw.direct(&mut pass, mesh, &frame.ordinary);
         drop(pass);
-        scratch.filter(&mut ctx, &device, depth, &frame.filter, Some(i));
-        halos(&mut ctx, Some(*draw_id));
+        let ink = pages.map_or(&scratch.output, |p| p.output(&scratch.output));
+        scratch.filter(&mut ctx, &device, depth, &frame.filter, Some(i), ink);
+        halos(&mut ctx, Some(*draw_id), ink);
         if let Some(pages) = pages {
-            pages.save(ctx.command_encoder(), i, &scratch.output);
+            #[cfg(test)]
+            pages.copy_if_requested(ctx.command_encoder(), i, &scratch.output);
+            pages.finish(i);
         } else {
             scratch.present(
                 &mut ctx,

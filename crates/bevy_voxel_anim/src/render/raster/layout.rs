@@ -118,7 +118,7 @@ impl Layout {
         [
             (Rect, 16),
             (Slot::Opacity, 4),
-            (ContourRect, 16),
+            (ContourRect, 32),
             (ShadeRect, 16),
             (Region, 32),
             (Paint, u64::from(self.actors) * 20),

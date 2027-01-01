@@ -160,8 +160,17 @@ impl CameraPass {
         }
     }
 
-    pub fn prepare_contours(&mut self, queue: &RenderQueue, viewport: UVec4, rect: URect) {
-        let params = crate::render::standard::contour_params(rect, viewport.zw());
+    pub fn prepare_contours(
+        &mut self,
+        queue: &RenderQueue,
+        viewport: UVec4,
+        rect: URect,
+        page: UVec4,
+    ) {
+        let params = [
+            crate::render::standard::contour_params(rect, viewport.zw()),
+            page,
+        ];
         queue.write_buffer(
             &self.buffers[&Slot::ContourRect],
             0,
@@ -265,6 +274,7 @@ impl CameraPass {
         device: &RenderDevice,
         layout: &BindGroupLayout,
         entries: &[Entry],
+        ink: &Buffer,
         depth: &ViewDepthStencilTexture,
     ) -> BindGroup {
         let entries = entries
@@ -272,6 +282,8 @@ impl CameraPass {
             .map(|&(binding, slot, _)| {
                 let resource = if slot == Slot::Depth {
                     BindingResource::TextureView(&depth.attachment.texture.default_view)
+                } else if slot == Slot::Output {
+                    ink.as_entire_binding()
                 } else {
                     self.buffers[&slot].as_entire_binding()
                 };
@@ -289,6 +301,7 @@ impl CameraPass {
         depth: &ViewDepthStencilTexture,
         ctx: &mut RenderContext,
         snapshot: bool,
+        ink: &Buffer,
     ) {
         let encoder = ctx.command_encoder();
         for slot in [Slot::Cursors, Slot::Status] {
@@ -323,6 +336,7 @@ impl CameraPass {
                 device,
                 &pipeline.get_bind_group_layout(0).into(),
                 bindings,
+                ink,
                 depth,
             );
             pass.set_pipeline(pipeline);
@@ -373,8 +387,11 @@ pub(super) fn compose(
                 || camera.buffers[&Slot::Scene].id()
                     == layers.passes[first_private].buffers[&Slot::Scene].id()
         );
-        camera.rasterise(&device, depth, &mut ctx, snapshot);
         let private = index >= first_private;
+        let scratch = &camera.buffers[&Slot::Output];
+        let provider = pages.filter(|_| private);
+        let ink = provider.map_or(scratch, |p| p.output(scratch));
+        camera.rasterise(&device, depth, &mut ctx, snapshot, ink);
         let halos = |ctx: &mut RenderContext| {
             if let Some(glow) = &layers.glow {
                 let source = crate::render::glow::Source::Raster(&camera.buffers[&Slot::Raw]);
@@ -383,19 +400,17 @@ pub(super) fn compose(
                     &device,
                     &colour,
                     depth,
-                    (&camera.buffers[&Slot::Output], source),
+                    (ink, source),
                     private.then(|| layers.private_ids[index - first_private]),
                 );
             }
         };
         if private {
             halos(&mut ctx);
-            if let Some(pages) = pages {
-                pages.save(
-                    ctx.command_encoder(),
-                    index - first_private,
-                    &camera.buffers[&Slot::Output],
-                );
+            if let Some(pages) = provider {
+                #[cfg(test)]
+                pages.copy_if_requested(ctx.command_encoder(), index - first_private, scratch);
+                pages.finish(index - first_private);
                 continue;
             }
         }
@@ -404,6 +419,7 @@ pub(super) fn compose(
             &device,
             &pipeline.get_bind_group_layout(0).into(),
             camera.ready.bindings,
+            ink,
             depth,
         );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {

@@ -547,7 +547,8 @@ impl Views {
         let bounds = inputs.fades.as_deref();
         #[cfg(test)]
         let bounds = bounds.filter(|_| !self.full_private);
-        layers.prepare_contours(inputs, view, selection, bounds);
+        let pages = inputs.providers.get(id).ok();
+        layers.prepare_contours(inputs, view, selection, bounds, pages);
         Ok(())
     }
 }
@@ -586,12 +587,14 @@ impl Layers {
         view: &ExtractedView,
         selection: super::glow::Owners,
         bounds: Option<&super::surface::Requests>,
+        pages: Option<&fades::Pages>,
     ) {
         self.glow = inputs.selection.prepare(
             self.glow.take(),
             view,
             selection,
             false,
+            pages,
             (&inputs.device, &inputs.queue, &inputs.server, &inputs.cache),
         );
         if let Some(glow) = &mut self.glow {
@@ -601,13 +604,18 @@ impl Layers {
         let first_private = self.passes.len() - self.partial;
         let (opaque, private) = self.passes.split_at_mut(first_private);
         for pass in opaque {
-            pass.prepare_contours(&inputs.queue, view.viewport, full);
+            pass.prepare_contours(&inputs.queue, view.viewport, full, UVec4::ZERO);
         }
-        for (pass, &draw) in private.iter_mut().zip(&self.private_ids) {
+        for (i, (pass, &draw)) in private.iter_mut().zip(&self.private_ids).enumerate() {
             let rect = bounds.map_or(full, |fades| {
                 super::standard::private_contours(view, draw, fades, self.glow.as_ref())
             });
-            pass.prepare_contours(&inputs.queue, view.viewport, rect);
+            pass.prepare_contours(
+                &inputs.queue,
+                view.viewport,
+                rect,
+                pages.map_or_default(|p| p.page(i)),
+            );
         }
     }
 
