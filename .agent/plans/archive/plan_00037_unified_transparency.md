@@ -48,7 +48,7 @@ Can a transparent pane pass through two fading characters while preserving the r
 
 Order-independent transparency (OIT) allows contributors to arrive in any draw order. Exact source-over blending still needs their depth order at each sample. Keep the GPU’s triangle rasteriser for meshes. [Plan 25](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) can replace the cloud rasteriser independently. The reusable part is the merge, including opaque depth tests, indexing, sorting, overflow handling and resolve.
 
-[Plan 27](../plan_00027_point_cloud_render_strategies.md#stage-4--integrate-compute-rasterisation) can proceed with typed layouts, opaque compute and independent cloud transparency. Gate the claim of **correct intersections with participating transparent meshes** on this plan. Keep mixed transparency optional for hosts and avoid an OIT dependency in point formats.
+[Plan 27](../plan_00027_point_cloud_render_strategies.md#stage-4--qualify-generalised-rendering-strategies) can proceed with typed layouts, opaque compute and independent cloud transparency. Gate the claim of **correct intersections with participating transparent meshes** on this plan. Keep mixed transparency optional for hosts and avoid an OIT dependency in point formats.
 
 ```mermaid
 flowchart TD

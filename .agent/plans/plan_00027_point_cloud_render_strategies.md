@@ -1,6 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — [2.6C verified](#26c--verify-and-review) · Review 2.6 signed off
+**Status** — Review 2.6 signed off · Stage 3 direction approved · Implementation pending
+
+**Handover** — Start [3A](#3a--name-the-renderer-data) on `feature/typed-point-and-pose-formats` from `585ae94`. First review the internal rename and the inventory of rig assumptions. Prove a static cloud on Ultra, then Low. Keep the first boundary private inside `bevy_voxel_anim`. The Stage 3 design decision leaves Checkpoint C open until the fixtures pass.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -16,17 +18,30 @@ Can the same animated character run on a device with vertex storage, take advant
 | Plan 18 · Pre-7C.7 | [Opt-in High](#opt-in-high) | [Signed off](archive/plan_00018_voxel_rendering.md#c--verify-and-review) · Auto unchanged |
 | 2.5 | [High and Ultra](#stage-25--separate-high-and-ultra) · [Profile selection](#25a--give-ultra-its-own-request) · [Standard on High](#25b--give-high-standard-contours) · [Effects](#25c--qualify-effects-and-fallback) · [Promotion](#25d--review-promotion) | [Review D](#25-results--based-on-1504829) · approved, promotion deferred |
 | 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
-| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) · [Per-point effects](#per-point-effects) | Design reviewed · Fixtures pending · C |
-| 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) · [Deep transparent stacks](#resolving-deep-transparent-stacks) | Conditional · D |
+| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
+| 3A–B | [Terminology](#3a--name-the-renderer-data) · [Internal description](#3b--describe-a-cloud) | 3A next |
+| 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Pending |
+| 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
+| 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
+| 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
-Pause at each checkpoint. [Plan 18’s combined comparison](archive/plan_00018_voxel_rendering.md#7a4f--compare-and-decide) retained GPU-built submission as an experimental runtime option under Medium. Plan 18 owns the High implementation and measurements. Typed formats and crate extraction remain separate research.
+Pause at each checkpoint. The original Stage 1 and 2 decisions and dated trials below document their respective revisions. Use this baseline for new work.
+
+## Current architecture baseline
+
+At `585ae94`, the [renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md) already supports compute rasterisation in every build. The host chooses the profile. Preserve the current RWR paths while proving new inputs.
+
+- [Plan 25](archive/plan_00025_compute_rasterisation.md#checkpoint-e--integration-and-reuse) established separate skinning and projection, Regional 64, adaptive reference allocation where supported and a shared 3 GiB Ultra budget across cameras. Keep fixed allocation on the eight-binding path. Charge replacements and simultaneous captures.
+- [Plan 34](plan_00034_voxel_visibility_optimisation.md#3g--qualify-fades-and-captures) established body-only visibility for High with Standard. Keep the 16 px retention rule and shared adjacent scheduling for compatible 4× MSAA contour windows, including private fades and captures. Preserve the device-limit fallback.
+- [Plan 46](archive/plan_00046_enhanced_outlines.md) added selection glow for up to two owners. [Plan 47](archive/plan_00047_multiple_fading_characters.md#stage-7--production-adoption) enabled ordered composition of multiple fading instances on eligible High and Ultra viewer cameras. The glow limit is independent of the number of fading surfaces.
+- [Captures](../../crates/bevy_voxel_anim/docs/render-architecture.md#transparent-photographs) support Standard and optional glow. F12 freezes the subject and its visible effect. Photographrwr defaults to Standard and offers `--glow`. Preserve transparent RGBA, independent camera ownership and completion reporting.
 
 **What 6D.5 established.** [The matched runs](archive/plan_00018_voxel_rendering.md#6d5--compare-direct-and-indirect-submission) reduced 266 draw calls to one with exact image parity. Only the paused headless median improved beyond measured variation. Both builds used compute skinning. Keep indirect submission opt-in until broader measurements justify a change.
 
 ## Approved graphics profiles
 
-Match opaque body coverage, colour and depth across paths. Compare outlines against the reference for the selected style. Standard builds offer Auto, Low and Medium, plus opt-in High for the viewer and LAB BENCH. Reserve Ultra for full compute rasterisation. The profile names describe rendering strategies and imply no guaranteed improvement in frame time.
+Match opaque body coverage, colour and depth across paths. Compare outlines against the reference for the selected style. High and Ultra are explicit choices. The profile names imply no guaranteed improvement in frame time.
 
 | Profile | Strategy | How a point reaches the screen | Main trade-off |
 | --- | --- | --- | --- |
@@ -34,7 +49,7 @@ Match opaque body coverage, colour and depth across paths. Compare outlines agai
 | Low | `VertexBillboards` | The vertex shader skins each corner of the surface and outline. The GPU rasterises indexed triangles. | Current default and reference. Repeats transforms, avoids compute dispatch and posed-centre storage. |
 | Medium | `ComputeBillboards` | Compute skins the visible union once. Both layers and multiple views read those centres and use the same indexed billboards. | Direct by default. Offer CPU-built indirect separately. Reuses work at a cost of 16 bytes per allocated centre plus mapping and dispatch. |
 | High | `ComputeBillboards` with per-voxel visibility | Compute skins and conservatively compacts points into CPU-counted indirect runs. [Stage 2.5](#stage-25--separate-high-and-ultra) draws main-only hardware coverage and Standard contours. | [7C.2 measurements](archive/plan_00018_voxel_rendering.md#7c2c4--verify-parity-and-measure-the-hybrid-path) favour the distant grid on the reference GPU. Close views cost more and frame time did not reliably improve. |
-| Ultra | `ComputeRaster` | Compute skins, projects and resolves winning samples per view. A composition pass integrates colour and depth with Bevy. | The [Plan 25 prototype](archive/plan_00025_compute_rasterisation.md#96b3f--verify-the-viewer-and-lab-bench) uses separate skinning and projection with Standard contours. Adds per-view storage, contention and composition costs. |
+| Ultra | `ComputeRaster` | Compute skins, projects and resolves winning samples per view. A composition pass integrates colour and depth with Bevy. | The [Plan 25 integrated path](archive/plan_00025_compute_rasterisation.md#96b3f--verify-the-viewer-and-lab-bench) uses separate skinning and projection with Standard contours. Adds per-view storage, contention and composition costs. |
 
 The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md) evaluates animation and bone matrices on the CPU. All strategies can consume that pose. Moving [keyframe sampling and pose evaluation](plan_00043_voxel_renderer_follow_ups.md#stage-4--evaluate-poses-on-the-gpu) to compute is a separate experiment. A static cloud can skip pose evaluation and skinning entirely.
 
@@ -46,7 +61,7 @@ The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md)
 | --- | --- |
 | Low, including today’s Auto | Retain 8-bit sRGB. Preserve the low-memory reference. |
 | Medium and High | Use linear `Rgba16Float` with 4× MSAA for opaque and fading scenes alike, independent of submission method. Warn and retain sRGB on unsupported adapters in interactive mode. Reject timed runs that would fall back. |
-| Future Ultra | Reuse the host’s colour target through [Plan 25](archive/plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy). |
+| Ultra | Requires linear `Rgba16Float`, 4× MSAA and sampleable depth for [camera admission](../../crates/bevy_voxel_anim/docs/render-architecture.md#one-decision-per-camera). |
 
 animatrwr owns the camera settings. Keep the window SDR and PNGs 8-bit RGBA. A temporary compaction bypass or opacity change must leave the camera format stable. Keep `bevy_voxel_anim` compatible with both formats by specialising its pipelines against the host view. Leave camera creation, tone mapping and profile selection to the host.
 
@@ -54,7 +69,7 @@ animatrwr owns the camera settings. Keep the window SDR and PNGs 8-bit RGBA. A t
 
 | Submission | Intended use | If unavailable |
 | --- | --- | --- |
-| Direct indexed | Baseline for both billboard strategies. One draw per visible character per view with two instances. | Report unsupported if the baseline's own bindings or device limits fail. |
+| Direct indexed | Baseline for both billboard strategies. Classic uses two hardware instances per visible cloud. Standard hardware coverage draws only the body. | Report unsupported if the baseline's own bindings or device limits fail. |
 | CPU-built multi-draw indirect | Optional [6D](archive/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) submission for Medium. Consider vertex billboards separately if justified. | Keep the same skinning and submit direct draws. |
 | GPU-built commands and counts | [7A](archive/plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) selects whole characters. Retained as an explicit Medium option for the viewer and LAB BENCH. | Allow direct fallback in the viewer. Strict benchmarks require native counted multi-draw. |
 | Compacted indirect | High starts with the CPU’s command count. Compute writes each command’s index count and the list of retained points. | Use unfiltered indirect when possible, then follow the existing viewer fallback policy. |
@@ -74,7 +89,7 @@ animatrwr benchmark --headless --graphics medium --submission gpu-indirect
 animatrwr render shot costume_panda --graphics medium --submission direct -o panda.png
 ```
 
-- Share `--graphics auto|low|medium` and `--submission auto|direct|indirect` across the viewer, LAB BENCH and Photographrwr render commands. Keep discovery commands independent.
+- Share `--graphics auto|low|medium|high|ultra` across the viewer, LAB BENCH and Photographrwr. Validate submission choices per profile and command. Ultra requires automatic submission. Keep discovery commands independent.
 - Omitted options mean Auto. Auto selects vertex/direct. Medium with automatic submission selects compute/direct. Explicit CPU-built indirect selects ordinary drawing on Medium and compacted drawing on High.
 - Keep `gpu-indirect` experimental and limited to `view` and `benchmark`. Low should incur no compute dispatch, scratch allocation or argument upload cost.
 
@@ -82,12 +97,12 @@ animatrwr render shot costume_panda --graphics medium --submission direct -o pan
 
 [Plan 39](archive/plan_00039_compute_camera_fade.md#39a--retain-the-existing-fade) records the approved rollout. Interactive views now enable proximity by default. Auto follows the resolved renderer. Changing the preference does not promote Auto to a higher profile.
 
-| Path | Planned fade |
+| Path | Current fade |
 | --- | --- |
 | Low and current Auto | Ordered coverage in the Classic fragment shader. No compute skinning or private attachments. |
 | Medium direct and CPU-built indirect | Keep smooth private surfaces. |
 | Medium GPU-built indirect | Use ordered coverage. [Smooth blending](plan_00041_smooth_gpu_indirect_and_model_fades.md#stage-2--smooth-gpu-built-indirect-fading) requires excluding private actors from opaque commands per camera while keeping their posed data. |
-| High and Ultra | Keep hardware and compute Standard respectively, including one private fade and the existing fallback for unsupported combinations. |
+| High and Ultra | Render private surfaces for partial actors. Eligible viewer cameras use `MsaaOit` by default for overlap. Without it, simultaneous partial actors require whole-view fallback. Timed benchmarks omit the marker. |
 
 Verify fallback using the actual rendering path. Keep disabled settings, F12, CLI exports and timed benchmarks independent of the new default. The [DX12 GPU-counted issue](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) remains a separate qualification concern.
 
@@ -101,8 +116,8 @@ Verify fallback using the actual rendering path. Keep disabled settings, F12, CL
 | --- | --- |
 | `view --graphics high` | Request per-view compaction for single view and interactive LAB BENCH. Automatic submission selects indirect. Explicit `--submission indirect` is equivalent. |
 | High with `direct` or `gpu-indirect` | Reject with a valid alternative. Combining 7A’s GPU-counted character list with point compaction is a later experiment. |
-| `benchmark --graphics high` | Same submission choices as the viewer. Require compaction for valid timings in windowed and headless runs. Report bypass or fallback explicitly and exclude those samples from High comparisons. Keep `benchmark --graphics medium --submission indirect --compact-voxels` during migration. |
-| Interactive F7 | Off initially. Cycle counts, point colours, depth and off in High. Keep counts paired to one sampled frame as characters enter and leave the view. |
+| `benchmark --graphics high` | Same submission choices as the viewer. Require compaction for valid timings in windowed and headless runs. Report bypass or fallback explicitly and exclude those samples from High comparisons. |
+| F12 and Photographrwr | High draws the subject directly into private camera attachments. Ultra uses a separate compute view. Neither applies proximity fading. |
 | F12 and Photographrwr | Keep F12 on verified direct capture with the active skinning method. Leave CLI rendering on existing profiles. |
 
 Keep profile names in animatrwr. Represent compaction as a view-specific option in the plugin and report requested and active paths separately. Distinguish unsupported hardware, temporary fallback, reuse and deliberate close-up bypass. Avoid allocating visibility buffers when disabled. Keep the opaque fast path independent of [surface opacity](archive/plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer), which needs exact ownership even on a view that skips compaction.
@@ -500,11 +515,15 @@ Reduced storage and workgroup limits, absent compute, incomplete reports, fallba
 
 ## Stage 3 — Prove typed point and pose formats
 
-**Design question** — What should `BevyVoxelPointCloudPipeline<(Point, Pose)>` promise? A host should be able to choose a wider position or a larger rig without paying for it in every vanilla character. A point with a five-bit bone index cannot address 64 bones even if its pose type stores 64 matrices.
+The approved work has three objectives.
+
+1. **Independent inputs (3A–D).** Draw a static cloud and independently animated instances without game discovery, model XML, clips or viewer systems.
+2. **One renderer (3E–H).** Prove compatible formats can share a view, depth competition, contours and ordered transparency. Specialise only the work that depends on the source format.
+3. **A usable Rust boundary (3I).** Compare the typed interface with a private enum using the same fixtures. Decide what another host can safely supply.
 
 ### Stage 10 findings
 
-**[Plan 25 Checkpoint E](archive/plan_00025_compute_rasterisation.md#checkpoint-e--integration-and-reuse) · Handover approved.** Ultra now ships as an explicit option. Start the [fixtures](#fixtures-and-checks) after Enhanced outlines and High visibility. Use the [integrated measurements](archive/plan_00025_compute_rasterisation.md#96d--measure-the-integrated-route) and [capture and budget limits](archive/plan_00025_compute_rasterisation.md#97g4--production-verification) as controls. When comparing staged and fused skinning, report camera attachment bytes separately from compute scratch. Revisit Auto only with representative hardware and frame-time tails.
+**[Plan 25 Checkpoint E](archive/plan_00025_compute_rasterisation.md#checkpoint-e--integration-and-reuse) · Handover approved.** Ultra now ships as an explicit option. Enhanced outlines and High visibility now provide the controls for the [fixtures](#fixtures-and-checks). Use the [integrated measurements](archive/plan_00025_compute_rasterisation.md#96d--measure-the-integrated-route) and [capture and budget limits](archive/plan_00025_compute_rasterisation.md#97g4--production-verification) as controls. When comparing staged and fused skinning, report camera attachment bytes separately from compute scratch. Revisit Auto only with representative hardware and frame-time tails.
 
 **Deferred experiments from Plan 25.** Revisit [analytical coverage](archive/plan_00025_compute_rasterisation.md#stage-4e--analytical-coverage-for-screen-aligned-billboards), [full-precision effects](archive/plan_00025_compute_rasterisation.md#b--optional-full-precision-storage) or [distance-based reduction](archive/plan_00025_compute_rasterisation.md#7e--explore-distance-based-reduction) if a new format needs them. Profile before reopening [local sharing](archive/plan_00025_compute_rasterisation.md#6e--test-local-sharing-and-selective-caching), [binning](archive/plan_00025_compute_rasterisation.md#binning-experiments) or [candidate caching](archive/plan_00025_compute_rasterisation.md#8d7--f--cache-candidate-batches). Keep [larger stress tiers](archive/plan_00025_compute_rasterisation.md#8e--probe-higher-tiers-where-safe) deferred.
 
@@ -515,16 +534,66 @@ Reduced storage and workgroup limits, absent compute, incomplete reports, fallba
 | Point data | Immutable page, range, layout and optional chunk origin | [VoxelPoint8](../../crates/bevy_voxel_anim/src/shaders/formats/voxel8.wesl) packs three −256…255 coordinates, five bone bits and linear RGBA8. A chunk origin extends world reach while retaining integer precision within a chunk. Fractional local positions need a scale or a different decoder. |
 | Animation | Optional pose page, layout and slot per instance | [Pose](../../crates/bevy_voxel_anim/src/poses.rs) uses 17 matrices. A separate 32-matrix stride fits the same five-bit indices. A 64-bone layout needs wider addressing. A static cloud should omit pose storage and skinning. |
 | Instance | Stable identity for depth ties, transform, conservative bounds, appearance and point range | [Partitioning](../../crates/bevy_voxel_anim/src/render/raster.rs) consumes billboard entities, character rows, fully opaque source points and one shared point/pose page pair. It validates slots against the concrete pose stride. |
-| View | Projection, viewport, sample count, depth input, effects and shared budget | Preserve all-or-nothing camera ownership, per-view fallback and replacement accounting. One partial actor currently adds a separate pass. |
+| View | Projection, viewport, sample count, depth input, effects and shared budget | Preserve all-or-nothing camera ownership, per-view fallback and replacement accounting. Partial actors have independent passes with ordered composition on eligible cameras. |
 | Output | Composed colour, depth and completion report for that camera and frame | [Presentation](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) runs inside Bevy. Keep winner textures and scratch private. Expose intermediate textures only when another consumer needs them. |
 
-**Proof still needed.** Run the [fixtures below](#fixtures-and-checks) through the same private entry point. First render an unskinned static cloud, then two instances sharing points with independently supplied non-RWR matrix sequences. Pause one while moving the other. Verify colour and depth, independent slots, shared uploads, camera fallback and teardown. Avoid model XML, installation discovery and viewer systems. Record image hashes, allocation differences, shader variants and adapter code required. A dummy 17-matrix identity row would conceal the dependency under test.
+### 3A — Name the renderer data
 
-Compare the simple internal enum with typed layout pairs before generalising. Separate decoders and bindings add pipeline variants, compile cost and compatibility tests. Preserve current vanilla pages and hosts during the trial. Require a second consumer with a clean dependency graph before [extracting a crate](#stage-5--decide-whether-to-extract-a-crate).
+Start with a behavioural baseline and a mechanical rename. Keep character terminology in RWR playback, viewer UI and examples about characters. Preserve public API names, diagnostics consumed by tooling and historical measurements.
 
-### Candidate Rust interface
+| Current internal name | Proposed name | Meaning |
+| --- | --- | --- |
+| `Character` | `GpuCloudInstance` | Packed 64-byte transform, point offset, appearance and pose reference |
+| `CharacterTable` | `CloudInstanceTable` | Render-entity mapping, reusable rows, dirty writes and GPU binding |
+| `CharacterDraw` | `CloudDrawBinding` | Bound table, hardware instance range and pose slot for a draw |
+| `CharacterSlot` | `CloudInstanceSlot` | Index into the instance table where that is its actual role |
+| `render/characters.rs` | `render/instances.rs` | Table implementation and associated tests |
+
+- [ ] Trace [extraction](../../crates/bevy_voxel_anim/src/render.rs), the [table](../../crates/bevy_voxel_anim/src/render/characters.rs), [Ultra preparation](../../crates/bevy_voxel_anim/src/render/raster/pass.rs), Rust/WESL mirrors, diagnostic shaders, tests, docs and the crate guide. Update these links when moving files. Check each slot's meaning before renaming it.
+- [ ] Distinguish stable host identity, recyclable instance row, pose page and slot, Classic hardware instance index, camera-local draw index and winner rank. Ultra reads extracted rows to build its own draw records. Two Classic hardware instances still represent one logical cloud.
+- [ ] Preserve row packing, shader offsets, binding numbers, stable tie order, free-slot reuse, dirty-range merging and frozen snapshots. Compare layout tests and existing image hashes before changing representation.
+- [ ] Inventory the 17-matrix assumptions in asset validation, CPU bounds and pose evaluation, [pose storage](../../crates/bevy_voxel_anim/src/poses.rs), `MeshTag`, [vertex skinning](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), [compute skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl), Ultra admission and capture. Separate matrix stride from palette size, packed flag offsets and the five-bit bone index in each point.
+
+**Review 3A** — Confirm the rename preserves the GPU contract. Keep 17 as the RWR compatibility limit. [Plan 20](plan_00020_extended_voxel_rigs.md#pose-table-design) owns extended loading, CPU playback, bounds and public migration. [3D](#3d--supply-independent-poses) tests the renderer side with supplied matrices. Feed its results back to Plan 20 before implementing production tables there.
+
+### 3B — Describe a cloud
+
+- [ ] Use existing components where possible. Describe an immutable point page and range, optional pose page and slot, layout, stable owner, transform, conservative bounds and appearance. Pin allocation lifetimes through extraction, reload and readback. Keep camera-dependent state out of immutable geometry.
+- [ ] Adapt current RWR data first. Trace the mandatory pose handle in `BillboardBuffers`, pose selection through `MeshTag` and packing from `SkinnedUniforms`. Keep optional bindings and layout metadata outside the 64-byte row where possible. Measure any proposed change separately.
+- [ ] Use a small private enum for the first fixtures. Validate offsets, lengths, counts, alignment, bounds and source opacity before quantisation. Preserve typed errors and per-view fallback. Confirm unchanged vanilla uploads and no extra per-frame geometry copies.
+
+**Review 3B** — Agree the smallest handoff shared by RWR and synthetic inputs. Record remaining dependencies before introducing types for external hosts.
+
+### 3C — Render a static cloud
+
+- [ ] Build a standalone Bevy example with a procedural coloured torus and a small, independently checkable set of fractional points. Use `PositionColour` with three local `f32` coordinates and one packed linear RGBA8 word, 16 bytes total. Start with opaque input and a uniform point width.
+- [ ] Start on **Ultra**. Project directly from source positions. Verify no skeleton, identity pose row, pose binding, pose upload, skinning dispatch or intermediate skinned centres for the static fixture. Report the actual route so billboard fallback cannot pass this check.
+- [ ] Add **Low** as an independent hardware reference. Compare body coverage, depth and colour against known positions, including viewport edges and an occluding wall. Check Classic and Standard outlines against their own controls. Exercise Ultra selection glow and teardown.
+
+### 3D — Supply independent poses
+
+- [ ] Drive a segmented arm with externally supplied matrices. Share one immutable packed point range between stationary, moving, paused and independently timed instances. Change one pose at a time and compare GPU positions to a CPU reference. Confirm unchanged slots stay clean.
+- [ ] Add a separate 32-matrix page using the same eight-byte point decoder. Use bones 0, 16, 17 and 31 with distinguishable motions. Verify slots zero and one in **both** tables, including the second row where a wrong stride becomes visible. Test the layouts separately before combining them in 3G.
+- [ ] Address poses by page, stride and local 16-bit slot. Bound each table by device limits. Never allocate the larger page in a vanilla-only scene. Test slot recycling, growth and a frozen old pose during a switch between 17 and 18 active matrices. Reject out-of-rig indices, including 32, before packing.
+- [ ] Measure the two page sizes and independent upload costs. Do not widen the vanilla table or change the asset loader for this trial. Five bits address 32 matrices. Defer 64 bones until a wider point format is justified.
+
+### 3E — Register typed layouts
+
+- [ ] Install one renderer plugin and one render schedule. Register each supported pair once. Test duplicate registration, invalid pairs and a missing shader. Compare the same fixtures with 3B's enum.
+- [ ] Keep immutable geometry shareable across compatible pose formats. Validate the highest referenced bone against the actual bound rig. A typed handle must not force a duplicate upload of identical packed points.
+
+#### Candidate Rust interface
 
 Use a tuple as a convenient name for an explicitly supported pair. A shorter `PointCloudPipeline` name also suits clouds without voxels or bones. Give the pair responsibility for the GPU contract. Keep runtime choices such as direct versus indirect out of the type parameters. The following is a design sketch with placeholder types.
+
+```rust
+app.add_plugins(PointCloudRenderPlugin)
+    .register_cloud_layout::<Vanilla>()
+    .register_cloud_layout::<Extended>()
+    .register_cloud_layout::<StaticCloud>();
+```
+
+Here each alias names the layout itself. The plugin can specialise a private pipeline for that layout.
 
 ```rust
 use std::marker::PhantomData;
@@ -543,12 +612,12 @@ impl CloudLayout for (VoxelPoint8, MatrixPose<17>) {
     const DESCRIPTOR: LayoutDescriptor = PACKED_17;
 }
 
-type Vanilla = PointCloudPipeline<(VoxelPoint8, MatrixPose<17>)>;
-type Extended = PointCloudPipeline<(VoxelPoint8, MatrixPose<32>)>;
-type StaticCloud = PointCloudPipeline<(PositionColour, NoPose)>;
+type Vanilla = (VoxelPoint8, MatrixPose<17>);
+type Extended = (VoxelPoint8, MatrixPose<32>);
+type StaticCloud = (PositionColour, NoPose);
 ```
 
-The last two aliases need their own implementations. Avoid an unrestricted blanket implementation for every pair. A downstream crate cannot implement a foreign trait for a tuple of its own types under Rust's orphan rules. Let it define a local marker such as `struct SurveyCloud;` and implement `CloudLayout` for that marker. The associated types then describe its point and pose representations.
+The last two layout pairs need their own implementations. Avoid an unrestricted blanket implementation for every pair. A downstream crate cannot implement a foreign trait for a tuple of its own types under Rust's orphan rules. Let it define a local marker such as `struct SurveyCloud;` and implement `CloudLayout` for that marker. The associated types then describe its point and pose representations.
 
 | Option | Benefit | Cost |
 | --- | --- | --- |
@@ -558,7 +627,9 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 
 **Preferred trial** — Register each layout once and return a typed handle such as `CloudHandle<L>`. Require matching `L::Point` and `L::Pose` inputs before converting to GPU buffers. At extraction, retain a compact layout ID with validated ranges. One render schedule can then process mixed clouds. Specialise pipelines by layout, strategy and relevant view state. Group work by actual bound resources. Keep entity identity and individual pose slots out of the pipeline key.
 
-### Rust registration of WESL modules
+### 3F — Separate decoding and deformation
+
+#### Rust registration of WESL modules
 
 Build on [Plan 25 · Modular shader foundations](archive/plan_00025_compute_rasterisation.md#stage-0--modular-shader-foundations). Could a host supply a new point decoder or pose implementation while reusing projection, coverage, depth competition and composition?
 
@@ -576,50 +647,78 @@ trait PoseFormat {
 
 - [ ] At registration, resolve the libraries and retain their shader handles. Start with explicit WESL entry points that import the selected functions. Rust selects a compatible entry point when specialising the pipeline. A module path alone cannot change a compiled import.
 - [ ] Reuse the packed decoder across 17- and 32-matrix layouts. Let `NoPose` select a static entry point with no skinning import or pose binding. Verify each combination against the existing fixtures below.
-- [ ] If entry points proliferate, compare explicit wrappers with a Rust-generated WESL root or custom resolver. Test a downstream `SurveyCloud` module, missing imports and incompatible bindings. Measure compilation time and cached variant count before deciding at Checkpoint C whether to expose registration publicly.
+- [ ] Test missing imports and incompatible bindings. Measure compile time and cached variants. Compare generated roots or a custom resolver only if built-in wrappers become difficult to maintain. Reserve a downstream `SurveyCloud` shader trial for a future extension.
 
-### Per-point effects
+### 3G — Render mixed layouts
 
-Treat per-point appearance as an optional shader extension alongside decoding and posing. [Plan 25 · 6B.5](archive/plan_00025_compute_rasterisation.md#6b5--evaluate-per-point-effects-during-projection) will test the interface with a height fade. Leave the public API open until Checkpoint C.
+**Approved approach A + C** — Group decoding, optional skinning and projection by compatible layout and bound pages. Write disjoint ranges of one candidate buffer for the opaque pass. Keep [projected candidates](../../crates/bevy_voxel_anim/src/shaders/raster/compact.wesl) internal so formats can evolve independently of tiling and composition.
 
-- [ ] Let a registered WESL function consume linear colour, relevant bind, posed or world coordinates and per-character parameters. Provide a bone index only when the layout supports one. A static cloud can use colour and position effects without a pose buffer. Reject incompatible inputs at registration.
-- [ ] Return an appearance change such as a colour or opacity multiplier. Keep coverage, depth, owner selection and composition under renderer control. Evaluate shared factors once per point before expanding main and outline footprints. Test a fade first, then consider damage flashes, recolouring and dissolve.
-- [ ] Compile an effects-free entry point with WESL conditionals alongside the enabled variant. Specialise by compatible shader interface. Keep time, intensity, colour and character identity out of the pipeline key. Check mixed batches, live toggles, variant readiness and frozen F12 effects.
-- [ ] Keep storage private to each strategy. Tiled projection can bake RGBA8 into candidates. Direct traversal may need a separate factor or a compatible fallback. Future HDR output should not require wider source points or a new `CloudLayout` for every effect. Verify the selected path honours requested precision and report unsupported effects explicitly.
+```mermaid
+flowchart TD
+    A[Packed points and 17 matrices] --> D[Skin and project]
+    B[Packed points and 32 matrices] --> E[Skin and project]
+    C[Static positions and colour] --> F[Project directly]
+    D --> G[Projected candidates with stable ranks]
+    E --> G
+    F --> G
+    G --> H[Shared opaque bins and sample winners]
+    G --> I[Independent private surfaces for fades]
+    H --> J[Standard contours and selected glow]
+    I --> J
+    J --> K[Ordered composition against scene depth]
+```
 
-### Fixtures and checks
+- [ ] Replace the [single page-pair assumption](../../crates/bevy_voxel_anim/src/render/raster.rs) experimentally. Assign ranks in stable owner and local point order **before** grouping. Verify that grouping by layout, buffer or upload order cannot change exact-depth ties. Preserve the single-layout fast path.
+- [ ] Define candidate coverage, depth, colour, owner lookup and invalid records. Ensure downstream shading, selection and overflow recovery can resolve a winner without assuming the original packed decoder. Exercise Regional 64, fixed and adaptive capacity, forced overflow and whole-view fallback.
+- [ ] Combine compatible opaque work through shared tile lists and depth competition. For fading clouds retain one nearest surface per instance and sample. Apply opacity once and order all contributions across layouts in the same compositor. An opaque winner alone cannot recover a second transparent surface. Keep existing private passes where necessary.
+- [ ] Cross static and moving clouds in front of a wall. Include overlapping 17- and 32-matrix actors, equal depths, reversed registration and draw order, opaque-only, one fade, several fades, all fading and selected owners. Compare sample ownership, depth and composited pixels to a reference with known order. Exercise partial coverage, camera movement and replacement of a page mid-capture.
+- [ ] Record dispatches, candidate bytes, private scratch and frame time against homogeneous scenes of equal size. Compare separate complete passes only as a control. Defer widening every source point or branching per point on its layout.
+
+### 3H — Separate appearance from geometry
+
+#### Per-point effects
+
+Use [Plan 25 · 6B.5](archive/plan_00025_compute_rasterisation.md#6b5--evaluate-per-point-effects-during-projection) as prior evidence for evaluating height-based appearance during projection. Keep the RWR palette, skeleton overlays and model-specific proximity policy in the adapter or host. Pass the resulting style and opacity to the renderer.
+
+- [ ] Distinguish source alpha before packing, instance opacity and per-point effects. Test a value just below one that rounds to 255. Current opaque admission must reject unsupported source transparency. A working instance fade alone does not qualify arbitrary point alpha.
+- [ ] Check tint and height fade on static and animated inputs. Specify bind, posed or world coordinates and optional inputs explicitly. Reject a bone-dependent effect for `NoPose`. Keep coverage, depth, ownership and composition under renderer control.
+- [ ] Evaluate shared appearance once per point where possible. Compile an effects-free WESL variant. Keep time, intensity, identity and colour out of pipeline keys. Check live toggles, variant readiness, transparent captures and frozen F12 effects. Keep candidate precision and direct-traversal fallback internal.
+
+### 3I — Qualify the boundary
+
+#### Fixtures and checks
 
 | Fixture | What it proves |
 | --- | --- |
 | Packed voxel + 17 matrices | Preserve the [8-byte record](../../crates/bevy_voxel_anim/src/point_buffer.rs), 1,088-byte pose row, existing images and plugin API. |
 | Same point + 32 matrices | Follow [Plan 00020](plan_00020_extended_voxel_rigs.md#pose-table-design). Separate 2,048-byte rows and shader strides. Both tables can own slot zero. |
 | Static floating-point positions and colour + `NoPose` | Render a non-RWR cloud without allocating a dummy skeleton, pose buffer or skinning dispatch. |
-| Wider point + larger pose | Try a synthetic 64-bone rig with at least six index bits. Compare chunk-local origins with wider positions independently of bone count. |
+| Mixed scene | Static and both animated layouts share a camera, with independent ownership, pose addresses and opacity. |
 
-- [ ] Specify point stride, alignment, packing, colour space, pose addressing, optional bindings and shader decoding in the descriptor. Share decode logic across strategies. Check actual rig indices, buffer lengths and offsets at upload. Rust type bounds alone cannot verify shader layout or input values.
+- [ ] Verify descriptor stride, alignment, packing, colour space, pose addressing and optional bindings against the compiled shaders. Share decode logic across strategies. Check actual rig indices, buffer lengths and offsets at upload. Rust type bounds alone cannot verify shader layout or input values.
 - [ ] Test boundary values, malformed pairs and a CPU/GPU decode round trip. Reject a packed 64-bone pairing. Confirm a wider format never silently truncates or widens the vanilla pages.
 - [ ] Render mixed formats in one view. Exercise buffer growth, reload across layouts, eviction, snapshot lifetime and incompatible shader variants. Measure pipeline count, compile time and memory before expanding the supported combinations.
+- [ ] On Vulkan and DX12, verify Ultra and Low fixtures on the requested routes. Run existing RWR controls on all profiles, including High visibility, simultaneous viewer and capture, transparent PNGs, partial fades and glow. Compare approved hashes first. Record ignored and unsupported cases separately.
+- [ ] Compare the enum and typed versions using the same inputs. Record host code, invalid combinations rejected before upload, build time, shader variants, per-frame CPU cost, GPU allocations and timings. Include a vanilla-only run. Record revisions, commands and durable evidence in the review log.
 
-**Checkpoint C** — Compare the typed design with a simpler internal enum. Retain generics only where the fixtures demonstrate safer or easier extension. Decide whether external layouts need custom shaders in the first release.
+**Checkpoint C** — Decide whether typed registration improves safety or extension enough to retain it. Identify remaining RWR coupling and unsupported combinations. Review any public registration or shader API separately before committing to compatibility guarantees.
 
-## Stage 4 — Integrate compute rasterisation
+## Stage 4 — Qualify generalised rendering strategies
 
-**Outline strategy.** [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the current default and fallback. Keep the filter independent of skinning and enforce the [profile minimum](#stage-25--separate-high-and-ultra) in the host. [Plan 25 · 8D.3.6](archive/plan_00025_compute_rasterisation.md#8d36--measure-main-only-rasterisation-and-outlines) compares complete paths before shared Classic binning. High and Ultra require at least Standard. Evaluate Enhanced separately.
+Ultra already ships. Qualify each additional layout against the [current baseline](#current-architecture-baseline). Keep changes to Auto and any comparison of fused versus separate skinning independent of this decision.
 
-- [ ] Preserve both Classic footprints and depth bias on the compatibility path. For Standard and Enhanced produce only main surfaces, then derive contours once. Check direct and indirect instance counts, compute candidate counts, ownership and bounds. Never draw both outline styles together. Keep bare main only diagnostic.
-- [ ] Qualify per-view support for sampleable depth, per-owner surfaces, filters, memory and capture. Report fallback explicitly. Compare style-specific output at gameplay distances and test animated effects before recommending a default. Keep ten-million-point stress results separate from ordinary gameplay decisions.
+- [ ] Publish a support table for each layout and mixed scene across Low, Medium, High and Ultra. Distinguish vertex skinning, compute skinning, submission choices, hardware visibility and compute rasterisation. Include static paths without deformation. Record requested and actual paths, limits and reasons for fallback.
+- [ ] Preserve Classic’s two footprints and depth bias. Standard and Enhanced use body coverage followed by contours. Verify High’s retention rule and the shared filter, selection ownership, moving fade windows, F12 and Photographrwr. Check High’s 16-bit point and owner fields independently of quad index width. Test a cloud too large for High without silently truncating it.
+- [ ] Admit each camera as a unit. Check device limits, pipeline readiness, sampleable depth, 4× MSAA, styles, supported material inputs and pending uploads. Require a complete compatible fallback or an explicit failure. Keep strict timings and exports honest about the selected path.
+- [ ] Compare single clouds, full and partial grids, overlapping fades, mixed layouts, high occlusion and simultaneous captures. Include [resolution-aware storage](archive/plan_00035_surface_storage.md#stage-6--resolution-aware-winner-budgets), compact winners, per-view scratch, shared pages and replacement peaks. Preserve [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) through recovery. Keep stress tiers separate from gameplay decisions.
 
 **Capability boundary.** [Unified transparency](archive/plan_00037_unified_transparency.md) is required to promise correct intersections with participating transparent meshes. It does not block Stage 3, opaque compute, cloud-only fades or evaluating extraction. A reusable pipeline can expose these independently. Keep the renderer’s internal winner stride and mesh capture strategy out of the host’s point and pose types.
 
 **Plan 37 · Checkpoint D approved.** [Plan 37 · 4G](archive/plan_00037_unified_transparency.md#4g-results--3f921cf-plus-trial) supports testing opt-in 4× RGBA16F views with explicitly participating, unlit constant-colour alpha triangles. Keep ordinary and cloud-only routes independent. Reject an incomplete mixed result on overflow or unsupported inputs. Ordinary blending is a degraded fallback for intersections (4/12 probes). The 4K crossing fixture took 6.37 ms Vulkan and 6.58 ms DX12 per serial frame, with a projected view charge of 1,208 MiB. Require separate evidence for textures, lighting, moving bounds or broad glass coverage before enabling a graphics preset.
 
-- [ ] Distinguish opaque, independently fading cloud and mixed mesh support per view. Report the active capability, supported materials, sample count and fallback. Require [Plan 37’s crossing checks](archive/plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration) before advertising mixed ordering. Do not silently disable MSAA or approximate a requested exact effect.
-- [ ] Let hosts constrain a shared memory budget. Test [resolution-aware admission](archive/plan_00035_surface_storage.md#stage-6--resolution-aware-winner-budgets) and [8-byte winners](archive/plan_00035_surface_storage.md#stage-7--compact-winner-records) with different layouts, simultaneous views and device limits. Revisit the provisional 3 GiB shared winner cap with compact records and [sparse-first recovery](archive/plan_00035_surface_storage.md#6c2--prefer-a-bounded-sparse-replay) before recommending production defaults. Use the smallest verified budgets for the target device. A storage-policy change must preserve point and pose inputs.
+- [ ] Distinguish opaque, independently fading cloud and mixed mesh support per view. Require [Plan 37’s crossing checks](archive/plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration) before advertising mixed mesh ordering. Record unsupported combinations explicitly.
 
-- [ ] Use [Plan 00025](archive/plan_00025_compute_rasterisation.md) for the rasteriser experiments. Compare [separate and fused skinning](archive/plan_00025_compute_rasterisation.md#stage-6--fuse-skinning-and-rasterisation) under the same strategy. Fusing can save the centre buffer. Separate centres can be reused across cameras and paused frames.
-- [ ] Verify [Bevy composition](archive/plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy) per view. Test readable opaque depth, the alternative final depth test, MSAA, outline ties and capture completion. Require [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) for overlapping translucent instances, including shared models and mixed layouts. Keep [tile allocation and grouping](archive/plan_00035_surface_storage.md) independent of typed point and pose formats.
-- [ ] Select one owner for each view's voxel output before submission. If the rasteriser cannot handle all visible formats or required effects together, prefer a complete compatible billboard view or an explicit error. Defer mixing different rasterisers within one view until depth and overlap are proven.
-- [ ] Compare single models, the full grid, dense clouds, heavy occlusion and multiple cameras. Include composition and scratch allocations in the results. Record which cases justify exposing Ultra.
+**Checkpoint D** — Approve the verified layout and strategy combinations, fallbacks and resource limits. Decide separately whether to pursue broader mesh support or a new Auto policy. The following refinement and research notes do not gate this review.
 
 ### Standard outline refinements
 
@@ -637,6 +736,8 @@ Follow [Plan 40’s review order](archive/plan_00040_viewer_settings.md#standard
 `cargo test --locked -p bevy_voxel_anim --lib -j 1` passed 293 tests with 219 ignored. Run `cargo test --locked -p bevy_voxel_anim --lib -j 1 -- standard_coverage_preserves_unclaimed_colour_and_depth --ignored` separately. It passed with `WGPU_BACKEND=vulkan` and `WGPU_BACKEND=dx12`. Formatting and `cargo check --locked -p animatrwr --features compute-rasterisation` passed. Plugin test Clippy reported 41 warnings outside the changed code.
 
 ### Resolving deep transparent stacks
+
+**Conditional research.** [Plan 47](archive/plan_00047_multiple_fading_characters.md#future-research--deep-stacks) records the adopted cloud path and potential follow-ups. Reopen only for measured problems with deep stacks or new contributor types.
 
 Retain both references from the [matched storage comparison](archive/plan_00025_compute_rasterisation.md#94f4-results). Use stored winners for deep stacks and on-demand replay under memory pressure. Check moving Vulkan p95 alongside storage. Defer direct replay writes.
 
@@ -656,13 +757,11 @@ Apply the [no fixed layer limit](../../crates/bevy_voxel_anim/docs/render-archit
 - [ ] **Standard neighbourhood reuse.** Follow [Plan 25 · 9.4F.3A–C](archive/plan_00025_compute_rasterisation.md#94f3a--bound-the-standard-neighbourhood-cache) before scaling on-demand winners. Keep the cache internal to mixed compute resolve. Share raw depths within one workgroup and sample, retain exact direct reads for every miss and preserve independent cloud opacity. The slot count must never limit transparent layers.
 - [ ] **Resolve scheduling.** Use [Plan 25 · D.5D](archive/plan_00025_compute_rasterisation.md#94d5d--fewer-resolve-dispatches) to compare fewer, larger batches against padded direct resolve. Keep the batch size and dispatch choice internal to each strategy. Recheck the trade-off when compute replaces hardware mesh capture, since that changes fragment lifetimes and scratch storage.
 
-**Checkpoint D** — Decide whether compute rasterisation remains experimental, becomes opt-in or qualifies for an automatic preference. Preserve the lower-cost paths where they remain useful.
-
 ## Stage 5 — Decide whether to extract a crate
 
 **Optional composition boundary.** Evaluate [Plan 37’s reusable MSAA OIT plugin](archive/plan_00037_unified_transparency.md#stage-5--reusable-bevy-plugin-and-upstream-review) separately from point-cloud extraction. The point renderer supplies independent winners. A shared compositor could own mesh capture, tile ordering and final resolve for participating views. Prove that a mesh-only application needs no point-cloud dependencies and that a cloud-only application needs no mesh fragment buffers. Keep the existing composition path available until the shared path qualifies.
 
-Coordinate with [Plan 00025, Stage 10](archive/plan_00025_compute_rasterisation.md#stage-10--evaluate-a-reusable-renderer). Start with a private module. Extract only after a second consumer works without RWR dependencies.
+Build on [Plan 25, Stage 10](archive/plan_00025_compute_rasterisation.md#stage-10--evaluate-a-reusable-renderer). Keep the private module by default. Before permanent extraction, prove a second consumer in a trial workspace without RWR dependencies. An example inside `bevy_voxel_anim` can prove data independence in Stage 3, but still inherits the crate’s dependency graph.
 
 | Owner | Responsibilities |
 | --- | --- |
@@ -673,8 +772,18 @@ Coordinate with [Plan 00025, Stage 10](archive/plan_00025_compute_rasterisation.
 - [ ] Define a minimal handoff of validated point ranges, optional poses, transforms, conservative bounds, appearance and lifetimes. Keep animation clocks, RWR stick conventions and discovery out of the renderer. Avoid a per-frame copy of immutable model points.
 - [ ] Test the dependency direction with a standalone Bevy example using only the renderer. Show a static cloud and an independently animated non-RWR fixture. Ensure a shared renderer installs its systems once when multiple layout providers register.
 - [ ] Audit [public plugin exports](../../crates/bevy_voxel_anim/src/lib.rs), shader asset paths, scheduling sets, resource ownership and capture acknowledgements. Compare an internal module, a private workspace crate and a published API. Document migration and discuss breaking changes separately.
+- [ ] Verify the dependency graph with Cargo and test feature isolation. Keep the renderer independent of RWR loading, animation clocks, viewer preferences and CLI packages. If extracted, add crate-local `AGENTS.md`, a short architecture guide and a minimal example. Record binding, lifetime and shader compatibility commitments before publication.
 
 **Checkpoint E** — Choose the smallest boundary that supports the proven use cases. A reusable renderer can remain internal if extraction adds more maintenance than value.
+
+## Future research
+
+These are independent follow-ups. None is required for Checkpoint C.
+
+- **Large scenes.** Test chunk-local origins, conservative spatial bounds, projected-density level of detail, incremental uploads, residency and eviction.
+- **New data sources.** Investigate GPU-produced buffers without CPU readback, synchronisation and ownership across frames. Explore procedural deformation, morph targets and wider points for 64-bone rigs.
+- **Appearance and coverage.** Compare circular, oriented and elliptical splats. Test HDR point colours without widening vanilla records. Revisit external WESL registration when a downstream format needs it.
+- **Policy.** Revisit Auto with representative hardware, memory and frame-time tails. Keep renderer extraction independent of this choice.
 
 ## Review log
 
@@ -685,6 +794,7 @@ Coordinate with [Plan 00025, Stage 10](archive/plan_00025_compute_rasterisation.
 | B · Billboard selection | [Stage 2 results](#stage-2-evidence--working-tree-based-on-9a88d13) · Three paths, native multi-draw, same-path image parity | User signed off. Retain Auto on vertex/direct with compute and indirect opt-in. Resume Plan 18 at 7A.1. |
 | 2.5 · Profile rollout | `1504829` · Medium hosts the opt-in prototype. High uses compacted Classic billboards. | Move compute rasterisation to Ultra. Require Standard or better on High and Ultra. See the [profile comparison](#25-results--based-on-1504829). Review D approved. Keep Ultra opt-in for now and prefer it for eligible interactive Auto views at promotion. |
 | 2.6 · Build availability | [Build audit](#stage-26--build-ultra-into-every-release) at `4400b68` and [qualification](#26c-results--63fbe4a) at `63fbe4a` plus F7 fix | Approved the scope on 28 December 2026. Signed off after the two F7 fixes through `7b73f89`. Keep Ultra available in all builds, selected explicitly, with Auto on Low. |
+| Stage 3 direction | `585ae94` · Review of Plans 20, 25, 34, 46 and 47 | Approved 3A–I. Start privately with Ultra then Low, one renderer, typed layout registration and specialised projection into shared candidates. Defer 64 bones. |
 | C · Typed layouts | | |
-| D · Compute rasterisation | | |
+| D · Generalised strategies | | |
 | E · Crate boundary | | |
