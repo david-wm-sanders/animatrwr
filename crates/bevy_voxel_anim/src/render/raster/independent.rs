@@ -1,10 +1,12 @@
 //! Plan 27, 3D. A host supplies final skin matrices, independent of RWR playback.
 //! The fixture owns its buffers and only substitutes input admission. Ultra
 //! builds the jobs, skins, projects and composites the ordinary opaque batch.
+use super::registry::{CloudLayout, LayoutId, MatrixPose, Registry};
 use super::{
     BillboardDraw, GpuCloudInstance, Inputs, Issue, Partition, Views, layout::Pages,
     pipelines::Slot,
 };
+use crate::point_buffer::VoxelPoint8;
 use crate::{
     PointAllocation, SkinnedUniforms, VoxelGeometryCache, VoxelPoint, VoxelPosition,
     VoxelRasterCamera, VoxelRenderStatus,
@@ -113,7 +115,7 @@ impl<const N: usize> Page<N> {
 pub(super) struct Arms {
     points: PointAllocation,
     poses: Buffer,
-    source: super::pipelines::Source,
+    source: LayoutId,
     actors: [(Entity, GpuCloudInstance); ACTORS],
 }
 
@@ -148,7 +150,9 @@ impl Arms {
             source: self.source,
             rows: self.actors.iter().map(|(_, row)| *row).collect(),
             counts: vec![u32::try_from(self.points.point_count()).unwrap(); ACTORS],
-            ..default()
+            selection: default(),
+            private: vec![],
+            hidden: 0,
         };
         Ok(([points, &self.poses].into(), batch))
     }
@@ -246,7 +250,16 @@ fn valid<const N: usize>(active: usize, points: &[VoxelPoint]) -> bool {
     (1..=N).contains(&active) && points.iter().all(|p| (p.bone_index as usize) < active)
 }
 
-fn exercise<const N: usize>(app: &mut App, bones: [u32; 4]) {
+fn exercise<const N: usize>(app: &mut App, bones: [u32; 4])
+where
+    (VoxelPoint8, MatrixPose<N>): CloudLayout<Point = VoxelPoint8, Pose = MatrixPose<N>>,
+{
+    let layout = app
+        .sub_app(RenderApp)
+        .world()
+        .resource::<Registry>()
+        .get::<(VoxelPoint8, MatrixPose<N>)>()
+        .unwrap();
     let device = app.world().resource::<RenderDevice>().clone();
     let queue = app.world().resource::<RenderQueue>().clone();
     let mut page = Page::<N>::default();
@@ -264,6 +277,16 @@ fn exercise<const N: usize>(app: &mut App, bones: [u32; 4]) {
     let actors = std::array::from_fn(|i| {
         let slot = page.insert(&device, &queue, pose(bones, angles[i]));
         assert_eq!(usize::from(slot), i);
+        layout
+            .bind(
+                &range,
+                MatrixPose::<N> {
+                    slot,
+                    active: N,
+                    bytes: page.gpu.as_ref().unwrap().size(),
+                },
+            )
+            .unwrap();
         let transform = Transform::from_xyz([-36., -12., 12., 36.][i], 0., 0.);
         let id = app
             .world_mut()
@@ -287,11 +310,7 @@ fn exercise<const N: usize>(app: &mut App, bones: [u32; 4]) {
     app.sub_app_mut(RenderApp).insert_resource(Arms {
         points: range,
         poses: page.gpu.clone().unwrap(),
-        source: match N {
-            17 => super::pipelines::Source::Matrix17,
-            32 => super::pipelines::Source::Matrix32,
-            _ => unreachable!(),
-        },
+        source: layout.id(),
         actors,
     });
     let cam = camera_on(app, 0, viewport(0, 0, SIZE.x, SIZE.y), Vec3::Z * 48., SIZE);

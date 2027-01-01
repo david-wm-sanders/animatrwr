@@ -1,4 +1,8 @@
 use super::*;
+
+pub(crate) fn pending_ranges(uploads: &Uploads) -> &[PointAllocation] {
+    &uploads.pending
+}
 use bevy::ecs::system::SystemState;
 use bevy::render::{
     render_asset::RenderAsset,
@@ -34,10 +38,10 @@ fn typed_ranges_reuse_offsets_in_records_without_copying() {
     };
     let original = Box::new([record]);
     let ptr = original.as_ptr();
-    let a = wide.insert(1, &mut pages, || (original, true)).unwrap();
+    let a = wide.insert(1, &mut pages, || (original, true, 0)).unwrap();
     assert_eq!(ptr, a.0.records.as_ptr());
     let b = wide
-        .insert(1, &mut pages, || (Box::new([record]), true))
+        .insert(1, &mut pages, || (Box::new([record]), true, 0))
         .unwrap();
     assert_ne!(compact.id(), a.id());
     assert_eq!(a.id(), b.id());
@@ -46,7 +50,7 @@ fn typed_ranges_reuse_offsets_in_records_without_copying() {
     let revision = a.revision();
     drop(a);
     let replacement = wide
-        .insert(1, &mut pages, || (Box::new([record]), true))
+        .insert(1, &mut pages, || (Box::new([record]), true, 0))
         .unwrap();
     assert_eq!(replacement.point_offset(), 0);
     assert_eq!(replacement.id(), b.id());
@@ -65,7 +69,7 @@ fn gpu_static_page_recovers_both_ranges_in_record_order() {
         colour: 0xff12_3456,
     });
     let [first, second] = records.map(|p| {
-        pool.insert(1, &mut assets, || (Box::new([p]), true))
+        pool.insert(1, &mut assets, || (Box::new([p]), true, 0))
             .unwrap()
     });
     assert_eq!(first.id(), second.id());

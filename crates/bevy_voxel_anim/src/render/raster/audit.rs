@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 /// An unmarked host must never queue raster pipelines or own a dispatch.
 pub fn assert_unused(app: &App) {
     let views = app.sub_app(RenderApp).world().resource::<Views>();
-    assert!(views.pipes.is_none());
+    assert!(views.pipes.is_empty());
     assert!(views.routes.is_empty());
     assert!(views.states.is_empty());
 }
@@ -132,7 +132,7 @@ pub fn inspect(app: &App, label: &str) -> Inventory {
     eprintln!(
         "memory,{label},{},{estimate},{shared},{scratch},{attachments},{allocated},{reserved},{tagged},{}",
         cameras.len(),
-        views.pipes.is_some()
+        !views.pipes.is_empty()
     );
     Inventory {
         cameras,
@@ -149,5 +149,5 @@ pub fn recreate(app: &mut App) {
     init_gpu_resource::<super::super::status::Audit>(world);
     init_gpu_resource::<crate::point_pool::Uploads>(world);
     let views = world.resource::<Views>();
-    assert!(views.states.is_empty() && views.pipes.is_none() && views.routes.is_empty());
+    assert!(views.states.is_empty() && views.pipes.is_empty() && views.routes.is_empty());
 }

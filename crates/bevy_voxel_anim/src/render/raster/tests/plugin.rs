@@ -188,7 +188,7 @@ fn verify_bevy_plugin_fallback() {
             .sub_app(bevy::render::RenderApp)
             .world()
             .resource::<super::Views>();
-        assert!(views.pipes.is_none() && views.states.is_empty());
+        assert!(views.pipes.is_empty() && views.states.is_empty());
         app.world_mut()
             .entity_mut(cam)
             .remove::<VoxelRasterCamera>();

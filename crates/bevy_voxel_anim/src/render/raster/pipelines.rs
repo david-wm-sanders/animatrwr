@@ -10,25 +10,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderCacheError;
 
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
-pub(super) enum Source {
-    #[default]
-    Static,
-    Matrix17,
-    #[cfg(test)]
-    Matrix32,
-}
-
-impl Source {
-    fn skin_flags(self) -> &'static [&'static str] {
-        match self {
-            #[cfg(test)]
-            Self::Matrix32 => &["VIEW_BATCH", "MATRIX32"],
-            Self::Matrix17 => &["VIEW_BATCH"],
-            Self::Static => unreachable!("static points skip skinning"),
-        }
-    }
-}
+use super::registry::Descriptor;
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub(super) enum Slot {
@@ -68,7 +50,7 @@ use Slot::{
     Raw, Records, Rect, Region, Scene, ShadeRect, Sources, Status, Sums, Table,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub(super) enum Access {
     Uniform,
     Read,
@@ -128,6 +110,23 @@ pub(super) struct Pipelines {
     stages: Vec<Stage>,
     present: CachedRenderPipelineId,
     fade: CachedRenderPipelineId,
+}
+
+// Bevy queues a fresh ID on every queue_* call. On a layout cache miss,
+// reuse the exact same kernels and camera presentation across layouts.
+#[derive(Default)]
+pub(super) struct SharedStages {
+    compute: bevy::platform::collections::HashMap<KernelKey, CachedComputePipelineId>,
+    presentation: Option<(CachedRenderPipelineId, CachedRenderPipelineId)>,
+}
+
+#[derive(Hash, Eq, PartialEq)]
+struct KernelKey {
+    shader: AssetId<Shader>,
+    name: &'static str,
+    flags: &'static [&'static str],
+    routing: &'static [&'static str],
+    bindings: &'static [Entry],
 }
 
 pub(super) struct Ready {
@@ -260,22 +259,30 @@ impl Pipelines {
         cache: &PipelineCache,
         server: &AssetServer,
         adaptive: bool,
-        routing: &[&'static str],
+        routing: &'static [&'static str],
     ) -> Self {
-        Self::queue_source(cache, server, adaptive, routing, Source::Matrix17)
+        Self::queue_source(
+            cache,
+            server,
+            adaptive,
+            routing,
+            Descriptor::VANILLA,
+            &mut SharedStages::default(),
+        )
     }
 
     pub(super) fn queue_source(
         cache: &PipelineCache,
         server: &AssetServer,
         adaptive: bool,
-        routing: &[&'static str],
-        source: Source,
+        routing: &'static [&'static str],
+        source: Descriptor,
+        shared: &mut SharedStages,
     ) -> Self {
         let mut stages = Vec::new();
         let mut stage = |shader: Handle<Shader>,
                          name: &'static str,
-                         flags: &[&'static str],
+                         flags: &'static [&'static str],
                          bindings: &'static [Entry],
                          groups: fn(&layout::Layout) -> UVec3| {
             let extra = if flags.contains(&"SINGLE_VIEW") {
@@ -283,16 +290,25 @@ impl Pipelines {
             } else {
                 &[]
             };
-            let id = cache.queue_compute_pipeline(ComputePipelineDescriptor {
-                // The scan claims lane ranges from zero and packed depth
-                // arbitration starts with no winner in each sample.
-                zero_initialize_workgroup_memory: true,
-                label: Some(name.into()),
-                layout: vec![layout(name, ShaderStages::COMPUTE, bindings)],
-                shader,
-                entry_point: Some(name.into()),
-                shader_defs: flags.iter().chain(extra).map(|&f| f.into()).collect(),
-                ..default()
+            let key = KernelKey {
+                shader: shader.id(),
+                name,
+                flags,
+                routing: extra,
+                bindings,
+            };
+            let id = *shared.compute.entry(key).or_insert_with(|| {
+                cache.queue_compute_pipeline(ComputePipelineDescriptor {
+                    // The scan claims lane ranges from zero and packed depth
+                    // arbitration starts with no winner in each sample.
+                    zero_initialize_workgroup_memory: true,
+                    label: Some(name.into()),
+                    layout: vec![layout(name, ShaderStages::COMPUTE, bindings)],
+                    shader,
+                    entry_point: Some(name.into()),
+                    shader_defs: flags.iter().chain(extra).map(|&f| f.into()).collect(),
+                    ..default()
+                })
             });
             stages.push(Stage {
                 bindings,
@@ -301,10 +317,16 @@ impl Pipelines {
             });
         };
         let camera = Self::kernels(server, adaptive, routing, source, &mut stage);
+        let (present, fade) = *shared.presentation.get_or_insert_with(|| {
+            (
+                super::super::standard::present(cache, &camera, false),
+                super::super::standard::present(cache, &camera, true),
+            )
+        });
         Self {
             stages,
-            present: super::super::standard::present(cache, &camera, false),
-            fade: super::super::standard::present(cache, &camera, true),
+            present,
+            fade,
         }
     }
 
@@ -312,11 +334,11 @@ impl Pipelines {
         server: &AssetServer,
         adaptive: bool,
         routing: &[&str],
-        source: Source,
+        source: Descriptor,
         mut stage: impl FnMut(
             Handle<Shader>,
             &'static str,
-            &[&'static str],
+            &'static [&'static str],
             &'static [Entry],
             fn(&layout::Layout) -> UVec3,
         ),
@@ -337,19 +359,11 @@ impl Pipelines {
             &[(0, Rect, Uniform), (1, Depth, Texture), (2, Scene, Write)],
             |l| l.tiles.extend(1),
         );
-        if source == Source::Static {
+        if let Some((shader, flags)) = source.skin {
             stage(
-                bins.clone(),
-                "project",
-                &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH", "STATIC_POINTS"],
-                STATIC_PROJECT,
-                |l| l.projection_groups,
-            );
-        } else {
-            stage(
-                server.load("embedded://bevy_voxel_anim/skin_centres.wesl"),
+                server.load(shader),
                 "skin_centres",
-                source.skin_flags(),
+                flags,
                 &[
                     (0, Points, Read),
                     (1, Poses, Read),
@@ -363,6 +377,14 @@ impl Pipelines {
                 "project",
                 &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH"],
                 PROJECT,
+                |l| l.projection_groups,
+            );
+        } else {
+            stage(
+                bins.clone(),
+                "project",
+                &["DRAW_TABLE", "POINT_RANGES", "VIEW_BATCH", "STATIC_POINTS"],
+                STATIC_PROJECT,
                 |l| l.projection_groups,
             );
         }
@@ -482,11 +504,63 @@ impl Pipelines {
 
 #[cfg(test)]
 mod tests {
+    use super::super::registry::{Extended, Registry, Vanilla};
     use super::*;
     use crate::render::test_support::{
         scale::shaders::DISTRIBUTE,
         shader::{kernel_bindings, validate},
     };
+
+    #[test]
+    #[ignore = "supervised layout specialisation on one device"]
+    fn shared_stages() {
+        crate::render::test_support::supervised_device(
+            |app, _| {
+                app.add_plugins(crate::VoxelAnimPlugin);
+            },
+            |app| {
+                let world = app.sub_app(bevy::render::RenderApp).world();
+                let registry = world.resource::<Registry>();
+                let mut shared = SharedStages::default();
+                let queue = |id, stages: &mut SharedStages| {
+                    Pipelines::queue_source(
+                        world.resource::<PipelineCache>(),
+                        world.resource::<AssetServer>(),
+                        true,
+                        REGIONAL_64,
+                        registry.descriptor(id),
+                        stages,
+                    )
+                };
+                let a = queue(registry.get::<Vanilla>().unwrap().id(), &mut shared);
+                let count = shared.compute.len();
+                let b = queue(registry.get::<Extended>().unwrap().id(), &mut shared);
+                assert_eq!(shared.compute.len(), count + 1);
+                assert_eq!(a.present, b.present);
+                assert_eq!(a.fade, b.fade);
+                assert_eq!(a.stages.len(), b.stages.len());
+                for (left, right) in a.stages.iter().zip(&b.stages) {
+                    let skin = left.bindings.iter().any(|entry| entry.1 == Poses);
+                    assert_eq!(left.id != right.id, skin);
+                }
+                #[cfg(feature = "static-cloud")]
+                {
+                    let id = registry
+                        .get::<super::super::registry::StaticCloud>()
+                        .unwrap()
+                        .id();
+                    let fixed = queue(id, &mut shared);
+                    assert_eq!(shared.compute.len(), count + 2);
+                    assert_eq!(fixed.stages.len() + 1, a.stages.len());
+                }
+                eprintln!(
+                    "shared kernels: {count} initial, {} total",
+                    shared.compute.len()
+                );
+                app.update();
+            },
+        );
+    }
 
     #[test]
     fn shade_bindings_match_fixed_and_recovery_shaders() {

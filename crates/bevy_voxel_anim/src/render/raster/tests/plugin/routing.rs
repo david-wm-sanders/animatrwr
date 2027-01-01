@@ -167,9 +167,14 @@ fn select(app: &mut App, cam: Entity, r: Route, capacity: u32) {
             true,
             r.flags,
         );
+        let id = world
+            .resource::<crate::render::raster::Registry>()
+            .get::<crate::render::raster::Vanilla>()
+            .unwrap()
+            .id();
         let mut views = world.resource_mut::<Views>();
         views.test_routing = Some(r.flags);
-        views.pipes = Some(pipes);
+        views.install_route(id, pipes);
         // The main-world report trails the render world by one update.
         // Consume the previous variant's report before checking readiness.
         app.update();

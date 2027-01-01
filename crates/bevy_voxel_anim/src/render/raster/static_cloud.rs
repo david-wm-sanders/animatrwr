@@ -59,7 +59,7 @@ impl Geometry {
         let opaque = points
             .iter()
             .all(|p| p.colour >> 24 == 255 && Vec3::from(p.position).is_finite());
-        let lease = self.0.insert(point_count, pages, || (points, opaque))?;
+        let lease = self.0.insert(point_count, pages, || (points, opaque, 0))?;
         Ok((BillboardDraw { point_count }, StaticDraw(lease)))
     }
 }
@@ -157,7 +157,20 @@ impl Inputs<'_, '_> {
             .get(cloud.points.id())
             .ok_or(Issue::Pending)?
             .buffer;
-        let mut batch = Partition::default();
+        let layout = self
+            .registry
+            .get::<super::registry::StaticCloud>()
+            .ok_or(Issue::Pipeline)?;
+        let mut batch = Partition {
+            source: layout
+                .bind(&cloud.points, super::registry::NoPose)
+                .map_err(|_| Issue::Subject)?,
+            selection: default(),
+            rows: vec![],
+            counts: vec![],
+            private: vec![],
+            hidden: 0,
+        };
         batch.rows.push(cloud.row);
         batch
             .counts

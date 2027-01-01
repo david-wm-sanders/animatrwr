@@ -43,10 +43,13 @@ impl Routes {
 
     fn start(&self, app: &mut App, cam: Entity, mode: Mode) {
         {
-            let mut views = app
-                .sub_app_mut(RenderApp)
-                .world_mut()
-                .resource_mut::<Views>();
+            let world = app.sub_app_mut(RenderApp).world_mut();
+            let id = world
+                .resource::<crate::render::raster::Registry>()
+                .get::<crate::render::raster::Vanilla>()
+                .unwrap()
+                .id();
+            let mut views = world.resource_mut::<Views>();
             views.test_flat = (mode == Auto).then(|| self.flat.clone());
             // The native layout comparison can place Raw and Output in
             // different allocations. Pad only the directory to isolate
@@ -56,11 +59,14 @@ impl Routes {
             } else {
                 REGION64.flags
             });
-            views.pipes = Some(if mode == Flat {
-                self.flat.clone()
-            } else {
-                self.regional.clone()
-            });
+            views.install_route(
+                id,
+                if mode == Flat {
+                    self.flat.clone()
+                } else {
+                    self.regional.clone()
+                },
+            );
         }
         app.update();
         activate(app, cam);

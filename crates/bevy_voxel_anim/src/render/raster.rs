@@ -9,6 +9,7 @@ mod independent;
 mod layout;
 mod pass;
 mod pipelines;
+mod registry;
 #[cfg(feature = "static-cloud")]
 pub mod static_cloud;
 
@@ -35,7 +36,7 @@ use bevy::{
         view::{ExtractedView, RenderVisibleEntities},
     },
 };
-use pipelines::Source;
+use registry::{LayoutId, MatrixPose, Registry, Vanilla};
 use std::sync::atomic::Ordering::Relaxed;
 
 /// Request the Standard compute rasteriser on this perspective HDR
@@ -137,6 +138,13 @@ fn extract(
     }
 }
 
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+struct PipelineKey {
+    layout: LayoutId,
+    adaptive: bool,
+    routing: &'static [&'static str],
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Views {
     #[cfg(test)]
@@ -149,10 +157,8 @@ pub(super) struct Views {
     test_flat: Option<pipelines::Pipelines>,
     #[cfg(any(test, feature = "visibility-probe"))]
     capacity_override: Option<capacity::Policy>,
-    pipes: Option<pipelines::Pipelines>,
-    static_pipes: Option<pipelines::Pipelines>,
-    #[cfg(test)]
-    extended_pipes: Option<pipelines::Pipelines>,
+    pipes: bevy::platform::collections::HashMap<PipelineKey, pipelines::Pipelines>,
+    shared: pipelines::SharedStages,
     states: EntityHashMap<Layers>,
     routes: EntityHashMap<Result<(), Issue>>,
 }
@@ -248,6 +254,7 @@ struct Inputs<'w, 's> {
     draws: Query<'w, 's, &'static BillboardBuffers>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     uploads: Res<'w, Uploads>,
+    registry: Res<'w, Registry>,
     #[cfg(test)]
     independent: Option<Res<'w, independent::Arms>>,
     #[cfg(feature = "static-cloud")]
@@ -256,9 +263,8 @@ struct Inputs<'w, 's> {
     static_uploads: Option<Res<'w, static_cloud::Uploads>>,
     fades: Option<Res<'w, super::surface::Requests>>,
 }
-#[derive(Default)]
 struct Partition {
-    source: Source,
+    source: LayoutId,
     selection: super::glow::Owners,
     rows: Vec<GpuCloudInstance>,
     counts: Vec<u32>,
@@ -319,6 +325,7 @@ impl Inputs<'_, '_> {
             .into_iter()
             .flat_map(|f| f.factors(id))
             .collect();
+        let layout = self.registry.get::<Vanilla>().ok_or(Issue::Pipeline)?;
         let mut hidden = 0;
         let mut private = Vec::new();
         let mut selection = default();
@@ -338,7 +345,16 @@ impl Inputs<'_, '_> {
             let row = self.table.extracted(entity).ok_or(Issue::Pending)?;
             let slot = row.packed_pose_palette_bias & super::POSE_SLOT_MASK;
             if row.point_offset != b.points.point_offset()
-                || u64::from(slot) >= pose_bytes / size_of::<crate::poses::Pose>() as u64
+                || layout
+                    .bind(
+                        &b.points,
+                        MatrixPose {
+                            slot: u16::try_from(slot).map_err(|_| Issue::Subject)?,
+                            active: bevy_rwr_assets::MAX_BONES,
+                            bytes: pose_bytes,
+                        },
+                    )
+                    .is_err()
             {
                 return Err(Issue::Pending);
             }
@@ -377,7 +393,7 @@ impl Inputs<'_, '_> {
             _ => {}
         }
         Ok(Partition {
-            source: Source::Matrix17,
+            source: layout.id(),
             selection,
             rows,
             counts,
@@ -488,6 +504,18 @@ fn check_camera(
 }
 
 impl Views {
+    #[cfg(test)]
+    fn install_route(&mut self, id: LayoutId, pipes: pipelines::Pipelines) {
+        self.pipes.insert(
+            PipelineKey {
+                layout: id,
+                adaptive: true,
+                routing: self.test_routing.unwrap(),
+            },
+            pipes,
+        );
+    }
+
     fn select(
         &mut self,
         inputs: &Inputs,
@@ -516,7 +544,12 @@ impl Views {
             pipelines::required_storage_buffers(adaptive, routing),
         )?;
         let (source, batch) = inputs.batch(id, visible)?;
-        let format = batch.source;
+        let key = PipelineKey {
+            layout: batch.source,
+            adaptive,
+            routing,
+        };
+        let format = inputs.registry.descriptor(key.layout);
         let selection = capture.map_or(batch.selection, |photo| {
             super::glow::Owners::photograph(photo, 0)
         });
@@ -529,7 +562,7 @@ impl Views {
             let fade = alpha.is_some();
             let mut layout =
                 layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
-            if format == Source::Static {
+            if format.skin.is_none() {
                 layout.jobs = 0;
                 layout.skin_groups = UVec3::ZERO;
             }
@@ -547,13 +580,7 @@ impl Views {
             };
             let (reservation, extra) =
                 capacity::admit(layout, old, adaptive, reserved, budget, estimate)?;
-            let cache = match format {
-                Source::Static => &mut self.static_pipes,
-                Source::Matrix17 => &mut self.pipes,
-                #[cfg(test)]
-                Source::Matrix32 => &mut self.extended_pipes,
-            };
-            let pipes = cache.get_or_insert_with(|| {
+            let pipes = self.pipes.entry(key).or_insert_with(|| {
                 debug!(
                     "Ultra tile capacity: {policy:?} ({} storage buffers per stage)",
                     limits.max_storage_buffers_per_shader_stage
@@ -564,6 +591,7 @@ impl Views {
                     adaptive,
                     routing,
                     format,
+                    &mut self.shared,
                 )
             });
             // Both routes scan the full reservation. Flat uses the first
@@ -740,6 +768,7 @@ impl Layers {
 
 pub(super) fn register(app: &mut App) {
     app.sub_app_mut(RenderApp)
+        .insert_resource(Registry::builtins())
         .init_resource::<Requests>()
         .init_gpu_resource::<Views>()
         .init_gpu_resource::<fades::Pool>()

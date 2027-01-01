@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3D verified · Review before 3E
+**Status** — 3E approved · 3F next
 
-**Handover** — [3D](#3d--supply-independent-poses) verified on Vulkan and DX12 from `a649c2e` plus the fixture changes. Recommend retaining separate typed pages and one point decoder. Next, compare [3E registration](#3e--register-typed-layouts) with the private source enum. No public API or RWR loader change.
+**Handover** — [3E](#3e--register-typed-layouts) matched all 38 reference images on Vulkan and DX12 against 3C, 3D and the `c6423c6` cowboy control. Approved the private registry and shared stage cache. Next up is [3F](#3f--separate-decoding-and-deformation). Host shader registration and mixed-layout views remain open.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -22,7 +22,8 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
 | 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | Approved |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Both verified |
-| 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
+| 3E | [Registration](#3e--register-typed-layouts) · [1 Contracts](#3e1--define-format-contracts) · [2 Registry](#3e2--register-layouts) · [3 Handles](#3e3--validate-typed-handles) · [4 Ultra](#3e4--select-ultra-pipelines) · [5 Parity](#3e5--verify-parity) · [6 Review](#3e6--review-the-boundary) | Approved |
+| 3F | [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
 | 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
@@ -746,8 +747,53 @@ independent aa1892910668d83bcf164b43d2df2ab8b807ee57a45b155e99bc1e1ec7d88cbb
 
 ### 3E — Register typed layouts
 
-- [ ] Install one renderer plugin and one render schedule. Register each supported pair once. Test duplicate registration, invalid pairs and a missing shader. Compare the same fixtures with 3B's enum.
-- [ ] Keep immutable geometry shareable across compatible pose formats. Validate the highest referenced bone against the actual bound rig. A typed handle must not force a duplicate upload of identical packed points.
+#### 3E.1 — Define format contracts
+
+- [x] Define private `PointFormat`, `PoseFormat` and `CloudLayout` traits. Explicitly pair packed points with 17 or 32 matrices and position/colour points with no pose. Keep runtime strategy separate.
+
+#### 3E.2 — Register layouts
+
+- [x] Register each supported pair once in one renderer plugin and schedule. Assign compact IDs. Test duplicate registration, invalid pairs and missing shaders without partially registering a layout.
+
+#### 3E.3 — Validate typed handles
+
+- [x] Bind typed geometry and poses before erasing their types. Check the highest referenced bone against the actual rig. Prove compatible 17- and 32-matrix draws share the same immutable allocation with no duplicate upload.
+
+#### 3E.4 — Select Ultra pipelines
+
+- [x] Carry the layout ID into Ultra and specialise only the dependent stages. Cache by layout and relevant strategy state. Keep actor identity, buffers and slots out of pipeline keys. Preserve device recreation and fallback.
+
+#### 3E.5 — Verify parity
+
+- [x] Compare 3C torus and 3D arm hashes on Vulkan and DX12 and check ordinary RWR rendering against the enum baseline. Recheck clean rows, growth, frozen poses and teardown.
+
+**3E verification · base `c6423c6`** — All 34 candidate jobs passed and recovered on the RTX 5070 Ti, driver 617.42, static DXC. Peak board usage rose 181–316 MiB above each first idle sample. Reuse the 3C and 3D supervisor commands and budgets. Local evidence is under `target/typed-point-and-pose/c6423c6/3e/` with `enum-*` and `registry-*` prefixes.
+
+| Cases across Vulkan and DX12 | Result |
+| --- | --- |
+| 3C Ultra, gradient and solid torus plus probes, body/outline/glow | 18 exact SHA-256 matches including teardown |
+| 3D arms, two layouts and three states | 12 exact SHA-256 matches and CPU centre checks |
+| `tests::plugin::verify_bevy_plugin_camera`, running pink cowboy, 320 × 180 HDR with 4× MSAA | Eight exact BLAKE3 matches to the pre-change executable, including the opaque wall and transparent panel behind and in front |
+| `independent::switch_pages`, `pipelines::tests::shared_stages`, `tests::plugin::verify_bevy_plugin`, `tests::plugin::verify_bevy_plugin_fallback`, `tests::plugin::lifetime::verify_bevy_plugin_recovery` | Both APIs passed. Withhold features with `RWR_STRATEGY_DISABLE=all` only for fallback. Recovery simulates GPU resource recreation. |
+
+Prefix test names with `render::raster::`. Set `RWR_DIR` to the installed game for the cowboy. Use `RWR_VIEW_WIDTH=320` and `RWR_VIEW_HDR=1`. Formatting and strict library/test Clippy passed with default features and with the 3D features. Default library tests passed 313 with 152 ignored. The 3D configuration passed 314 with 153 ignored. Both passed 15 playback tests. Eight ignored tests ran separately per API.
+
+```text
+clean  1cf527cb86c658dfb2482132ae89374310cec2b980c28404a03df54d5937385c
+opaque 1268344361b47991c21618a35a5c63da94ce65418745d6d70d07ef183d49edbc
+rear   71b46cbccfba7d6bc5314aa7a22a3d6ddd67d20ead884f704a70c72ba6562243
+front  80e48e1b967c2392c4916733edfbcef9f72daeda27e4f73bbcc14952298c4359
+```
+
+#### 3E.6 — Review the boundary
+
+- [x] Review complexity, resource sharing, compilation costs and extensibility. Recommend retaining the private registry before 3F. Mixed-layout views remain in 3G.
+
+**Review 3E** — The existing plugin installs one immutable registry per render world. The typed handle borrows the existing point lease at binding. Packing caches the required matrix count once. RWR still checks the actual skeleton before packing. The shared-range test binds one allocation to both layouts and observes one pending upload. A compact ID stays local to the registry. Pipeline selection also keys on adaptive capacity and routing, with no per-actor specialisation.
+
+Bevy queues new IDs on each direct pipeline request. The additional stage cache shares matching shaders, entry points, flags and bindings across layouts. Both APIs reported ten initial adaptive kernels, one additional Matrix32 skinning kernel and one additional static projector. The two presentation pipelines are shared. This measures queued variants only. Cold compilation time and frame performance remain unmeasured.
+
+The trade-off is more validation code and two cache lookups during initial specialisation. Keep the three built-ins closed for now. Unknown shader paths fail registration before ID allocation. This checks the embedded module allowlist, while real shader compilation is covered by the GPU cases. Matrix32 remains test-only and static inputs require `static-cloud`. 3F should separate the decoder contract from the current built-in shader choices before exposing any registration API.
 
 #### Candidate Rust interface
 

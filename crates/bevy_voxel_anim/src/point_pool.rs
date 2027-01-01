@@ -3,7 +3,7 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-use super::point_buffer::{VoxelPoint8, pack_points_with_opacity};
+use super::point_buffer::{VoxelPoint8, pack_allocation};
 use super::{AllocationError, VoxelGeometryCache};
 use bevy::{
     prelude::*,
@@ -34,12 +34,18 @@ struct Allocation<P> {
     page: Arc<Handle<ShaderBuffer>>,
     offset: u32,
     opaque: bool,
+    required_matrices: u32,
     // Retain the packed bytes to repopulate a replacement render device.
     records: Box<[P]>,
     revision: u64,
 }
 
 impl<P> Lease<P> {
+    // Cached during packing. Never scan a range again to bind another pose.
+    pub(super) fn required_matrices(&self) -> u32 {
+        self.0.required_matrices
+    }
+
     pub(super) fn opaque(&self) -> bool {
         self.0.opaque
     }
@@ -147,7 +153,7 @@ impl PointPool {
         points: &[VoxelPoint],
         buffers: &mut Assets<ShaderBuffer>,
     ) -> Result<PointAllocation, AllocationError> {
-        self.insert(points.len(), buffers, || pack_points_with_opacity(points))
+        self.insert(points.len(), buffers, || pack_allocation(points))
     }
 }
 
@@ -156,7 +162,7 @@ impl<P> Pool<P> {
         &mut self,
         len: usize,
         buffers: &mut Assets<ShaderBuffer>,
-        pack: impl FnOnce() -> (Box<[P]>, bool),
+        pack: impl FnOnce() -> (Box<[P]>, bool, u32),
     ) -> Result<Lease<P>, AllocationError> {
         if len == 0 {
             return Err(AllocationError::EmptyRange);
@@ -180,12 +186,13 @@ impl<P> Pool<P> {
         let end = offset
             .checked_add(count)
             .ok_or(AllocationError::RangeOverflow)?;
-        let (records, opaque) = pack();
+        let (records, opaque, required_matrices) = pack();
         assert_eq!(records.len(), len, "packer changed the point count");
         let allocation = Arc::new(Allocation {
             page: handle,
             offset,
             opaque,
+            required_matrices,
             records,
             revision,
         });
