@@ -135,6 +135,11 @@ fn storage(device: &RenderDevice, size: u64) -> Buffer {
     })
 }
 impl Scratch {
+    #[cfg(test)]
+    pub(super) fn samples(&self) -> (UVec2, [&TextureView; 3]) {
+        (self.size, [&self.owner, &self.colour, &self.depth])
+    }
+
     pub fn new(device: &RenderDevice, size: UVec2) -> Self {
         let attachment = |format| {
             device

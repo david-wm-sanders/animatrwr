@@ -26,7 +26,7 @@ After both runs, use `python tools/voxel-visibility/workload.py "$root/workload-
 
 ## Reproduce Plan 18
 
-Run from the workspace root with Python 3.10+ and an installed vanilla RWR catalogue. Set `RWR_DIR` to the installation root if automatic discovery fails. The reference uses 266 models, 562,442 points, `soldier_agent_female` and the vanilla `running` clip. It requires no scratch workspace, previous captures or third-party Python packages.
+Run from the workspace root with Python 3.10+ and an installed vanilla RWR catalogue. Set `RWR_DIR` to the installation root if automatic discovery fails. The historical reference used 266 models and 562,442 points. Current runs record the ordered catalogue and `running` key fingerprint in `fixture.tsv`. Compare manifests from the same build before comparing images. The Classic probe still requires `soldier_agent_female` with 2,009 points. It requires no scratch workspace, previous captures or third-party Python packages.
 
 ```powershell
 cargo build --locked --features visibility-probe --example voxel_visibility
@@ -125,6 +125,12 @@ The [sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) copie
 
 Sampling is asynchronous. A pending copy prevents another request. Both numbers come from one sampled frame and stay visible while animated characters cross the edges of the view. Switching scenes, resizing or stopping at a new camera position can briefly show a waiting message. A bypass means ordinary indirect drawing without compaction, for example on an unsupported MSAA pattern. Fallback or a failed readback leaves counts unavailable. F12 and Photographrwr use ordinary colours.
 
+## Check Standard visibility
+
+The [Standard control](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/visibility.rs) draws the same opaque members with and without the point remap. It checks all four owner, depth and colour samples before filtering and the resulting RGBA image. Use the [supervisor](../../.agent/skills/benchmark-lab-bench/SKILL.md) with the renderer library test executable and `--ignored --exact --nocapture --test-threads=1 render::surface::tests::proximity::visibility::standard_visibility`. Case `baseline` records the historical occlusion discrepancy. Use `candidate` for strict equality.
+
+The Medium versus High viewer comparisons explicitly use Classic on both sides. The playing partial-grid diagnostic still uses Standard on High. Keep the two-layer redraw separate from the Standard control.
+
 ## Sweep camera distance
 
 Use the [headless sweep](sweep/sweep.py) for the [Plan 34](../../.agent/plans/plan_00034_voxel_visibility_optimisation.md) close-up investigation. Run from the workspace root on a quiet Vulkan desktop with timestamp queries inside passes and native multi-draw indirect. Use the same installed vanilla roster as the probe.
@@ -138,7 +144,8 @@ python tools/voxel-visibility/sweep/sweep.py --output $out
 
 Open `index.html` locally. Choose a resolution, toggle individual paths, then hover the graph or use the slider. The grid table switches between the two LAB BENCH cameras. The report is self-contained. Keep `manifest.json`, the process logs and raw CSVs to reproduce the analysis with `--report-only --output $out`. Use `--exe` for a custom Cargo target directory. For a short validation add `--distances 102 48 14 --samples 12 --repeats 1`.
 
-- The [Rust example](sweep/main.rs) pauses the vanilla pink cowboy 0.35 s into `running`. At 800 × 600 and 1920 × 1080 it approaches `(0, 29, 0)` from positive Z, then enters the full and partial grids. The same pose and camera stops apply to Medium indirect and High at 127, 64 and 16 px. Each process warms up for 80 frames at the start and grid entry, then 16 frames after each other move.
+- The [Rust example](sweep/main.rs) pauses the vanilla pink cowboy 0.35 s into `running`. At 800 × 600 and 1920 × 1080 it approaches `(0, 29, 0)` from positive Z, then enters the full and partial grids. The same pose and camera stops apply to Medium indirect and High at 127, 64 and 16 px. High waits for Standard before advancing. Each process warms up for 80 frames at the start and grid entry, then 16 frames after each other move.
+- The example writes the ordered fixture beside each CSV with a `.tsv` extension. Keep both files. `--playing` on the Rust example advances the grids at 60 Hz from a fresh 0.35 s seek per grid. Use `frames` and `gpu` separately. Keep counts paused. High adds `standard_draw`, `standard_filter` and `standard_present` to the GPU sum. The opaque pass alone misses all three.
 - A full sweep starts 54 processes. Each resolution gets three timing repetitions in alternating path order, separately for frame intervals and GPU timestamps. Each stop holds 24 measured frames. The example waits for the GPU after each frame to avoid queuing work across stops. Use these timings to locate expensive camera positions. Confirm playback results with [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md).
 - The third mode runs once per High cutoff and resolution. It counts the first retention of each point, on-screen layers skipped by size, offscreen bounds, depth bounding pixels and sample visits, and mask exits. It counts sample-loop iterations before coverage rejection. These extra atomic writes and readbacks are absent in timing runs. Near-plane exceptions can still retain points. Use the ownership probe for true winners.
 - `runs.csv` holds per-run estimates. `summary.csv` takes their median at each stop. Times are in µs. `stages` sums the measured GPU stages per frame before taking the median. `low` and `high` bound the frame medians across repetitions. The sweep rejects fallback, missing camera stops, incomplete diagnostics, inconsistent counts and counter overflow. Reported widths are estimates at the target depth.

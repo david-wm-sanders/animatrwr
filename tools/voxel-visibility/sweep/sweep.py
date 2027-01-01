@@ -17,7 +17,8 @@ EXE = ROOT / "target/release/examples" / ("visibility_sweep.exe" if os.name == "
 DISTANCES = [160, 128, 102, 90, 80, 72, 64, 56, 48, 40, 36, 32, 28, 24, 20, 18, 16, 14, 12, 10, 8, 6]
 CUTS = [0, 127, 64, 16]
 SIZES = ["800x600", "1920x1080"]
-GPU = ["voxel_clear", "voxel_depth", "voxel_mask", "voxel_scan", "main_opaque_pass_3d"]
+GPU = ["voxel_clear", "voxel_depth", "voxel_mask", "voxel_scan", "main_opaque_pass_3d",
+       "standard_draw", "standard_filter", "standard_present"]
 COUNTS = ("submitted retained skip_main skip_outline offscreen pixels_main pixels_outline "
           "depth_samples mask_samples early_main early_outline overflow").split()
 
@@ -56,8 +57,21 @@ def launch(out, executable, meta, size, mode, cutoff, repeat):
     (out / "manifest.json").write_text(json.dumps(meta, indent=2), encoding="utf8")
 
 
-def collect(path, run, cases):
+def fixture(path, comparison):
+    """Reject changed catalogue order, model contents or running keys across launches."""
+    data = path.with_suffix(".tsv").read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    require(comparison.setdefault("fixture_sha256", digest) == digest, f"Changed fixture at {path}")
+    clip, *models = csv.reader(data.decode().splitlines(), delimiter="\t")
+    counts = {name: int(count) for name, count, _ in models}
+    require(clip[0] == "running" and int(clip[1]) > 0 and len(counts) == len(models)
+            and min(counts.values()) > 0, f"Invalid fixture at {path}")
+    return counts["soldier_cowboy_pink"], sum(counts.values())
+
+
+def collect(path, run, cases, comparison=None):
     """Match delayed results by GPU source tag. Never substitute a neighbouring frame."""
+    solo, total = fixture(path, comparison if comparison is not None else run)
     rows = defaultdict(dict)
     with path.open(encoding="utf8") as f:
         reader = csv.reader(f)
@@ -70,12 +84,17 @@ def collect(path, run, cases):
     samples = run["samples"]
     require(set(rows) == set(range(1, samples * len(cases) + 1)), f"Incomplete frames in {path}")
     mode = run["mode"]
-    keys = {"gpu": GPU if run["cutoff"] else GPU[-1:], "counts": COUNTS, "frames": ["interval"]}[mode]
+    keys = {"gpu": GPU if run["cutoff"] else ["main_opaque_pass_3d"], "counts": COUNTS, "frames": ["interval"]}[mode]
     for i, case in enumerate(cases):
         frames = [rows[t] for t in range(i * samples + 1, (i + 1) * samples + 1)]
         require(all(f["case"] == i for f in frames), f"Wrong camera for {case}")
-        valid = [f for f in frames if all(k in f and math.isfinite(f[k]) for k in keys)
-                 and (mode == "counts" or all(f[k] > 0 for k in keys))]
+        # High draws later. DX12 can report zero ticks for an empty opaque pass.
+        # Require the query itself and positive durations for all real voxel work.
+        positive = set(keys) if mode != "counts" else set()
+        if run["cutoff"]:
+            positive.discard("main_opaque_pass_3d")
+        valid = [f for f in frames if all(k in f and math.isfinite(f[k]) and f[k] >= 0 for k in keys)
+                 and all(f[k] > 0 for k in positive)]
         minimum = {"counts": 4, "gpu": math.ceil(samples * .9), "frames": samples}[mode]
         require(len(valid) >= minimum, f"Missing {mode} data in {path} at {case}: {len(valid)}/{samples}")
         metrics = {k: statistics.median(f[k] for f in valid) for k in keys}
@@ -83,8 +102,10 @@ def collect(path, run, cases):
             require(all(all(f[k] == metrics[k] for k in keys) for f in valid), f"Unstable counts {case}")
             require(metrics.pop("overflow") == 0 and 0 < metrics["retained"] <= metrics["submitted"],
                     f"Invalid counters {case}")
-            if case != "partial":
-                require(metrics["submitted"] == (562442 if case == "full" else 1923), f"Wrong roster {case}")
+            if case == "partial":
+                require(solo < metrics["submitted"] < total, "Expected a partial grid")
+            else:
+                require(metrics["submitted"] == (total if case == "full" else solo), f"Wrong roster {case}")
         elif mode == "frames":
             metrics["p95"] = sorted(f["interval"] for f in valid)[math.ceil(.95 * len(valid)) - 1]
         else:
@@ -105,7 +126,7 @@ def report(out, meta):
     buckets = defaultdict(list)
     runs = []
     for run in meta["runs"]:
-        for case, metrics in collect(out / run["file"], run, cases):
+        for case, metrics in collect(out / run["file"], run, cases, meta):
             key = run["size"], case, run["cutoff"]
             buckets[key].append(metrics)
             runs.append({**{k: run[k] for k in ("size", "cutoff", "mode", "repeat")}, "case": case, **metrics})
@@ -176,7 +197,7 @@ def main():
                         launch(out, exe, meta, size, mode, cutoff, i + 1)
                         # Fail early on a missing query feature, shader error or wrong roster.
                         run = meta["runs"][-1]
-                        list(collect(out / run["file"], run, args.distances + ["full", "partial"]))
+                        list(collect(out / run["file"], run, args.distances + ["full", "partial"], meta))
     require(hashlib.sha256(exe.read_bytes()).hexdigest() == binary, "Sweep executable changed")
     report(out, meta)
 

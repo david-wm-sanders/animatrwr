@@ -113,6 +113,14 @@ pub(in crate::render) struct Standard {
 }
 
 impl Standard {
+    #[cfg(test)]
+    pub(in crate::render) fn samples(
+        &self,
+        id: Entity,
+    ) -> (UVec2, [&bevy::render::render_resource::TextureView; 3]) {
+        self.cameras[&id].scratch.as_ref().unwrap().samples()
+    }
+
     pub(in crate::render) fn owns(&self, id: Entity) -> bool {
         self.cameras.get(&id).is_some_and(|c| c.frame.is_some())
     }
@@ -432,9 +440,13 @@ type Presentation = (
     Option<&'static Pages>,
 );
 
+#[cfg(feature = "visibility-probe")]
+use bevy::render::diagnostic::RecordDiagnostics;
+
 fn compose(
     view: ViewQuery<Presentation>,
     standard: Res<Standard>,
+    #[cfg(test)] unfiltered: Option<Res<crate::render::diagnostics::UnfilteredStandard>>,
     groups: Res<DrawGroups>,
     audit: Res<Audit>,
     device: Res<RenderDevice>,
@@ -456,8 +468,17 @@ fn compose(
         }
     };
     if !frame.opaque.is_empty() {
+        let compact = !frame.direct;
+        #[cfg(test)]
+        let compact = compact && unfiltered.is_none();
+        #[cfg(feature = "visibility-probe")]
+        let recorder = ctx.diagnostic_recorder();
+        #[cfg(feature = "visibility-probe")]
+        let diagnostics = recorder.as_deref();
+        #[cfg(feature = "visibility-probe")]
+        let draw = diagnostics.time_span(ctx.command_encoder(), "standard_draw");
         let mut pass = scratch.begin(&mut ctx);
-        if let Some(ready) = groups.compact.as_ref().filter(|_| !frame.direct) {
+        if let Some(ready) = groups.compact.as_ref().filter(|_| compact) {
             for run in &groups.runs {
                 let d = &frame.opaque[run.range.start];
                 d.bind(&mut pass, mesh, &frame.compact, &ready.rows);
@@ -481,15 +502,19 @@ fn compose(
             }
         }
         drop(pass);
-        scratch.filter(
-            &mut ctx,
-            &device,
-            depth,
-            &frame.filter,
-            None,
-            &scratch.output,
-        );
+        #[cfg(feature = "visibility-probe")]
+        draw.end(ctx.command_encoder());
+        #[cfg(feature = "visibility-probe")]
+        let filter = diagnostics.time_span(ctx.command_encoder(), "standard_filter");
+        let output = &scratch.output;
+        scratch.filter(&mut ctx, &device, depth, &frame.filter, None, output);
+        #[cfg(feature = "visibility-probe")]
+        filter.end(ctx.command_encoder());
+        #[cfg(feature = "visibility-probe")]
+        let present = diagnostics.time_span(ctx.command_encoder(), "standard_present");
         scratch.present(&mut ctx, &device, &colour, depth, &frame.filter, None);
+        #[cfg(feature = "visibility-probe")]
+        present.end(ctx.command_encoder());
         halos(&mut ctx, None, &scratch.output);
     }
     for (i, (draw_id, draw)) in frame.private.iter().enumerate() {

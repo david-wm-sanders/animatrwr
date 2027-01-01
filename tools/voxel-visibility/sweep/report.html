@@ -40,14 +40,14 @@ footer{font-size:13px;overflow-wrap:anywhere}a{color:var(--mint)}.note{font-size
 <div class="grid" id="roster"></div>
 </section>
 <footer><p id="method"></p>
-<p class="note">GPU sum covers clear, depth, mask, scan with indirect arguments and the opaque pass. It excludes gaps and other rendering work. Headless intervals include a GPU wait each frame. These timings describe paused poses in separate processes and cannot predict displayed FPS. Cutoff skips count on-screen layers only. Retention includes offscreen points kept conservatively. Medium draws all submitted points.</p>
+<p class="note">GPU sum includes the opaque pass. High also measures clear, depth, mask, scan, Standard draw, contour filter and presentation. It excludes gaps and other rendering work. Headless intervals include a GPU wait each frame. These timings describe paused poses in separate processes and cannot predict displayed FPS. Cutoff skips count on-screen layers only. Retention includes offscreen points kept conservatively. Medium draws all submitted points.</p>
 <p id="rev"></p></footer>
 <script>
 "use strict";
 const {rows,cases,sizes,cuts,meta}=__SWEEP_DATA__;
 const $=id=>document.getElementById(id);
 const names=["Medium","High 127 px","High 64 px","High 16 px"],colours=["#e2e9f2","#ff977a","#c1a2ff","#57e5bf"];
-const metrics={interval:"Frame interval · ms",p95:"Frame p95 · ms",stages:"GPU sum · µs",voxel_depth:"Depth · µs",voxel_mask:"Mask · µs",voxel_scan:"Compaction · µs",voxel_clear:"Clear · µs",main_opaque_pass_3d:"Opaque · µs",retained_pct:"Retained · %",skip_main:"Bypassed main layers",skip_outline:"Bypassed outlines",offscreen:"Offscreen layers",depth_samples:"Depth sample visits",mask_samples:"Mask sample visits"};
+const metrics={interval:"Frame interval · ms",p95:"Frame p95 · ms",stages:"GPU sum · µs",voxel_depth:"Depth · µs",voxel_mask:"Mask · µs",voxel_scan:"Compaction · µs",voxel_clear:"Clear · µs",main_opaque_pass_3d:"Opaque · µs",standard_draw:"Body · µs",standard_filter:"Contours · µs",standard_present:"Present · µs",retained_pct:"Retained · %",skip_main:"Bypassed main layers",skip_outline:"Bypassed outlines",offscreen:"Offscreen layers",depth_samples:"Depth sample visits",mask_samples:"Mask sample visits"};
 let size=sizes[0],pos=2,visible=cuts.map(()=>true);
 const stops=cases.slice(0,-2);
 pos=Math.min(pos,stops.length-1);
@@ -105,7 +105,7 @@ for(const value of sizes){
  b.onclick=()=>{size=value;for(const n of $("sizes").children)n.setAttribute("aria-pressed",n===b);draw();};
  $("sizes").append(b);
 }
-const GPU_TIME=new Set(["stages","voxel_depth","voxel_mask","voxel_scan","voxel_clear","main_opaque_pass_3d"]);
+const GPU_TIME=new Set(["stages","voxel_depth","voxel_mask","voxel_scan","voxel_clear","main_opaque_pass_3d","standard_draw","standard_filter","standard_present"]);
 names.forEach((_,i)=>{
  const label=document.createElement("label");label.innerHTML='<input type="checkbox" checked> '+key(i)+' <strong id="value'+i+'"></strong>';
  label.firstChild.onchange=e=>{visible[i]=e.target.checked;draw();};$("legend").append(label);

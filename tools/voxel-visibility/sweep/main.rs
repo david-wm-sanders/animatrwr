@@ -1,4 +1,6 @@
 //! One headless sweep per process. See sweep.py for matched runs and reports.
+#[path = "../fixture.rs"]
+mod fixture;
 use animatrwr::{
     ViewerPlugin,
     plugins::viewer::{AnimationViewer, ToggleGrid, ViewerStartup},
@@ -14,6 +16,7 @@ use bevy::{
         renderer::{PendingCommandBuffers, RenderDevice, RenderGraph, RenderGraphSystems},
     },
 };
+use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 use bevy_voxel_anim::{
     VoxelAnimSet, VoxelFallback, VoxelIndirectSupport, VoxelPath, VoxelRenderPreferences,
     VoxelRenderStatus,
@@ -51,6 +54,9 @@ struct Options {
     samples: u16,
     #[arg(long)]
     large: bool,
+    /// Advance both grid scenes at a fixed 60 Hz. The cowboy remains paused.
+    #[arg(long)]
+    playing: bool,
     /// Measure asynchronous HUD sampling separately, without UI layout.
     #[arg(long)]
     live: bool,
@@ -70,6 +76,7 @@ struct Sweep {
     frame: usize,
     point: usize,
     id: u32,
+    last_report: u64,
     rows: String,
 }
 
@@ -106,6 +113,15 @@ fn main() -> Result<AppExit, Box<dyn std::error::Error>> {
         show_sticks: false,
     });
     ViewerPlugin::install_offscreen(&mut app, size, ScheduleRunnerPlugin::default());
+    if opts.playing {
+        assert!(
+            opts.mode != Mode::Counts,
+            "count runs require a stationary scene"
+        );
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_secs_f64(1. / 60.),
+        ));
+    }
     if opts.live {
         if opts.cutoff == 0 || opts.mode != Mode::Frames {
             return Err("--live needs a nonzero cutoff and --mode frames".into());
@@ -142,6 +158,7 @@ fn main() -> Result<AppExit, Box<dyn std::error::Error>> {
             frame: 0,
             point: 0,
             id: 0,
+            last_report: 0,
             rows: String::from("id,metric,value\n"),
         })
         .add_systems(Update, drive.after(VoxelAnimSet::Animate))
@@ -219,12 +236,55 @@ fn collect(store: Res<DiagnosticsStore>, mut sweep: ResMut<Sweep>, mut last: Loc
 struct Scene<'w, 's> {
     loading: Res<'w, CatalogLoading>,
     catalog: Res<'w, LoadedCatalog>,
-    players: Query<'w, 's, &'static AnimationPlayer>,
+    models: Res<'w, Assets<VoxelModelAsset>>,
+    clips: Res<'w, Assets<VoxelAnimationAsset>>,
+    players: Query<'w, 's, &'static mut AnimationPlayer>,
     camera: Single<'w, 's, (Entity, &'static mut Transform, &'static Msaa), With<Camera3d>>,
     status: Res<'w, VoxelRenderStatus>,
     live: Option<Res<'w, VisibilityDiagnostics>>,
+    fades: Query<'w, 's, (), With<bevy_voxel_anim::VoxelCameraFade>>,
+    glows: Query<'w, 's, (), With<bevy_voxel_anim::VoxelSelectionGlow>>,
 }
 
+fn verify(scene: &Scene, opts: &Options, sweep: &mut Sweep, warm: usize) {
+    let index = sweep.point;
+    let n = opts.distances.len();
+    let grid_size = scene.catalog.models.len();
+    let (entity, _, msaa) = &*scene.camera;
+    let report = scene.status.view(*entity);
+    assert!(!scene.fades.contains(*entity) && scene.glows.is_empty());
+    assert!(
+        report.is_some_and(|r| r.frame > sweep.last_report
+            && r.matches_request()
+            && r.indirect_support == VoxelIndirectSupport::Native
+            && r.expected > 0
+            && (index >= n || r.expected == 1)
+            && (index != n || r.expected == grid_size)
+            && (index != n + 1 || (2..grid_size).contains(&r.expected))
+            && r.indirect > 0
+            && (opts.cutoff == 0 || scene.status.standard(*entity))
+            && r.compacted == if opts.cutoff == 0 { 0 } else { r.indirect }),
+        "Unexpected path {report:?} at {index}"
+    );
+    if let Some(report) = report {
+        sweep.last_report = report.frame;
+    }
+    if sweep.frame == warm {
+        assert_eq!(**msaa, Msaa::Sample4);
+        assert_eq!(
+            scene.players.iter().count(),
+            if index < n { 1 } else { grid_size }
+        );
+        assert!(
+            scene
+                .players
+                .iter()
+                .all(|p| p.playing == (index >= n && opts.playing)
+                    && p.clip_name == "running"
+                    && (!p.playing || (p.time - 0.35).abs() > f32::EPSILON))
+        );
+    }
+}
 fn drive(
     opts: Res<Options>,
     mut timing: Option<ResMut<gpu_benchmark::supervision::Phase>>,
@@ -245,6 +305,13 @@ fn drive(
     tag.0 = 0;
     let index = sweep.point;
     let n = opts.distances.len();
+    // Asynchronous pipeline compilation can outlast the whole DX12 warm-up.
+    // Start the clock only once Standard is ready. Never wait out a fallback
+    // or retry a sample during measurement.
+    if index == 0 && sweep.frame == 0 && opts.cutoff != 0 && !scene.status.standard(scene.camera.0)
+    {
+        return;
+    }
     if index == 0
         && sweep.frame == START / 2
         && let Some(phase) = timing.as_deref_mut()
@@ -277,35 +344,27 @@ fn drive(
             Vec3::new(0.65, 0.8, 0.65) * (1933.75 * scale),
         )
     };
-    let (entity, transform, msaa) = &mut *scene.camera;
+    if index == 0 && sweep.frame == STEP {
+        let recorded = fixture::record(
+            &opts.output.with_extension("tsv"),
+            &scene.catalog,
+            &scene.models,
+            &scene.clips,
+        );
+        assert!(recorded.is_ok(), "Roster capture failed: {recorded:?}");
+    }
+    if index >= n && sweep.frame == warm - 8 {
+        for mut player in &mut scene.players {
+            player.playing = opts.playing;
+            player.time = 0.35;
+        }
+    }
+    let transform = &mut scene.camera.1;
     let desired = Transform::from_translation(centre + offset).looking_at(centre, Vec3::Y);
     transform.set_if_neq(desired);
     let now = Instant::now();
     if sweep.frame >= warm {
-        let report = scene.status.view(*entity);
-        assert!(
-            report.is_some_and(|r| r.matches_request()
-                && r.indirect_support == VoxelIndirectSupport::Native
-                && r.expected > 0
-                && (index >= n || r.expected == 1)
-                && (index != n || r.expected == 266)
-                && r.compacted == if opts.cutoff == 0 { 0 } else { r.indirect }),
-            "Unexpected path {report:?} at {index}"
-        );
-        if sweep.frame == warm {
-            assert_eq!(scene.catalog.models.len(), 266);
-            assert_eq!(**msaa, Msaa::Sample4);
-            assert_eq!(
-                scene.players.iter().count(),
-                if index < n { 1 } else { 266 }
-            );
-            assert!(
-                scene
-                    .players
-                    .iter()
-                    .all(|p| !p.playing && p.clip_name == "running")
-            );
-        }
+        verify(&scene, &opts, &mut sweep, warm);
         sweep.id += 1;
         let id = sweep.id;
         tag.0 = id;

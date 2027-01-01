@@ -208,6 +208,9 @@ def run_case(exe, root, scene, size, previous, redraw):
                                 stderr=subprocess.STDOUT, timeout=120, env={**os.environ, "NO_COLOR": "1"})
     require(result.returncode == 0 and "ERROR " not in log.read_text(errors="replace"),
             f"Probe failed. Check {log}")
+    manifest = (folder / "fixture.tsv").read_bytes()
+    for other in root.parent.glob("*/*/fixture.tsv"):
+        require(other.read_bytes() == manifest, f"Changed fixture at {other}")
     labels = CONTROLS if scene == "controls" else FRAMES
     require({p.stem for p in folder.glob("*.csv")} == set(labels), f"Incomplete run at {folder}")
     if scene == "controls":

@@ -1,5 +1,6 @@
 //! Exercise the viewer's actual per-camera routes with a stationary rear control.
 mod recovery;
+mod visibility;
 
 use super::{
     owners::{spawn, vanilla},

@@ -9,6 +9,13 @@ pub use super::raster::{adaptive_tiles_fit, enable_adaptive_tile_trial};
 pub use live::{VisibilityDiagnostics, VisibilityMode, VisibilityReading};
 pub(in crate::render) mod visibility;
 
+/// Offline Standard correctness control. Insert in the render world to draw
+/// every opaque point in the same order, ignoring the computed remap.
+/// Visibility still runs, so this is unsuitable for measuring bypass cost.
+#[cfg(test)]
+#[derive(Resource)]
+pub struct UnfilteredStandard;
+
 /// Legacy marker for strict compute-indirect compaction. New hosts should use
 /// [`crate::VoxelRenderPreferences::compacted_with_fallback`] instead.
 #[derive(Resource)]

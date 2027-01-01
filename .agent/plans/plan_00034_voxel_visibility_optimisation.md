@@ -1,23 +1,25 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Keep 16 px · High promoted · Adaptive bypass and caching deferred
+**Status** — Stage 3A approved · 3B next · High with Standard contours · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
 
-When is it cheaper to identify hidden voxels than to draw them all? Keep the distant grid’s GPU savings, avoid paying for expensive close-up visibility tests and preserve every visible main and outline sample.
+**Handover** — [Stage 3A](#3a--establish-current-controls) reproduced missing rear-body samples on Vulkan and DX12. Use unfiltered Standard as the correctness reference for [body-only visibility](#3b--test-only-the-body-for-standard). Keep shipping High for timing and Classic for two-layer parity. The visibility shader is unchanged.
+
+Can High skip tests for the Classic outline without losing a single visible body sample? Measure the whole frame, including the resulting change in hardware overdraw. A smaller visibility workload alone does not establish a win.
 
 ## Progress
 
 | Stage | Experiment | Status |
 | --- | --- | --- |
-| 1 | [Measure the work](#stage-1--measure-the-work) | [Sweep results](#controlled-camera-sweep) ready · Live checks remain |
-| 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · [Plan 43](plan_00043_voxel_renderer_follow_ups.md#stage-5--check-visibility-and-sample-costs) · A |
-| 3 | [Test both layers together](#stage-3--test-both-layers-together) | Ready after [High promotion](archive/plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) |
-| 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Proposed · B |
+| 1 | [Measure the work](#stage-1--measure-the-work) | Historical two-layer results · Remaining checks assigned below |
+| 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Checkpoint A if resumed |
+| 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) next · [3C review](#3c--qualify-and-review) |
+| 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Conditional on sample cost · B |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
 | 6 | [Reduce competing atomic writes](#stage-6--reduce-competing-atomic-writes) | Proposed · C |
 | 7 | [Give each tile one owner](#stage-7--give-each-tile-one-owner) | Conditional |
 | 8 | [Fuse the mask and compaction](#stage-8--fuse-the-mask-and-compaction) | Conditional · D |
 
-Start from [High with Standard contours](plan_00027_point_cloud_render_strategies.md#25b--give-high-standard-contours). [Plan 18’s promotion checkpoint](archive/plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) predates this change. Distinguish the historical two-layer control from the current main-only Standard draw. Recheck the active path and 16 px cutoff before comparing shader changes. Keep Medium indirect as the unfiltered control. Stop at each lettered checkpoint and revise the shortlist together. The later experiments can proceed independently of [surface opacity](archive/plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer).
+Keep the [original sweep](#controlled-camera-sweep) for the history of the cutoff. The [High profile](plan_00027_point_cloud_render_strategies.md#25b--give-high-standard-contours), [selection glow](archive/plan_00046_enhanced_outlines.md#6d--regression-checks-and-adoption) and [ordered fades](archive/plan_00047_multiple_fading_characters.md#stage-7--production-adoption) have changed the workload. Stop at the review points below. No decision here changes graphics defaults.
 
 ## Why start with visibility?
 
@@ -37,40 +39,55 @@ In the closer view, visibility alone took longer than the entire unfiltered opaq
 
 ## Current pipeline and comparison rules
 
+### What ships at `6fe16e1`
+
 ```mermaid
 flowchart LR
-    S[Posed centres] --> V{View decision}
-    V -->|Recompute| D[Clear and build depth for both layers]
-    D --> M[Keep points visible in either layer]
-    M --> C[Compact ordered indices and write commands]
-    C --> H[Full-resolution hardware draw]
-    V -->|Exact cache hit| R[Reuse remap and commands]
-    R --> H
-    V -->|Bypass| U[Unfiltered indirect commands]
-    U --> H
+    J[Opaque jobs and posed centres] --> D[Clear and build depth for both footprints]
+    D --> M[Test both footprints and OR survivor bits]
+    M --> S[Scan in point order]
+    S -->|Standard| H[One hardware body instance]
+    S -->|Classic| C[Body and biased outline instances]
+    H --> F[Filter owners and depth into contours]
+    F --> P[Present with optional glow]
+    T[Partial actors] --> I[Independent body surfaces and contours]
+    I --> O[Blend one or order overlapping fades]
+    P --> O
 ```
 
-Reuse and cost-based bypass are proposed additions to the [current submission path](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs). Preserve the existing fallback for unsupported views. Keep Auto, F12 and Photographrwr unchanged.
+- **The draw changed first.** [High selects Standard](../../src/plugins/viewer/camera.rs). [Hybrid dispatch](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) uses `standard.owns(key.view)` to select a [one-instance scan](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl). [Standard composition](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) draws body owners and depth after Bevy’s opaque pass. Screen-space contours and glow need those samples. Turning outlines off does not select Classic.
+- **Visibility still does the old work.** [Dispatch::record](../../crates/bevy_voxel_anim/src/render/diagnostics/visibility.rs) launches two rows per job for depth and again for the mask. [The shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) decodes job and layer from Y. Each row projects a different [width and depth bias](../../crates/bevy_voxel_anim/src/render/diagnostics/projection.wgsl). Either can write depth or keep the point. An oversized outline can retain a point whose body is below 16 px. More importantly, an outline that is never drawn could hide a real body sample. **Test for this risk before assuming the existing High output is correct.**
+- **Scope.** High uses CPU-counted indirect runs with GPU point compaction. The plugin can still compact Classic draws. Ultra rasterises in compute and bypasses this kernel. GPU-counted indirect culls characters separately. Direct captures, F12 and Photographrwr do not need this optimisation. Keep their independent camera behaviour.
+- **Fade membership.** Hidden actors contribute nothing. Partial actors use private draws outside the opaque list. High can compact the remaining opaque actors, including while multiple surfaces use [ordered composition](archive/plan_00047_multiple_fading_characters.md#6d--adoption-benchmarks). Keep [automatic reach and explicit overrides](plan_00041_smooth_gpu_indirect_and_model_fades.md#stage-4-verification-on-the-merged-viewer) separate from the pixel cutoff.
 
-- **Compare three paths.** Use unfiltered Medium indirect for image correctness and the cost of drawing everything. Use forced full-resolution High for the existing visibility cost. Change one decision per candidate, then remeasure combinations that earned their place.
-- **Protect every winner.** Run the [visibility probe with `--redraw`](../../tools/voxel-visibility/README.md#test-the-indirect-redraw) and exercise the candidate in the [viewer comparison](../../tests/voxel_submission/interactive.rs). Verify the intended path ran. Require zero missing hardware winners, identical resolved RGBA, stable point order and valid indirect commands. Count extra survivors separately. Include one-sample gaps, outline-only winners, ties, near-plane crossings, empty views and subpixel movement.
-- **Time separately.** Follow the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) in release builds. Alternate matched runs, establish same-path noise and keep blocking readback and diagnostic counters out of timings. Record GPU stages, CPU preparation, frame median and p95, warm entry and peak scratch allocation. Confirm consequential regressions in windowed runs.
-- **Record evidence.** Save reproducible settings, revision, adapter, driver, commands and raw results under `target/voxel-visibility/<revision>/<experiment>/`. Summarise findings at each checkpoint. Keep rejected variants reproducible without adding permanent switches.
+### Comparisons
+
+| Path | Purpose |
+| --- | --- |
+| Unfiltered Standard on identical posed data | Correctness reference. Replay every opaque body in production draw order through the same owner, depth, contour and presentation stages. |
+| Shipping High at 16 px | Performance baseline. Check against the reference independently of the candidate. |
+| High with body-only visibility | Proposed change to both depth and mask. Keep the one-instance draw and all later stages fixed. |
+| Compact and unfiltered Classic | Protect both instances, biased depth and outline-only winners. Medium indirect provides a Classic cost reference. Its final colours need not match Standard. |
+
+Compare within each backend. Keep pose, clip time, camera, target format, 4× sample positions, viewport, ordering and settings fixed. Report missing winners separately from extra retained points. A retained point can still be occluded. The F7 count is not a count of visible samples.
+
+Follow the [supervised LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md). Use fresh outputs under `target/voxel-visibility/<revision>/<experiment>/`. Record the build, roster, settings, adapter, driver, commands and recovery. [Compare hashes first](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) for matching inputs only. Keep concise results and any lasting regression case in the plan. Keep raw captures and timing logs local.
 
 ## Stage 1 — Measure the work
+
+The results and commands below describe the original two-instance renderer. Keep the historical tests, flags and timings tied to their revisions. Use [Stage 3A](#3a--establish-current-controls) for new comparisons.
 
 - [x] Compare the running pink cowboy interactively. The [7C.4 user review](archive/plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer) found roughly 400 → 30 FPS on High while Medium indirect stayed fast at close range. Exact Medium timings were not recorded.
 - [x] Try a 64 px per-layer cutoff before timing. In the [visibility shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl), keep a point if either layer exceeds 64 px along either axis. Skip that layer’s depth and mask traversal. Preserve the 127 px arithmetic guard and both hardware layers. Based on `a5f0ca2`, all 12 paired RGBA shots matched Medium indirect, including two closer views at 421 × 613. Verified with `cargo test --locked --features visibility-probe --test voxel_submission high_matches_medium_through_camera_and_grid_changes -- --ignored --test-threads=1`.
 - [x] Repeat the interactive zoom with High. The user observed a slowdown followed by recovery at extreme zoom. See the [64 px trial](#64-px-trial).
 - [x] Try [16 px](#16-px-trial) next and verify image parity across the transition.
 - [x] Repeat the interactive zoom and check LAB BENCH. The user reported frame times at or below 3 ms during the single-view zoom, with about 1 ms variation across the range. LAB BENCH also worked. Keep 16 px for now and defer 32 px.
-- [ ] Compare High and Medium indirect at the same extreme close-up and inside the model. Check outlines and clipping in both zoom directions. Distinguish a visibility mismatch from the camera intersecting the geometry before changing how it renders.
+- The outstanding close-up check moves to [3C](#3c--qualify-and-review) with a matching Standard reference. [Plan 41](plan_00041_smooth_gpu_indirect_and_model_fades.md#orbit-near-plane-carryover) separately fixed the orbit near plane carrying into LAB BENCH.
 - [x] Replay a fixed camera sweep in release with Medium indirect, original High (127 px) and the 64 px and 16 px trials, then hold identical close poses. Record physical viewport size, active path, estimated widths at the target, depth and mask times and frame times. Look for a crossover independently of the safety limit.
 - [x] Add an [offscreen camera sweep](../../tools/voxel-visibility/README.md#sweep-camera-distance) with separate frame, GPU and work counter modes. Verify that every sampled view used native indirect drawing and the requested compaction path.
 - [x] Reconcile the sweep with [7C.5 live statistics](archive/plan_00018_voxel_rendering.md#7c5--inspect-live-visibility). The 800 × 600 full and partial grid counts matched the separate atomic counters. The live counts measure retained points across both layers. Use the offline probe for true winners.
 - [x] Reproduce full and partial grids and move the camera towards a single paused character with a fixed submitted roster. Hold each camera still at 800 × 600 and 1920 × 1080.
-- [ ] Compare a continuous camera pan with a stationary pause at fixed roster to evaluate reuse.
-- [ ] Count depth updates and mask writes per layer and bin by actual projected width before testing contention. The sweep records depth bounding pixels and mask exits by layer, total sample visits per pass, on-screen skips by layer and offscreen bounds separately.
+- The pan versus pause comparison moves to [Stage 2](#stage-2--reuse-or-bypass-visibility). Width-binned write counts move to [Stage 6](#stage-6--reduce-competing-atomic-writes).
 
 ### 64 px trial
 
@@ -142,25 +159,94 @@ python tools/voxel-visibility/sweep/sweep.py --output target/voxel-visibility/21
 
 **Decision after the sweep.** Keep 16 px. Defer 32 px, adaptive bypass and caching. Use [7C.5 live diagnostics](archive/plan_00018_voxel_rendering.md#7c5--inspect-live-visibility) to inform shader experiments first. Reassess thresholds only after measuring the revised workload.
 
-- [ ] **Adaptive bypass first.** Estimate work before dispatch from submitted point counts and projected main and outline areas. Use CPU-side inputs without GPU readback. When unfiltered drawing wins, skip the visibility clear, depth, mask and compaction passes for the entire view. Keep High selected.
-- [ ] Sweep in both directions with separate enter and exit thresholds. Check that close-up frame times approach Medium indirect within measured noise, the distant grid still compacts and neither transition flickers or reuses stale commands. Record prediction cost and bypass frequency.
-- [ ] Follow [7C.6](archive/plan_00018_voxel_rendering.md#7c6--reuse-or-bypass-compaction) and its [invalidation checklist](archive/plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint). On an exact per-view hit reuse the remap and commands, skip visibility and compaction, and still draw. Compare with forced recomputation after camera motion, pose changes, slot reuse, resize and buffer replacement.
+- [ ] **Adaptive bypass first.** Estimate work from submitted point counts and the footprints actually tested. Keep the same Standard owner and contour path when bypassing compaction. Use CPU-side inputs without GPU readback. When unfiltered drawing wins, skip the visibility clear, depth, mask and compaction passes for the entire view. Keep High selected.
+- [ ] Compare a continuous pan with a stationary pause at a fixed roster. Sweep in both directions with separate enter and exit thresholds. Check that close-up frame times approach unfiltered Standard within measured noise, the distant grid still compacts and neither transition flickers or reuses stale commands. Record prediction cost and bypass frequency.
+- [ ] Follow [7C.6](archive/plan_00018_voxel_rendering.md#7c6--reuse-or-bypass-compaction) and its [invalidation checklist](archive/plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint). On an exact per-view hit reuse the remap and commands, skip visibility and compaction, and still draw. Compare with forced recomputation after camera motion, pose changes, slot reuse, resize, buffer replacement, footprint mode and changes to opaque membership. Distinguish a reusable opaque remap from contour, glow and fade output that must still refresh.
 - [ ] Invalidate the whole view when an occluder moves. Test a stationary character emerging behind it. Consider caching static depth separately only if measurements justify retesting affected masks.
 - [ ] **Optional mixed submission.** If one large foreground character makes whole-view bypass wasteful, draw large characters unfiltered and compact distant ones. Preserve draw order. Omitting a bypassed occluder from depth may keep extra points. Verify no contributor disappears and count extra draw calls.
 
 **Checkpoint A** — Decide which policies to retain. Identify the most expensive remaining camera cases. Force recomputation for subsequent kernel comparisons so caching or bypass cannot hide their cost.
 
-## Stage 3 — Test both layers together
+## Stage 3 — Match visibility to the draw
 
-- [ ] Keep both layers in depth generation. In the mask pass let one invocation own a point, share the centre projection, test main first and skip the outline test as soon as main survives.
-- [ ] Verify outline-only survivors and different widths and depth offsets. Compare avoided outline work and mask writes against branch divergence, register pressure and reduced parallelism. Keep both hardware instances.
+### 3A — Establish current controls
+
+- [x] Trace the camera, dispatch, scan and actual drawing path. [Source review](#current-pipeline-and-comparison-rules) identified two visibility rows per job and one drawn body on High. The interaction with occlusion is unverified.
+- [x] **Refresh the fixtures first.** The [probe](../../tools/voxel-visibility/main.rs), [sweep](../../tools/voxel-visibility/sweep/main.rs), [summariser](../../tools/voxel-visibility/sweep/sweep.py) and [viewer comparisons](../../tests/voxel_submission/interactive.rs) contain assumptions about 266 models or 562,442 points. Record the installed roster, its order, total points and clip fingerprint. Derive full and partial expectations from that fixture and reject changed inputs within a comparison. Preserve the old totals for their original captures. Avoid substituting a new hard-coded count.
+- [x] **Establish an independent reference.** Use a test-only full draw of the same Standard opaque members. Reuse [ordered draws and direct body rendering](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) where order and resources match. Keep private actors and scene depth fixed. Compare per-sample owner, depth and colour before the filter, then resolved RGBA. Do not rely on disabling compaction via fallback, which can change presentation. Keep the [two-layer redraw](../../tools/voxel-visibility/README.md#test-the-indirect-redraw) for Classic. Separate the historical High-versus-Medium assertions by outline style.
+- [x] Share the reference with [Plan 43, Stage 5](plan_00043_voxel_renderer_follow_ups.md#stage-5--check-visibility-and-sample-costs). Include depth ties across point pages and indirect runs, wall occlusion, silhouettes at the viewport edge and removing a view. Record which cases pass so the wider review can reuse the evidence.
+- [x] **Challenge the baseline.** Place a rear body sample just outside a nearer body's footprint but inside its biased Classic outline. Put the rear body behind the biased depth and ensure it wins at least one sample in unfiltered Standard. Repeat with an outline wider than 16 px and a body just below it. Vary Classic bias and width with Standard styling held constant. Save any missing winner as a minimal regression. If only extra points survive, record that too.
+- [x] **Repair measurement coverage.** The [sweep GPU sum](../../tools/voxel-visibility/sweep/sweep.py) ends at `main_opaque_pass_3d`. Include the later Standard draw, contour and presentation work or report these separately alongside full-frame timings. Confirm native support, `matches_request()`, `status.standard(camera)` and `compacted == indirect > 0` for opaque timing runs. Reject missing stages, fallback and stale reports. Record empty and all-fading views separately.
+- [x] Measure shipping High on Vulkan and DX12 at 800 × 600 and 1920 × 1080. Use the original cowboy route, a mixed-size full grid and a close partial grid. Start paused with fades, glow and F7 off. Include playback for both grids. Record the first valid measurements and parity results before changing the shader.
+
+#### 3A comparison results · `6fe16e1` plus instrumentation
+
+**Confirmed false rejection on both APIs.** The [two-point test](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/visibility.rs) forces one point per page and two native runs at 192 × 192, 4× MSAA. The rear body at (0.75, 1, −5) has width 0.22. At (0, 1, 0) the front body has width 0.5, Classic offset 0.7 and bias 2.5. The camera at (0, 1, 30) sees both in the full Standard draw. High loses **eight samples** of owner, depth and colour, changing **12 resolved pixels** after filtering. Narrowing only the Classic offset to zero or increasing only its bias to 8 restores exact agreement. The full-draw samples stay identical. An unused outline can therefore write occluding depth in Standard.
+
+- Exact agreement on Vulkan and DX12 for a depth tie across pages, viewport edge, zero offset, larger bias, a roughly 14.5 px body with a roughly 17.6 px outline and an opaque wall. Removing the view cleared its report. The separate [High recovery check](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery.rs) passed two simultaneous fades, an all-hidden view, an independent camera and restoration on both APIs. Exclude these from opaque timings.
+- Build the renderer tests with `cargo test --locked -p bevy_voxel_anim --lib --release --features bevy/statically-linked-dxc,bevy/multi_threaded --no-run`. Run the [supervised Standard comparison](../../tools/voxel-visibility/README.md#check-standard-visibility) and sibling `recovery::camera_fade_recovery` with cases `baseline` and `fade-high`. Use `candidate` for 3B. The full draw bypasses only the remap and still runs visibility. Use it for correctness only.
+
+#### High timing baseline · 1 January 2027
+
+RTX 5070 Ti, driver 617.42. The 274 models contain 577,013 points. The seven-key `running` clip has fixture fingerprint `196f3c891352ddf0`. All 20 processes had the same ordered TSV, SHA-256 `b2a8a7d1165e55ddeee55d40b428ed344364162123af971b269774591a95de3d`. Keep the sidecars and logs under `target/voxel-visibility/6fe16e1/baseline/`. Compare these fingerprints within the same build.
+
+Every timing stop had 24 tagged frames and 24 GPU samples in separate processes. All eight paused counter samples agreed per stop and both APIs returned identical counts. A single repetition gives a baseline, not a performance verdict. Each row shows median times in µs, with p95 for the headless frame interval including its GPU wait. The GPU sum is the median of per-frame sums. DX12 returned zero ticks for the empty opaque pass. The three later Standard timestamps were present and positive.
+
+| API · width · grid | Retained/submitted | Frame / p95 | Clear / depth / mask / scan | Opaque | Body / filter / present | GPU sum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan 800 · full | 53,684/577,013 | 2948 / 3406 | 10 / 169 / 81 / 16 | 15 | 46 / 152 / 26 | 529 |
+| Vulkan 800 · partial | 90,005/369,437 | 3291 / 3958 | 8 / 178 / 114 / 11 | 2 | 38 / 132 / 24 | 506 |
+| Vulkan 800 · full live | — | 3124 / 3699 | 7 / 90 / 81 / 9 | 1 | 22 / 93 / 19 | 322 |
+| Vulkan 800 · partial live | — | 3407 / 3987 | 7 / 178 / 113 / 10 | 1 | 37 / 124 / 23 | 494 |
+| Vulkan 1920 · full | 112,252/577,013 | 4949 / 5338 | 23 / 133 / 110 / 10 | 2 | 44 / 802 / 120 | 1244 |
+| Vulkan 1920 · partial | 125,596/436,478 | 6111 / 6582 | 23 / 770 / 435 / 11 | 2 | 85 / 851 / 140 | 2318 |
+| Vulkan 1920 · full live | — | 4279 / 4900 | 24 / 131 / 111 / 9 | 2 | 45 / 798 / 120 | 1241 |
+| Vulkan 1920 · partial live | — | 5093 / 5774 | 24 / 749 / 427 / 11 | 2 | 87 / 845 / 141 | 2287 |
+| DX12 800 · full | 53,684/577,013 | 3276 / 3990 | 14 / 108 / 99 / 6 | 0 | 27 / 121 / 20 | 395 |
+| DX12 800 · partial | 90,005/369,437 | 3330 / 3979 | 14 / 186 / 173 / 8 | 0 | 42 / 154 / 25 | 601 |
+| DX12 800 · full live | — | 4100 / 4838 | 14 / 110 / 99 / 6 | 0 | 26 / 115 / 20 | 390 |
+| DX12 800 · partial live | — | 3889 / 4673 | 14 / 187 / 174 / 7 | 0 | 43 / 149 / 24 | 599 |
+| DX12 1920 · full | 112,252/577,013 | 4549 / 5030 | 54 / 151 / 139 / 7 | 0 | 49 / 803 / 136 | 1339 |
+| DX12 1920 · partial | 125,596/436,478 | 5412 / 5800 | 54 / 775 / 674 / 8 | 0 | 91 / 849 / 157 | 2608 |
+| DX12 1920 · full live | — | 4761 / 5601 | 54 / 150 / 139 / 8 | 0 | 50 / 804 / 136 | 1342 |
+| DX12 1920 · partial live | — | 6117 / 7376 | 54 / 769 / 675 / 8 | 0 | 93 / 851 / 156 | 2615 |
+
+The largest median GPU sum on the 22-stop cowboy route was at distance 90 for 800 × 600 (701 µs Vulkan, 910 µs DX12) and 160 for 1920 × 1080 (1,540 and 1,770 µs). At distance 6 both retained all 1,923 points at both sizes. The 1080p partial grid is the clearest place to test 3B. Paused depth and mask together took 1,205 µs on Vulkan and 1,449 µs on DX12. Keep the roughly 850 µs contour filter visible in the comparison.
+
+**Reproduction.** Build with `cargo build --release --locked --example visibility_sweep --features visibility-probe,static-dxc`. Use the [sweep](../../tools/voxel-visibility/README.md#sweep-camera-distance) with `python -B tools/gpu-benchmark/supervise.py --case sweep --backend <api> --output <fresh> --peak-mib 3072 --resize-mib 256 --reserve-mib 2048 --deadline 300 -- <exe> --cutoff 16 --mode <mode> --samples <n> --distances <route> <fresh>/sweep.csv`.
+
+- Run `vulkan` and `dx12`, 800 × 600 and `--large` for 1920 × 1080. Use `frames` and `gpu` with 24 samples and `counts` with eight. Use the [original distances](../../tools/voxel-visibility/sweep/sweep.py) from 160 to 6, then both grids. Repeat frames and GPU with `--playing --distances 160` for the two moving grids at a fixed 60 Hz. Each grid seeks to 0.35 s eight updates before sampling.
+- Both early DX12 pilots reached the warm-up limit while Standard was pending. The measured build waits for Standard before warm-up, then rejects a stale report, unsupported indirect path, fallback or missing active stage. All 20 measured runs passed both supervisor boundaries and recovery. No live count sampling, fade or glow.
+- The two-point audit checks image parity. The larger route measures work and counts only. It cannot establish image equality. Classic viewer comparisons and interactive review remain separate.
+
+**3A review** — Confirm the reference sees every intended body sample and the timer includes the actual draw. Classify any discrepancy before proceeding. If shipping High loses a winner, judge the fix against unfiltered Standard and document the baseline difference.
+
+### 3B — Test only the body for Standard
+
+- [ ] Select the visibility variant with the same per-view ownership check as the scan. For Standard use one row per job in **both** passes, map Y directly to the job and select layer zero. Halving dispatch height alone would skip jobs. Keep two rows and the original decoding for Classic and its probe. Keep the current dispatch admission limits for the comparison. Preserve the job layout, scratch offsets, slot × 2 instance base, command order and asynchronous F7 layer validation.
+- [ ] Retain the 16 px per-axis limit, 127 px arithmetic guard, inset depth, expanded mask, four-ULP tolerance and uncertain-point retention. Oversized bodies survive without occluding others. Never use the omitted outline as an occluder. Keep clears, scan implementation and pipeline scheduling unchanged for this comparison.
+- [ ] Test first and last jobs, odd counts, empty commands, sparse slots, word and workgroup boundaries, equal depths and one-sample gaps. Include fractional edges, near-plane crossings, resize and switching between Standard and Classic views. Verify zero Standard outline visits in counter mode. Do not expect half the runtime or a strictly smaller remap.
+
+### 3C — Qualify and review
+
+- [ ] Require zero missing reference winners, identical resolved images and stable command order on each API. Use [viewer checks](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) for F7 counts and previews, partial-grid playback, disabled outlines, width extremes and selection glow. Check approaching and retreating through the cutoff with fade disabled, then restore automatic and fixed ranges. Exercise [two simultaneous fades](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep.rs), all-fading notices and return to opaque. Verify capture isolation and ordinary fallback independently.
+- [ ] Alternate matched release runs against shipping High. Establish same-build variance. Record median and p95 frame times, clear, depth, mask, scan, hardware draw, contour and presentation costs, CPU preparation and peak scratch. Collect visits, cutoff skips, survivor counts and extra hardware work separately from timings. Check meaningful changes windowed before adoption.
+- [ ] Record the decision and smallest permanent regression test. Retain a correctness fix even if it costs time, subject to review. For a speed-only change require a reproducible gain without a material regression elsewhere. If the remaining cost is outside visibility, stop or redirect instead of automatically starting Stage 4.
+
+**3C review** — Decide whether to keep body-only visibility and which measured cost to address next. Leave Stage 2 deferred unless the new evidence changes the decision.
+
+### Deferred Classic experiment
+
+The original Stage 3 proposal still applies to compacted two-instance Classic. Only revisit it if that route warrants optimisation. Keep both footprints in depth generation. Let one mask invocation share the centre projection, test the main footprint first and skip the outline when the point already survives. Check outline-only winners, width and bias differences, divergence, register pressure and throughput. Keep both hardware instances.
 
 ## Stage 4 — Simplify interior coverage
+
+Use the retained Stage 3 path. Start only if edge tests or sample visits remain expensive. Compare against the same unfiltered hardware reference, including on DX12.
 
 - [ ] Identify samples guaranteed to be inside the inset occluder. Skip triangle edge tests there only when the correct depth is known. Keep exact tests on boundaries and wherever the two triangles could yield different depths.
 - [ ] Preserve the expanded candidate footprint, reverse-Z comparison, clipping, sample positions and current 1/256 px margin and four-ULP depth allowance. Test fractional edges and diagonals. Measure narrow and wide billboards independently.
 
-**Checkpoint B** — Review each change separately and together. Use the sample counts to decide whether coarse depth, competing writes or another cost deserves the next experiment.
+**Checkpoint B** — Separate any coverage gain from the Stage 3 change in tested footprints. Use the sample counts to decide whether coarse depth, competing writes or another cost deserves the next experiment.
 
 ## Stage 5 — Try reduced-resolution depth
 
@@ -173,12 +259,12 @@ Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as ma
 | Reduce full-resolution depth | Take the reverse-Z minimum of all 16 nearest samples in each 2 × 2 block, including uncovered zeros. | Mask queries only. Include reduction cost. |
 | Build coarse depth directly | Allow an opaque footprint to occlude a cell only if it covers every sample. Use its farthest guaranteed depth and combine guarantees with reverse-Z maximum. | Full-resolution depth construction. Small distant points may occlude no cells. |
 
-- [ ] Reject a layer only when its nearest possible depth is strictly behind every touched cell’s guarantee after tolerance. Retain or refine ambiguous cases. Test odd dimensions, border cells, thin contours and holes.
+- [ ] Reject a tested footprint only when its nearest possible depth is strictly behind every touched cell’s guarantee after tolerance. Retain or refine ambiguous cases. Test odd dimensions, border cells, thin contours and holes.
 - [ ] Compare memory, generation cost, queries, extra survivors and redraw time. Check whether the small projected footprints in the distant grid erase the benefit.
 
 ## Stage 6 — Reduce competing atomic writes
 
-- [ ] Compare spread-out and stacked footprints with matched sample visits. Measure updates per distinct pixel and sample, plus mask writes per word. Use timings to establish whether collisions actually stall the GPU.
+- [ ] Bin actual depth updates and mask writes by projected width and tested layer. Existing visit and early-exit counters do not measure collisions. Compare spread-out and stacked footprints with matched sample visits. Measure updates per distinct pixel and sample, plus mask writes per word. Use timings to establish whether collisions actually stall the GPU.
 - [ ] Try an atomic load before `atomicMax` to skip already beaten depth updates. Measure the extra load on sparse scenes. Preserve equal-depth ownership rules in any diagnostic path.
 - [ ] Where supported, combine depths targeting the same pixel **and sample** within a subgroup. Separately combine mask bits targeting the same word. Compare each with the portable implementation. Reuse the [Plan 38 probes](archive/plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention) and compare with [Plan 25’s per-actor winner experiment](archive/plan_00025_compute_rasterisation.md#8d6b--test-wave-cooperation).
 
@@ -186,16 +272,16 @@ Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as ma
 
 ## Stage 7 — Give each tile one owner
 
-Here the owner is the workgroup responsible for opaque visibility. Exclude fading clouds from the opaque occluder depth. [Plan 35](archive/plan_00035_surface_storage.md#stage-3--prototype-sparse-tiled-independent-surfaces) can reuse the binning work, but overlapping translucent clouds each need an independent winner per sample.
+Here the owner is the workgroup responsible for opaque visibility. Exclude fading clouds from the opaque occluder depth. Keep [independent fade winners](archive/plan_00047_multiple_fading_characters.md#stage-7--production-adoption) separate. Compare the cost of building new High bins with the [regional binning trade-offs](archive/plan_00025_compute_rasterisation.md#97e--bin-oversized-voxels-by-region) already measured on Ultra.
 
 - [ ] Bin projected bounds into 8 × 8 and 16 × 16 pixel tiles. Give each tile one workgroup and each sample one owner. Resolve the tile locally and write completed depths once.
 - [ ] Include bin construction, duplicated large footprints, list storage, imbalance and overflow recovery. Force a hotspot and list overflow. Fall back safely without consuming partial results.
-- [ ] Share [coverage and contention findings](archive/plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention) with [Plan 25’s hierarchical depth trial](archive/plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection). Separate points skipped before skinning from projected samples rejected in a tile. The hybrid draw can leave extra contenders to hardware. A full compute rasteriser must resolve the actual winning sample and draw-order ties.
+- [ ] Consult [Plan 25’s hierarchical depth trial](archive/plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection) before adding a hierarchy to High. Separate points skipped before skinning from projected samples rejected in a tile. The hybrid draw can leave extra contenders to hardware. A full compute rasteriser must resolve the actual winning sample and draw-order ties.
 
 ## Stage 8 — Fuse the mask and compaction
 
 - [ ] Keep depth generation separate so all occluders are complete before testing. Compare the [existing ordered scan](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) with testing points and scanning local survivor bits in the same workgroup. Preserve character-local order across batches and write the indirect command once.
-- [ ] Test empty commands, partial workgroups and large models. Measure saved mask traffic and dispatch cost against synchronisation, occupancy and lost parallelism. Recheck the best combination against both original baselines with normal cache and bypass policies.
+- [ ] Test empty commands, partial workgroups and large models. Measure saved mask traffic and dispatch cost against synchronisation, occupancy and lost parallelism. Recheck the best combination against shipping High and unfiltered Standard, including full draw and contour time. Enable cache or bypass only if separately adopted.
 
 **Checkpoint D** — Recommend what to keep, defer or discard. Report negative results too. Return adoption decisions to [Plan 43, Stage 6](plan_00043_voxel_renderer_follow_ups.md#stage-6--verify-and-decide) and any portability constraints to [Plan 27](plan_00027_point_cloud_render_strategies.md#opt-in-high).
 
@@ -203,7 +289,10 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 
 | Checkpoint | Revision and evidence | Decision and next experiment |
 | --- | --- | --- |
-| A · Reuse and bypass | | |
-| B · Layer and coverage costs | | |
+| A · Reuse and bypass | [Original sweep](#controlled-camera-sweep) | Deferred. Retain 16 px. |
+| Stage 3 scope | Source review at `6fe16e1` | Establish an unfiltered Standard control before removing Classic footprint tests from High. No adoption decision. |
+| 3A · Reference and baseline | `6fe16e1` plus instrumentation · 20 supervised processes · both APIs lost the same eight samples | Approved · Use unfiltered Standard as the reference. Match visibility layers to the actual draw in 3B. |
+| 3C · Body-only visibility | | |
+| B · Interior coverage | | |
 | C · Depth and contention | | |
 | D · Combined results | | |
