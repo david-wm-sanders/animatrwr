@@ -664,8 +664,11 @@ impl Views {
 type PassInputs<'a> = (Vec<StyledRow>, Vec<u32>, Vec<Source<'a>>, Option<f32>);
 impl<'a> Partition<'a> {
     fn owners(&self, capture: Option<&crate::BillboardCapture>) -> super::glow::Owners {
-        capture.map_or(self.selection, |photo| {
-            super::glow::Owners::photograph(photo, 0)
+        capture.map_or(self.selection, |photo| match self.private.as_slice() {
+            [(draw, _, alpha, _)] if self.rows.is_empty() => {
+                super::glow::Owners::private_photograph(photo, *draw, *alpha)
+            }
+            _ => super::glow::Owners::photograph(photo, 0),
         })
     }
 

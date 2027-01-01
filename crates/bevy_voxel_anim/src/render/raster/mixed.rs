@@ -544,85 +544,104 @@ fn point_appearance() {
 #[test]
 #[ignore = "supervised frozen point appearance and source alpha admission"]
 fn frozen_appearance() {
+    run(check_frozen);
+}
+fn check_frozen(app: &mut App) {
     use crate::render::test_support::scene::{child, running_cowboy, spawn_actor};
     use bevy::{camera::visibility::RenderLayers, ecs::system::RunSystemOnce};
-    run(|app| {
-        let cam = camera_on(
-            app,
-            0,
-            viewport(0, 0, SIDE, SIDE),
-            Vec3::Z * 100.,
-            UVec2::splat(SIDE),
-        );
-        app.world_mut()
-            .entity_mut(cam)
-            .insert((Hdr, DebandDither::Disabled, VoxelRasterCamera));
-        app.world_mut().get_mut::<Camera>(cam).unwrap().clear_color = Color::NONE.into();
-        let (mut model, clip) = running_cowboy();
-        let y = model.rest_pose_center.y;
-        let actor = spawn_actor(app, model.clone(), clip.clone(), 0.2);
-        let ready = |a: &App, n| {
-            a.world()
-                .resource::<VoxelRenderStatus>()
-                .raster(cam)
-                .is_some_and(|r| r.matches_request() && r.partial == n)
-        };
-        update_until(app, |a| ready(a, 0));
-        let draw = child(app, actor);
-        app.world_mut().entity_mut(draw).insert(PointEffect {
-            tint: Vec3::splat(0.75),
-            band: Some(Vec2::new(y - 20., y + 20.)),
-        });
-        update_until(app, |a| ready(a, 1));
-        let live = screenshot(app, cam);
-        assert!(live.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
-        assert!(
-            live.as_chunks::<4>()
-                .0
-                .iter()
-                .any(|p| (32..100).contains(&p[3]))
-        );
-        let snap = app
-            .world_mut()
-            .run_system_once(move |draws: crate::VoxelDraws, roots: Query<&Children>| {
-                draws.snapshot(roots.get(actor).unwrap()).unwrap()
-            })
-            .unwrap();
-        let frozen = snap.spawn_frozen(&mut app.world_mut().commands(), RenderLayers::layer(2));
-        app.world_mut().flush();
-        app.world_mut().entity_mut(draw).remove::<PointEffect>();
-        update_until(app, |a| ready(a, 0));
-        assert!(live != screenshot(app, cam));
-        app.world_mut()
-            .entity_mut(cam)
-            .insert(RenderLayers::layer(2));
-        let id = render_id(app, cam);
-        app.sub_app_mut(RenderApp)
-            .world_mut()
-            .entity_mut(id)
-            .insert(crate::BillboardCapture::new(frozen));
-        update_until(app, |a| {
-            ready(a, 1)
-                && a.sub_app(RenderApp)
-                    .world()
-                    .get::<crate::BillboardCapture>(id)
-                    .unwrap()
-                    .submitted(frozen)
-        });
-        assert!(live == screenshot(app, cam));
-        app.sub_app_mut(RenderApp)
-            .world_mut()
-            .entity_mut(id)
-            .remove::<crate::BillboardCapture>();
-        app.world_mut().entity_mut(cam).remove::<RenderLayers>();
-        app.world_mut().despawn(actor);
-        model.points[0].color.alpha = 0.999;
-        spawn_actor(app, model, clip, 0.2);
-        update_until(app, |a| {
-            a.world()
-                .resource::<VoxelRenderStatus>()
-                .raster(cam)
-                .is_some_and(|r| r.issue == Some(Issue::Subject))
-        });
+    let cam = camera_on(
+        app,
+        0,
+        viewport(0, 0, SIDE, SIDE),
+        Vec3::Z * 100.,
+        UVec2::splat(SIDE),
+    );
+    app.world_mut()
+        .entity_mut(cam)
+        .insert((Hdr, DebandDither::Disabled, VoxelRasterCamera));
+    app.world_mut().get_mut::<Camera>(cam).unwrap().clear_color = Color::NONE.into();
+    let (mut model, clip) = running_cowboy();
+    let y = model.rest_pose_center.y;
+    let actor = spawn_actor(app, model.clone(), clip.clone(), 0.2);
+    let ready = |a: &App, n| {
+        a.world()
+            .resource::<VoxelRenderStatus>()
+            .raster(cam)
+            .is_some_and(|r| r.matches_request() && r.partial == n)
+    };
+    update_until(app, |a| ready(a, 0));
+    let draw = child(app, actor);
+    app.world_mut().entity_mut(draw).insert(PointEffect {
+        tint: Vec3::splat(0.75),
+        band: Some(Vec2::new(y - 20., y + 20.)),
+    });
+    update_until(app, |a| ready(a, 1));
+    let live = screenshot(app, cam);
+    assert!(live.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
+    assert!(
+        live.as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| (32..100).contains(&p[3]))
+    );
+    let style = crate::VoxelSelectionGlow::default();
+    app.world_mut().entity_mut(actor).insert(style);
+    update_until(app, |a| view(a, cam).glow.is_some());
+    let glowing = screenshot(app, cam);
+    assert!(glowing != live);
+    app.world_mut()
+        .entity_mut(actor)
+        .remove::<crate::VoxelSelectionGlow>();
+    let snap = app
+        .world_mut()
+        .run_system_once(move |draws: crate::VoxelDraws, roots: Query<&Children>| {
+            draws.snapshot(roots.get(actor).unwrap()).unwrap()
+        })
+        .unwrap();
+    let frozen = snap.spawn_frozen(&mut app.world_mut().commands(), RenderLayers::layer(2));
+    app.world_mut().flush();
+    app.world_mut().entity_mut(draw).remove::<PointEffect>();
+    update_until(app, |a| ready(a, 0));
+    assert!(live != screenshot(app, cam));
+    app.world_mut()
+        .entity_mut(cam)
+        .insert(RenderLayers::layer(2));
+    let id = render_id(app, cam);
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .entity_mut(id)
+        .insert(crate::BillboardCapture::new(frozen));
+    update_until(app, |a| {
+        ready(a, 1)
+            && a.sub_app(RenderApp)
+                .world()
+                .get::<crate::BillboardCapture>(id)
+                .unwrap()
+                .submitted(frozen)
+    });
+    assert!(live == screenshot(app, cam));
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .entity_mut(id)
+        .insert(crate::BillboardCapture::new(frozen).with_glow(style));
+    update_until(app, |a| view(a, cam).glow.is_some());
+    assert!(
+        glowing == screenshot(app, cam),
+        "private frozen halo differed from live"
+    );
+
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .entity_mut(id)
+        .remove::<crate::BillboardCapture>();
+    app.world_mut().entity_mut(cam).remove::<RenderLayers>();
+    app.world_mut().despawn(actor);
+    model.points[0].color.alpha = 0.999;
+    spawn_actor(app, model, clip, 0.2);
+    update_until(app, |a| {
+        a.world()
+            .resource::<VoxelRenderStatus>()
+            .raster(cam)
+            .is_some_and(|r| r.issue == Some(Issue::Subject))
     });
 }

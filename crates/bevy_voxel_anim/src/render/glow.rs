@@ -148,6 +148,23 @@ impl Owners {
         Self([owner, None])
     }
 
+    // A frozen height fade has its own render entity. Use that identity to
+    // schedule the halo beside its private ink, independently of the live root.
+    pub(super) fn private_photograph(
+        capture: &crate::BillboardCapture,
+        draw: Entity,
+        alpha: f32,
+    ) -> Self {
+        Self([
+            capture.glow.map(|style| Owner {
+                root: draw,
+                source: Subject::Frozen(style),
+                surface: Surface::Fading(alpha),
+            }),
+            None,
+        ])
+    }
+
     pub(super) fn mark(self, paints: &mut [[u32; 5]]) {
         for (owner, tag) in self.0.into_iter().zip(Self::TAGS) {
             if let Some(Owner {
@@ -279,6 +296,7 @@ impl Selection {
             };
             let draw = match owner.source {
                 Subject::Live(id) if opacity.is_some() => Some(id),
+                Subject::Frozen(_) if opacity.is_some() => Some(owner.root),
                 _ => None,
             };
             let settings = FieldSettings {

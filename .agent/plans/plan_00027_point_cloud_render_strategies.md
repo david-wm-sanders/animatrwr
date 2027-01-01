@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3H approved · 3I next
+**Status** — Stage 3 complete · Checkpoint C approved · Stage 4 next
 
-**Handover** — [3H](#3h--separate-appearance-from-geometry) passed on Vulkan and DX12. The private tint and posed-height contract is approved. Continue with [3I](#3i--qualify-the-boundary). The 38 reference hashes matched. Registration stays private.
+**Handover** — [3I](#3i--qualify-the-boundary) passed on Vulkan and DX12 after correcting frozen glow on a private surface. Begin [Stage 4](#stage-4--qualify-generalised-rendering-strategies) by mapping supported layouts, actual rendering paths and fallback gaps across all four profiles. Keep Matrix32 experimental, registration private and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -18,7 +18,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | Plan 18 · Pre-7C.7 | [Opt-in High](#opt-in-high) | [Signed off](archive/plan_00018_voxel_rendering.md#c--verify-and-review) · Auto unchanged |
 | 2.5 | [High and Ultra](#stage-25--separate-high-and-ultra) · [Profile selection](#25a--give-ultra-its-own-request) · [Standard on High](#25b--give-high-standard-contours) · [Effects](#25c--qualify-effects-and-fallback) · [Promotion](#25d--review-promotion) | [Review D](#25-results--based-on-1504829) · approved, promotion deferred |
 | 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
-| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
+| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Complete · C approved |
 | 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
 | 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | Approved |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Both verified |
@@ -26,8 +26,8 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3F | [WESL](#3f--separate-decoding-and-deformation) | Approved |
 | 3G | [Mixed layouts](#3g--render-mixed-layouts) | Approved |
 | 3H | [Appearance](#3h--separate-appearance-from-geometry) | Approved |
-| 3I | [Qualification](#3i--qualify-the-boundary) | Pending · C |
-| 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Conditional · D |
+| 3I | [Qualification](#3i--qualify-the-boundary) | Approved |
+| 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Next · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
 Pause at each checkpoint. The original Stage 1 and 2 decisions and dated trials below document their respective revisions. Use this baseline for new work.
@@ -972,11 +972,42 @@ Use [Plan 25 · 6B.5](archive/plan_00025_compute_rasterisation.md#6b5--evaluate-
 | Static floating-point positions and colour + `NoPose` | Render a non-RWR cloud without allocating a dummy skeleton, pose buffer or skinning dispatch. |
 | Mixed scene | Static and both animated layouts share a camera, with independent ownership, pose addresses and opacity. |
 
-- [ ] Verify descriptor stride, alignment, packing, colour space, pose addressing and optional bindings against the compiled shaders. Share decode logic across strategies. Check actual rig indices, buffer lengths and offsets at upload. Rust type bounds alone cannot verify shader layout or input values.
-- [ ] Test boundary values, malformed pairs and a CPU/GPU decode round trip. Reject a packed 64-bone pairing. Confirm a wider format never silently truncates or widens the vanilla pages.
-- [ ] Render mixed formats in one view. Exercise buffer growth, reload across layouts, eviction, snapshot lifetime and incompatible shader variants. Measure pipeline count, compile time and memory before expanding the supported combinations.
-- [ ] On Vulkan and DX12, verify Ultra and Low fixtures on the requested routes. Run existing RWR controls on all profiles, including High visibility, simultaneous viewer and capture, transparent PNGs, partial fades and glow. Compare approved hashes first. Record ignored and unsupported cases separately.
-- [ ] Compare the enum and typed versions using the same inputs. Record host code, invalid combinations rejected before upload, build time, shader variants, per-frame CPU cost, GPU allocations and timings. Include a vanilla-only run. Record revisions, commands and durable evidence in the review log.
+- [x] Verify descriptor stride, alignment, packing, colour space, pose addressing and optional bindings against the compiled shaders. Share decode logic across strategies. Check actual rig indices, buffer lengths and offsets at upload. Rust type bounds alone cannot verify shader layout or input values.
+- [x] Test boundary values, malformed pairs and a CPU/GPU decode round trip. Reject a packed 64-bone pairing. Confirm a wider format never silently truncates or widens the vanilla pages.
+- [x] Render mixed formats in one view. Exercise buffer growth, reload across layouts, eviction, snapshot lifetime and incompatible shader variants. Measure pipeline count, compile time and memory before expanding the supported combinations.
+- [x] On Vulkan and DX12, verify Ultra and Low fixtures on the requested routes. Run existing RWR controls on all profiles, including High visibility, simultaneous viewer and capture, transparent PNGs, partial fades and glow. Compare approved hashes first. Record ignored and unsupported cases separately.
+- [x] Compare the enum and typed versions using the same inputs. Record host code, invalid combinations rejected before upload, build time, shader variants, per-frame CPU cost, GPU allocations and timings. Include a vanilla-only run. Record revisions, commands and durable evidence in the review log.
+
+#### 3I results · based on `bac784c`
+
+**Decision for Checkpoint C.** Retain the private typed handles and registry-local IDs. The host can bind a lease only to the point type and pose type declared by the layout. A fixed enum needs an explicit runtime match for each valid pair and assumes a known registration order in the comparison below. Both can feed the same renderer. Keep public registration, arbitrary shader imports and extraction out of this decision.
+
+**Boundary checks.** The [shader contract test](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) now checks Naga's element alignment and natural array stride against each compiled binding. Pages start at byte zero. Packed and static points advance by 8 and 16 bytes. Matrix rows advance by 1,088 or 2,048 bytes. A packed coordinate of (−256, 255, −1) on bone 16 reached (−253, 251, 4) with and without visibility masking. The arm checks include bone 31. Static inputs omit pose and centre bindings. Linear RGBA8 and the same position decoder remain shared where applicable.
+
+- The [registry](../../crates/bevy_voxel_anim/src/render/raster/registry.rs) rejects duplicate layouts, missing modules and the packed 64-matrix pair. The adapter checks active indices before packing. Binding checks the required count, local slot and page length. A type alone cannot validate those values.
+- Repeated layout switches on the same entities, live pose-page replacement, reversed registration and producer order, growth, range reuse, eviction after the last snapshot and simulated resource recreation. The fixtures exercise page replacement, not arbitrary downstream shader hot reload.
+- **Found and fixed a capture defect.** A frozen height-faded draw used the opaque glow owner. The live and frozen images agreed until glow was enabled. The [regression](../../crates/bevy_voxel_anim/src/render/raster/mixed.rs) failed on Vulkan and the supervisor recovered. [Frozen glow](../../crates/bevy_voxel_anim/src/render/glow.rs) now follows the private render entity and its opacity. With live effects removed, the transparent photograph matched the original live image byte for byte with and without glow on both APIs.
+
+**Image checks.** The 3B.5 release controls on Vulkan and DX12 matched 60 decoded PNGs and 28 raw frames, including Low and Medium Classic shots, High compaction and Ultra, simultaneous viewer and F12, glow, sequences and catalogues. All eight F12 PNGs contained transparent, intermediate and opaque pixels. All four stacks matched all 19 reports each. The 12 Low static captures matched the latest 3C hashes. The 3H results supply the other 18 Ultra static references. The release controls cover the approved 3H paths. The new private fade plus frozen glow case ran directly in the corrected plugin test build.
+
+**Selector experiment.** In an ignored copy of the workspace, compared typed lookup with a private three-case enum choosing fixed IDs for Vanilla, Extended and Static. Both used the same validated descriptors, kernels and mixed fixture. Held registration order fixed for the enum and tested reversed order separately on the typed implementation. The enum substitutes only host selection and binding, so this isolates the difference after registration. It cannot measure the compile cost of removing all generic code. Dev test rebuilds after warming dependencies took 47.42 s enum and 47.99 s typed, one observation each during other verification.
+
+| API | Selector | Pipeline readiness | 17 only | Mixed opaque | Mixed four fades |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Vulkan | Enum | 656 ms | 1.617 / 1.623 | 1.455 / 1.460 | 1.730 / 1.736 |
+| Vulkan | Typed | 608 ms | 1.410 / 1.418 | 1.390 / 1.396 | 1.660 / 1.683 |
+| DX12 | Enum | 1,050 ms | 1.520 / 1.521 | 1.462 / 1.463 | 2.056 / 2.057 |
+| DX12 | Typed | 1,155 ms | 1.413 / 1.414 | 1.416 / 1.417 | 2.003 / 2.004 |
+
+Times are host update / drained frame in ms. The host interval can include GPU waits. No isolated shader timestamps. Used the 3G workload at 256 × 256, four warm-ups then 31 updates per block, enum–typed–typed–enum per API. Each cell summarises four block medians. Drained ranges overlapped in every pairing. Pipeline readiness includes asset loading and cache state, one launch per variant. No speed advantage established.
+
+Both selectors queued 10 adaptive compute kernels initially and 12 with both other layouts, plus two shared presentation pipelines. All eight vanilla-only cowboy viewport hashes per selector matched. Both reserved 16,224 candidate bytes and 9,918,488 private bytes for the opaque view. The mixed four-fade view reserved 9,953,616 private bytes plus the 8 MiB winner atlas. Adding a layout still requires renderer-owned shader validation. RWR discovery, palette and playback remain outside the generic boundary. Low supports the independent static control. Matrix32 and mixed-layout qualification remain Ultra experiments.
+
+**Reproduction.** From `bac784c` plus the 3I changes, use the 3H formatting, lint and test commands. Default passed 316 library and 15 playback tests (152 ignored). Static-cloud with static DXC passed 317 and 15 (156 ignored). Separately ran ten small GPU tests per backend with `WGPU_BACKEND` set explicitly and `--ignored --test-threads=1`. Filters were `gpu_instance_table_`, `gpu_growth_reuse`, `gpu_static_page_recovers`, `standalone_skinning_decodes`, `gpu_skinning_tracks_shared` and `masked_jobs_follow_sparse`.
+
+- Reused the 3B.5 release commands and local `verify.py library viewer`, `verify.py photos` and `compare.py` with the Medium control added. Used the 3C Low example commands and 3G–H extended test commands for the 12 arm hashes, layout switches, mixed views, effects and recovery. No interactive viewer checks.
+- Local evidence in `target/typed-point-and-pose/bac784c/3i/` includes `build.py warm enum typed` and `ab.py`. The latter wraps `shared_stages`, `verify_bevy_plugin_camera` and `three_layouts` with the 3G supervisor settings. The private comparison copy under `experiments/cloud-boundary-27/` is disposable. Use the measurements above after cleanup.
+- 104 successful supervised jobs with both boundaries and recovery, plus the separate pre-fix failure with recovery. Peak whole-board growth over each initial sample ranged from 165 to 560 MiB on the RTX 5070 Ti. This is independent of the allocation figures above.
 
 **Checkpoint C** — Decide whether typed registration improves safety or extension enough to retain it. Identify remaining RWR coupling and unsupported combinations. Review any public registration or shader API separately before committing to compatibility guarantees.
 
@@ -1075,6 +1106,6 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 3A · Renderer names | [Inventory and verification](#3a-inventory) · `5007676` | Approved. Retain the packed row, adapt RWR through borrowed inputs in 3B and investigate generic point allocations in 3C. |
 | 3B · Cloud inputs | [Verification](#3b5--verify-renderer-parity) · `5e93a20` plus regression test | Approved. Keep CloudInput and RetainedCloud private. Leave identity, bounds and visibility with the host. |
 | 3C · Static cloud | [Results](#3c--render-a-static-cloud) | Recommend keeping the per-format pools and static projector. |
-| C · Typed layouts | | |
+| C · Typed layouts | [3I results](#3i--qualify-the-boundary) on `bac784c` plus private capture fix | Approved. Retain private typed handles and closed built-ins. Keep Matrix32 experimental and defer public registration. Qualify strategies separately in Stage 4. |
 | D · Generalised strategies | | |
 | E · Crate boundary | | |

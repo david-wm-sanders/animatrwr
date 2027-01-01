@@ -626,9 +626,16 @@ mod tests {
                 .iter()
                 .find(|(_, var)| var.binding.as_ref().is_some_and(|b| b.binding == slot))
                 .unwrap();
-            let naga::TypeInner::Array { stride, .. } = module.types[var.ty].inner else {
+            let naga::TypeInner::Array { stride, base, .. } = module.types[var.ty].inner else {
                 panic!("expected array")
             };
+            let mut layouter = naga::proc::Layouter::default();
+            layouter.update(module.to_ctx()).unwrap();
+            // Pages are bound at byte zero. Record offsets advance in whole
+            // strides, including after an allocation is released and reused.
+            let element = layouter[base];
+            assert!(element.alignment.is_aligned(stride));
+            assert_eq!(element.to_stride(), stride);
             stride
         };
         let host = |entries: &[Entry]| {
