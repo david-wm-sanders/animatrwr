@@ -259,6 +259,12 @@ pub struct AnimationFinished {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct VoxelCameraFade;
 
+/// Prepare private billboard fade pipelines before a live toggle.
+/// This alone never changes opacity, schedules ordered blending or reserves
+/// surface textures. Pipeline creation is asynchronous.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct PrewarmVoxelCameraFade;
+
 /// Fade the visible surface of one character in this camera only.
 ///
 /// Insert on a full-viewport `Camera3d` with 4× MSAA and compute/direct

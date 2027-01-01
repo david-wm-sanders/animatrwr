@@ -1,5 +1,7 @@
 //! Drive the real LAB BENCH camera once per update. The opaque and rear-only
 //! replays isolate changes of visible geometry from changes of opacity.
+mod entry;
+
 use super::*;
 use bevy_rwr_assets::VoxelModelAsset;
 use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelViewReport};

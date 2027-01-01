@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "animatrwr"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -1735,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_voxel_anim"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "bevy",
  "bevy_msaa_oit",

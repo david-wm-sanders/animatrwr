@@ -287,7 +287,7 @@ fn sweep(app: &mut App, view: Entity, cowboy: Entity) {
         assert_eq!(routes(app, view), (0, 1));
         let requests = app.sub_app(RenderApp).world().resource::<Requests>();
         let eye = app.world().get::<RenderEntity>(view).unwrap().id();
-        assert_eq!(requests.0[&eye][0].opacity, 0.5);
+        assert_eq!(requests.cameras[&eye][0].opacity, 0.5);
     }
 }
 

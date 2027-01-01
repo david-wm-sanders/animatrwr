@@ -308,6 +308,13 @@ pub(super) fn configure_camera_colour(
     commands
         .entity(*camera)
         .insert((bevy::camera::Hdr, Tonemapping::None, DebandDither::Disabled));
+    // Enabling proximity while already inside the fade band leaves no
+    // approach frames for the private billboard shaders to compile.
+    if benchmark.is_none() && raster.is_none() && !preferences.gpu_visibility() {
+        commands
+            .entity(*camera)
+            .insert(bevy_voxel_anim::components::PrewarmVoxelCameraFade);
+    }
     if preferences.compacts_voxels() {
         commands
             .entity(*camera)

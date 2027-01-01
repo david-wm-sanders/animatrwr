@@ -6,9 +6,8 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| 1 · Near-camera fading | [00041 · Stage 4](.agent/plans/plan_00041_smooth_gpu_indirect_and_model_fades.md#stage-4--verify-interactions) · Verify automatic forward reach and explicit settings precedence. Smooth GPU-built indirect fading is deferred. |
-| 2 · Voxel visibility | [00034 · Stage 3](.agent/plans/plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) · Revisit the two-footprint test for High. |
-| 3 · Reusable renderer | [00027 · Stage 3](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats) · Prove static and animated non-RWR inputs before considering extraction. |
+| 1 · Voxel visibility | [00034 · Stage 3](.agent/plans/plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) · Revisit the two-footprint test for High. |
+| 2 · Reusable renderer | [00027 · Stage 3](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats) · Prove static and animated non-RWR inputs before considering extraction. |
 
 Follow the user's current request. Check the handover and review log against the working tree.
 

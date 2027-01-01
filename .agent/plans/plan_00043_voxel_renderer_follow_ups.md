@@ -6,6 +6,7 @@ Use this plan to pick up an unanswered question without replaying the renderer's
 
 ## Handover
 
+- **Deferred overlap research** — [Plan 47’s deep-stack options](archive/plan_00047_multiple_fading_characters.md#future-research--deep-stacks) remain available after adoption. If more than eight hits per sample become common, try preserving the ninth key, reusing opaque depth and then recording actual contributors. Retain exact replay for arbitrary depth.
 - **Resume** — [Plan 25 §9.7H](archive/plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) owns the ECS crossover. Explicit SIMD is deferred. The separate [Stage 1](#stage-1--qualify-billboard-rendering) investigation remains deferred.
 - **Last verified** — [Plan 25 H.6E](archive/plan_00025_compute_rasterisation.md#97h6e--qualify-and-review) at `c63ea21` recorded 96 supervised runs. Workers improved dense motion at 1,024 and 5,000 actors on both APIs.
 - **Review** — Reviews B and H approved. Build animatrwr with Bevy threading by default. Keep LAB BENCH poses serial with `WhenVisible`.

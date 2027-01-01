@@ -6,7 +6,10 @@ mod ownership;
 pub(crate) mod tests;
 
 use super::{BillboardBuffers, BillboardDraw};
-use crate::{SurfaceFade, VoxelCameraFade, VoxelSurfaceOpacity, proximity::CameraCapsule};
+use crate::{
+    SurfaceFade, VoxelCameraFade, VoxelSurfaceOpacity, components::PrewarmVoxelCameraFade,
+    proximity::CameraCapsule,
+};
 use bevy::{
     camera::MainPassResolutionOverride,
     core_pipeline::schedule::Core3d,
@@ -91,20 +94,22 @@ impl SurfaceRequest {
 
 /// Both camera keys and draw IDs refer to render entities after extraction.
 #[derive(Resource, Default)]
-pub(super) struct Requests(
-    EntityHashMap<Vec<SurfaceRequest>>,
-    EntityHashMap<(Mat4, bevy::camera::primitives::Aabb)>,
-);
+pub(super) struct Requests {
+    cameras: EntityHashMap<Vec<SurfaceRequest>>,
+    bounds: EntityHashMap<(Mat4, bevy::camera::primitives::Aabb)>,
+    // Pipeline-only cameras stay out of the active fade and OIT requests.
+    prewarm: Vec<Entity>,
+}
 impl Requests {
     // Extraction keeps an empty entry for an enabled camera outside the fade band.
     pub(super) fn requested(&self, camera: Entity) -> bool {
-        self.0.contains_key(&camera)
+        self.cameras.contains_key(&camera)
     }
 
     pub(super) fn projected(&self, draw: Entity, view: &ExtractedView) -> URect {
         let size = view.viewport.zw();
         let full = URect::from_corners(UVec2::ZERO, size);
-        let Some(&(world, bounds)) = self.1.get(&draw) else {
+        let Some(&(world, bounds)) = self.bounds.get(&draw) else {
             return full;
         };
         let clip = view
@@ -114,7 +119,7 @@ impl Requests {
         super::glow::region(size, clip * world, Some(bounds), 0.).unwrap_or(full)
     }
     pub(super) fn factors(&self, camera: Entity) -> impl Iterator<Item = (Entity, f32)> + '_ {
-        self.0
+        self.cameras
             .get(&camera)
             .into_iter()
             .flatten()
@@ -134,6 +139,12 @@ type FadeFilter = (
     Or<(With<VoxelSurfaceOpacity>, With<VoxelCameraFade>)>,
     Without<crate::BillboardCapture>,
 );
+type PrewarmFilter = (
+    With<Camera3d>,
+    With<PrewarmVoxelCameraFade>,
+    Without<VoxelCameraFade>,
+    Without<crate::BillboardCapture>,
+);
 type CapsuleDraw = (
     RenderEntity,
     &'static CameraCapsule,
@@ -143,13 +154,16 @@ type CapsuleDraw = (
 
 fn extract(
     cameras: Extract<Query<FadeCamera, FadeFilter>>,
+    prewarm: Extract<Query<RenderEntity, PrewarmFilter>>,
     characters: Extract<Query<&Children, With<crate::components::SkeletonData>>>,
     draws: Extract<Query<RenderEntity, With<BillboardDraw>>>,
     capsules: Extract<Query<CapsuleDraw, With<BillboardDraw>>>,
     mut requests: ResMut<Requests>,
 ) {
-    requests.0.clear();
-    requests.1.clear();
+    requests.cameras.clear();
+    requests.bounds.clear();
+    requests.prewarm.clear();
+    requests.prewarm.extend(prewarm.iter());
     for (camera, eye, effect, enabled, range) in &cameras {
         let mut manual = effect.and_then(|fx| {
             let children = characters.get(fx.character).ok()?;
@@ -168,7 +182,7 @@ fn extract(
                     && factor < 1.
                     && let Some(bounds) = bounds
                 {
-                    requests.1.insert(draw, (world.to_matrix(), *bounds));
+                    requests.bounds.insert(draw, (world.to_matrix(), *bounds));
                 }
                 if let Some(request) = manual.as_mut().filter(|m| m.draw == draw) {
                     request.opacity *= factor;
@@ -190,7 +204,7 @@ fn extract(
         if enabled || !pending.is_empty() {
             // Order independent actors far first.
             pending.sort_by(|a, b| b.distance.total_cmp(&a.distance).then(a.draw.cmp(&b.draw)));
-            requests.0.insert(camera, pending);
+            requests.cameras.insert(camera, pending);
         }
     }
 }
@@ -344,7 +358,7 @@ fn prepare(
     draws: Query<&MainEntity, With<BillboardBuffers>>,
 ) {
     surfaces.hidden.clear();
-    requests.0.retain(|&camera, pending| {
+    requests.cameras.retain(|&camera, pending| {
         let Ok((camera_data, view, msaa, target, depth, visible)) = views.get(camera) else {
             return false;
         };
@@ -404,7 +418,7 @@ fn prepare(
     });
     surfaces
         .views
-        .retain(|camera, _| requests.0.contains_key(camera));
+        .retain(|camera, _| requests.cameras.contains_key(camera));
 }
 
 pub(super) fn register(render: &mut SubApp) {

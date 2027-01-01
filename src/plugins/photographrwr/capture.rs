@@ -679,6 +679,7 @@ mod tests {
     fn capture_uses_frozen_contours_without_viewer_proximity() {
         use bevy_voxel_anim::{
             VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterCamera, VoxelStandardCamera,
+            components::PrewarmVoxelCameraFade,
         };
 
         for frozen_path in [
@@ -691,6 +692,7 @@ mod tests {
             if frozen_path.is_some() {
                 let mut viewer = app.world_mut().spawn((
                     Camera3d::default(),
+                    PrewarmVoxelCameraFade,
                     VoxelCameraFade,
                     VoxelCameraFadeRange::default(),
                 ));
@@ -728,6 +730,7 @@ mod tests {
             app.update();
             assert_eq!(app.world().resource::<CaptureView>().camera, camera);
             assert!(app.world().get::<VoxelCameraFade>(camera).is_none());
+            assert!(app.world().get::<PrewarmVoxelCameraFade>(camera).is_none());
             assert!(app.world().get::<VoxelCameraFadeRange>(camera).is_none());
             assert!(app.world().get::<bevy_msaa_oit::MsaaOit>(camera).is_none());
             assert_eq!(

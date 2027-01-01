@@ -44,6 +44,7 @@ fn camera_ranges_are_independent_and_require_the_fade_marker() {
         let view = render.spawn_empty().id();
         let mut entity = main.spawn((
             Camera3d::default(),
+            PrewarmVoxelCameraFade,
             RenderEntity::from(view),
             GlobalTransform::from_translation(Vec3::Z * 12.),
         ));
@@ -62,9 +63,10 @@ fn camera_ranges_are_independent_and_require_the_fade_marker() {
     render.insert_resource(main);
     render.run_system_once(extract).unwrap();
     let requests = render.resource::<Requests>();
-    assert!(requests.0[&default_view][0].hidden);
-    assert_eq!(requests.0[&custom_view][0].opacity, 0.5);
-    assert!(!requests.0.contains_key(&disabled));
+    assert!(requests.cameras[&default_view][0].hidden);
+    assert_eq!(requests.cameras[&custom_view][0].opacity, 0.5);
+    assert!(!requests.requested(disabled));
+    assert_eq!(requests.prewarm, [disabled]);
     assert_eq!(
         requests.factors(custom_view).collect::<Vec<_>>(),
         [(draw, 0.5)]
@@ -241,7 +243,8 @@ fn assert_unchanged(app: &mut App, camera: Entity, baseline: &[u8]) {
 
 fn ids(app: &App, camera: Entity, draw: Entity, opacity: f32, size: UVec2) -> [TextureId; 2] {
     let camera = app.world().get::<RenderEntity>(camera).unwrap().id();
-    let request = &app.sub_app(RenderApp).world().resource::<Requests>().0[&camera][0];
+    let requests = app.sub_app(RenderApp).world().resource::<Requests>();
+    let request = &requests.cameras[&camera][0];
     assert_eq!(
         request.draw,
         app.world().get::<RenderEntity>(draw).unwrap().id()

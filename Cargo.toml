@@ -40,7 +40,7 @@ needless_pass_by_value = "allow"
 
 [package]
 name = "animatrwr"
-version = "0.5.5"
+version = "0.5.6"
 edition = "2024"
 
 [features]

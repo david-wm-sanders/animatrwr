@@ -250,7 +250,10 @@ fn freeze(
     requests: Res<Requests>,
     inputs: Inputs,
 ) {
-    for (&camera, pending) in &requests.0 {
+    for &camera in &requests.prewarm {
+        inputs.camera_pipelines(camera, &mut variants);
+    }
+    for (&camera, pending) in &requests.cameras {
         let pipelines = inputs.camera_pipelines(camera, &mut variants);
         let Some(pair) = surfaces.views.get_mut(&camera) else {
             continue;

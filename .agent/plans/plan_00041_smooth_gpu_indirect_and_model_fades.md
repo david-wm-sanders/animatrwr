@@ -1,8 +1,8 @@
 # animatrwr — Smooth GPU-indirect fading and model-specific distances
 
-**Status** — Checkpoint B approved · Stage 4 automatic reach trial · Stage 2 deferred by agreement · Follow-up to [Plan 39](archive/plan_00039_compute_camera_fade.md#review-log)
+**Status** — Stage 4 complete · Checkpoint C approved · Stage 2 deferred by agreement · Follow-up to [Plan 39](archive/plan_00039_compute_camera_fade.md#review-log)
 
-**Handover** — The user preferred the [20–40 trial](#wider-automatic-range) over 20–32.5. Keep the wider automatic range for the remaining Stage 4 checks. Warm Vulkan sweeps passed. First-entry continuity, cost and DX12 remain open. [Plan 47](plan_00047_multiple_fading_characters.md) tracks the whole-view fallback when multiple characters fade. Stage 2 remains deferred.
+**Handover** — [Stage 4 verification](#stage-4-verification-on-the-merged-viewer) on `8f0ec15` plus the camera warm-up change supports the approved automatic range of 15–30 through 20–40. Explicit ranges take precedence. Keep private shader warm-up for live toggles on Medium and High. GPU-built indirect keeps ordered dithering until [Stage 2](#stage-2--smooth-gpu-built-indirect-fading) resumes.
 
 Can Medium's GPU-built indirect path blend nearby characters smoothly while keeping the rest of the scene on GPU submission? Separately, can large models fade early enough to hide near-plane clipping without making small characters disappear too soon?
 
@@ -15,7 +15,7 @@ Keep the signed-off viewer defaults until each experiment earns adoption. Either
 | [1](#stage-1--establish-controls) | Does Ultra pop more than High, and can we separate clipping from blending and grain? | [Grid fix verified](#orbit-near-plane-carryover) · [Controls complete](#stage-1-results) |
 | [2](#stage-2--smooth-gpu-built-indirect-fading) | Can a private surface replace exactly one opaque actor? | Code traced · Prototype and Checkpoint A deferred |
 | [3](#stage-3--model-specific-fade-distances) | Which stable distance rule helps oversized models? | [Results](#stage-3-results) · Checkpoint B approved |
-| [4](#stage-4--verify-interactions) | Is automatic forward reach safe to adopt? | In progress · Checkpoint C |
+| [4](#stage-4--verify-interactions) | Is automatic forward reach safe to adopt? | [Verified](#stage-4-verification-on-the-merged-viewer) · Checkpoint C approved |
 
 ## Stage 1 — Establish controls
 
@@ -224,9 +224,9 @@ opaque = 30 + 2 * margin
 - [x] Trial the automatic range per actor. Check inherited versus explicitly saved 15–30, custom ranges, preview, Apply, Cancel and Reset. Retain the 32.5-unit limit for explicit viewer settings.
 - [x] Verify native mixed-model routing on High and Ultra without substituting manual opacity.
 - [x] Try doubling the outer margin for up to 20–40. Verify warm motion, the two-partial fallback and recovery on Vulkan.
-- [ ] Cross automatic reach with the original controls. Cover single view, interactive LAB BENCH, two cameras, manual fades and disabled proximity. Check that F12, Photographrwr and timed benchmarks remain independent.
-- [ ] Follow the [supervised comparison workflow](../skills/benchmark-lab-bench/SKILL.md). Compare approved hashes first and capture changed frames for review. Report first-entry and steady-state costs, allocation peaks and recovery for supported routes on each backend.
-- [ ] Record decisions and remaining limitations. Update the [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md), settings guidance and regression tests for adopted changes.
+- [x] Cross automatic reach with the original controls. Cover single view, interactive LAB BENCH, two cameras, manual fades and disabled proximity. Check that F12, Photographrwr and timed benchmarks remain independent.
+- [x] Follow the [supervised comparison workflow](../skills/benchmark-lab-bench/SKILL.md). Compare approved hashes first and capture changed frames for review. Report first-entry and steady-state costs, allocation peaks and recovery for supported routes on each backend.
+- [x] Record decisions and remaining limitations. Update the [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md), settings guidance and regression tests for adopted changes.
 
 **Checkpoint C** — Review visual results and cost before promoting automatic reach. Keep overlapping surface composition and transparent mesh ordering separate unless the evidence makes them necessary.
 
@@ -256,10 +256,66 @@ On `5ab4961` plus working changes, rerun the commands and environment from the [
 - With 65 units between axes, X +6 and Z +10 put both actors inside their transitions. High and Ultra each reported two compute-direct draws. Both resumed their native path at the midpoint. This is a route check, not a proof of pixel ordering. The five final supervised runs recovered, with sampled growth of 222–581 MiB over board idle.
 - **Cold start remains open.** The preliminary Medium run (`moving-40`) recovered after failing the blend check. Enabling fading at distance 33 produced an opaque first pixel for the first two samples. The old range started fully opaque there. For the steady-state comparison the fixture now starts at 45 for 20 updates before replaying the original route. This changes test setup only. Investigate readiness on Medium alongside the earlier High observation before claiming first-entry continuity.
 
+### Stage 4 verification on the merged viewer
+
+**Baseline** — `8f0ec15`, RTX 5070 Ti, static DXC release tests. Use the [Stage 1 supervisor](#stage-1-results) with each process in a fresh directory under `target/gpu-benchmark/41-stage4-8f0ec15/`. Separate image captures from serial timing. Use the approved [Plan 47 results](archive/plan_00047_multiple_fading_characters.md#6d--adoption-benchmarks) for the ten-actor comparison.
+
+- [x] Repeat [camera recovery](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery.rs) on Low, Medium direct, Medium CPU indirect, High and Ultra on both APIs and GPU indirect on Vulkan. All 11 BLAKE3 sweep hashes matched the corresponding [39C controls](archive/plan_00039_compute_camera_fade.md) under `target/fade-39/2f8c888/final-*`. Two-view, overlap, hidden and restored cases passed. Medium direct also checked uniform and height effects with proximity. Peak linear error across smooth routes was 0.00734. DX12 GPU-counted submission remains deferred.
+- [x] Repeat the same routes with [camera_fade_cost](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery/cost.rs), setting `RWR_FADE_SWEEP_HASH` from each approved control. These are the original cowboy checks before the viewer warm-up change. All 22 recovery and cost processes recovered. Peak sampled board use grew by at most 694 MiB.
+
+The paired 800 × 600 control below reports the median first update entering the band at 29.5 units (eight entries), then median and p95 at 22.5 (200 updates), in ms. The shaders are already warm. These are wall times for a complete update, including CPU work. At the midpoint the two dithered routes needed 16 bytes of fade data for the pair. The smooth routes used 15.36 MB for the private owner and depth attachments, excluding common targets and raster scratch.
+
+| Route | Vulkan entry / median / p95 | DX12 entry / median / p95 |
+| --- | --- | --- |
+| Low | 1.43 / 1.49 / 1.89 | 1.74 / 1.69 / 3.04 |
+| Medium direct | 1.73 / 1.45 / 1.82 | 1.64 / 1.59 / 2.18 |
+| Medium CPU indirect | 1.79 / 1.52 / 1.93 | 1.86 / 1.71 / 2.19 |
+| Medium GPU indirect | 1.46 / 1.47 / 1.94 | Deferred |
+| High | 2.63 / 2.49 / 3.05 | 2.98 / 3.02 / 3.63 |
+| Ultra | 2.52 / 2.44 / 2.94 | 2.76 / 2.77 / 3.52 |
+
+#### Enabling fade inside the band
+
+Run [`sweep::entry::forward_reach`](../../src/plugins/viewer/tests/offscreen/colour/raster/sweep/entry.rs) with the viewer sweep environment above, `RWR_CAMERA_HDR=1` and each of `medium`, `high` and `ultra`. Use one process per case. The viewer loads single view, enters LAB BENCH and holds the snowman and panda still at 0.2 s in `running`. Compare 12 consecutive submissions at 33 units after 20 setup updates. Tag screenshots on submission so readback latency cannot reorder them.
+
+- [x] With fade enabled on approach from 45 units (`approach-pixels`), the first image already matched the settled result on both APIs. Enabling it while stationary (`toggle-pixels`) produced **8 opaque frames on Medium and 5 on High on Vulkan**, and **10 and 6 on DX12**. Each matched the disabled control exactly. Ultra had no delay.
+- [x] Queue the Medium and High private shaders when the interactive camera is ready, even with fading disabled. The [prewarm marker](../../crates/bevy_voxel_anim/src/components.rs) requests no actor surfaces. The 24 repeats in `warm/` matched their settled images from `entry/` on every frame. Automatic predicts 71.825% opacity. Explicit 15–30 (`fixed-pixels`) matched disabled (`off-pixels`) and differed from automatic. All three Vulkan profiles matched their previous first sweep image. At this stop, High and Ultra each differed from Vulkan by one level in 866 DX12 colour channels. Medium matched exactly.
+
+This verifies the first partial frame after the scene is ready. Compilation remains asynchronous. It cannot guarantee that a cold process opening directly inside the band has compiled every shader, or that the first simultaneous fade has no delay.
+
+#### Automatic range cost
+
+Run the same fixture without screenshots. Use `off-outer`, `fixed-outer`, `toggle-outer`, `approach-outer`, `fixed-inner` and `toggle-inner` in that order, then reverse the cases and backend order. The 72 supervised processes in `ab/` and `ba/` all recovered. The maximum sampled board increase was 603 MiB.
+
+At **33 units**, fixed 15–30 draws an opaque snowman and automatic 20–40 blends one surface. Entry is the range of the two first update times when enabling automatic. After 30 updates, average the two runs’ medians and p95s over 121 complete viewer updates per run. Times are CPU wall times in ms for the offscreen viewer. Memory is the largest increase in live wgpu allocations over the same process before enabling fade, sampled on entry and during warm-up.
+
+| API and profile | Auto entry | Fixed median / p95 | Auto median / p95 | Added at peak |
+| --- | --- | --- | --- | --- |
+| Vulkan Medium | 3.88–4.18 | 2.47 / 3.26 | 2.53 / 3.19 | 15.6 MiB |
+| Vulkan High | 5.45–5.60 | 3.50 / 4.37 | 3.89 / 4.50 | 15.6 MiB |
+| Vulkan Ultra | 5.32–5.78 | 3.16 / 3.90 | 3.62 / 4.43 | 16.7 MiB |
+| DX12 Medium | 8.51–8.73 | 2.88 / 3.80 | 2.75 / 3.54 | 19.4 MiB |
+| DX12 High | 6.08–6.44 | 3.86 / 4.76 | 4.41 / 5.37 | 16.3 MiB |
+| DX12 Ultra | 5.57–6.18 | 3.50 / 4.32 | 3.83 / 4.58 | 20.1 MiB |
+
+At **25 units** both policies blend. Median differences changed sign across routes (−0.59 to +0.16 ms). Two repeats cannot establish a small policy cost. Medium on DX12 also took 8.22–8.43 ms to enter with the explicit range at 25, and 8.39–8.75 ms on approach at 33. Investigate first use of the private surface if the delay becomes visible. These measurements do not isolate a driver or allocation cause.
+
+#### Motion, overlap and isolation
+
+- [x] Repeat `moving_fade` with the unit-scale panda on both APIs. All 1,518 positions passed the 0.015 linear RGB tolerance. All rear-only and opaque controls, every Vulkan fade and DX12 Medium matched the previous Vulkan hashes. DX12 High (`753ac4f30c4e`) and Ultra (`1f76e965bc5e`) each differed in 91 of 253 fade frames. The largest difference was one 8-bit level across the whole sweep.
+- [x] Repeat `sweep::oit_pair_fade` with `--case sweep` on High and Ultra on both APIs. At X +6 the snowman and panda both faded automatically, only the panda faded with explicit 15–30, and neither faded when disabled. The native routes recovered after crossing.
+- [x] Verify viewer-only settings, explicit defaults, Reset, Apply and Cancel. The [capture test](../../src/plugins/photographrwr/capture.rs) also excludes the warm-up marker from F12 and export cameras. The [CLI tests](../../src/cli/tests.rs) reject viewer fade switches for render and benchmark commands. Timed cameras skip prewarming. This used automated tests and the earlier visual review. No new interactive session or export batch was required for those checks.
+
+The supervisor accepted 152 processes including before-change controls. The first DX12 High motion attempt reached the final boundary but telemetry stalled. Exclude it despite the clean child exit and memory recovery. The repeat in `motion-retry/` passed with the original limits after compilation finished. The largest accepted board increase was 703 MiB over idle.
+
+`cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and strict renderer Clippy passed. `cargo test --workspace --locked` passed 723 tests with 203 ignored by default. The GPU runs above were separate. Both strict repository Clippy commands still report existing `rwr_catalog` lints in `discovery/roots.rs`, `lib.rs` or `discovery/steam.rs`. Viewer Clippy has existing warnings outside the changes.
+
+**Regression check** — In interactive LAB BENCH with the snowman, hold the camera where automatic fade is partial but 15–30 is opaque. Toggle fading off and on in F10, then try a fixed range and reset. Check Medium and High for an opaque flash.
+
 ## Review log
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | A · GPU-built indirect | [Stage 1 controls](#stage-1-results) and code trace | User deferred Stage 2. Keep ordered coverage for now. |
 | B · Distance policy | [Stage 3 results](#stage-3-results) · Six Vulkan runs on `5ab4961` plus local controls | Approved 31 December 2026. The user then chose automatic forward reach across packages to produce the same vanilla result without a model-name check. |
-| C · Adoption | [Wider automatic range](#wider-automatic-range) · Visual review and warm Vulkan sweeps | Retain 20–40 for long forward reach. Checkpoint C remains open pending wider verification. |
+| C · Adoption | [Stage 4 verification](#stage-4-verification-on-the-merged-viewer) · Vulkan and DX12 | Approved 1 January 2027. Retain automatic forward reach, explicit range precedence and shader warm-up. Smooth GPU-built indirect fading remains deferred. |

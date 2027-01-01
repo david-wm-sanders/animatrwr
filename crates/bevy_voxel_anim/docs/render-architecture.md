@@ -161,7 +161,9 @@ The interactive viewer enables `VoxelCameraFade` by default. The marker belongs 
 
 Both paths use the same [bind capsule](../src/proximity.rs). When geometry enters the cache, the furthest voxel centre along local +Z determines forward reach from the capsule axis. For each unit of reach between 15 and 20, the hidden distance increases by one and the fully opaque distance by two. This widens the automatic range from 15–30 to at most 20–40. Missing bind joints or a non-unit scale leave the 15–30 baseline in place. Animation and camera rotation never change the thresholds. An explicit `VoxelCameraFadeRange` overrides the automatic choice for every actor in that view, including when set to `default()`.
 
-On a 65-unit grid, a 40-unit outer radius can overlap an ordinary neighbour's 30-unit radius. [Plan 47](../../../.agent/plans/plan_00047_multiple_fading_characters.md) tracks native handling of simultaneous fades, including actors with disjoint silhouettes.
+To allow live toggles inside the fade band, the viewer puts [`PrewarmVoxelCameraFade`](../src/components.rs) on interactive Medium direct, CPU indirect and High cameras with a linear colour target. When fading is off, this queues the private billboard pipelines without requesting any actor surfaces or changing opacity. Compilation is asynchronous. An immediate toggle at startup can still race it.
+
+On a 65-unit grid, a 40-unit outer radius can overlap an ordinary neighbour's 30-unit radius. [Plan 47](../../../.agent/plans/archive/plan_00047_multiple_fading_characters.md) verified simultaneous fades on High and Ultra, including actors with disjoint silhouettes.
 
 With `VoxelCameraFade`, both Standard producers exclude fully hidden characters and render each partially visible character independently. On both paths, each private contour dispatch covers the actor’s padded projection and every glow region that reads its output, rounded out to 16 × 16 workgroups. A solo fade uses the same scissor so it cannot blend stale samples. Uncertain bounds use the whole view. Use viewport-local coordinates for filtering and add the viewport origin for the presentation scissor.
 
@@ -177,7 +179,7 @@ The [billboard implementation](../src/render/surface.rs) supports one manual fad
 
 ### Multiple fades
 
-The [viewer](../../../src/plugins/viewer/camera.rs) adds `MsaaOit` to eligible High and Ultra cameras at startup, including interactive LAB BENCH. See [Plan 47’s adoption results](../../../.agent/plans/plan_00047_multiple_fading_characters.md#6d--adoption-benchmarks). Use `--no-oit-fades` to compare ordinary overlap fallback. The older `--oit-fades` and `--oit-pair` switches still select the default. Timed benchmarks omit the marker. F12 and Photographrwr use separate cameras. GPU-built indirect retains its existing dither.
+The [viewer](../../../src/plugins/viewer/camera.rs) adds `MsaaOit` to eligible High and Ultra cameras at startup, including interactive LAB BENCH. See [Plan 47’s adoption results](../../../.agent/plans/archive/plan_00047_multiple_fading_characters.md#6d--adoption-benchmarks). Use `--no-oit-fades` to compare ordinary overlap fallback. The older `--oit-fades` and `--oit-pair` switches still select the default. Timed benchmarks omit the marker. F12 and Photographrwr use separate cameras. GPU-built indirect retains its existing dither.
 
 The first eligible camera with OIT and proximity enabled starts preparing the standalone pipeline on Bevy’s async compute pool. The worker and render thread share one device-local `OnceLock`. An immediate overlap can initialise it or wait for the worker, so the first frame still uses the ordered path. Single-threaded builds, web and macOS keep on-demand compilation. Prewarming reserves no winner buffers.
 
