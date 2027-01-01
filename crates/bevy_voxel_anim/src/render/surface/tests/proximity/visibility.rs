@@ -49,7 +49,7 @@ fn capture(app: &mut App, cam: Entity, full: bool) -> Capture {
     Capture { samples, rgba }
 }
 
-fn compare(app: &mut App, cam: Entity, label: &str, challenge: bool) -> Capture {
+fn compare(app: &mut App, cam: Entity, label: &str, owners: usize) -> Capture {
     let high = capture(app, cam, false);
     let full = capture(app, cam, true);
     let winners = full
@@ -77,17 +77,14 @@ fn compare(app: &mut App, cam: Entity, label: &str, challenge: bool) -> Capture 
     eprintln!(
         "{label} winners={winners:?} different(owner,depth,colour)={delta:?} lost={lost} pixels={pixels}"
     );
-    assert_eq!(winners.len(), if label == "tie" { 1 } else { 2 });
-    // The historical audit may report a defect. Any candidate must match exactly.
-    if !challenge || std::env::var("RWR_GPU_CASE").as_deref() != Ok("baseline") {
-        assert_eq!((delta, pixels), ([0; 3], 0), "{label}");
-    }
+    assert_eq!(winners.len(), owners, "{label}");
+    assert_eq!(high.samples.len(), full.samples.len());
+    assert_eq!(high.rgba.len(), full.rgba.len());
+    assert_eq!((delta, pixels), ([0; 3], 0), "{label}");
     full
 }
 
-#[test]
-#[ignore = "requires supervised High 4x MSAA"]
-fn standard_visibility() {
+fn fixture(page_bytes: u64) -> (App, Entity, Handle<VoxelAnimationAsset>) {
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
     let mut app = headless_path(VoxelRenderPreferences::compacted(), |app| {
         gpu_benchmark::install(app, false);
@@ -107,7 +104,7 @@ fn standard_visibility() {
     app.world_mut()
         .resource_mut::<crate::cache::VoxelGeometryCache>()
         .pool
-        .configure_renderer(8, 8);
+        .configure_renderer(page_bytes, page_bytes);
     app.world_mut()
         .resource_mut::<VoxelRenderSettings>()
         .bypass_skinning = true;
@@ -115,6 +112,13 @@ fn standard_visibility() {
         .world_mut()
         .resource_mut::<Assets<VoxelAnimationAsset>>()
         .add(crate::plugin_tests::clips());
+    (app, cam, clips)
+}
+
+#[test]
+#[ignore = "requires supervised High 4x MSAA"]
+fn standard_visibility() {
+    let (mut app, cam, clips) = fixture(8);
     let [front, rear] = [
         LinearRgba::new(1., 0., 0., 1.),
         LinearRgba::new(0., 1., 0., 1.),
@@ -150,22 +154,45 @@ fn standard_visibility() {
     };
     set(&mut app, front, 0., 0., 0.5, 0., 0.);
     set(&mut app, rear, 0., 0., 0.5, 0., 0.);
-    compare(&mut app, cam, "tie", false);
+    compare(&mut app, cam, "tie", 1);
     set(&mut app, rear, 12.35, 0., 0.5, 0., 0.);
-    compare(&mut app, cam, "edge", false);
+    compare(&mut app, cam, "edge", 2);
     // At 30 units a world unit covers 7.73 px. A smaller rear body
     // sits in the annulus covered only by the unused Classic outline.
     set(&mut app, rear, 0.75, -5., 0.22, 0., 0.);
-    let control = compare(&mut app, cam, "narrow", false);
+    let control = compare(&mut app, cam, "narrow", 2);
     set(&mut app, front, 0., 0., 0.5, 0.7, 2.5);
-    let wide = compare(&mut app, cam, "wide", true);
+    let wide = compare(&mut app, cam, "wide", 2);
     assert!(control.samples.iter().eq(&wide.samples));
+    // At a fractional right edge, only the sample at (+1/8, +5/8)
+    // in the pixel above the centre line survives the foreground.
+    set(&mut app, rear, 0.275, -5., 0.12, 0., 0.);
+    let gap = compare(&mut app, cam, "one sample", 2);
+    assert_eq!(
+        gap.samples
+            .iter()
+            .filter(|s| s[2] & 0xff00 == 0xff00 && s[1] != 0)
+            .count(),
+        1
+    );
+    set(&mut app, rear, 0.75, -5., 0.22, 0., 0.);
     set(&mut app, front, 0., 0., 0.5, 0.7, 8.);
-    let biased = compare(&mut app, cam, "bias", false);
+    let biased = compare(&mut app, cam, "bias", 2);
     assert!(control.samples.iter().eq(&biased.samples));
+    for (near, owners) in [(30.01, 1), (29.99, 2)] {
+        let mut projection = app.world_mut().get_mut::<Projection>(cam).unwrap();
+        let Projection::Perspective(p) = &mut *projection else {
+            unreachable!()
+        };
+        p.near = near;
+        compare(&mut app, cam, "near plane", owners);
+    }
+    app.world_mut()
+        .entity_mut(cam)
+        .insert(Projection::default());
     set(&mut app, front, 0., 0., 1.88, 0.2, 2.5);
     set(&mut app, rear, 1.5, -5., 0.22, 0., 0.);
-    let bare = compare(&mut app, cam, "oversize", false);
+    let bare = compare(&mut app, cam, "oversize", 2);
     panel(
         &mut app,
         Vec3::new(0., 1., 10.),
@@ -173,7 +200,7 @@ fn standard_visibility() {
         false,
     );
     crate::render::test_support::scene::ready(&mut app, cam, |p| p[2] > 200 && p[0] < 20);
-    let wall = compare(&mut app, cam, "wall", false);
+    let wall = compare(&mut app, cam, "wall", 2);
     assert!(wall.rgba != bare.rgba);
     assert!(
         wall.rgba
@@ -188,5 +215,89 @@ fn standard_visibility() {
     }
     let status = app.world().resource::<VoxelRenderStatus>();
     assert!(status.view(cam).is_none() && !status.standard(cam));
+    supervision::boundary(&mut app, "after").unwrap();
+}
+
+// Coincident points have equal depth. The first and last jobs must survive.
+// The middle job is hidden except for its Classic outline. Leave two slots
+// out of view so the three jobs cannot be indexed by their character slots.
+#[test]
+#[ignore = "requires supervised High 4x MSAA"]
+fn visibility_layers() {
+    use crate::diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading};
+    let (mut app, cam, clips) = fixture(8192);
+    let actors = [129, 1, 33, 1, 31].map(|count| {
+        let mut m = crate::plugin_tests::arm();
+        let p = *m
+            .points
+            .iter()
+            .find(|p| p.position.as_ivec3() == IVec3::Y)
+            .unwrap();
+        m.points = vec![p; count];
+        m.point_count = count;
+        let h = app
+            .world_mut()
+            .resource_mut::<Assets<VoxelModelAsset>>()
+            .add(m);
+        spawn(&mut app, h, clips.clone(), "swing", 0.)
+    });
+    update_until(&mut app, |app| {
+        let s = app.world().resource::<VoxelRenderStatus>();
+        s.standard(cam) && s.view(cam).is_some_and(|r| r.compacted == 5)
+    });
+    supervision::admit_timing(&mut app, "layers").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    for (actor, x, z, width) in [
+        (actors[0], 0., 0., 1.0),
+        (actors[1], 100., 0., 1.0),
+        (actors[2], 0., -5., 0.22),
+        (actors[3], 100., 0., 1.0),
+        (actors[4], 3., 0., 1.0),
+    ] {
+        app.world_mut()
+            .get_mut::<Transform>(actor)
+            .unwrap()
+            .translation = Vec3::new(x, 0., z);
+        let id = child(&app, actor);
+        let mut u = app.world_mut().get_mut::<SkinnedUniforms>(id).unwrap();
+        u.point_size = width;
+        u.outline_offset = if actor == actors[2] { 0.7 } else { 0. };
+        u.outline_depth_offset = 0.;
+    }
+    for (standard, width) in [(true, 192), (false, 201), (true, 175)] {
+        let image = target(&mut app, width, 192);
+        let mut camera = app.world_mut().entity_mut(cam);
+        camera.insert(image);
+        if standard {
+            camera.insert(VoxelStandardCamera);
+        } else {
+            camera.remove::<VoxelStandardCamera>();
+        }
+        for _ in 0..6 {
+            app.update();
+        }
+        app.world_mut().resource_mut::<VisibilityDiagnostics>().mode = VisibilityMode::Counts;
+        update_until(&mut app, |app| {
+            let s = app.world().resource::<VoxelRenderStatus>();
+            s.standard(cam) == standard
+                && s.view(cam)
+                    .is_some_and(|r| r.matches_request() && r.compacted == 3)
+                && matches!(
+                    app.world().resource::<VisibilityDiagnostics>().reading,
+                    VisibilityReading::Sample { .. }
+                )
+        });
+        let mut live = app.world_mut().resource_mut::<VisibilityDiagnostics>();
+        eprintln!("standard={standard} width={width} {:?}", live.reading);
+        assert_eq!(
+            live.reading,
+            VisibilityReading::Sample {
+                submitted: 193,
+                retained: if standard { 160 } else { 193 }
+            }
+        );
+        live.mode = VisibilityMode::Off;
+        app.update();
+    }
     supervision::boundary(&mut app, "after").unwrap();
 }

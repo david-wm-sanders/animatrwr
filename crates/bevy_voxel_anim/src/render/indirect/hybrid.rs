@@ -6,7 +6,7 @@ use crate::render::{
     characters::CharacterTable,
     diagnostics::{
         VisibilityMode,
-        compaction::{self, Compaction, Job},
+        compaction::{Compaction, Job},
         live, visibility,
     },
     skinning::SkinningScratch,
@@ -20,8 +20,8 @@ use bevy::{
         camera::TemporalJitter,
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
-            BufferDescriptor, BufferUsages, CachedRenderPipelineId, ComputePipeline, PipelineCache,
-            RenderPipeline, ShaderStages, WgpuLimits, binding_types::storage_buffer_read_only,
+            BufferDescriptor, BufferUsages, CachedRenderPipelineId, PipelineCache, RenderPipeline,
+            ShaderStages, WgpuLimits, binding_types::storage_buffer_read_only,
         },
         renderer::{
             PendingCommandBuffers, RenderAdapterInfo, RenderDevice, RenderGraph,
@@ -74,14 +74,18 @@ pub(in crate::render) struct Ready {
     pub(in crate::render) commands: Buffer,
 }
 
+struct Variants {
+    standard: visibility::Kernels,
+    classic: visibility::Kernels,
+}
+
 #[derive(Resource)]
 pub(in crate::render) struct Hybrid {
     sweep: Option<visibility::VisibilitySweep>,
     pub(super) layout: BindGroupLayoutDescriptor,
-    main_scan: Option<ComputePipeline>,
     variants: [Option<(CachedRenderPipelineId, CachedRenderPipelineId)>; 3],
     live: live::Live,
-    kernels: Option<(ComputePipeline, ComputePipeline)>,
+    kernels: Option<Variants>,
     jobs: Vec<Job>,
     buffers: Option<Compaction>,
     scratch: Option<Buffer>,
@@ -117,14 +121,11 @@ impl FromWorld for Hybrid {
                     ),
                 ),
             ),
-            main_scan: supported.then(|| compaction::layer_pipeline(device, 1)),
             variants: [None; 3],
             live: default(),
-            kernels: supported.then(|| {
-                (
-                    visibility::pipeline(device, cutoff_px, count_work),
-                    compaction::pipeline(device),
-                )
+            kernels: supported.then(|| Variants {
+                standard: visibility::Kernels::new(device, cutoff_px, count_work, 1),
+                classic: visibility::Kernels::new(device, cutoff_px, count_work, 2),
             }),
             jobs: Vec::new(),
             buffers: None,
@@ -264,7 +265,7 @@ impl Hybrid {
         let device = world.resource::<RenderDevice>();
         let rows = world.resource::<CharacterTable>().row_buffer().unwrap();
         let (centres, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
-        let (visible, scan) = self.kernels.as_ref().unwrap();
+        let classic = &self.kernels.as_ref().unwrap().classic;
         let mut jobs = Vec::new();
         let (capacity, words) = plan(
             &mut jobs,
@@ -290,8 +291,8 @@ impl Hybrid {
             scratch,
             compact: &compact,
         }
-        .record(encoder, visible, &jobs, None);
-        compact.dispatch(device, encoder, scan, scratch);
+        .record(encoder, classic, &jobs, None);
+        compact.dispatch(device, encoder, &classic.scan, scratch);
         Ready {
             pipeline: pipeline.clone(),
             rows: self.bind_rows(device, world.resource(), rows, &compact.remap),
@@ -501,18 +502,17 @@ fn try_dispatch(
         words
     };
     hybrid.prepare_buffers(device, queue, capacity, words);
-    let (Some(scratch), Some(compact), Some((visible, scan))) =
+    let (Some(scratch), Some(compact), Some(variants)) =
         (&hybrid.scratch, &hybrid.buffers, &hybrid.kernels)
     else {
         return Some("resources unavailable");
     };
-    // Standard draws the body only. Keep the readback contract with the
-    // selected scan because the view may change before the copy completes.
-    let (scan, layers) = hybrid
-        .main_scan
-        .as_ref()
-        .filter(|_| standard.owns(key.view))
-        .map_or((scan, 2), |main| (main, 1));
+    // Follow actual ownership, including fallback while Standard is pending.
+    let kernels = if standard.owns(key.view) {
+        &variants.standard
+    } else {
+        &variants.classic
+    };
     let mut enc = visibility::Dispatch {
         device,
         view,
@@ -521,7 +521,7 @@ fn try_dispatch(
         scratch,
         compact,
     }
-    .record_compacted(visible, scan, &hybrid.jobs, recorder);
+    .record_compacted(kernels, &hybrid.jobs, recorder);
     #[cfg(feature = "visibility-probe")]
     if let Some(sweep) = hybrid.sweep {
         sweep.record_work(recorder, &mut enc, scratch);
@@ -529,7 +529,7 @@ fn try_dispatch(
     hybrid.live.sample(
         view,
         &groups.members,
-        layers,
+        kernels.layers,
         device,
         &mut enc,
         &compact.commands,

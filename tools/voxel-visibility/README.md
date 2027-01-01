@@ -100,7 +100,7 @@ cargo dev -- view soldier_cowboy_pink -a running --graphics medium --submission 
 cargo dev -- view soldier_cowboy_pink -a running --graphics high
 ```
 
-High selects indirect submission automatically. The CPU keeps the character order and command count. Compute retains potential contributors from both layers and writes the point remap and index counts. Hardware still decides the visible surface. The HUD counts the original scene. F12 uses its own direct camera and does not reuse the live remap.
+High selects indirect submission automatically. The CPU keeps the character order and command count. Compute tests the body footprint for Standard and writes the point remap and index counts. Only Classic also tests the outline footprint. Hardware still decides the visible surface. The HUD counts the original scene. F12 uses its own direct camera and does not reuse the live remap.
 
 Look for `Voxel compaction active` and the selected backend in the console. High supports Vulkan and DX12 with standard 4× MSAA locations, one eligible indirect view with a single pipeline and a full, unjittered perspective viewport. It accepts up to 512 character commands within device buffer and dispatch limits. The depth plane alone uses 16 bytes per pixel. Unsupported views or pending pipelines use ordinary rendering in the viewer and log the reason. At extreme zoom or near the clipping plane the GPU can retain extra points and leave clipping to hardware.
 
@@ -121,13 +121,13 @@ In interactive High, press **F7** to cycle the preview. The shortcut also appear
 | 3 | Camera depth | Near is bright and far is dark. This is logarithmic view depth including outline bias. The hardware still decides which samples appear. |
 | 4 | Off | Restore normal colours and stop readback. |
 
-The [sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) copies just the live indirect commands at most four times per second. For each member it compares the original index count with the GPU count from that frame. Six indices make one point. Both layers share that point. A zero-index command contributes only to the submitted total. The 16 px limit can retain the entire model. Use the offline ownership probe to find exact winners and overdraw.
+The [sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) copies just the live indirect commands at most four times per second. For each member it compares the original index count with the GPU count from that frame. Six indices make one point. Classic shares that point across both instances. A zero-index command contributes only to the submitted total. The 16 px limit can retain the entire model. Use the offline ownership probe to find exact winners and overdraw.
 
 Sampling is asynchronous. A pending copy prevents another request. Both numbers come from one sampled frame and stay visible while animated characters cross the edges of the view. Switching scenes, resizing or stopping at a new camera position can briefly show a waiting message. A bypass means ordinary indirect drawing without compaction, for example on an unsupported MSAA pattern. Fallback or a failed readback leaves counts unavailable. F12 and Photographrwr use ordinary colours.
 
 ## Check Standard visibility
 
-The [Standard control](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/visibility.rs) draws the same opaque members with and without the point remap. It checks all four owner, depth and colour samples before filtering and the resulting RGBA image. Use the [supervisor](../../.agent/skills/benchmark-lab-bench/SKILL.md) with the renderer library test executable and `--ignored --exact --nocapture --test-threads=1 render::surface::tests::proximity::visibility::standard_visibility`. Case `baseline` records the historical occlusion discrepancy. Use `candidate` for strict equality.
+The [Standard control](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/visibility.rs) draws the same opaque members with and without the point remap. It checks all four owner, depth and colour samples before filtering and the resulting RGBA image. Use the [supervisor](../../.agent/skills/benchmark-lab-bench/SKILL.md) with the renderer library test executable and `--ignored --exact --nocapture --test-threads=1 render::surface::tests::proximity::visibility::standard_visibility`. Use case `candidate` for strict equality. The sibling test `visibility_layers` exercises resized Standard and Classic views with live counts. The historical `baseline` exception exists only at `20c4c2e`.
 
 The Medium versus High viewer comparisons explicitly use Classic on both sides. The playing partial-grid diagnostic still uses Standard on High. Keep the two-layer redraw separate from the Standard control.
 
@@ -168,7 +168,7 @@ if ($LASTEXITCODE) { throw 'Build failed' }
     -Output target/visibility/bench-01
 ```
 
-The control uploads full-model indirect arguments. The [candidate](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) keeps the same skinning, character order, binding runs and two layers. For each frame it clears a reverse-Z depth plane and a point bitset, projects billboards twice using only 1/256 px and 4 ULPs, then writes the remap and indirect commands on the GPU. Bevy submits that work before the ordinary opaque draw. The experiment recomputes visibility even while paused.
+The control uploads full-model indirect arguments. The [candidate](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) keeps the same skinning, character order and binding runs. It examines one footprint per point for Standard and both for Classic. For each frame it clears a reverse-Z depth plane and a point bitset, projects billboards twice using only 1/256 px and 4 ULPs, then writes the remap and indirect commands on the GPU. Bevy submits that work before the ordinary opaque draw. The experiment recomputes visibility even while paused.
 
 Neither benchmark registers the comparison probe, copies images or point counts to the CPU, or waits for readback. Both report `active=compute-indirect`. Only the candidate reports `compacted_members`, the number of character commands submitted with remapped indices during measured playback and pause. This must equal `members`, including zero-index commands. It is not a surviving voxel count. The runner checks this and labels that route `compact-indirect`.
 

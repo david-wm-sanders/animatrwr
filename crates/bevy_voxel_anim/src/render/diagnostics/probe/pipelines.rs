@@ -17,8 +17,7 @@ use bevy::{
 pub(super) struct Visibility {
     pub(super) raster: ComputePipeline,
     pub(super) reduce: ComputePipeline,
-    pub(super) compact: ComputePipeline,
-    pub(super) visible: ComputePipeline,
+    pub(super) classic: super::visibility::Kernels,
 }
 
 impl Visibility {
@@ -47,10 +46,9 @@ impl Visibility {
         Self {
             raster: build("raster"),
             reduce: build("leftovers"),
-            compact: super::compaction::pipeline(device),
             // Exact bitset comparisons require the original coverage rules.
             // A lower cutoff deliberately keeps extra points in the viewer.
-            visible: super::visibility::pipeline(device, 127.0, false),
+            classic: super::visibility::Kernels::new(device, 127.0, false, 2),
         }
     }
 }

@@ -381,7 +381,7 @@ impl Replay<'_> {
                 scratch: &output.conservative,
                 compact,
             }
-            .record(enc, &self.pipelines.visibility.visible, jobs, None);
+            .record(enc, &self.pipelines.visibility.classic, jobs, None);
         }
     }
 
@@ -451,7 +451,7 @@ impl Replay<'_> {
         compact.dispatch(
             device,
             &mut enc,
-            &p.visibility.compact,
+            &p.visibility.classic.scan,
             &output.conservative,
         );
         if let Some(redraw) = &self.redraw {

@@ -1,8 +1,8 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Stage 3A approved · 3B next · High with Standard contours · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
+**Status** — Stage 3B verified · 3C next · High with Standard contours · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
 
-**Handover** — [Stage 3A](#3a--establish-current-controls) reproduced missing rear-body samples on Vulkan and DX12. Use unfiltered Standard as the correctness reference for [body-only visibility](#3b--test-only-the-body-for-standard). Keep shipping High for timing and Classic for two-layer parity. The visibility shader is unchanged.
+**Handover** — [Stage 3B](#3b--test-only-the-body-for-standard) restored the eight missing rear-body samples on Vulkan and DX12. [Qualify the candidate in 3C](#3c--qualify-and-review) against the unfiltered Standard reference and compare timings with `20c4c2e`. Keep Classic for two-layer parity. Adoption remains open.
 
 Can High skip tests for the Classic outline without losing a single visible body sample? Measure the whole frame, including the resulting change in hardware overdraw. A smaller visibility workload alone does not establish a win.
 
@@ -12,7 +12,7 @@ Can High skip tests for the Classic outline without losing a single visible body
 | --- | --- | --- |
 | 1 | [Measure the work](#stage-1--measure-the-work) | Historical two-layer results · Remaining checks assigned below |
 | 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Checkpoint A if resumed |
-| 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) next · [3C review](#3c--qualify-and-review) |
+| 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) verified · [3C review](#3c--qualify-and-review) next |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Conditional on sample cost · B |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
 | 6 | [Reduce competing atomic writes](#stage-6--reduce-competing-atomic-writes) | Proposed · C |
@@ -39,12 +39,12 @@ In the closer view, visibility alone took longer than the entire unfiltered opaq
 
 ## Current pipeline and comparison rules
 
-### What ships at `6fe16e1`
+### Baseline at `6fe16e1` and the 3B candidate
 
 ```mermaid
 flowchart LR
-    J[Opaque jobs and posed centres] --> D[Clear and build depth for both footprints]
-    D --> M[Test both footprints and OR survivor bits]
+    J[Opaque jobs and posed centres] --> D[Clear and build depth for drawn footprints]
+    D --> M[Test the same footprints and OR survivor bits]
     M --> S[Scan in point order]
     S -->|Standard| H[One hardware body instance]
     S -->|Classic| C[Body and biased outline instances]
@@ -56,7 +56,7 @@ flowchart LR
 ```
 
 - **The draw changed first.** [High selects Standard](../../src/plugins/viewer/camera.rs). [Hybrid dispatch](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) uses `standard.owns(key.view)` to select a [one-instance scan](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl). [Standard composition](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) draws body owners and depth after Bevy’s opaque pass. Screen-space contours and glow need those samples. Turning outlines off does not select Classic.
-- **Visibility still does the old work.** [Dispatch::record](../../crates/bevy_voxel_anim/src/render/diagnostics/visibility.rs) launches two rows per job for depth and again for the mask. [The shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) decodes job and layer from Y. Each row projects a different [width and depth bias](../../crates/bevy_voxel_anim/src/render/diagnostics/projection.wgsl). Either can write depth or keep the point. An oversized outline can retain a point whose body is below 16 px. More importantly, an outline that is never drawn could hide a real body sample. **Test for this risk before assuming the existing High output is correct.**
+- **Match visibility to the draw.** At `6fe16e1` both rows could retain points and write depth even on Standard. Stage 3A confirmed missing body samples. In 3B [Dispatch::record](../../crates/bevy_voxel_anim/src/render/diagnostics/visibility.rs) launches one row for Standard and two for Classic in both passes. [The shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) uses the matching layer count to decode the job and select its [width and depth bias](../../crates/bevy_voxel_anim/src/render/diagnostics/projection.wgsl).
 - **Scope.** High uses CPU-counted indirect runs with GPU point compaction. The plugin can still compact Classic draws. Ultra rasterises in compute and bypasses this kernel. GPU-counted indirect culls characters separately. Direct captures, F12 and Photographrwr do not need this optimisation. Keep their independent camera behaviour.
 - **Fade membership.** Hidden actors contribute nothing. Partial actors use private draws outside the opaque list. High can compact the remaining opaque actors, including while multiple surfaces use [ordered composition](archive/plan_00047_multiple_fading_characters.md#6d--adoption-benchmarks). Keep [automatic reach and explicit overrides](plan_00041_smooth_gpu_indirect_and_model_fades.md#stage-4-verification-on-the-merged-viewer) separate from the pixel cutoff.
 
@@ -66,7 +66,7 @@ flowchart LR
 | --- | --- |
 | Unfiltered Standard on identical posed data | Correctness reference. Replay every opaque body in production draw order through the same owner, depth, contour and presentation stages. |
 | Shipping High at 16 px | Performance baseline. Check against the reference independently of the candidate. |
-| High with body-only visibility | Proposed change to both depth and mask. Keep the one-instance draw and all later stages fixed. |
+| High with body-only visibility | 3B candidate for both depth and mask. Keep the one-instance draw and all later stages fixed. |
 | Compact and unfiltered Classic | Protect both instances, biased depth and outline-only winners. Medium indirect provides a Classic cost reference. Its final colours need not match Standard. |
 
 Compare within each backend. Keep pose, clip time, camera, target format, 4× sample positions, viewport, ordering and settings fixed. Report missing winners separately from extra retained points. A retained point can still be occluded. The F7 count is not a count of visible samples.
@@ -223,9 +223,32 @@ The largest median GPU sum on the 22-stop cowboy route was at distance 90 for 80
 
 ### 3B — Test only the body for Standard
 
-- [ ] Select the visibility variant with the same per-view ownership check as the scan. For Standard use one row per job in **both** passes, map Y directly to the job and select layer zero. Halving dispatch height alone would skip jobs. Keep two rows and the original decoding for Classic and its probe. Keep the current dispatch admission limits for the comparison. Preserve the job layout, scratch offsets, slot × 2 instance base, command order and asynchronous F7 layer validation.
-- [ ] Retain the 16 px per-axis limit, 127 px arithmetic guard, inset depth, expanded mask, four-ULP tolerance and uncertain-point retention. Oversized bodies survive without occluding others. Never use the omitted outline as an occluder. Keep clears, scan implementation and pipeline scheduling unchanged for this comparison.
-- [ ] Test first and last jobs, odd counts, empty commands, sparse slots, word and workgroup boundaries, equal depths and one-sample gaps. Include fractional edges, near-plane crossings, resize and switching between Standard and Classic views. Verify zero Standard outline visits in counter mode. Do not expect half the runtime or a strictly smaller remap.
+- [x] Select the visibility variant with the same per-view ownership check as the scan. For Standard use one row per job in **both** passes, map Y directly to the job and select layer zero. Halving dispatch height alone would skip jobs. Keep two rows and the original decoding for Classic and its probe. Keep the current dispatch admission limits for the comparison. Preserve the job layout, scratch offsets, slot × 2 instance base, command order and asynchronous F7 layer validation.
+- [x] Retain the 16 px per-axis limit, 127 px arithmetic guard, inset depth, expanded mask, four-ULP tolerance and uncertain-point retention. Oversized bodies survive without occluding others. Never use the omitted outline as an occluder. Keep clears, scan implementation and pipeline scheduling unchanged for this comparison.
+- [x] Test first and last jobs, odd counts, empty commands, sparse slots, word and workgroup boundaries, equal depths and one-sample gaps. Include fractional edges, near-plane crossings, resize and switching between Standard and Classic views. Verify zero Standard outline visits in counter mode. Do not expect half the runtime or a strictly smaller remap.
+
+#### 3B results · `20c4c2e` plus body-only visibility
+
+The [selected kernels](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) pass the same layer count to visibility, compaction and F7. The shader divides dispatch Y by that count to select a job and uses the remainder for the layer. Standard only visits the body. Classic still visits both layers, including its offline replay.
+
+**Exact comparisons.** Both backends matched all four owner, depth and colour samples per pixel and resolved RGBA in all ten cases. The wide outline went from eight missing samples and 12 changed pixels to zero. The [strict test](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/visibility.rs) also preserves the sole surviving rear sample at a fractional edge, moves the near plane through the foreground and repeats the tie, viewport edge, width, bias, oversize, wall and removal checks. The historical exception is gone.
+
+**Switching layers.** The `visibility_layers` test starts with five slots and moves two actors outside the frustum. The first and last jobs retain all 129 and 31 coincident points respectively. The middle 33-point job is completely hidden except for its Classic outline. Resizing from 192 to 201 to 175 px wide while switching Standard → Classic → Standard produced F7 totals of 160 → 193 → 160 retained out of 193 submitted on both backends. This exercises the empty middle command, sparse slots and both sides of the 32-point word and 128-thread dispatch boundaries.
+
+**Counters.** The 3A fixture hash, submitted totals, adapter and driver matched. On both APIs, all 22 cowboy stops and two grid stops at each resolution had zero `pixels_outline`, `skip_outline` and `early_outline`. All eight samples at each stop agreed. The backends returned identical counts. Visits count sample-loop iterations, including coverage rejects.
+
+| Paused grid | Depth visits, millions | Mask visits, millions | Points retained |
+| --- | ---: | ---: | ---: |
+| 800 × 600 full | 10.66 → 4.89 | 10.68 → 4.82 | 53,684 → 49,876 |
+| 800 × 600 partial | 18.07 → 7.72 | 16.58 → 6.51 | 90,005 → 91,602 |
+| 1920 × 1080 full | 17.47 → 7.73 | 16.88 → 7.12 | 112,252 → 109,695 |
+| 1920 × 1080 partial | 51.18 → 21.07 | 44.81 → 16.53 | 125,596 → 130,055 |
+
+In the 1080p partial grid the two passes visited 60.8% fewer samples but sent 4,459 more points to hardware. Removing an outline can remove a reason to retain a point or a reason to occlude it. These counters cannot distinguish the two per point or predict frame time. Measure that trade-off in 3C.
+
+**Reproduction.** Repeat the 3A release commands with `--mode counts --samples 8` at 16 px, keeping the original route and four backend/size combinations. Compare each stop to the 3A counter CSV with the same ordered TSV. Local outputs are under `target/voxel-visibility/20c4c2e/body/`. Rebuild the library tests and run both [supervised controls](../../tools/voxel-visibility/README.md#check-standard-visibility) with `--case candidate`.
+
+All four counter processes and the four final GPU checks (`strict-final/` and `switch-final/`) passed both supervisor boundaries and recovery. Seven focused hybrid and live diagnostics tests, nine Python sweep tests, workspace formatting and strict renderer Clippy with and without `visibility-probe` passed. Interactive review, the wider Classic redraw comparison and matched timing runs remain for 3C.
 
 ### 3C — Qualify and review
 
@@ -292,6 +315,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 | A · Reuse and bypass | [Original sweep](#controlled-camera-sweep) | Deferred. Retain 16 px. |
 | Stage 3 scope | Source review at `6fe16e1` | Establish an unfiltered Standard control before removing Classic footprint tests from High. No adoption decision. |
 | 3A · Reference and baseline | `6fe16e1` plus instrumentation · 20 supervised processes · both APIs lost the same eight samples | Approved · Use unfiltered Standard as the reference. Match visibility layers to the actual draw in 3B. |
+| 3B · Body-only candidate | `20c4c2e` plus change · Vulkan and DX12 exact sample parity · zero outline work across 96 stops | Keep for 3C qualification. Frame cost remains unmeasured. |
 | 3C · Body-only visibility | | |
 | B · Interior coverage | | |
 | C · Depth and contention | | |
