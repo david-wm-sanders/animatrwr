@@ -29,7 +29,12 @@ pub(super) fn layout() -> BindGroupLayoutDescriptor {
     )
 }
 
-type Sources = (AssetId<ShaderBuffer>, AssetId<ShaderBuffer>);
+/// Group 3 always requires both pages for this layout, including pose slot zero.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Voxel8Matrix17Sources {
+    points: AssetId<ShaderBuffer>,
+    poses: AssetId<ShaderBuffer>,
+}
 type Buffers = (BufferId, BufferId);
 
 struct Prepared {
@@ -42,7 +47,7 @@ struct Prepared {
 #[derive(Resource, Default)]
 pub struct VoxelBindGroups {
     // Retain groups for temporarily hidden pairs, but only build for visible draws.
-    requested: HashMap<Sources, bool>,
+    requested: HashMap<Voxel8Matrix17Sources, bool>,
     groups: HashMap<Buffers, Prepared>,
     created: u64,
 }
@@ -71,7 +76,10 @@ impl VoxelBindGroups {
     pub(super) fn request(&mut self, draw: &BillboardBuffers, visible: bool) {
         *self
             .requested
-            .entry((draw.points.id(), draw.poses.id()))
+            .entry(Voxel8Matrix17Sources {
+                points: draw.points.id(),
+                poses: draw.poses.id(),
+            })
             .or_default() |= visible;
     }
 
@@ -85,8 +93,10 @@ impl VoxelBindGroups {
         device: &RenderDevice,
         layout: &bevy::render::render_resource::BindGroupLayout,
     ) {
-        for ((page, table), visible) in self.requested.drain() {
-            let (Some(points), Some(poses)) = (assets.get(page), assets.get(table)) else {
+        for (sources, visible) in self.requested.drain() {
+            let (Some(points), Some(poses)) =
+                (assets.get(sources.points), assets.get(sources.poses))
+            else {
                 continue;
             };
             let (points, poses) = (&points.buffer, &poses.buffer);

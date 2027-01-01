@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3B.2 verified · 3B.3 next
+**Status** — 3B.3 verified · 3B.4 next
 
-**Handover** — [3B.2](#3b2--adapt-rwr-extraction) routes live and frozen RWR draws through borrowed inputs. Next, [3B.3](#3b3--retain-geometry-and-optional-poses) should separate resource retention from the mandatory animated buffer pair. Keep static rendering for 3C. Stop at Review 3B after 3B.5.
+**Handover** — [3B.3](#3b3--retain-geometry-and-optional-poses) separates retained resources from borrowed inputs. Next, [3B.4](#3b4--test-validation-and-lifetimes) extends validation and lifetime coverage through reload and frozen capture. Keep static rendering for 3C. Stop at Review 3B after 3B.5.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -20,7 +20,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
 | 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
-| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | 3B.3 next · Review after 3B.5 |
+| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | 3B.4 next · Review after 3B.5 |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Pending |
 | 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
@@ -599,8 +599,12 @@ The [extraction tests](../../crates/bevy_voxel_anim/src/render/extract/tests.rs)
 
 #### 3B.3 — Retain geometry and optional poses
 
-- [ ] Separate borrowed inputs from resources retained by the render world. Keep strong ownership of the exact [point allocation](../../crates/bevy_voxel_anim/src/point_pool.rs) and any selected pose page through the last consuming frame, including reload and capture readback.
-- [ ] Preserve binding reuse for current page pairs. Track layout and binding requirements during preparation. Route unsupported combinations through existing per-view fallback or explicit failure. Avoid dummy pose buffers.
+- [x] Separate borrowed inputs from resources retained by the render world. Keep strong ownership of the exact [point allocation](../../crates/bevy_voxel_anim/src/point_pool.rs) and any selected pose page through the last consuming frame, including reload and capture readback.
+- [x] Preserve binding reuse for current page pairs. Track layout and binding requirements during preparation. Route unsupported combinations through existing per-view fallback or explicit failure. Avoid dummy pose buffers.
+
+**3B.3 results · working tree over `9cf0a89`.** [RetainedCloud](../../crates/bevy_voxel_anim/src/render/input.rs) pins the allocation alone for static inputs or moves the animated pair into the existing public `BillboardBuffers` component. The animated conversion rejects static inputs explicitly. [Preparation](../../crates/bevy_voxel_anim/src/render/bindings.rs) names the Voxel8/Matrix17 page requirements and reuses groups by resident GPU buffer IDs. [Frozen captures](../../crates/bevy_voxel_anim/src/snapshot.rs) still own their allocation and independent pose page. The new test dropped the source, released both consumers in turn and observed offset reuse with a new revision only after the final release.
+
+`cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --lib --tests -- -D warnings` and `cargo test --locked -p bevy_voxel_anim --lib` passed (307 passed, 148 ignored). Reran `gpu_bindings_follow_live_pairs_across_culling_and_device_replacement` separately with `--ignored --test-threads=1` and it passed. Full image comparisons remain in 3B.5.
 
 #### 3B.4 — Test validation and lifetimes
 

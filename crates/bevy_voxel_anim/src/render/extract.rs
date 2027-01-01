@@ -44,7 +44,8 @@ pub(super) fn extract_billboards(
             && let Ok(slot) = u16::try_from(tag.value)
             && let Some(appearance) = appearance
             && draw.point_count == buffers.points.point_count()
-            && let Some(instance) = (CloudInput {
+        {
+            let input = CloudInput {
                 points: &buffers.points,
                 deformation: CloudDeformation::Matrix17 {
                     page: &buffers.poses,
@@ -52,15 +53,23 @@ pub(super) fn extract_billboards(
                 },
                 world_from_local: world,
                 appearance: &appearance,
-            })
-            .gpu_row(&assets)
-        {
-            // Reserve a single row across all views, even when temporarily culled.
-            table.request(entity, instance);
-            groups.request(buffers, visible.get());
-            if visible.get() {
-                values.push((entity, buffers.clone()));
-                continue;
+            };
+            if let Some(instance) = input.gpu_row(&assets) {
+                if visible.get() {
+                    match BillboardBuffers::try_from(input.retain()) {
+                        Ok(draw) => {
+                            table.request(entity, instance);
+                            groups.request(&draw, true);
+                            values.push((entity, draw));
+                            continue;
+                        }
+                        Err(error) => error_once!("{error}"),
+                    }
+                } else {
+                    // Keep the row and any existing group without pinning a culled draw.
+                    table.request(entity, instance);
+                    groups.request(buffers, false);
+                }
             }
         }
         commands.entity(entity).remove::<BillboardBuffers>();

@@ -2,7 +2,7 @@
 //! entity and keeps the main-world identity for stable per-view ordering.
 //! Bevy already supplies visibility from the child's padded `Aabb`. Frozen
 //! captures can opt out of frustum culling and have no such component.
-use super::GpuCloudInstance;
+use super::{BillboardBuffers, GpuCloudInstance};
 use crate::{PointAllocation, SkinnedUniforms};
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 
@@ -17,8 +17,13 @@ pub(super) struct CloudInput<'a> {
 }
 
 pub(super) enum CloudDeformation<'a> {
-    // Only the fixture has a static source until the renderer supports unposed draws.
-    #[cfg(test)]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Only fixtures supply static clouds until Stage 3C"
+        )
+    )]
     Static,
     Matrix17 {
         page: &'a Handle<ShaderBuffer>,
@@ -26,12 +31,46 @@ pub(super) enum CloudDeformation<'a> {
     },
 }
 
+/// Own the range itself. A page handle alone would allow the pool to reuse
+/// its offset while an extracted draw still reads the previous contents.
+pub(super) enum RetainedCloud {
+    Static(PointAllocation),
+    Matrix17(BillboardBuffers),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("The animated billboard pipeline cannot bind a static cloud of {0} points")]
+pub(super) struct UnsupportedStaticCloud(usize);
+
+impl TryFrom<RetainedCloud> for BillboardBuffers {
+    type Error = UnsupportedStaticCloud;
+
+    fn try_from(cloud: RetainedCloud) -> Result<Self, Self::Error> {
+        match cloud {
+            RetainedCloud::Matrix17(buffers) => Ok(buffers),
+            RetainedCloud::Static(points) => Err(UnsupportedStaticCloud(points.point_count())),
+        }
+    }
+}
+
 impl CloudInput<'_> {
+    /// Keep only the resources selected by this draw. The local pose slot
+    /// and appearance are already encoded in the instance row.
+    pub fn retain(&self) -> RetainedCloud {
+        let points = self.points.clone();
+        match self.deformation {
+            CloudDeformation::Static => RetainedCloud::Static(points),
+            CloudDeformation::Matrix17 { page, .. } => RetainedCloud::Matrix17(BillboardBuffers {
+                points,
+                poses: page.clone(),
+            }),
+        }
+    }
+
     /// Only the local slot goes into the row. The batch must still select
     /// the matching shader and page, even when the slot bits are all zero.
     pub fn gpu_row(&self, pages: &Assets<ShaderBuffer>) -> Option<GpuCloudInstance> {
         let slot = match self.deformation {
-            #[cfg(test)]
             CloudDeformation::Static => 0,
             CloudDeformation::Matrix17 { page, slot } => {
                 let poses = pages.get(page)?.cast_slice::<crate::poses::Pose>()?;
@@ -108,5 +147,51 @@ mod tests {
         pages.remove(page.id());
         assert!(animated.gpu_row(&pages).is_none());
         assert!(fixed.gpu_row(&pages).is_some());
+        assert!(matches!(
+            BillboardBuffers::try_from(fixed.retain()),
+            Err(UnsupportedStaticCloud(2))
+        ));
+    }
+
+    #[test]
+    fn retained_draws_pin_the_range_until_the_last_consumer_releases_it() {
+        let mut pool = PointPool::default();
+        let mut pages = Assets::default();
+        let points = pool.allocate(&[point(0)], &mut pages).unwrap();
+        let original = (points.id(), points.point_offset(), points.revision());
+        let page = pages.add(ShaderBuffer::from(vec![
+            [Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES],
+        ]));
+        let pose_id = page.id();
+        let input = CloudInput {
+            points: &points,
+            deformation: CloudDeformation::Matrix17 {
+                page: &page,
+                slot: 0,
+            },
+            world_from_local: &GlobalTransform::IDENTITY,
+            appearance: &SkinnedUniforms::default(),
+        };
+        let draw = BillboardBuffers::try_from(input.retain()).unwrap();
+        let fixed = CloudInput {
+            deformation: CloudDeformation::Static,
+            ..input
+        }
+        .retain();
+        drop(points);
+        drop(page);
+        assert_eq!(draw.poses.id(), pose_id);
+        assert!(draw.poses.is_strong());
+        assert_eq!(draw.points.revision(), original.2);
+        let other = pool.allocate(&[point(1)], &mut pages).unwrap();
+        assert_ne!(other.point_offset(), original.1);
+        drop(draw);
+        let next = pool.allocate(&[point(2)], &mut pages).unwrap();
+        assert_ne!(next.point_offset(), original.1);
+        drop(fixed);
+        let replacement = pool.allocate(&[point(3)], &mut pages).unwrap();
+        assert_eq!(replacement.id(), original.0);
+        assert_eq!(replacement.point_offset(), original.1);
+        assert_ne!(replacement.revision(), original.2);
     }
 }
