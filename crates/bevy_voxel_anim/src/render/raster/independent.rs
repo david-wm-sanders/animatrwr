@@ -3,8 +3,7 @@
 //! builds the jobs, skins, projects and composites the ordinary opaque batch.
 use super::registry::{CloudLayout, LayoutId, MatrixPose, Registry};
 use super::{
-    BillboardDraw, GpuCloudInstance, Inputs, Issue, Partition, Views, layout::Pages,
-    pipelines::Slot,
+    BillboardDraw, GpuCloudInstance, Inputs, Issue, Subject, Views, groups::Source, pipelines::Slot,
 };
 use crate::point_buffer::VoxelPoint8;
 use crate::{
@@ -24,7 +23,6 @@ use bevy::{
         render_resource::{Buffer, BufferDescriptor, BufferUsages},
         renderer::{RenderDevice, RenderQueue},
         storage::ShaderBuffer,
-        view::RenderVisibleEntities,
     },
 };
 
@@ -120,23 +118,17 @@ pub(super) struct Arms {
 }
 
 impl Arms {
-    pub(super) fn batch<'a>(
+    pub(super) fn subject<'a>(
         &'a self,
         inputs: &'a Inputs,
-        visible: &RenderVisibleEntities,
-    ) -> Result<(Pages<&'a Buffer>, Partition), Issue> {
-        let members = &visible
-            .get::<BillboardDraw>()
+        main: Entity,
+    ) -> Result<Subject<'a>, Issue> {
+        let row = self
+            .actors
+            .iter()
+            .find(|a| a.0 == main)
             .ok_or(Issue::Subject)?
-            .entities_cpu_culling;
-        if members.len() != ACTORS
-            || !self
-                .actors
-                .iter()
-                .all(|(id, _)| members.iter().any(|(_, main)| main.id() == *id))
-        {
-            return Err(Issue::Subject);
-        }
+            .1;
         inputs
             .uploads
             .ready_page(&self.points, &inputs.pages)
@@ -146,15 +138,14 @@ impl Arms {
             .get(self.points.id())
             .ok_or(Issue::Pending)?
             .buffer;
-        let batch = Partition {
-            source: self.source,
-            rows: self.actors.iter().map(|(_, row)| *row).collect(),
-            counts: vec![u32::try_from(self.points.point_count()).unwrap(); ACTORS],
-            selection: default(),
-            private: vec![],
-            hidden: 0,
-        };
-        Ok(([points, &self.poses].into(), batch))
+        Ok(Subject {
+            source: Source {
+                id: self.source,
+                pages: [points, &self.poses].into(),
+            },
+            row,
+            count: u32::try_from(self.points.point_count()).unwrap(),
+        })
     }
 }
 
@@ -223,7 +214,11 @@ fn check<const N: usize>(
         0,
         (ACTORS * points.len() * 16) as u64,
     );
-    for (actor, chunk) in data.chunks_exact(points.len() * 16).enumerate() {
+    // GPU centre ranges follow stable owner rank. Pose rows still use spawn order.
+    let actors = &render.resource::<Arms>().actors;
+    let mut order = [0, 1, 2, 3];
+    order.sort_unstable_by_key(|&i| actors[i].0);
+    for (actor, chunk) in order.into_iter().zip(data.chunks_exact(points.len() * 16)) {
         let matrices = page.rows[actor].unwrap();
         for (p, bytes) in points.iter().zip(chunk.as_chunks::<16>().0) {
             let got: Vec4 = bytemuck::pod_read_unaligned(bytes);

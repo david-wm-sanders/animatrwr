@@ -2,7 +2,7 @@
 //! tile layout. The compositor either draws it directly or merges it with
 //! participating meshes, never both. No extra pass for a solitary fade.
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use super::{BillboardDraw, Issue, Requests, Views, check_camera, layout};
 use crate::render::surface;
 use bevy::{
@@ -321,7 +321,7 @@ pub(super) fn prepare(
                             .states
                             .values()
                             .flat_map(|l| &l.passes)
-                            .map(|p| p.reservation),
+                            .flat_map(super::pass::CameraPass::reservations),
                         requests.budget,
                     )?;
                     requests.budget.saturating_sub(used)

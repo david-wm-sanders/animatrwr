@@ -64,11 +64,16 @@ pub fn inspect(app: &App, label: &str) -> Inventory {
         for (i, pass) in layers.passes.iter().enumerate() {
             assert!(views.owns(id));
             let r = pass.reservation;
-            let pages = [Slot::Points, Slot::Poses].map(|slot| {
-                let page = &pass.buffers[&slot];
-                inputs.insert(page.id(), page.size());
-                page.id()
-            });
+            for page in pass.reservations().map(|r| r.inputs) {
+                inputs.insert(page.points.0, page.points.1);
+                if let Some((id, bytes)) = page.poses {
+                    inputs.insert(id, bytes);
+                }
+            }
+            let pages = [
+                r.inputs.points.0,
+                r.inputs.poses.unwrap_or(r.inputs.points).0,
+            ];
             let output = pass.buffers[&Slot::Output].id();
             let owner = i == 0;
             if owner {
@@ -112,7 +117,7 @@ pub fn inspect(app: &App, label: &str) -> Inventory {
             .states
             .values()
             .flat_map(|l| &l.passes)
-            .map(|s| s.reservation),
+            .flat_map(super::pass::CameraPass::reservations),
         u64::MAX,
     )
     .unwrap();

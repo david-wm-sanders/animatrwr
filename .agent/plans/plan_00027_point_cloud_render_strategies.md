@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3E approved · 3F ready for review
+**Status** — 3F approved · 3G ready for review
 
-**Handover** — [3F](#3f--separate-decoding-and-deformation) matched 38 reference images across Vulkan and DX12. Review the explicit WESL entry points before [3G](#3g--render-mixed-layouts) combines layouts in one view. Registration remains private.
+**Handover** — [3G](#3g--render-mixed-layouts) combined three layouts in one Ultra view. Mixed and homogeneous controls matched on both APIs, including moving depth crossings and four fades. Review the grouped producer path before [3H](#3h--separate-appearance-from-geometry). Registration remains private.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -23,8 +23,9 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | Approved |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Both verified |
 | 3E | [Registration](#3e--register-typed-layouts) · [1 Contracts](#3e1--define-format-contracts) · [2 Registry](#3e2--register-layouts) · [3 Handles](#3e3--validate-typed-handles) · [4 Ultra](#3e4--select-ultra-pipelines) · [5 Parity](#3e5--verify-parity) · [6 Review](#3e6--review-the-boundary) | Approved |
-| 3F | [WESL](#3f--separate-decoding-and-deformation) | Ready for review |
-| 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
+| 3F | [WESL](#3f--separate-decoding-and-deformation) | Approved |
+| 3G | [Mixed layouts](#3g--render-mixed-layouts) | Ready for review |
+| 3H–I | [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
 | 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
@@ -535,7 +536,7 @@ The approved work has three objectives.
 | --- | --- | --- |
 | Point data | Immutable page, range, layout and optional chunk origin | [VoxelPoint8](../../crates/bevy_voxel_anim/src/shaders/formats/voxel8.wesl) packs three −256…255 coordinates, five bone bits and linear RGBA8. A chunk origin extends world reach while retaining integer precision within a chunk. Fractional local positions need a scale or a different decoder. |
 | Animation | Optional pose page, layout and slot per instance | [Pose](../../crates/bevy_voxel_anim/src/poses.rs) uses 17 matrices. A separate 32-matrix stride fits the same five-bit indices. A 64-bone layout needs wider addressing. A static cloud should omit pose storage and skinning. |
-| Instance | Stable identity for depth ties, transform, conservative bounds, appearance and point range | [Partitioning](../../crates/bevy_voxel_anim/src/render/raster.rs) consumes billboard entities, character rows, fully opaque source points and one shared point/pose page pair. It validates slots against the concrete pose stride. |
+| Instance | Stable identity for depth ties, transform, conservative bounds, appearance and point range | [Partitioning](../../crates/bevy_voxel_anim/src/render/raster.rs) consumes billboard entities, cloud instance rows, opaque source points and layout-specific page groups. It validates slots against the concrete pose stride. |
 | View | Projection, viewport, sample count, depth input, effects and shared budget | Preserve all-or-nothing camera ownership, per-view fallback and replacement accounting. Partial actors have independent passes with ordered composition on eligible cameras. |
 | Output | Composed colour, depth and completion report for that camera and frame | [Presentation](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) runs inside Bevy. Keep winner textures and scratch private. Expose intermediate textures only when another consumer needs them. |
 
@@ -568,7 +569,7 @@ The [slot guide](../../crates/bevy_voxel_anim/docs/render-architecture.md#which-
 | [Playback](../../crates/bevy_voxel_anim/src/components.rs), [bounds](../../crates/bevy_voxel_anim/src/bounds.rs) and [culling](../../crates/bevy_voxel_anim/src/animation/culling.rs) | Bone and skin arrays, per-bone boxes and conservative offsets assume the same capacity. | Require conservative bounds from the fixture. Plan 20 must extend all three before admitting larger RWR rigs. |
 | [Packing](../../crates/bevy_voxel_anim/src/point_buffer.rs) and [colour](../../crates/bevy_voxel_anim/src/shaders/common/colour.wesl) | Five bits encode indices 0–31. The palette has explicit colours for 0–15 and defaults to white. F7’s modulo 17 is a colour cycle. | Validate actual rig length before packing. Use distinct transforms to check bones 16, 17 and 31. Decide extended debug colours separately. |
 | [Pose upload](../../crates/bevy_voxel_anim/src/poses.rs) and [capture](../../crates/bevy_voxel_anim/src/snapshot.rs) | `MeshTag` carries the local pose slot. A snapshot reads one typed row and rebinds it at slot zero. | Retain the page and stride through capture. Make the pose input optional for static geometry. |
-| [Bindings](../../crates/bevy_voxel_anim/src/render/bindings.rs), [draw](../../crates/bevy_voxel_anim/src/render/draw.rs) and [Ultra admission](../../crates/bevy_voxel_anim/src/render/raster.rs) | Range checks use the 1,088-byte Rust pose. Ultra expects a shared page pair. Both vertex and compute skinning index arrays of 17 matrices. | Match the bound page to its shader stride and range checks. Test slot one in both tables. The 16-bit pose slot, palette flag at bit 16 and bias shift of 17 stay unchanged. |
+| [Bindings](../../crates/bevy_voxel_anim/src/render/bindings.rs), [draw](../../crates/bevy_voxel_anim/src/render/draw.rs) and [Ultra admission](../../crates/bevy_voxel_anim/src/render/raster.rs) | Range checks use the 1,088-byte Rust pose. At 3A Ultra expected a shared page pair. See 3G for the grouped path. Both vertex and compute skinning index arrays of 17 matrices. | Match the bound page to its shader stride and range checks. Test slot one in both tables. The 16-bit pose slot, palette flag at bit 16 and bias shift of 17 stay unchanged. |
 
 #### 3A verification · working tree over `5f3653e`
 
@@ -883,7 +884,7 @@ These single startup observations include Bevy updates, shader processing, drive
 
 ### 3G — Render mixed layouts
 
-**Approved approach A + C** — Group decoding, optional skinning and projection by compatible layout and bound pages. Write disjoint ranges of one candidate buffer for the opaque pass. Keep [projected candidates](../../crates/bevy_voxel_anim/src/shaders/raster/compact.wesl) internal so formats can evolve independently of tiling and composition.
+**Approved approach A + C** — Group decoding, optional skinning and projection by compatible layout and bound pages. Write disjoint ranges of one candidate buffer for the opaque pass. Keep [projected candidates](../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl) internal so formats can evolve independently of tiling and composition.
 
 ```mermaid
 flowchart TD
@@ -900,11 +901,38 @@ flowchart TD
     J --> K[Ordered composition against scene depth]
 ```
 
-- [ ] Replace the [single page-pair assumption](../../crates/bevy_voxel_anim/src/render/raster.rs) experimentally. Assign ranks in stable owner and local point order **before** grouping. Verify that grouping by layout, buffer or upload order cannot change exact-depth ties. Preserve the single-layout fast path.
-- [ ] Define candidate coverage, depth, colour, owner lookup and invalid records. Ensure downstream shading, selection and overflow recovery can resolve a winner without assuming the original packed decoder. Exercise Regional 64, fixed and adaptive capacity, forced overflow and whole-view fallback.
-- [ ] Combine compatible opaque work through shared tile lists and depth competition. For fading clouds retain one nearest surface per instance and sample. Apply opacity once and order all contributions across layouts in the same compositor. An opaque winner alone cannot recover a second transparent surface. Keep existing private passes where necessary.
-- [ ] Cross static and moving clouds in front of a wall. Include overlapping 17- and 32-matrix actors, equal depths, reversed registration and draw order, opaque-only, one fade, several fades, all fading and selected owners. Compare sample ownership, depth and composited pixels to a reference with known order. Exercise partial coverage, camera movement and replacement of a page mid-capture.
-- [ ] Record dispatches, candidate bytes, private scratch and frame time against homogeneous scenes of equal size. Compare separate complete passes only as a control. Defer widening every source point or branching per point on its layout.
+- [x] Replace the [single page-pair assumption](../../crates/bevy_voxel_anim/src/render/raster.rs) experimentally. Assign ranks in stable owner and local point order **before** grouping. Verify that grouping by layout, buffer or upload order cannot change exact-depth ties. Preserve the single-layout fast path.
+- [x] Define candidate coverage, depth, colour, owner lookup and invalid records. Ensure downstream shading, selection and overflow recovery can resolve a winner without assuming the original packed decoder. Exercise Regional 64, fixed and adaptive capacity, forced overflow and whole-view fallback.
+- [x] Combine compatible opaque work through shared tile lists and depth competition. For fading clouds retain one nearest surface per instance and sample. Apply opacity once and order all contributions across layouts in the same compositor. An opaque winner alone cannot recover a second transparent surface. Keep existing private passes where necessary.
+- [x] Cross static and moving clouds in front of a wall. Include overlapping 17- and 32-matrix actors, equal depths, reversed registration and draw order, opaque-only, one fade, several fades, all fading and selected owners. Compare sample ownership, depth and composited pixels to a reference with known order. Exercise partial coverage, camera movement and replacement of a page mid-capture.
+- [x] Record dispatches, candidate bytes, private scratch and frame time against homogeneous scenes of equal size. Compare separate complete passes only as a control. Defer widening every source point or branching per point on its layout.
+
+#### 3G results · based on `12cc7ef`
+
+**Grouping.** The camera sorts by main entity, then assigns each opaque draw a range in local point order. Only its skinning jobs and projection ranges move into groups keyed by layout ID, point buffer and optional pose buffer. Exact binding lengths exclude alignment gaps. One page pair bypasses grouping. Each additional page enters the view budget, including old pages retained during replacement. Private passes reuse screen planes across page changes.
+
+**Candidate contract.** A rank addresses a 24-byte record with half-open XY bounds in 1/256 px units, reverse-Z depth bits and linear RGBA8. Empty rectangles cover no samples, irrespective of colour. An 8-byte parallel entry identifies the draw and resolved colour. All groups finish projection before the common Regional 64 lists, sample competition, overflow recovery and Standard contours. Higher rank wins exact ties. Each fading owner retains an independent nearest surface and applies opacity once in composition.
+
+**Fixture.** Build with `cargo test --locked -p bevy_voxel_anim --lib --features static-cloud,bevy/statically-linked-dxc --no-run`. Run `render::raster::mixed::three_layouts` with `--ignored --exact` under the [GPU supervisor](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12. Use a 1,024 MiB peak estimate, 2,048 MiB reserve and 100 s deadline. Local logs are under `target/typed-point-and-pose/12cc7ef/3g-final/`.
+
+- Compared four overlapping 169-point clouds at 256 × 256, HDR, 4× MSAA. Two shared a Matrix17 page, one used Matrix32 slot zero and one used static extraction. The test host supplied packed pages directly. The control used Matrix17 throughout. Reversed registry IDs, upload order and producer dispatches preserved the reference. CPU rectangle traversal matched opaque depth and rank at all 262,144 samples, including partial pixels and exact ties.
+- Matrix 31 moved through the static plane against a matrix 16 reference. Checked live pose page replacement, camera movement, wall occlusion, fixed and adaptive lists, forced overflow and whole-view budget rejection. Rejection releases Ultra ownership. The static fixture has no ordinary billboard renderer, so the fallback image check remains the vanilla control.
+- Zero through four fades and a selected fading static owner matched the homogeneous control byte for byte. The independent four-surface CPU sort saw up to 38,487 tied samples and differed by at most one 8-bit channel value on each API. The private winner atlas used 8 MiB. The first development run timed out because the fixture used vertex preferences. It now installs the compute surface provider. The arm check now maps entity-sorted centres back to their original pose slots.
+
+**Serial smoke timings.** Four warm-ups then 31 drained updates per block on an RTX 5070 Ti. The two entries are block medians in ms. Used ABBA for opaque and BAAB for fading, with captures outside timing. These are small dev-build checks. They cannot establish a throughput advantage.
+
+| Work per view | Raster compute dispatches | Candidates | View reservation | Vulkan ms | DX12 ms |
+| --- | ---: | ---: | ---: | --- | --- |
+| One opaque layout | 9 | 16,224 B | 9,918,488 B | 1.574 / 1.627 | 2.207 / 2.449 |
+| Three opaque layouts | 12 | 16,224 B | 9,918,488 B | 1.651 / 1.581 | 2.184 / 2.633 |
+| Four private surfaces, one layout | 33 | 16,224 B | 9,956,336 B | 2.327 / 2.385 | 3.138 / 2.844 |
+| Four private surfaces, three layouts | 32 | 16,224 B | 9,953,616 B | 2.217 / 2.273 | 2.836 / 2.802 |
+
+Reservations include the camera estimate and raster scratch, excluding source pages and the separate OIT atlas. Dispatch counts exclude presentation and OIT. The private rows are the separate-pass control and include transparency work. No duplicate opaque compositor was introduced.
+
+**Verification.** All 36 final supervised jobs passed and recovered. The 12 arm, eight cowboy and 18 release static controls matched the recorded hashes. Repeated the 3F commands. Default tests passed 330 with 152 ignored, extended tests passed 331 with 154 ignored. The supervised runs exercised selected ignored tests separately. Strict Clippy passed in both configurations and workspace formatting passed. No interactive review or large-scene timing was performed.
+
+**Recommendation** — Retain grouped producers and one opaque resolve. Keep the 32-matrix path test-only and static inputs behind `static-cloud`. Review [3H](#3h--separate-appearance-from-geometry) before adding per-point appearance or exposing host layouts.
 
 ### 3H — Separate appearance from geometry
 

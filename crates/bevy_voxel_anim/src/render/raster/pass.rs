@@ -49,6 +49,7 @@ pub(super) struct CameraPass {
     pub stamps: Option<(wgpu::QuerySet, u32)>,
     #[cfg(test)]
     pub frozen_records: bool,
+    pub groups: super::groups::Groups,
     pub reservation: Reservation,
     pub composed: AtomicU32,
     scissor: URect,
@@ -68,6 +69,14 @@ fn shading_tiles(rect: URect, size: UVec2) -> URect {
 }
 
 impl CameraPass {
+    pub fn reservations(&self) -> impl Iterator<Item = Reservation> + '_ {
+        std::iter::once(self.reservation).chain(
+            self.groups
+                .extra_inputs()
+                .map(|g| g.input(self.reservation)),
+        )
+    }
+
     pub fn allocate_ids(device: &RenderDevice, ids: u32) -> Buffer {
         device.create_buffer(&BufferDescriptor {
             label: Some("Standard camera scratch"),
@@ -154,6 +163,7 @@ impl CameraPass {
             stamps: None,
             #[cfg(test)]
             frozen_records: false,
+            groups: default(),
             reservation,
             feedback,
             buffers,
@@ -220,6 +230,11 @@ impl CameraPass {
         let mut paints = Vec::with_capacity(rows.len());
         let mut ranges = Vec::with_capacity(layout.ranges as usize);
         let mut jobs = Vec::with_capacity(layout.jobs as usize);
+        let mixed = !self.groups.offsets.is_empty();
+        if mixed {
+            ranges.resize(layout.ranges as usize, [0; 2]);
+            jobs.resize(layout.jobs as usize, [0; 4]);
+        }
         let mut first = 0;
         for ((&row, &count), actor) in rows.iter().zip(counts).zip(0_u32..) {
             let world = Mat4::from_cols(
@@ -249,16 +264,33 @@ impl CameraPass {
             let style = super::super::standard::style(view, &row, outlines);
             table.push(draw);
             paints.push(style);
-            ranges.extend((0..count.div_ceil(128)).map(|i| [actor, i * 128]));
-            if layout.jobs > 0 {
+            let (skin, project) = if mixed {
+                self.groups.offsets[actor as usize]
+            } else {
+                ((layout.jobs > 0).then_some(jobs.len()), ranges.len())
+            };
+            for i in 0..count.div_ceil(128) {
+                let range = [actor, i * 128];
+                if mixed {
+                    ranges[project + i as usize] = range;
+                } else {
+                    ranges.push(range);
+                }
+            }
+            if let Some(offset) = skin {
                 for i in 0..count.div_ceil(CHUNK) {
                     let start = i * CHUNK;
-                    jobs.push([
+                    let job = [
                         row.point_offset + start,
                         first + start,
                         (count - start).min(CHUNK),
                         row.packed_pose_palette_bias & super::super::POSE_SLOT_MASK,
-                    ]);
+                    ];
+                    if mixed {
+                        jobs[offset + i as usize] = job;
+                    } else {
+                        jobs.push(job);
+                    }
                 }
             }
             first += count;
@@ -284,6 +316,7 @@ impl CameraPass {
         device: &RenderDevice,
         layout: &BindGroupLayout,
         entries: &[Entry],
+        producer: Option<&super::groups::Group>,
         ink: &Buffer,
         depth: &ViewDepthStencilTexture,
     ) -> BindGroup {
@@ -294,6 +327,8 @@ impl CameraPass {
                     BindingResource::TextureView(&depth.attachment.texture.default_view)
                 } else if slot == Slot::Output {
                     ink.as_entire_binding()
+                } else if let Some(group) = producer {
+                    group.binding(slot, &self.buffers)
                 } else {
                     self.buffers[&slot].as_entire_binding()
                 };
@@ -346,6 +381,7 @@ impl CameraPass {
                 device,
                 &pipeline.get_bind_group_layout(0).into(),
                 bindings,
+                self.groups.producer(stage),
                 ink,
                 depth,
             );
@@ -429,6 +465,7 @@ pub(super) fn compose(
             &device,
             &pipeline.get_bind_group_layout(0).into(),
             camera.ready.bindings,
+            None,
             ink,
             depth,
         );

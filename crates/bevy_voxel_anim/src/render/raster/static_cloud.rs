@@ -1,11 +1,10 @@
-//! Private 3C fixture. One opaque `PositionColour` draw per Ultra view.
-use super::{Inputs, Issue, Partition, layout::Pages};
+//! Private 3C fixture. Opaque `PositionColour` draws for Ultra views.
+use super::{Inputs, Issue, Subject, groups::Source, layout::Pages};
 use crate::{
     BillboardDraw, SkinnedUniforms,
     point_pool::{Lease, PageUploads, Pool},
     render::{
         GpuCloudInstance,
-        glow::Surface,
         input::{CloudDeformation, CloudInput},
     },
 };
@@ -15,11 +14,9 @@ use bevy::{
     render::{
         Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderSystems,
         render_asset::{RenderAssets, prepare_assets},
-        render_resource::Buffer,
         renderer::{RenderDevice, RenderQueue},
         storage::{GpuShaderBuffer, ShaderBuffer},
         sync_world::RenderEntity,
-        view::RenderVisibleEntities,
     },
 };
 
@@ -138,14 +135,8 @@ impl Plugin for StaticCloudPlugin {
 }
 
 impl Inputs<'_, '_> {
-    pub(super) fn static_batch(
-        &self,
-        visible: &RenderVisibleEntities,
-        entity: Entity,
-        cloud: &Cloud,
-    ) -> Result<(Pages<&Buffer>, Partition), Issue> {
-        let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
-        if members.entities_cpu_culling.len() != 1 || !cloud.points.opaque() {
+    pub(super) fn static_subject(&self, cloud: &Cloud) -> Result<Subject<'_>, Issue> {
+        if !cloud.points.opaque() {
             return Err(Issue::Subject);
         }
         self.static_uploads
@@ -161,29 +152,19 @@ impl Inputs<'_, '_> {
             .registry
             .get::<super::registry::StaticCloud>()
             .ok_or(Issue::Pipeline)?;
-        let mut batch = Partition {
-            source: layout
-                .bind(&cloud.points, super::registry::NoPose)
-                .map_err(|_| Issue::Subject)?,
-            selection: default(),
-            rows: vec![],
-            counts: vec![],
-            private: vec![],
-            hidden: 0,
-        };
-        batch.rows.push(cloud.row);
-        batch
-            .counts
-            .push(u32::try_from(cloud.points.point_count()).map_err(|_| Issue::Extent)?);
-        self.selection
-            .consider(&mut batch.selection, entity, Surface::Opaque(0));
-        Ok((
-            Pages {
-                points,
-                poses: None,
+        Ok(Subject {
+            source: Source {
+                id: layout
+                    .bind(&cloud.points, super::registry::NoPose)
+                    .map_err(|_| Issue::Subject)?,
+                pages: Pages {
+                    points,
+                    poses: None,
+                },
             },
-            batch,
-        ))
+            row: cloud.row,
+            count: u32::try_from(cloud.points.point_count()).map_err(|_| Issue::Extent)?,
+        })
     }
 }
 

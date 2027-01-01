@@ -29,7 +29,7 @@ pub(super) struct Layout {
 
 // Use the fewest rows, then balance their width to minimise padded groups.
 // Logical counts still determine buffer lengths and shader bounds.
-fn linear_dispatch(groups: u32, limit: u32) -> Result<UVec3, Issue> {
+pub(super) fn linear_dispatch(groups: u32, limit: u32) -> Result<UVec3, Issue> {
     if groups == 0 || limit == 0 {
         return Err(Issue::Dispatch);
     }
@@ -142,7 +142,7 @@ impl Layout {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Pages<T> {
     pub points: T,
     pub poses: Option<T>,
@@ -237,6 +237,16 @@ impl Reservation {
             inputs,
             private,
         })
+    }
+
+    pub fn validate_inputs(&self, limits: &WgpuLimits) -> Result<(), Issue> {
+        let limit = limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size);
+        if self.inputs.iter().any(|(_, bytes)| *bytes > limit) {
+            return Err(Issue::Binding);
+        }
+        Ok(())
     }
 
     // Pass zero owns the camera attachments and the three screen planes.

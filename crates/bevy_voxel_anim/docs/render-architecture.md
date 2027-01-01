@@ -99,13 +99,15 @@ cargo dev -- view soldier_cowboy_pink -a running --graphics ultra
 
 ### One decision per camera
 
-[Camera admission](../src/render/raster.rs) runs every frame before the billboard queue. It requires a perspective `Core3d` camera, RGBA16F colour, sampleable depth, 4× MSAA and a device with subgroup operations and 64-bit shader atomics. All CPU-visible voxel draws must be opaque and share a point page and a pose page. Each character keeps its own transform, pose slot and outline style.
+[Camera admission](../src/render/raster.rs) runs every frame before the billboard queue. It requires a perspective `Core3d` camera, RGBA16F colour, sampleable depth, 4× MSAA and a device with subgroup operations and 64-bit shader atomics. Each visible cloud needs opaque source points and valid pages for its registered layout. Instance fades are handled separately. Each cloud keeps its own transform, optional pose slot and outline style.
 
 If any member is unsupported, a pipeline is pending or the view exceeds its budget, the **whole view** stays on the billboard route. On acceptance the queue removes previous billboard entries for that camera. A second camera can still draw the same characters as billboards.
 
 ### Compute rasterisation from points to samples
 
-After Bevy draws opaque geometry, the [camera pass](../src/render/raster/pass.rs) records nine compute dispatches and a final triangle draw. The [pipeline definitions](../src/render/raster/pipelines.rs) specify the active WESL variants, bindings and dispatch order. The shaders also contain variants used only in experiments.
+After Bevy draws opaque geometry, the [camera pass](../src/render/raster/pass.rs) records nine compute dispatches and a final triangle draw for one animated page pair. The [pipeline definitions](../src/render/raster/pipelines.rs) specify the active WESL variants, bindings and dispatch order.
+
+For multiple page pairs or layouts, Ultra groups only skinning and projection by layout, point buffer and optional pose buffer. Each group writes its assigned ranks into one opaque candidate buffer. Static clouds skip skinning. Binning, sample competition and contours run once across the opaque view. Fading clouds retain independent surfaces and can reuse the same screen planes even when their input buffers differ. The static layout requires `static-cloud` and the 32-matrix layout is test-only.
 
 | Step | What the GPU does |
 | --- | --- |

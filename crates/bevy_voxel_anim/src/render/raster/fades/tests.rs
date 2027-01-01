@@ -222,7 +222,12 @@ fn read_hits(app: &App, pages: &Pages) -> Vec<[u32; 2]> {
     bytemuck::pod_collect_to_vec(&bytes)
 }
 
-fn compare(app: &mut App, cam: Entity, count: usize, plane: Option<f32>) -> Vec<u8> {
+pub(in crate::render::raster) fn compare(
+    app: &mut App,
+    cam: Entity,
+    count: usize,
+    plane: Option<f32>,
+) -> Vec<u8> {
     wait(app, cam, count, plane.is_some());
     let image = screenshot(app, cam);
     let pages = pages(app, cam).unwrap();

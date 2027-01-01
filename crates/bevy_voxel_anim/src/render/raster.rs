@@ -4,8 +4,13 @@
 pub(in crate::render) mod audit;
 mod capacity;
 pub(super) mod fades;
+mod groups;
 #[cfg(test)]
 mod independent;
+#[cfg(test)]
+#[cfg(feature = "static-cloud")]
+mod mixed;
+use groups::{Groups, Source};
 mod layout;
 mod pass;
 mod pipelines;
@@ -56,7 +61,7 @@ pub enum VoxelRasterIssue {
     Camera,
     /// Missing GPU capabilities.
     Device,
-    /// Requires a non-empty opaque batch on common point and pose pages.
+    /// Requires supported geometry and a compatible deformation for every visible draw.
     Subject,
     /// Invalid viewport or point range.
     Extent,
@@ -149,6 +154,8 @@ struct PipelineKey {
 pub(super) struct Views {
     #[cfg(test)]
     full_private: bool,
+    #[cfg(test)]
+    reverse_groups: bool,
     #[cfg(test)]
     test_group_limit: Option<u32>,
     #[cfg(test)]
@@ -257,64 +264,89 @@ struct Inputs<'w, 's> {
     registry: Res<'w, Registry>,
     #[cfg(test)]
     independent: Option<Res<'w, independent::Arms>>,
+    #[cfg(all(test, feature = "static-cloud"))]
+    fixture: Option<Res<'w, mixed::Fixture>>,
     #[cfg(feature = "static-cloud")]
     statics: Option<Res<'w, static_cloud::Clouds>>,
     #[cfg(feature = "static-cloud")]
     static_uploads: Option<Res<'w, static_cloud::Uploads>>,
     fades: Option<Res<'w, super::surface::Requests>>,
 }
-struct Partition {
-    source: LayoutId,
+struct Subject<'a> {
+    source: Source<'a>,
+    row: GpuCloudInstance,
+    count: u32,
+}
+struct Partition<'a> {
+    sources: Vec<Source<'a>>,
     selection: super::glow::Owners,
     rows: Vec<GpuCloudInstance>,
     counts: Vec<u32>,
-    private: Vec<(Entity, GpuCloudInstance, u32, f32)>,
+    private: Vec<(Entity, Subject<'a>, f32)>,
     hidden: usize,
 }
 impl Inputs<'_, '_> {
-    fn batch(
+    fn subject(
         &self,
-        id: Entity,
-        visible: &RenderVisibleEntities,
-    ) -> Result<
-        (
-            layout::Pages<&bevy::render::render_resource::Buffer>,
-            Partition,
-        ),
-        Issue,
-    > {
-        let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
-        let &(draw, _) = members.entities_cpu_culling.first().ok_or(Issue::Subject)?;
-        if !members.entities_gpu_culling.is_empty() {
-            return Err(Issue::Subject);
+        member: (Entity, bevy::render::sync_world::MainEntity),
+    ) -> Result<Subject<'_>, Issue> {
+        let entity = member.0;
+        #[cfg(test)]
+        let main = member.1.id();
+        #[cfg(all(test, feature = "static-cloud"))]
+        if let Some(fixture) = &self.fixture
+            && let Some(subject) = fixture.subject(main)
+        {
+            return Ok(subject);
+        }
+        #[cfg(feature = "static-cloud")]
+        if let Some(cloud) = self.statics.as_ref().and_then(|c| c.0.get(&entity)) {
+            return self.static_subject(cloud);
         }
         #[cfg(test)]
         if let Some(arms) = &self.independent {
-            return arms.batch(self, visible);
+            return arms.subject(self, main);
         }
-        #[cfg(feature = "static-cloud")]
-        if let Some(cloud) = self.statics.as_ref().and_then(|c| c.0.get(&draw)) {
-            return self.static_batch(visible, draw, cloud);
+        let b = self.draws.get(entity).map_err(|_| Issue::Pending)?;
+        if !b.points.opaque() {
+            return Err(Issue::Subject);
         }
-        let buffers = self.draws.get(draw).map_err(|_| Issue::Pending)?;
-        let points = &self
-            .pages
-            .get(buffers.points.id())
-            .ok_or(Issue::Pending)?
-            .buffer;
-        let poses = &self.pages.get(&buffers.poses).ok_or(Issue::Pending)?.buffer;
-        let batch = self.partition(id, visible, buffers, poses.size())?;
-        Ok(([points, poses].into(), batch))
+        self.uploads
+            .ready_page(&b.points, &self.pages)
+            .ok_or(Issue::Pending)?;
+        let points = &self.pages.get(b.points.id()).ok_or(Issue::Pending)?.buffer;
+        let poses = &self.pages.get(&b.poses).ok_or(Issue::Pending)?.buffer;
+        let row = self.table.extracted(entity).ok_or(Issue::Pending)?;
+        if row.point_offset != b.points.point_offset() {
+            return Err(Issue::Pending);
+        }
+        let slot = row.packed_pose_palette_bias & super::POSE_SLOT_MASK;
+        let layout = self.registry.get::<Vanilla>().ok_or(Issue::Pipeline)?;
+        let id = layout
+            .bind(
+                &b.points,
+                MatrixPose {
+                    slot: u16::try_from(slot).map_err(|_| Issue::Subject)?,
+                    active: bevy_rwr_assets::MAX_BONES,
+                    bytes: poses.size(),
+                },
+            )
+            .map_err(|_| Issue::Pending)?;
+        Ok(Subject {
+            source: Source {
+                id,
+                pages: [points, poses].into(),
+            },
+            row,
+            count: u32::try_from(b.points.point_count()).map_err(|_| Issue::Extent)?,
+        })
     }
 
-    fn partition(
-        &self,
-        id: Entity,
-        visible: &RenderVisibleEntities,
-        buffers: &BillboardBuffers,
-        pose_bytes: u64,
-    ) -> Result<Partition, Issue> {
+    fn batch(&self, id: Entity, visible: &RenderVisibleEntities) -> Result<Partition<'_>, Issue> {
         let members = visible.get::<BillboardDraw>().ok_or(Issue::Subject)?;
+        if members.entities_cpu_culling.is_empty() || !members.entities_gpu_culling.is_empty() {
+            return Err(Issue::Subject);
+        }
         // A depth tie goes to the larger packed rank. Visibility iteration
         // order can change as the camera moves, so rank by main entity.
         let mut members = members.entities_cpu_culling.clone();
@@ -325,44 +357,19 @@ impl Inputs<'_, '_> {
             .into_iter()
             .flat_map(|f| f.factors(id))
             .collect();
-        let layout = self.registry.get::<Vanilla>().ok_or(Issue::Pipeline)?;
+        let mut sources = Vec::with_capacity(members.len());
         let mut hidden = 0;
         let mut private = Vec::new();
         let mut selection = default();
         let mut rows = Vec::with_capacity(members.len());
         let mut counts = Vec::with_capacity(members.len());
-        for (entity, _) in members {
-            let b = self.draws.get(entity).map_err(|_| Issue::Pending)?;
-            if !b.points.opaque()
-                || b.points.id() != buffers.points.id()
-                || b.poses != buffers.poses
-            {
-                return Err(Issue::Subject);
-            }
-            self.uploads
-                .ready_page(&b.points, &self.pages)
-                .ok_or(Issue::Pending)?;
-            let row = self.table.extracted(entity).ok_or(Issue::Pending)?;
-            let slot = row.packed_pose_palette_bias & super::POSE_SLOT_MASK;
-            if row.point_offset != b.points.point_offset()
-                || layout
-                    .bind(
-                        &b.points,
-                        MatrixPose {
-                            slot: u16::try_from(slot).map_err(|_| Issue::Subject)?,
-                            active: bevy_rwr_assets::MAX_BONES,
-                            bytes: pose_bytes,
-                        },
-                    )
-                    .is_err()
-            {
-                return Err(Issue::Pending);
-            }
-            let count = u32::try_from(b.points.point_count()).map_err(|_| Issue::Extent)?;
+        for member in members {
+            let entity = member.0;
+            let subject = self.subject(member)?;
             match factors.get(&entity).copied() {
                 Some(0.) => hidden += 1,
                 Some(alpha) if alpha < 1. => {
-                    private.push((entity, row, count, alpha));
+                    private.push((entity, subject, alpha));
                     self.selection.consider(
                         &mut selection,
                         entity,
@@ -376,8 +383,9 @@ impl Inputs<'_, '_> {
                         entity,
                         super::glow::Surface::Opaque(slot),
                     );
-                    counts.push(count);
-                    rows.push(row);
+                    sources.push(subject.source);
+                    counts.push(subject.count);
+                    rows.push(subject.row);
                 }
             }
         }
@@ -386,14 +394,14 @@ impl Inputs<'_, '_> {
             return Err(issue);
         }
         match self.providers.get(id) {
-            Ok(pages) if !pages.matches(private.iter().map(|&(draw, _, _, a)| (draw, a))) => {
+            Ok(pages) if !pages.matches(private.iter().map(|(draw, _, a)| (*draw, *a))) => {
                 return Err(Issue::Incomplete);
             }
             Err(_) if private.len() > 1 => return Err(Issue::Subject),
             _ => {}
         }
         Ok(Partition {
-            source: layout.id(),
+            sources,
             selection,
             rows,
             counts,
@@ -432,7 +440,7 @@ fn prepare(
             .states
             .values()
             .flat_map(|l| &l.passes)
-            .map(|pass| pass.reservation),
+            .flat_map(pass::CameraPass::reservations),
     );
     let limits = inputs.device.limits();
     #[cfg(test)]
@@ -543,13 +551,7 @@ impl Views {
             limits,
             pipelines::required_storage_buffers(adaptive, routing),
         )?;
-        let (source, batch) = inputs.batch(id, visible)?;
-        let key = PipelineKey {
-            layout: batch.source,
-            adaptive,
-            routing,
-        };
-        let format = inputs.registry.descriptor(key.layout);
+        let batch = inputs.batch(id, visible)?;
         let selection = capture.map_or(batch.selection, |photo| {
             super::glow::Owners::photograph(photo, 0)
         });
@@ -558,14 +560,17 @@ impl Views {
         let layers = self.states.entry(id).or_default();
         layers.begin(&batch, adaptive);
         let mut used = 0;
-        for (i, (rows, counts, alpha)) in batch.passes().enumerate() {
+        for (i, (rows, counts, sources, alpha)) in batch.passes().enumerate() {
             let fade = alpha.is_some();
             let mut layout =
                 layout::Layout::for_route(view.viewport.zw(), &counts, limits, routing)?;
-            if format.skin.is_none() {
-                layout.jobs = 0;
-                layout.skin_groups = UVec3::ZERO;
-            }
+            let mut groups = Groups::plan(&sources, &counts, &mut layout, limits)?;
+            let source = sources[0].pages;
+            let key = PipelineKey {
+                layout: sources[0].id,
+                adaptive,
+                routing,
+            };
             let role = adaptive.then_some(fade);
             let previous = layers.matching(i, role);
             let old = previous.as_ref().map(|p| p.reservation);
@@ -578,22 +583,10 @@ impl Views {
                 let r = layout::Reservation::with_layout(view.viewport, target, l, pages, limits)?;
                 Ok(if i == 0 { r } else { r.follower() })
             };
+            groups.reserve_inputs(|| estimate(layout), limits, reserved)?;
             let (reservation, extra) =
                 capacity::admit(layout, old, adaptive, reserved, budget, estimate)?;
-            let pipes = self.pipes.entry(key).or_insert_with(|| {
-                debug!(
-                    "Ultra tile capacity: {policy:?} ({} storage buffers per stage)",
-                    limits.max_storage_buffers_per_shader_stage
-                );
-                pipelines::Pipelines::queue_source(
-                    &inputs.cache,
-                    &inputs.server,
-                    adaptive,
-                    routing,
-                    format,
-                    &mut self.shared,
-                )
-            });
+            let pipes = Self::pipeline(&mut self.pipes, &mut self.shared, key, inputs);
             // Both routes scan the full reservation. Flat uses the first
             // non-fine header as its global bin and leaves the rest empty.
             #[cfg(test)]
@@ -601,9 +594,25 @@ impl Views {
                 (Some(flat), Some(s)) if !s.regional => flat,
                 _ => pipes,
             };
-            let ready = pipes
+            let mut ready = pipes
                 .ready(&inputs.cache, &reservation.layout, fade)
                 .ok_or_else(|| pipes.unavailable(&inputs.cache))?;
+            groups.producers(
+                &mut ready,
+                &reservation.layout,
+                #[cfg(test)]
+                self.reverse_groups,
+                |id, part| {
+                    let p = Self::pipeline(
+                        &mut self.pipes,
+                        &mut self.shared,
+                        PipelineKey { layout: id, ..key },
+                        inputs,
+                    );
+                    p.ready(&inputs.cache, part, false)
+                        .ok_or_else(|| p.unavailable(&inputs.cache))
+                },
+            )?;
             if old != Some(reservation) {
                 debug!(
                     "Standard raster camera {id:?}: {} actors, {} points, {} tile IDs, {} new private bytes",
@@ -613,6 +622,7 @@ impl Views {
             }
             layers.install(i, device, source, ready, reservation, role);
             let pass = &mut layers.passes[i];
+            pass.groups = groups;
             #[cfg(test)]
             if let Some(feedback) = &mut pass.feedback {
                 feedback.selector = selector.map(|s| (s, layout.tiles.element_product()));
@@ -633,13 +643,24 @@ impl Views {
     }
 }
 
-impl Partition {
-    fn passes(self) -> impl Iterator<Item = (Vec<GpuCloudInstance>, Vec<u32>, Option<f32>)> {
-        let opaque = (!self.rows.is_empty()).then_some((self.rows, self.counts, None));
-        let fading = self
-            .private
-            .into_iter()
-            .map(|(_, row, count, alpha)| (vec![row], vec![count], Some(alpha)));
+type PassInputs<'a> = (
+    Vec<GpuCloudInstance>,
+    Vec<u32>,
+    Vec<Source<'a>>,
+    Option<f32>,
+);
+impl<'a> Partition<'a> {
+    fn passes(self) -> impl Iterator<Item = PassInputs<'a>> {
+        let opaque =
+            (!self.rows.is_empty()).then_some((self.rows, self.counts, self.sources, None));
+        let fading = self.private.into_iter().map(|(_, subject, alpha)| {
+            (
+                vec![subject.row],
+                vec![subject.count],
+                vec![subject.source],
+                Some(alpha),
+            )
+        });
         opaque.into_iter().chain(fading)
     }
 }
@@ -739,11 +760,10 @@ impl Layers {
                 ids,
                 feedback,
                 // Rebuilding pass zero can leave later passes in place. Keep
-                // their common planes until the viewport or input pages change.
-                self.passes.first().filter(|p| {
-                    p.reservation.size == reservation.size
-                        && p.reservation.inputs == reservation.inputs
-                }),
+                // their common planes across different source pages.
+                self.passes
+                    .first()
+                    .filter(|p| p.reservation.size == reservation.size),
             );
             if let Some(old) = self.passes.get_mut(i) {
                 *old = pass;

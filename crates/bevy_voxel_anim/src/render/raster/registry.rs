@@ -109,6 +109,7 @@ impl<L: CloudLayout> CloudHandle<L> {
             .ok_or(Error::Binding)
     }
 
+    #[cfg(test)]
     pub fn id(&self) -> LayoutId {
         self.0
     }
@@ -168,6 +169,11 @@ impl Registry {
             }
         }
         registry
+    }
+
+    #[cfg(all(test, feature = "static-cloud"))]
+    pub fn reverse_for_trial(&mut self) {
+        self.entries.reverse();
     }
 
     pub fn builtins() -> Self {
