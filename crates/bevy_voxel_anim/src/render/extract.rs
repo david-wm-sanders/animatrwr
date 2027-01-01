@@ -3,7 +3,9 @@
 mod tests;
 
 use super::{
-    BillboardBuffers, BillboardDraw, DrawSource, GpuCloudInstance, VoxelBindGroups, instances,
+    BillboardBuffers, BillboardDraw, DrawSource, VoxelBindGroups,
+    input::{CloudDeformation, CloudInput},
+    instances,
 };
 use crate::SkinnedUniforms;
 use bevy::{
@@ -39,14 +41,19 @@ pub(super) fn extract_billboards(
     for (entity, source, appearance, world, visible, live) in &draws {
         let appearance = appearance.map(|local| if live { outlines.apply(*local) } else { *local });
         if let Some((draw, buffers, tag)) = source
-            && let Some(poses) = assets
-                .get(&buffers.poses)
-                .and_then(ShaderBuffer::cast_slice::<crate::poses::Pose>)
-            && (tag.value as usize) < poses.len()
+            && let Ok(slot) = u16::try_from(tag.value)
             && let Some(appearance) = appearance
             && draw.point_count == buffers.points.point_count()
-            && let Some(instance) =
-                GpuCloudInstance::new(world, tag.value, buffers.points.point_offset(), &appearance)
+            && let Some(instance) = (CloudInput {
+                points: &buffers.points,
+                deformation: CloudDeformation::Matrix17 {
+                    page: &buffers.poses,
+                    slot,
+                },
+                world_from_local: world,
+                appearance: &appearance,
+            })
+            .gpu_row(&assets)
         {
             // Reserve a single row across all views, even when temporarily culled.
             table.request(entity, instance);

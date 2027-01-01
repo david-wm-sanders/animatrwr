@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — 3A approved · 3B.1 next
+**Status** — 3B.2 verified · 3B.3 next
 
-**Handover** — Start [3B.1](#3b1--define-private-cloud-inputs) on `feature/typed-point-and-pose-formats` from the [verified 3A baseline](#3a-inventory) at `5007676`. Adapt the existing RWR path and stop at Review 3B. Test generic point allocations with the second format in 3C. Checkpoint C remains open until the fixtures pass.
+**Handover** — [3B.2](#3b2--adapt-rwr-extraction) routes live and frozen RWR draws through borrowed inputs. Next, [3B.3](#3b3--retain-geometry-and-optional-poses) should separate resource retention from the mandatory animated buffer pair. Keep static rendering for 3C. Stop at Review 3B after 3B.5.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -20,7 +20,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
 | 3A | [Terminology](#3a--name-the-renderer-data) | Approved · `5007676` |
-| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | 3B.1 next · Review after 3B.5 |
+| 3B | [Describe a cloud](#3b--describe-a-cloud) · [1 Inputs](#3b1--define-private-cloud-inputs) · [2 Extraction](#3b2--adapt-rwr-extraction) · [3 Resources](#3b3--retain-geometry-and-optional-poses) · [4 Tests](#3b4--test-validation-and-lifetimes) · [5 Verification](#3b5--verify-renderer-parity) | 3B.3 next · Review after 3B.5 |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Pending |
 | 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
@@ -581,13 +581,21 @@ Use a temporary, borrowed description during extraction. Keep the public plugin 
 
 #### 3B.1 — Define private cloud inputs
 
-- [ ] Sketch `CloudInput<'a>` with immutable geometry and range, deformation, transform and appearance. Identify where the stable owner and conservative bounds come from. Reuse Bevy’s existing transform, visibility and bounds data without duplicating persistent components.
-- [ ] Use a private enum to distinguish static geometry from an explicit pose page and local slot. Start with `VoxelPoint8` and the current 17-matrix layout. Keep camera state out of geometry and layout metadata outside `GpuCloudInstance`.
+- [x] Sketch `CloudInput<'a>` with immutable geometry and range, deformation, transform and appearance. Identify where the stable owner and conservative bounds come from. Reuse Bevy’s existing transform, visibility and bounds data without duplicating persistent components.
+- [x] Use a private enum to distinguish static geometry from an explicit pose page and local slot. Start with `VoxelPoint8` and the current 17-matrix layout. Keep camera state out of geometry and layout metadata outside `GpuCloudInstance`.
+
+**3B.1 results · `c40bee4` plus prototype.** [CloudInput](../../crates/bevy_voxel_anim/src/render/input.rs) borrows the allocation, transform and resolved appearance. The caller retains entity identity and Bevy supplies visibility using existing bounds. Static and matrix slot zero produced identical packed rows for the same allocation. Keep the deformation variant and page available independently for binding selection. Slot one matched the existing packer.
+
+`cargo test --locked -p bevy_voxel_anim --lib` passed 305 tests with 148 ignored. `cargo fmt --all --check` and `cargo clippy --locked -p bevy_voxel_anim --lib --tests -- -D warnings` passed. No live rendering changed. GPU parity remains scheduled for 3B.5.
 
 #### 3B.2 — Adapt RWR extraction
 
-- [ ] Map [existing draws](../../crates/bevy_voxel_anim/src/render/extract.rs), `BillboardBuffers`, `MeshTag` and `SkinnedUniforms` into the description. Preserve live outline overrides, frozen appearance and pose selection.
-- [ ] Pack validated inputs into the existing instance row. Keep rows across temporary culling and clear stale draws when inputs disappear. A missing required pose remains an invalid animated draw. Only explicitly static inputs may omit a pose.
+- [x] Map [existing draws](../../crates/bevy_voxel_anim/src/render/extract.rs), `BillboardBuffers`, `MeshTag` and `SkinnedUniforms` into the description. Preserve live outline overrides, frozen appearance and pose selection.
+- [x] Pack validated inputs into the existing instance row. Keep rows across temporary culling and clear stale draws when inputs disappear. A missing required pose remains an invalid animated draw. Only explicitly static inputs may omit a pose.
+
+**3B.2 results · working tree over `c40bee4`.** [Extraction](../../crates/bevy_voxel_anim/src/render/extract.rs) checks the point count and converts `MeshTag` to `u16` without truncation. [CloudInput](../../crates/bevy_voxel_anim/src/render/input.rs) validates the selected row against its matrix page before packing. Only the fixture constructs static inputs. Existing buffer retention, visibility and bind group requests remain in place.
+
+The [extraction tests](../../crates/bevy_voxel_anim/src/render/extract/tests.rs) cover live versus frozen outline settings, slots 8 and 65,536 on an eight-row page, loss of the pose asset, point-count mismatch and temporary culling. `cargo test --locked -p bevy_voxel_anim --lib` passed 306 tests with 148 ignored. Formatting and strict library and test Clippy passed. Image comparisons remain scheduled for 3B.5.
 
 #### 3B.3 — Retain geometry and optional poses
 

@@ -8,6 +8,7 @@ mod draw;
 mod extract;
 pub(crate) mod glow;
 pub(crate) mod indirect;
+mod input;
 mod instances;
 mod pipeline;
 mod queue;

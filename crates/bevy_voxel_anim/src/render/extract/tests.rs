@@ -2,6 +2,7 @@ use super::*;
 use bevy::{
     math::{Affine3, Affine3Ext},
     mesh::MeshTag,
+    render::MainWorld,
 };
 
 fn check_extraction(render: &mut World, entity: Entity, visible: bool, valid: bool) {
@@ -13,9 +14,7 @@ fn check_extraction(render: &mut World, entity: Entity, visible: bool, valid: bo
     assert_eq!(table.row(entity).is_some(), valid);
 }
 
-#[test]
-fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
-    use bevy::render::MainWorld;
+fn extracted_draw() -> (World, Entity, Entity) {
     let mut main = MainWorld::default();
     let mut render = World::new();
     render.init_resource::<VoxelBindGroups>();
@@ -70,6 +69,46 @@ fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
     assert_eq!(instance.packed_widths, 0x4cc0_4b80); // 19 and 15 tenths
     assert_eq!(instance.point_offset as usize, first.point_count());
     assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
+    (render, entity, source)
+}
+
+#[test]
+fn outline_settings_only_affect_live_draws() {
+    let (mut render, entity, source) = extracted_draw();
+    let outline = |world: &World| {
+        world
+            .resource::<instances::CloudInstanceTable>()
+            .row(entity)
+            .unwrap()
+            .1
+            .packed_outline_color
+    };
+    let frozen = outline(&render);
+    render
+        .resource_mut::<MainWorld>()
+        .insert_resource(crate::VoxelOutlineSettings {
+            enabled: false,
+            ..default()
+        });
+    check_extraction(&mut render, entity, true, true);
+    assert_ne!(frozen, 0);
+    assert_eq!(outline(&render), frozen);
+    render
+        .resource_mut::<MainWorld>()
+        .entity_mut(source)
+        .insert(crate::components::SkinnedBillboard {
+            skeleton: Entity::PLACEHOLDER,
+            model: default(),
+        });
+    check_extraction(&mut render, entity, true, true);
+    assert_eq!(outline(&render), 0);
+}
+
+#[test]
+fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
+    let (mut render, entity, source) = extracted_draw();
+    let bindings = render.get::<BillboardBuffers>(entity).unwrap().clone();
+    let count = bindings.points.point_count();
 
     // Each failure starts with a valid extraction and must release the previous range.
     for slot in [8, 65_536] {
@@ -95,14 +134,14 @@ fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
         .insert(bindings);
     check_extraction(&mut render, entity, true, true);
 
-    for (visibility, count) in [
-        (ViewVisibility::HIDDEN, points.point_count()),
-        (ViewVisibility::VISIBLE, points.point_count() + 1),
+    for (visibility, point_count) in [
+        (ViewVisibility::HIDDEN, count),
+        (ViewVisibility::VISIBLE, count + 1),
     ] {
         render
             .resource_mut::<MainWorld>()
             .entity_mut(source)
-            .insert((visibility, BillboardDraw { point_count: count }));
+            .insert((visibility, BillboardDraw { point_count }));
         let valid = visibility == ViewVisibility::HIDDEN;
         check_extraction(&mut render, entity, false, valid);
         render
@@ -110,10 +149,14 @@ fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
             .entity_mut(source)
             .insert((
                 ViewVisibility::VISIBLE,
-                BillboardDraw {
-                    point_count: points.point_count(),
-                },
+                BillboardDraw { point_count: count },
             ));
         check_extraction(&mut render, entity, true, true);
     }
+
+    // Losing a pose page must also invalidate a previously extracted draw.
+    let mut main = render.resource_mut::<MainWorld>();
+    let page = main.get::<BillboardBuffers>(source).unwrap().poses.id();
+    main.resource_mut::<Assets<ShaderBuffer>>().remove(page);
+    check_extraction(&mut render, entity, false, false);
 }
