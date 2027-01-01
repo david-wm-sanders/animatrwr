@@ -323,7 +323,7 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
     // Only store_sample translates into an actor-local output page.
     let size = window.rect.zw;
     var group = vec3<u32>(dispatched.xy + window.rect.xy, dispatched.z);
-    // Dense opaque views pack the sample into the low two X bits. Decode
+    // Dense Standard windows pack the sample into the low two X bits. Decode
     // before checking the block's bins, so all four groups test the same halo.
     @if(VIEW_BATCH && !COMPACT) if grid.z == 1u {
         let block = vec2<u32>(dispatched.x / 4u, dispatched.y);

@@ -8,9 +8,7 @@ mod layout;
 mod pass;
 mod pipelines;
 
-use super::{
-    BillboardBuffers, BillboardDraw, Character, characters::CharacterTable, standard::ContourOrder,
-};
+use super::{BillboardBuffers, BillboardDraw, Character, characters::CharacterTable};
 use crate::{VoxelPath, VoxelViewReport, point_pool::Uploads};
 use VoxelRasterIssue as Issue;
 use bevy::{
@@ -550,8 +548,7 @@ impl Views {
         #[cfg(test)]
         let bounds = bounds.filter(|_| !self.full_private);
         let pages = inputs.providers.get(id).ok();
-        let order = opaque_order(view.viewport.zw(), capture.is_some(), limits);
-        layers.prepare_contours(inputs, view, selection, bounds, pages, order);
+        layers.prepare_contours(inputs, view, selection, bounds, pages);
         Ok(())
     }
 }
@@ -564,15 +561,6 @@ impl Partition {
             .into_iter()
             .map(|(_, row, count, alpha)| (vec![row], vec![count], Some(alpha)));
         opaque.into_iter().chain(fading)
-    }
-}
-
-fn opaque_order(size: UVec2, capture: bool, limits: &WgpuLimits) -> ContourOrder {
-    let adjacent = ContourOrder::Adjacent;
-    if capture || adjacent.groups(size).x > limits.max_compute_workgroups_per_dimension {
-        ContourOrder::Planes
-    } else {
-        adjacent
     }
 }
 
@@ -600,7 +588,6 @@ impl Layers {
         selection: super::glow::Owners,
         bounds: Option<&super::surface::Requests>,
         pages: Option<&fades::Pages>,
-        opaque_order: ContourOrder,
     ) {
         self.glow = inputs.selection.prepare(
             self.glow.take(),
@@ -617,13 +604,7 @@ impl Layers {
         let first_private = self.passes.len() - self.partial;
         let (opaque, private) = self.passes.split_at_mut(first_private);
         for pass in opaque {
-            pass.prepare_contours(
-                &inputs.queue,
-                view.viewport,
-                full,
-                UVec4::ZERO,
-                opaque_order,
-            );
+            pass.prepare_contours(&inputs.queue, view.viewport, full, UVec4::ZERO);
         }
         for (i, (pass, &draw)) in private.iter_mut().zip(&self.private_ids).enumerate() {
             let rect = bounds.map_or(full, |fades| {
@@ -634,7 +615,6 @@ impl Layers {
                 view.viewport,
                 rect,
                 pages.map_or_default(|p| p.page(i)),
-                ContourOrder::Planes,
             );
         }
     }
@@ -741,21 +721,6 @@ mod tests {
     mod scale;
     mod subgroups;
     use super::*;
-
-    #[test]
-    fn opaque_contours_pack_only_complete_groups_within_the_device_limit() {
-        let limits = WgpuLimits {
-            max_compute_workgroups_per_dimension: 12,
-            ..default()
-        };
-        let groups = |width, capture| {
-            let size = UVec2::new(width, 17);
-            opaque_order(size, capture, &limits).groups(size)
-        };
-        assert_eq!(groups(47, false), UVec3::new(12, 2, 1));
-        assert_eq!(groups(49, false), UVec3::new(4, 2, 4));
-        assert_eq!(groups(47, true), UVec3::new(3, 2, 4));
-    }
 
     #[test]
     fn packed_and_subgroup_requirements_are_independent() {

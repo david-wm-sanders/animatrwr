@@ -1,8 +1,8 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Stages 3E and 3F approved · 3G next
+**Status** — Stages 3E–3G approved · Shared Standard scheduling
 
-**Handover** — Keep adjacent sample groups for [opaque High](#3e--qualify-the-new-workgroup-order) and [opaque Ultra](#3f-integration--based-on-f3d01a0). All 84 Ultra comparisons matched. Next qualify [fades and captures](#3g--qualify-fades-and-captures). Keep 16 px and 4× MSAA. The small DX12 regression, Stage 4, adaptive bypass and caching remain deferred.
+**Handover** — [3G](#3g--qualify-fades-and-captures) extends adjacent scheduling to all compatible dense Standard dispatches for simplicity. Keep 16 px and 4× MSAA. Revisit [3H](#3h--compare-tile-local-sample-planes) only if profiling implicates sample storage. The small DX12 regression, Stage 4, adaptive bypass and caching remain deferred.
 
 Can we cut Standard contour time by scheduling the four sample groups of each block closer together? Keep sample storage and shading identical while testing dispatch order. Measure the whole frame as well as the filter.
 
@@ -16,7 +16,7 @@ Can we cut Standard contour time by scheduling the four sample groups of each bl
 | 3D | [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) | Approved |
 | 3E | [Qualify the new workgroup order](#3e--qualify-the-new-workgroup-order) | Approved · Opaque High |
 | 3F | [Test opaque Ultra](#3f--test-opaque-ultra) | Approved · Small DX12 regression deferred |
-| 3G | [Qualify fades and captures](#3g--qualify-fades-and-captures) | Next |
+| 3G | [Qualify fades and captures](#3g--qualify-fades-and-captures) | Approved · Shared adjacent scheduling |
 | 3H | [Compare tile-local sample planes](#3h--compare-tile-local-sample-planes) | Conditional · Only if sample traffic still warrants it |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Deferred · B if resumed |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
@@ -486,12 +486,63 @@ For example, at 1440p the measured estimate plus the original 1,024 MiB overlap 
 
 ### 3G — Qualify fades and captures
 
-- [ ] Inventory the remaining Standard dispatches on High and Ultra. Try the mapping separately for each compatible four-sample window. Preserve existing indexing whenever Z also selects an actor.
-- [ ] Move, shrink, remove and reuse [private fade windows](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) with nonzero origins. Cover a single fade, overlapping fades, mixed and all-fading views, walls and selection glow. Compare per-sample owners, depth and composited colour, including transparency ordering.
-- [ ] Check F12 alongside a live view and Photographrwr shots, sequences and catalogues. Compare transparent RGBA with glow off and on. Verify the viewer and capture cannot affect one another and that Classic and fallback routes stay unchanged.
-- [ ] Compare against approved hashes first, then investigate any mismatches. On both APIs measure private filter time, frame time and export time separately from correctness runs.
+- [x] Inventory the remaining Standard dispatches on High and Ultra. Try the mapping separately for each compatible four-sample window. Preserve existing indexing whenever Z also selects an actor.
+- [x] Move, shrink, remove and reuse [private fade windows](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) with nonzero origins. Cover a single fade, overlapping fades, mixed and all-fading views, walls and selection glow. Compare per-sample owners, depth and composited colour, including transparency ordering.
+- [x] Check F12 alongside a live view and Photographrwr shots, sequences and catalogues. Compare transparent RGBA with glow off and on. Verify the viewer and capture cannot affect one another and that Classic and fallback routes stay unchanged.
+- [x] Compare against approved hashes first, then investigate any mismatches. On both APIs measure private filter time, frame time and export time separately from correctness runs.
 
 **Review 3G** — Record which paths benefit and which retain their existing order. Require identical output for each adopted path. Decide whether enough cost remains to open 3H.
+
+#### 3G comparison · Based on `3558e9d`
+
+High filters a private draw or direct photograph in a separate call. Ultra also issues one dispatch for each private window and one for the capture camera. Each can group the four samples along X without changing the order of actors. The 3F shader already handles the window origin, sample lane and early clear. Leave compact queues and actor-indexed Z dispatches alone.
+
+**Fade checks.** The isolated release probe in `target/voxel-visibility/3558e9d/3g/` used the original order for A and adjacent groups for B. On High and Ultra under Vulkan and DX12, [verify_fade_stack](../../crates/bevy_voxel_anim/src/render/raster/fades/tests.rs) matched 19 pairs per configuration, 76 in total. Hash the ordered private records and resolved pixels separately. Checks include coincident depths, reversed actors, glass, removal and fallback recovery. [Window and capacity tests](../../crates/bevy_voxel_anim/src/render/raster/fades/tests/capacity.rs) compared moving bounded windows with full-view controls, including paired glow, viewport offsets, solo fades and shared opaque depth. High camera wall and Ultra narrow-opening checks passed on both APIs.
+
+**Live and exported colour.** Both APIs and both profiles matched the [Plan 46 decoded RGBA references](archive/plan_00046_enhanced_outlines.md#stage-4-evidence). Eight concurrent F12 checks covered plain and glowing shots. The glowing shot retained its frozen cyan while the live selection changed. All 28 live selection-fade frames matched High’s prior captures or Ultra’s control. The resize and forced Ultra budget fallback checks passed.
+
+For Photographrwr use the 320 × 240 cowboy shot from Plan 46, the 5 FPS loop and the two-model `lab/pair` catalogue with vanilla animations. In each configuration the two shots, three glowing sequence frames and two glowing catalogue images matched the saved hashes. The five plain sequence and catalogue frames matched newly rendered controls. This compares each frame to its corresponding reference and leaves the historical one-pixel difference between a shot and frame 0002 open.
+
+**Reproduction.** Set `$d = 'target/voxel-visibility/3558e9d/3g'`. The local `prepare.py` applies the comparison to an archive of the baseline with a dedicated Cargo feature. In the scratch copy only, B maps dense planar calls to adjacent groups. The WESL, opaque live order, buffers and actor order stay fixed. Use static DXC and release builds of both library test hosts and the CLI. CLI SHA-256 `a78e8fa984ea7831e8081cd981325a10ef2aee67f958b9414c78cca7a8df7c26`. Run each script serially from the workspace root. The supervisor allows 3,072 MiB peak, 512 MiB overlap and 2,048 MiB reserve.
+
+```powershell
+python -B "$d/check.py" verify
+python -B "$d/walls.py"
+python -B "$d/exports.py" host
+python -B "$d/selection.py"
+python -B "$d/exports.py" cli
+python -B "$d/check.py" timing
+python -B "$d/last.py"
+python -B "$d/report.py"
+```
+
+**Private timing.** RTX 5070 Ti, driver 617.42, 1920 × 1080, 4× MSAA. Use [Plan 47’s fixture](../../crates/bevy_voxel_anim/src/render/raster/fades/tests/profile.rs) with ten cowboys, partial overlap and two or nine fades. Stamp each contour dispatch, omit the first opaque pair and sum the private pairs per frame. Take the median of 32 frames. Use separate uninstrumented 121-frame runs for wall time. Each column averages the two process medians per side in A B B A order. No image readback during these measurements.
+
+| API | Profile | Two fades, filter µs | Two fades, frame ms | Nine fades, filter µs | Nine fades, frame ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Vulkan | High | 38.2 → 38.1 | 1.530 → 1.539 | 174.6 → 174.6 | 1.960 → 1.947 |
+| Vulkan | Ultra | 26.8 → 27.9 | 1.962 → 1.975 | 122.7 → 126.3 | 3.251 → 3.223 |
+| DX12 | High | 49.1 → 48.8 | 2.120 → 2.098 | 223.2 → 221.0 | 2.582 → 2.588 |
+| DX12 | Ultra | 29.6 → 29.9 | 2.341 → 2.340 | 134.7 → 133.4 | 4.021 → 4.007 |
+
+**Export timing.** Separately export 14 glowing cowboy frames at 24 FPS and 1920 × 1080 in A B B A order. Each configuration produced byte-identical PNGs on all four launches. The supervisor polls every 250 ms, so the apparent 258 ms saving in the first Vulkan High pair is sensitive to polling. Also check file timestamps from the before acknowledgement to the final boundary write in `events.tsv` and from the first to last PNG. These are approximate elapsed times including encoding and file I/O. All values below are means in ms.
+
+| API | Profile | Supervisor interval | Acknowledgement to final event | First to last PNG |
+| --- | --- | ---: | ---: | ---: |
+| Vulkan | High | 1,377 → 1,248 | 1,239 → 1,201 | 969 → 936 |
+| Vulkan | Ultra | 1,502 → 1,502 | 1,311 → 1,313 | 943 → 946 |
+| DX12 | High | 1,500 → 1,510 | 1,366 → 1,363 | 951 → 955 |
+| DX12 | Ultra | 1,747 → 1,745 | 1,499 → 1,490 | 956 → 952 |
+
+Low vertex-direct Classic matched on both APIs. Its log identifies the path with `requested_voxel_path=vertex-direct`. Corrected the local checker after it expected a separate Classic label and rechecked the existing output. All 159 supervised processes reached both boundaries and recovered. Peak sampled board growth was 736 MiB. Keep the logs in `$d/jobs/`. The comparison switches and timestamps are confined to the scratch build.
+
+**Decision** — Adopt adjacent scheduling for architectural simplicity. The private filter changes ranged from a 2.2 µs saving to a 3.6 µs increase. Whole-frame changes stayed within 1.1%. Export timings lacked a consistent gain across profiles and APIs. The experiment covers two partial-overlap layouts at 1080p and one short export sequence. It does not establish a crossover for screen-filling private windows or long exports.
+
+High and Ultra now call [one dispatch helper](../../crates/bevy_voxel_anim/src/render/standard.rs) for dense Standard windows, including private fades, F12 and Photographrwr. It uses the actual window width and falls back to four Z planes when packing the samples along X would exceed the device limit. Compact queues and actor-indexed Z dispatches keep their existing indexing.
+
+**Production checks · working tree over `3558e9d`.** `cargo fmt --all --check` and strict renderer library Clippy passed with and without `visibility-probe`. The release renderer library suite passed 304 tests with 148 ignored by default. Built the renderer tests with `bevy/statically-linked-dxc` and the host tests and CLI with `static-dxc`, without the comparison feature.
+
+The local runner `python -B $d/adoption.py` took `library`, `viewer` and `photos` in separate runs. All 58 supervised jobs under `$d/adopt/jobs/` passed on Vulkan and DX12. Each High and Ultra combination covered `verify_fade_stack`, `verify_windows`, `verify_regions`, `verify_capacity`, both F12 references, raster recovery, selection fading and six CLI cases. Ultra also passed `verify_split_dispatch` with a forced limit of 32 on each API. All 28 viewer frames matched the 3G adjacent variant. The 56 decoded F12 and CLI images matched Plan 46 references or the 3G glow-off controls. No new timings or interactive review.
 
 ### 3H — Compare tile-local sample planes
 
@@ -562,7 +613,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 | 3D · Standard filter | `bacc5e8` · 40 matching reordered captures · two APIs | Approved · Test neighbouring MSAA groups on opaque High. |
 | 3E · Opaque High | `2c963b6` plus integration · 70 matching sample and colour comparisons · 116 supervised processes | Approved · Retain for opaque High at all sizes. |
 | 3F · Opaque Ultra | `f3d01a0` plus integration · 84 matching comparisons · 120 successful supervised processes | Approved · Retain at all sizes. Defer investigation of the 800 × 600 DX12 partial-grid regression. |
-| 3G · Fades and captures | | |
+| 3G · Fades and captures | `3558e9d` plus isolated probe · 76 fade-stack matches · 159 supervised runs | Approved · Share adjacent scheduling across compatible Standard windows for simplicity. |
 | B · Interior coverage | | |
 | C · Depth and contention | | |
 | D · Combined results | | |

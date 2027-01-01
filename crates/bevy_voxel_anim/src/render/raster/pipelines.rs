@@ -369,7 +369,7 @@ impl Pipelines {
             "contours",
             &["RINGS", "REJECT_EMPTY", "SINGLE_VIEW", "VIEW_BATCH"],
             CONTOUR,
-            |l| l.tiles.map(|n| n.div_ceil(2)).extend(4),
+            |l| crate::render::standard::contour_groups(l.tiles * 8, l.group_limit),
         );
         camera
     }

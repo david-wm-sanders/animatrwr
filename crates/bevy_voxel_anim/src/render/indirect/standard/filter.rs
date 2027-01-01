@@ -1,6 +1,6 @@
 //! Hardware writes multisampled integer attachments. Contour generation
 //! and presentation use the same tile order and shader as the compute camera.
-use crate::render::standard::ContourOrder;
+use crate::render::standard::contour_groups;
 use bevy::render::render_resource::binding_types::{
     storage_buffer, storage_buffer_read_only, texture_2d_multisampled,
     texture_depth_2d_multisampled, uniform_buffer,
@@ -115,12 +115,6 @@ struct Window {
     page: UVec4,
     rect: URect,
     params: Buffer,
-}
-
-pub(super) enum Surface {
-    Opaque,
-    Direct,
-    Private(usize),
 }
 
 pub(super) struct Scratch {
@@ -248,10 +242,10 @@ impl Scratch {
         device: &RenderDevice,
         depth: &ViewDepthStencilTexture,
         ready: &Ready,
-        surface: Surface,
+        private: Option<usize>,
         output: &Buffer,
     ) {
-        let (params, size) = if let Surface::Private(i) = surface {
+        let (params, size) = if let Some(i) = private {
             let window = &self.private[i];
             (&window.params, window.rect.size())
         } else {
@@ -280,11 +274,7 @@ impl Scratch {
                 });
             pass.set_pipeline(filter);
             pass.set_bind_group(0, &*group, &[]);
-            let order = match surface {
-                Surface::Opaque => ContourOrder::Adjacent,
-                Surface::Direct | Surface::Private(_) => ContourOrder::Planes,
-            };
-            let groups = order.groups(size);
+            let groups = contour_groups(size, device.limits().max_compute_workgroups_per_dimension);
             pass.dispatch_workgroups(groups.x, groups.y, groups.z);
         }
     }
