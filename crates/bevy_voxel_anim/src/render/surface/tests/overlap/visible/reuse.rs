@@ -19,7 +19,10 @@ pub(super) fn binding(app: &App, actor: Entity) -> Binding {
         .iter()
         .find(|(draw, _)| root(app.world(), world, *draw) == actor)
         .unwrap();
-    let (slot, row, _) = world.resource::<CharacterTable>().ready_row(draw).unwrap();
+    let (slot, row, _) = world
+        .resource::<CloudInstanceTable>()
+        .ready_row(draw)
+        .unwrap();
     let points = world.get::<BillboardBuffers>(draw).unwrap().points.clone();
     let (_, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
     let centres = ranges[slot as usize].clone();

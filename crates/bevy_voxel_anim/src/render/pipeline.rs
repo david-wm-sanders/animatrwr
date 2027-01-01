@@ -1,5 +1,5 @@
 //! Specialise the billboard pipeline for the camera's mesh view and render target.
-use super::{bindings, characters};
+use super::{bindings, instances};
 use bevy::{
     core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT,
     pbr::{MeshPipeline, MeshPipelineKey},
@@ -17,8 +17,8 @@ use bevy::{
 pub(super) struct BillboardPipeline {
     mesh: MeshPipeline,
     shader: Handle<Shader>,
-    pub(super) character: BindGroupLayoutDescriptor,
-    pub(super) character_limit: usize,
+    pub(super) instance_layout: BindGroupLayoutDescriptor,
+    pub(super) instance_limit: usize,
     pub(super) storage: BindGroupLayoutDescriptor,
 }
 
@@ -28,15 +28,15 @@ pub(super) fn init_pipeline(
     server: Res<AssetServer>,
     device: Res<RenderDevice>,
 ) {
-    let character_limit = characters::capacity(&device);
-    if character_limit == 0 {
+    let instance_limit = instances::capacity(&device);
+    if instance_limit == 0 {
         error!("Insufficient vertex storage bindings or buffer space for voxel characters");
     }
     commands.insert_resource(BillboardPipeline {
         mesh: mesh.clone(),
         shader: super::billboard_shader(&server),
-        character: characters::layout(),
-        character_limit,
+        instance_layout: instances::layout(),
+        instance_limit,
         storage: bindings::layout(),
     });
 }
@@ -51,7 +51,7 @@ impl SpecializedRenderPipeline for BillboardPipeline {
             layout: vec![
                 view.main_layout,
                 view.binding_array_layout,
-                self.character.clone(),
+                self.instance_layout.clone(),
                 self.storage.clone(),
             ],
             vertex: VertexState {

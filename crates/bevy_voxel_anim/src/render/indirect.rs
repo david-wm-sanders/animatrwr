@@ -8,7 +8,7 @@ use super::skinning::DrawState;
 use crate::BillboardCapture;
 use crate::render::{
     DrawBillboard,
-    characters::{self, CharacterTable},
+    instances::{self, CloudInstanceTable},
     shared_index_buffer::SharedIndexBuffer,
 };
 use bevy::{
@@ -46,7 +46,7 @@ use crate::VoxelIndirectSupport as MultiDrawSupport;
 
 impl MultiDrawSupport {
     pub(super) fn detect(flags: DownlevelFlags, enabled: WgpuFeatures) -> Self {
-        // A non-zero first instance selects the character row and its centre offset.
+        // A non-zero first instance selects the instance row and its centre offset.
         if !flags.contains(DownlevelFlags::INDIRECT_EXECUTION)
             || !enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE)
         {
@@ -69,7 +69,7 @@ pub(super) struct DrawKey {
     pub(super) pipeline: RenderPipelineId,
     pub(super) indices: BufferId,
     pub(super) format: IndexFormat,
-    pub(super) characters: BindGroupId,
+    pub(super) instance_group: BindGroupId,
     // Canonical binding for the point page, posed centres and slot offsets.
     pub(super) posed: BindGroupId,
 }
@@ -195,7 +195,7 @@ impl Member {
     fn argument(&self) -> Option<DrawIndexedIndirectArgs> {
         // SharedIndexBuffer::prefix checked the six indices per point against
         // the current allocation. Use the same layer range as draw_indexed.
-        let layers = characters::instances(self.slot)?;
+        let layers = instances::draw_instances(self.slot)?;
         Some(DrawIndexedIndirectArgs {
             index_count: self.index_count,
             instance_count: layers.end - layers.start,
@@ -333,11 +333,11 @@ fn prepare(
     functions: Res<DrawFunctions<Opaque3d>>,
     views: Query<(Entity, &ExtractedView, Has<NoIndirectDrawing>)>,
     state: DrawState,
-    geometry: (Res<CharacterTable>, Res<SharedIndexBuffer>),
+    geometry: (Res<CloudInstanceTable>, Res<SharedIndexBuffer>),
     mut groups: ResMut<DrawGroups>,
     surfaces: Res<super::surface::Surfaces>,
 ) {
-    let (characters, indices) = geometry;
+    let (table, indices) = geometry;
     groups.members.clear();
     groups.runs.clear();
     #[cfg(test)]
@@ -371,14 +371,14 @@ fn prepare(
                     return None;
                 }
                 let posed = state.posed_draw(entity)?;
-                let character = characters.draw(entity)?;
+                let instance = table.draw(entity)?;
                 let (buffer, format, index_count) = indices.prefix(posed.point_count)?;
                 let key = DrawKey {
                     view,
                     pipeline,
                     indices: buffer.id(),
                     format,
-                    characters: character.group.id(),
+                    instance_group: instance.group.id(),
                     posed: posed.binding,
                 };
                 Some((

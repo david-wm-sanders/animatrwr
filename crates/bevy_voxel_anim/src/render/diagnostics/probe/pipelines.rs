@@ -1,5 +1,5 @@
 //! Specialise the existing vertex path for coverage and ID replays.
-use super::Character;
+use super::GpuCloudInstance;
 use bevy::{
     prelude::*,
     render::{
@@ -88,7 +88,7 @@ impl Pipelines {
                 (
                     (
                         0,
-                        binding_types::storage_buffer_read_only::<Character>(false),
+                        binding_types::storage_buffer_read_only::<GpuCloudInstance>(false),
                     ),
                     (
                         1,

@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{SkinningScratch, characters};
+use super::{SkinningScratch, instances};
 use crate::{
     VoxelBindGroups,
     point_buffer::VoxelPoint8,
@@ -285,7 +285,7 @@ impl Prepared {
 #[derive(SystemParam)]
 pub(super) struct Sources<'w, 's> {
     draws: super::Draws<'w, 's>,
-    table: Res<'w, characters::CharacterTable>,
+    table: Res<'w, instances::CloudInstanceTable>,
     groups: Res<'w, VoxelBindGroups>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     extracted: Res<'w, ExtractedAssets<GpuShaderBuffer>>,

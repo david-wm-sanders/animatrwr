@@ -47,7 +47,7 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
     let point = id.x;
     let layer = id.y & 1u;
     if point >= job.count { return; }
-    let ch = characters[job.slot];
+    let ch = cloud_instances[job.slot];
     let center = centres[job.centre_start + point] * ch.world_from_local;
     let clip = project(center);
     // The reference views keep billboards clear of the near plane. This

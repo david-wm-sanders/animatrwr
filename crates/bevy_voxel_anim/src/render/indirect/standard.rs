@@ -4,8 +4,8 @@ mod filter;
 use super::{DrawGroups, DrawState, hybrid::Hybrid};
 use crate::render::{
     BillboardDraw,
-    characters::CharacterTable,
     glow::Surface,
+    instances::CloudInstanceTable,
     raster::fades::{Pages, Pool},
     shared_index_buffer::SharedIndexBuffer,
     standard::ViewColour,
@@ -179,7 +179,7 @@ struct Inputs<'w, 's> {
     queue: Res<'w, RenderQueue>,
     server: Res<'w, AssetServer>,
     state: DrawState<'w>,
-    rows: Res<'w, CharacterTable>,
+    rows: Res<'w, CloudInstanceTable>,
     indices: Res<'w, SharedIndexBuffer>,
     groups: Res<'w, DrawGroups>,
     hybrid: Res<'w, Hybrid>,

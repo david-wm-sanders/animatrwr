@@ -1,6 +1,6 @@
 //! Blend the selected surface once per covered sample over the stored opaque pass.
 use super::{Attachments, DEPTH, SAMPLES, SurfaceRequest};
-use crate::{point_buffer::VoxelPoint8, render::Character};
+use crate::{point_buffer::VoxelPoint8, render::GpuCloudInstance};
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
@@ -30,14 +30,14 @@ pub(super) struct Composite<'w> {
 
 /// The immutable point page and the posed centres use independent offsets.
 pub(super) fn parameters(
-    character: &Character,
+    instance: &GpuCloudInstance,
     request: &SurfaceRequest,
     centre_start: u32,
 ) -> [u32; 8] {
     [
-        character.point_offset,
-        character.packed_outline_color,
-        character.packed_pose_palette_bias,
+        instance.point_offset,
+        instance.packed_outline_color,
+        instance.packed_pose_palette_bias,
         request.opacity.to_bits(),
         centre_start,
         request.edge.to_bits(),

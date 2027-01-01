@@ -1,7 +1,7 @@
 //! Ordered coverage for Classic draws without a private surface compositor.
 //! Only cameras with nearby actors need an instance buffer. Both layers use
 //! the original `first_instance = 2 * slot`, including GPU-built commands.
-use super::{BillboardDraw, BillboardPipeline, characters, skinning};
+use super::{BillboardDraw, BillboardPipeline, instances, skinning};
 use crate::{BillboardCapture, VoxelCameraFade, VoxelCameraFadeRange, proximity::CameraCapsule};
 use bevy::{
     ecs::{entity::EntityHashMap, system::SystemParam},
@@ -30,7 +30,7 @@ pub(super) fn register(render: &mut SubApp) {
         .add_systems(
             Render,
             prepare
-                .after(characters::prepare)
+                .after(instances::prepare)
                 .in_set(RenderSystems::PrepareBindGroups),
         );
 }
@@ -167,7 +167,7 @@ struct Pipelines<'w> {
 fn prepare(
     mut views: ResMut<Views>,
     cameras: Query<&ExtractedView>,
-    table: Res<characters::CharacterTable>,
+    table: Res<instances::CloudInstanceTable>,
     input: Pipelines,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,

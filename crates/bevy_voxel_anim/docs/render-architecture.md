@@ -9,10 +9,16 @@ Each voxel is a coloured point attached to a bone. Skinning moves the point's ce
 | Scope | Data |
 | --- | --- |
 | Model | The [geometry cache](../src/cache.rs) holds immutable packed points in a [pooled buffer](../src/point_pool.rs) and bind-pose bounds for each bone. Characters using the same model reuse both. |
-| Character | The root owns playback and the evaluated skeleton. Its render child selects a [pose row](../src/poses.rs). A separate [character row](../src/render/characters.rs) records the world transform, appearance and where to find the pose and points. |
+| Character | The root owns playback and the evaluated skeleton. Its render child selects a [pose row](../src/poses.rs). A separate [cloud instance row](../src/render/instances.rs) records the world transform, appearance and where to find the pose and points. |
 | Render device | Billboard draws use one [shared index buffer](../src/render/shared_index_buffer.rs) for the repeating quad pattern. Each draw uses the prefix needed for its point count. |
 
 Two characters can share a model and play different clips at different times. Sharing a buffer saves allocations while separate rows keep their poses independent.
+
+### Which slot identifies a cloud?
+
+The [instance table](../src/render/instances.rs) maps a render entity to a recyclable row shared across views. Its 64-byte `GpuCloudInstance` holds the transform, appearance, point offset and pose slot. Classic uses hardware instance indices `2s` and `2s + 1` for row `s`. Masked skinning reads visibility by `CloudInstanceSlot`. The separate `PoseSlot` comes from the render child's `MeshTag` and addresses matrices within its bound pose page. A frozen capture can use slot zero on its own page.
+
+Ultra reads the extracted record and builds [per-view draws](../src/render/raster/pass.rs). It sorts by main-world entity before assigning ranks. Neither a camera-local draw index nor a recycled storage slot provides persistent owner identity.
 
 ## Why pose evaluation stays serial
 
@@ -53,7 +59,7 @@ The [queue](../src/render/queue.rs) adds visible characters to each camera's opa
 
 ## High with hardware coverage
 
-With compacted indirect submission the host can mark its primary camera with `VoxelStandardCamera`. The [hardware pass](../src/render/indirect/standard.rs) submits the even instance of each character. The remap tests the body footprint with the 16 px retention rule. Standard generates contours later, so they cannot hide body samples during visibility testing. Hardware writes a 4× MSAA point ID, colour and reverse-Z depth. Each nonzero ID holds a one-based character slot and the original local point index in two 16-bit fields. Admission checks both ranges before drawing.
+With compacted indirect submission the host can mark its primary camera with `VoxelStandardCamera`. The [hardware pass](../src/render/indirect/standard.rs) submits the even instance of each character. The remap tests the body footprint with the 16 px retention rule. Standard generates contours later, so they cannot hide body samples during visibility testing. Hardware writes a 4× MSAA point ID, colour and reverse-Z depth. Each nonzero ID holds a one-based cloud instance slot and the original local point index in two 16-bit fields. Admission checks both ranges before drawing.
 
 The [filter](../src/render/indirect/standard/filter.rs) reads each sample against Bevy scene depth and runs the [same contours](../src/shaders/raster/contours.wesl) as Ultra. The opaque batch covers the full viewport. Private fades use the same [padded contour bounds](../src/render/standard.rs) as Ultra. [Presentation](../src/render/standard.rs) writes colour and depth before transmissive geometry. This path requires neither subgroups nor 64-bit atomics.
 
@@ -204,7 +210,7 @@ The host selects the adapter. Compaction supports Vulkan and DX12 with standard 
 
 The opt-in `VoxelRenderPreferences::gpu_indirect` experiment reserves centres for every eligible character. A [visibility pass](../src/render/visibility.rs) combines per-camera masks so skinning can skip hidden characters. Direct cameras such as F12 also contribute their CPU-visible slots to this union.
 
-Each frame the CPU refreshes bounds, resolves character slots and checks draw order. Unchanged inputs can reuse the previous masks and compacted commands. When work is needed, each input buffer receives at most one write spanning its changed rows. A camera move can therefore reuse the bounds buffer while updating the frustum planes and ordered draw list.
+Each frame the CPU refreshes bounds, resolves cloud instance slots and checks draw order. Unchanged inputs can reuse the previous masks and compacted commands. When work is needed, each input buffer receives at most one write spanning its changed rows. A camera move can therefore reuse the bounds buffer while updating the frustum planes and ordered draw list.
 
 GPU-built draws share [one command encoder](../src/render/compute.rs) across visibility, optional skinning and command compaction. At graph startup the plugin queues that encoder in Bevy’s `PendingCommandBuffers` before the camera driver records any dependent draws, even when compaction has no groups. Bevy submits the encoders in insertion order. Direct and CPU-built indirect paths keep their immediate compute submission.
 

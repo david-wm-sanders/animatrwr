@@ -1,4 +1,4 @@
-use super::{Character, SkinnedUniforms};
+use super::{GpuCloudInstance, SkinnedUniforms};
 use bevy::{
     math::{Affine3, Affine3Ext},
     prelude::*,
@@ -43,8 +43,8 @@ struct FullMatrixCharacter {
     outline_depth_offset: f32,
 }
 
-pub(super) fn sample() -> Character {
-    Character::new(
+pub(super) fn sample() -> GpuCloudInstance {
+    GpuCloudInstance::new(
         &GlobalTransform::from_translation(Vec3::new(-3., 2., 7.)),
         7,
         91,
@@ -63,7 +63,7 @@ fn character_layout_matches_shader_offsets() {
     assert_eq!(TransformAndIndices::min_size().get(), 80);
     assert_eq!(UnpackedCharacter::min_size().get(), 112);
     assert_eq!(FullMatrixCharacter::min_size().get(), 96);
-    assert_eq!(Character::min_size().get(), 64);
+    assert_eq!(GpuCloudInstance::min_size().get(), 64);
     let mut buffer = encase::UniformBuffer::new(Vec::<u8>::new());
     let data = sample();
     buffer.write(&data).unwrap();
@@ -143,7 +143,7 @@ fn packed_layers_match_individual_widths_and_preserve_all_pose_bits() {
                 outline_offset: offset,
                 ..default()
             };
-            let pack = |slot| Character::new(&GlobalTransform::IDENTITY, slot, 0, &settings);
+            let pack = |slot| GpuCloudInstance::new(&GlobalTransform::IDENTITY, slot, 0, &settings);
             for slot in [0, 65_535] {
                 let data = pack(slot).unwrap();
                 assert_eq!(data.packed_pose_palette_bias & 0xffff, slot);
@@ -169,7 +169,7 @@ fn bias_round_trips_without_the_sign_bit() {
             outline_depth_offset,
             ..default()
         };
-        Character::new(&GlobalTransform::IDENTITY, 65_535, 0, &settings)
+        GpuCloudInstance::new(&GlobalTransform::IDENTITY, 65_535, 0, &settings)
             .map(|data| data.packed_pose_palette_bias)
     };
     for bits in 0..=f16::MAX.to_bits() {

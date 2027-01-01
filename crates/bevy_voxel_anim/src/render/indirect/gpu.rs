@@ -2,9 +2,9 @@
 //! Keep Bevy's persistent CPU bin as a fallback and ordering reference.
 use super::{ARGUMENT_BYTES, DrawBillboard, DrawState, MultiDrawSupport};
 use crate::render::{
-    characters::{self, CharacterTable},
     compute::{ComputeEncoder, upload_changed},
     dither,
+    instances::{self, CloudInstanceTable},
     shared_index_buffer::SharedIndexBuffer,
     visibility::{Candidates, VoxelVisibilityMasks},
 };
@@ -64,7 +64,7 @@ struct View {
     key: Bin,
     original: Option<NonMeshEntities>,
     pipeline: RenderPipeline,
-    characters: BindGroup,
+    instance_group: BindGroup,
     indices: Buffer,
     format: IndexFormat,
     runs: Range<usize>,
@@ -243,7 +243,7 @@ impl Commands {
         let counts = self.counts.buffer()?;
         let calls = u32::try_from(view.runs.len()).ok()?;
         dither::set_pipeline(pass, &view.pipeline, fade, true);
-        pass.set_bind_group(2, &view.characters, &[]);
+        pass.set_bind_group(2, &view.instance_group, &[]);
         pass.set_index_buffer(view.indices.slice(..), view.format);
         for index in view.runs.clone() {
             let run = self.runs.values()[index];
@@ -274,7 +274,7 @@ struct Sources<'w, 's> {
     candidates: Res<'w, Candidates>,
     functions: Res<'w, DrawFunctions<Opaque3d>>,
     state: DrawState<'w>,
-    characters: Res<'w, CharacterTable>,
+    table: Res<'w, CloudInstanceTable>,
     indices: Res<'w, SharedIndexBuffer>,
     masks: Res<'w, VoxelVisibilityMasks>,
 }
@@ -317,7 +317,7 @@ impl Commands {
                 .into_iter()
                 .flat_map(|bin| bin.entities.values().copied());
             let remaining = camera.eligible.iter().copied().filter(|&entity| {
-                src.characters
+                src.table
                     .slot(entity)
                     .is_some_and(|slot| visible[slot as usize / 32] & (1 << (slot % 32)) == 0)
             });
@@ -326,7 +326,7 @@ impl Commands {
             for entity in ordered.chain(remaining) {
                 let posed = src.state.posed_draw(entity)?;
                 let (_, _, count) = src.indices.prefix(posed.point_count)?;
-                characters::instances(posed.slot)?;
+                instances::draw_instances(posed.slot)?;
                 if self.runs.len() == start || self.bindings.last()?.id() != posed.binding {
                     self.runs.push(UVec4::new(
                         u32::try_from(self.members.len()).ok()?,
@@ -351,7 +351,7 @@ impl Commands {
                     key,
                     original: None,
                     pipeline: src.state.pipeline(pipeline)?.clone(),
-                    characters: src.characters.draw(camera.eligible[0])?.group.clone(),
+                    instance_group: src.table.draw(camera.eligible[0])?.group.clone(),
                     indices: indices.clone(),
                     format,
                     runs: start..self.runs.len(),

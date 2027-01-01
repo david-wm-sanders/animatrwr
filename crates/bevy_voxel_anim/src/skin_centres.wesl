@@ -7,7 +7,7 @@ const MAX_BONES: u32 = 17u;
 // Both slots are single words, but address different tables.
 struct PoseSlot { value: u32, }
 @if(MASKED_SKINNING)
-struct CharacterSlot { value: u32, }
+struct CloudInstanceSlot { value: u32, }
 
 struct Job {
     point_start: u32,
@@ -15,7 +15,7 @@ struct Job {
     count: u32,
     pose_slot: PoseSlot,
     @if(MASKED_SKINNING)
-    slot: CharacterSlot,
+    slot: CloudInstanceSlot,
 }
 
 @group(0) @binding(0) var<storage, read> points: array<VoxelPoint8>;
@@ -26,7 +26,7 @@ struct Job {
 @group(0) @binding(4) var<storage, read> visible: array<u32>;
 
 @if(MASKED_SKINNING)
-fn is_visible(slot: CharacterSlot) -> bool {
+fn is_visible(slot: CloudInstanceSlot) -> bool {
     return (visible[slot.value >> 5u] & (1u << (slot.value & 31u))) != 0u;
 }
 

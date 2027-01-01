@@ -71,7 +71,7 @@ pub(super) fn raster(frame: &Frame, encoder: &mut CommandEncoder, kernel: &Compu
     let view = world.get::<ExtractedView>(route.view).unwrap();
     let camera = visibility::camera(view, frame.layout.size, SIDE, 0);
     let (centres, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
-    let characters = world.resource::<CharacterTable>();
+    let characters = world.resource::<CloudInstanceTable>();
     let mut rows = Vec::new();
     let mut jobs = Vec::new();
     let mut groups = UVec2::ZERO;

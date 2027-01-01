@@ -1,6 +1,6 @@
-//! Bind the character and point data and submit the surface and outline together.
+//! Bind the instance and point data and submit the surface and outline together.
 use super::{
-    BillboardBuffers, VoxelBindGroups, characters, dither, indirect, shared_index_buffer, skinning,
+    BillboardBuffers, VoxelBindGroups, dither, indirect, instances, shared_index_buffer, skinning,
 };
 use crate::{BillboardCapture, point_pool::Uploads};
 use bevy::{
@@ -25,10 +25,10 @@ use bevy::{
 pub(super) type DrawBillboard = (
     SetMeshViewBindGroup<0>,
     SetMeshViewBindingArrayBindGroup<1>,
-    DrawCharacter,
+    DrawCloudInstance,
 );
 
-pub(super) struct DrawCharacter;
+pub(super) struct DrawCloudInstance;
 
 #[derive(SystemParam)]
 pub(super) struct DrawBindings<'w> {
@@ -95,9 +95,9 @@ impl<'w> DrawBindings<'w> {
     }
 }
 
-impl RenderCommand<Opaque3d> for DrawCharacter {
+impl RenderCommand<Opaque3d> for DrawCloudInstance {
     type Param = (
-        SRes<characters::CharacterTable>,
+        SRes<instances::CloudInstanceTable>,
         SRes<shared_index_buffer::SharedIndexBuffer>,
         SRes<Uploads>,
         DrawBindings<'static>,
@@ -110,7 +110,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         draw: &Opaque3d,
         view: DrawViewItem<'w, '_>,
         item: Option<&'w BillboardBuffers>,
-        (characters, indices, uploads, mut groups, pages): SystemParamItem<'w, '_, Self::Param>,
+        (table, indices, uploads, mut groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
         let fade = groups.fade(view.entity);
@@ -125,8 +125,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         if candidate.as_ref().is_some_and(indirect::Group::covered) {
             return RenderCommandResult::Success;
         }
-        let (Some(buffers), Some(character)) = (item, characters.into_inner().draw(draw.entity()))
-        else {
+        let (Some(buffers), Some(binding)) = (item, table.into_inner().draw(draw.entity())) else {
             return RenderCommandResult::Skip;
         };
         let (Some(page), Some(poses)) = (
@@ -135,7 +134,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         ) else {
             return RenderCommandResult::Skip;
         };
-        if u64::from(character.pose_slot)
+        if u64::from(binding.pose_slot)
             >= poses.buffer.size() / size_of::<crate::poses::Pose>() as u64
         {
             return RenderCommandResult::Skip;
@@ -173,13 +172,13 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
                         pipeline,
                         indices: buffer.id(),
                         format,
-                        characters: character.group.id(),
+                        instance_group: binding.group.id(),
                         posed: group.id(),
                     },
                 )
             })
         });
-        let rows = character.group;
+        let rows = binding.group;
         let (pipeline, rows) = candidate
             .as_ref()
             .and_then(|run| run.compact)
@@ -203,7 +202,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         if counts.is_some_and(|counts| !counts.permits(path)) {
             return RenderCommandResult::Skip;
         }
-        view.draw_direct(pass, count, character.instances, draw.main_entity().id());
+        view.draw_direct(pass, count, binding.instances, draw.main_entity().id());
         if let Some(counts) = counts {
             counts.record(path, 1);
         }
@@ -220,7 +219,7 @@ impl DrawViewItem<'_, '_> {
         pass: &mut TrackedRenderPass<'_>,
         count: u32,
         instances: std::ops::Range<u32>,
-        character: Entity,
+        instance: Entity,
     ) {
         #[cfg(feature = "visibility-probe")]
         let instances = if self.main_only {
@@ -229,7 +228,7 @@ impl DrawViewItem<'_, '_> {
             instances
         };
         trace!(
-            "Direct voxel draw view={:?} main={character:?} slot={} index_count={count} instances={instances:?}",
+            "Direct voxel draw view={:?} main={instance:?} slot={} index_count={count} instances={instances:?}",
             self.entity,
             instances.start / 2
         );
@@ -237,7 +236,7 @@ impl DrawViewItem<'_, '_> {
     }
 }
 
-// Preserve the character slot in the upper bits of the instance index.
+// Preserve the instance slot in the upper bits of the instance index.
 // Only the first (even) instance expands the main billboard.
 #[cfg(feature = "visibility-probe")]
 fn main_layer(layers: std::ops::Range<u32>) -> std::ops::Range<u32> {
@@ -250,7 +249,7 @@ fn main_layer(layers: std::ops::Range<u32>) -> std::ops::Range<u32> {
 #[test]
 fn main_only_preserves_slot_and_removes_the_odd_instance() {
     for slot in [0, 1, 274, (u32::MAX / 2) - 1] {
-        let main = main_layer(characters::instances(slot).unwrap());
+        let main = main_layer(instances::draw_instances(slot).unwrap());
         assert_eq!(main.len(), 1);
         assert_eq!(main.start >> 1, slot);
         assert_eq!(main.start & 1, 0);

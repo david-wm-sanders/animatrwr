@@ -3,8 +3,8 @@ use crate::{
     BillboardDraw, VoxelBindGroups,
     point_pool::Uploads,
     render::{
-        characters::{self, CharacterTable},
         compute::{ComputeEncoder, upload_changed},
+        instances::{self, CloudInstanceTable},
         shared_index_buffer::SharedIndexBuffer,
         skinning,
     },
@@ -97,7 +97,7 @@ impl VoxelVisibilityMasks {
 #[derive(SystemParam)]
 pub(super) struct Sources<'w, 's> {
     candidates: Res<'w, Candidates>,
-    table: Res<'w, CharacterTable>,
+    table: Res<'w, CloudInstanceTable>,
     indices: Res<'w, SharedIndexBuffer>,
     views: Query<
         'w,
@@ -144,7 +144,7 @@ impl VoxelVisibilityMasks {
             let (slot, ..) = src.table.ready_row(entity)?;
             let buffers = &candidate.buffers;
             src.indices.prefix(buffers.points.point_count())?;
-            characters::instances(slot)?;
+            instances::draw_instances(slot)?;
             let page = src.uploads.ready_page(&buffers.points, &src.pages)?;
             let pose = src.pages.get(&buffers.poses)?;
             src.groups.get(page, pose.buffer.id())?;

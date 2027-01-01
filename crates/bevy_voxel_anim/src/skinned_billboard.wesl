@@ -22,8 +22,8 @@ var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 const POSE_SLOT_MASK: u32 = 0xffffu;
 const BIAS_SHIFT: u32 = 17u;
 
-// Group 2 mirrors Character in render.rs.
-struct Character {
+// Group 2 mirrors GpuCloudInstance in render.rs.
+struct GpuCloudInstance {
     world_from_local: mat3x4<f32>,
     packed_outline_color: u32,
     packed_pose_palette_bias: u32,
@@ -31,7 +31,7 @@ struct Character {
     packed_widths: u32,
 }
 
-@group(2) @binding(0) var<storage, read> characters: array<Character>;
+@group(2) @binding(0) var<storage, read> cloud_instances: array<GpuCloudInstance>;
 
 // Only the compacted probe draw adds this per-view table. Each character's
 // reserved range starts at the same offset as its posed centres.
@@ -62,7 +62,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
 
     // The low bit selects the layer within the character's two-instance draw.
     let slot = in.instance_index >> 1u;
-    let character = characters[slot];
+    let cloud = cloud_instances[slot];
     let is_outline = (in.instance_index & 1u) != 0u;
     // Remap only the ordinal. Both layers keep the original corner and
     // address the same model-local point for colour, position and owner ID.
@@ -71,25 +71,25 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let local_point = remap[offsets[slot] + ordinal];
     @if(!COMPACTED_POINTS)
     let local_point = ordinal;
-    let point = voxel_points[character.point_offset + local_point];
+    let point = voxel_points[cloud.point_offset + local_point];
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
     let bone_idx = voxel_bone(point);
-    let packed_pose = character.packed_pose_palette_bias;
+    let packed_pose = cloud.packed_pose_palette_bias;
     @if(!POSED_CENTRES)
     let skinned_local = skin_position(voxel_position(point), poses[packed_pose & POSE_SLOT_MASK][bone_idx]);
     @if(POSED_CENTRES)
     let skinned_local = centres[offsets[slot] + local_point];
     // Apply the character transform after skinning so grid instances stay separate.
     // Each column stores one affine row. The homogeneous w carries translation.
-    let center_world = skinned_local * character.world_from_local;
+    let center_world = skinned_local * cloud.world_from_local;
 
     let cam_right = view.world_from_view[0].xyz;
     let cam_up = view.world_from_view[1].xyz;
-    let widths = unpack2x16float(character.packed_widths);
+    let widths = unpack2x16float(cloud.packed_widths);
     // Width in tenths preserves the default 1.5 and 1.9 after unpacking.
     // A transparent Classic layer must not win depth, even during a fade.
-    let outline_width = select(0., widths.y, (character.packed_outline_color >> 24u) != 0u);
+    let outline_width = select(0., widths.y, (cloud.packed_outline_color >> 24u) != 0u);
     let width = select(widths.x, outline_width, is_outline) * 0.1;
     let world_pos = center_world
         + (cam_right * quad_corner.x + cam_up * quad_corner.y) * width;
@@ -109,7 +109,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
         }
     }
     // Points and outlines use the same linear RGBA8 encoding.
-    let packed = select(point.packed_color, character.packed_outline_color, is_outline);
+    let packed = select(point.packed_color, cloud.packed_outline_color, is_outline);
     out.color = linear_rgba8(packed);
     if !is_outline && use_bone_color(packed_pose) {
         out.color = constraint_color(bone_idx);

@@ -21,8 +21,8 @@ use crate::{
     SurfaceFade, VoxelRenderPreferences,
     render::{
         BillboardBuffers,
-        characters::CharacterTable,
         indirect::{DrawGroups, Member, hybrid},
+        instances::CloudInstanceTable,
         skinning::SkinningScratch,
         surface::{
             Attachments, SurfaceRequest,

@@ -1,8 +1,8 @@
 //! Hardware ownership replay and synchronous readback for the offline probe.
 use super::{MAX_DRAWS, compaction, visibility};
 use crate::render::{
-    BillboardBuffers, Character, DrawBillboard, VoxelBindGroups, characters::CharacterTable,
-    shared_index_buffer::SharedIndexBuffer,
+    BillboardBuffers, DrawBillboard, GpuCloudInstance, VoxelBindGroups,
+    instances::CloudInstanceTable, shared_index_buffer::SharedIndexBuffer,
 };
 use bevy::{
     core_pipeline::core_3d::Opaque3d,
@@ -67,7 +67,7 @@ pub struct HardwareFrame {
 pub struct HardwareDraw {
     /// Main-world billboard child.
     pub entity: Entity,
-    /// Character table slot encoded in the owner.
+    /// Cloud instance table slot encoded in the owner.
     pub slot: u32,
     /// One pair per point in main, outline order.
     pub hits: Vec<[u32; 2]>,
@@ -139,7 +139,7 @@ impl VisibilityProbe {
 
 /// Character in opaque draw order.
 pub struct CharacterDraw {
-    /// Character table row (independent of pose and model).
+    /// Cloud instance table row (independent of pose and model).
     pub slot: u32,
     /// Entity in the main world.
     pub entity: Entity,
@@ -267,7 +267,7 @@ struct Inputs<'w, 's> {
     state: crate::render::skinning::DrawState<'w>,
     phases: Res<'w, ViewBinnedRenderPhases<Opaque3d>>,
     functions: Res<'w, DrawFunctions<Opaque3d>>,
-    table: Res<'w, CharacterTable>,
+    table: Res<'w, CloudInstanceTable>,
     indices: Res<'w, SharedIndexBuffer>,
     bindings: Res<'w, VoxelBindGroups>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,

@@ -1,7 +1,6 @@
 //! Shared index buffer draws in the host camera's ordinary opaque phase.
 //! Each character draws a shared index prefix twice in one instanced submission.
 mod bindings;
-mod characters;
 mod compute;
 pub mod diagnostics;
 mod dither;
@@ -9,6 +8,7 @@ mod draw;
 mod extract;
 pub(crate) mod glow;
 pub(crate) mod indirect;
+mod instances;
 mod pipeline;
 mod queue;
 pub(crate) mod raster;
@@ -67,10 +67,10 @@ const POSE_SLOT_MASK: u32 = crate::poses::MAX_POSE_SLOTS - 1;
 const FLAG_BONE_COLOR: u32 = 1 << 16;
 const BIAS_SHIFT: u32 = 17;
 
-/// Group 2 mirrors `Character` in `skinned_billboard.wesl` and describes both layers.
+/// Group 2 mirrors `GpuCloudInstance` in `skinned_billboard.wesl` and describes both layers.
 #[repr(C)]
 #[derive(Clone, Copy, Default, ShaderType, bytemuck::Pod, bytemuck::Zeroable)]
-struct Character {
+struct GpuCloudInstance {
     // First three rows of the affine transform, including translation.
     world_from_local: [Vec4; 3],
     packed_outline_color: u32,
@@ -79,7 +79,7 @@ struct Character {
     packed_widths: u32,
 }
 
-impl Character {
+impl GpuCloudInstance {
     fn new(
         world: &GlobalTransform,
         slot: u32,
@@ -234,7 +234,7 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<crate::VoxelOutlineSettings>()
         .init_gpu_resource::<glow::Selection>()
         .add_systems(ExtractSchedule, glow::extract)
-        .init_gpu_resource::<characters::CharacterTable>()
+        .init_gpu_resource::<instances::CloudInstanceTable>()
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()
         .init_gpu_resource::<VoxelBindGroups>()
         .add_systems(
@@ -254,7 +254,7 @@ pub(super) fn register(app: &mut App) {
                 queue::queue_billboards
                     .in_set(RenderSystems::Queue)
                     .after(RenderSystems::QueueMeshes),
-                (characters::prepare, bindings::prepare).in_set(RenderSystems::PrepareBindGroups),
+                (instances::prepare, bindings::prepare).in_set(RenderSystems::PrepareBindGroups),
             ),
         );
 }

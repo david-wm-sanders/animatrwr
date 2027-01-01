@@ -2,7 +2,9 @@
 #[cfg(test)]
 mod tests;
 
-use super::{BillboardBuffers, BillboardDraw, Character, DrawSource, VoxelBindGroups, characters};
+use super::{
+    BillboardBuffers, BillboardDraw, DrawSource, GpuCloudInstance, VoxelBindGroups, instances,
+};
 use crate::SkinnedUniforms;
 use bevy::{
     ecs::system::lifetimeless::Read,
@@ -25,7 +27,7 @@ pub(super) fn extract_billboards(
     draws: Extract<Query<DrawQuery, With<BillboardDraw>>>,
     assets: Extract<Res<Assets<ShaderBuffer>>>,
     mut groups: ResMut<VoxelBindGroups>,
-    mut table: ResMut<characters::CharacterTable>,
+    mut table: ResMut<instances::CloudInstanceTable>,
     mut previous_len: Local<usize>,
     (settings, mut outlines): (
         Extract<Option<Res<crate::VoxelOutlineSettings>>>,
@@ -43,11 +45,11 @@ pub(super) fn extract_billboards(
             && (tag.value as usize) < poses.len()
             && let Some(appearance) = appearance
             && draw.point_count == buffers.points.point_count()
-            && let Some(character) =
-                Character::new(world, tag.value, buffers.points.point_offset(), &appearance)
+            && let Some(instance) =
+                GpuCloudInstance::new(world, tag.value, buffers.points.point_offset(), &appearance)
         {
             // Reserve a single row across all views, even when temporarily culled.
-            table.request(entity, character);
+            table.request(entity, instance);
             groups.request(buffers, visible.get());
             if visible.get() {
                 values.push((entity, buffers.clone()));

@@ -4,7 +4,7 @@ mod gpu;
 #[cfg(test)]
 mod tests;
 
-use super::{BillboardBuffers, BillboardDraw, VoxelBindGroups, bindings, characters, skinning};
+use super::{BillboardBuffers, BillboardDraw, VoxelBindGroups, bindings, instances, skinning};
 use bevy::{
     camera::{
         primitives::{Aabb, Frustum, Sphere},
@@ -39,7 +39,7 @@ pub(super) fn register(render: &mut SubApp, masked: bool) {
             Render,
             gpu::prepare
                 .in_set(RenderSystems::PrepareBindGroups)
-                .after(characters::prepare)
+                .after(instances::prepare)
                 .after(bindings::prepare)
                 .before(skinning::prepare),
         );

@@ -43,7 +43,7 @@ pub(super) fn queue_billboards(
     dirty: Res<DirtySpecializations>,
     mut history: Local<QueueHistory>,
 ) {
-    if pipelines.pipeline.character_limit == 0 {
+    if pipelines.pipeline.instance_limit == 0 {
         return;
     }
     history.suppressed.retain(|camera| views.contains(*camera));

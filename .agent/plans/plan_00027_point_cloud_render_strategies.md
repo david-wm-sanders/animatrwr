@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Review 2.6 signed off · Stage 3 direction approved · Implementation pending
+**Status** — 3A verified · Awaiting review
 
-**Handover** — Start [3A](#3a--name-the-renderer-data) on `feature/typed-point-and-pose-formats` from `585ae94`. First review the internal rename and the inventory of rig assumptions. Prove a static cloud on Ultra, then Low. Keep the first boundary private inside `bevy_voxel_anim`. The Stage 3 design decision leaves Checkpoint C open until the fixtures pass.
+**Handover** — Review the [3A inventory](#3a-inventory) on `feature/typed-point-and-pose-formats` over `5f3653e`. After approval, [3B](#3b--describe-a-cloud) will adapt the RWR renderer to a private description with optional pose inputs. Checkpoint C remains open until the fixtures pass.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -19,7 +19,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2.5 | [High and Ultra](#stage-25--separate-high-and-ultra) · [Profile selection](#25a--give-ultra-its-own-request) · [Standard on High](#25b--give-high-standard-contours) · [Effects](#25c--qualify-effects-and-fallback) · [Promotion](#25d--review-promotion) | [Review D](#25-results--based-on-1504829) · approved, promotion deferred |
 | 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) | Direction approved · C pending |
-| 3A–B | [Terminology](#3a--name-the-renderer-data) · [Internal description](#3b--describe-a-cloud) | 3A next |
+| 3A–B | [Terminology](#3a--name-the-renderer-data) · [Internal description](#3b--describe-a-cloud) | Review 3A pending |
 | 3C–D | [Static cloud](#3c--render-a-static-cloud) · [Independent animation](#3d--supply-independent-poses) | Pending |
 | 3E–F | [Typed registration](#3e--register-typed-layouts) · [WESL](#3f--separate-decoding-and-deformation) | Pending |
 | 3G–I | [Mixed layouts](#3g--render-mixed-layouts) · [Appearance](#3h--separate-appearance-from-geometry) · [Qualification](#3i--qualify-the-boundary) | Pending · C |
@@ -406,7 +406,7 @@ Gate work at [registration](../../crates/bevy_voxel_anim/src/render.rs), [pipeli
 
 A single global path is simple but misses camera restrictions. Fully independent camera strategies could duplicate skinning work and make F12 disagree with the viewer. **Use one startup preference per host and resolve eligibility per view.** Share a single posed-centre union when needed. Defer public per-camera overrides, live changes and automatic tuning.
 
-1. Resolve compiled paths against the enabled render device. Check [vertex storage and row limits](../../crates/bevy_voxel_anim/src/render/characters.rs), [compute and centre limits](../../crates/bevy_voxel_anim/src/render/skinning.rs) and [indirect support](../../crates/bevy_voxel_anim/src/render/indirect.rs). Report native, possible emulation or direct-only. CPU-counted indirect permits possible emulation with that label. Re-evaluate on device recreation and invalidate old bindings, prepared batches and reports.
+1. Resolve compiled paths against the enabled render device. Check [vertex storage and row limits](../../crates/bevy_voxel_anim/src/render/instances.rs), [compute and centre limits](../../crates/bevy_voxel_anim/src/render/skinning.rs) and [indirect support](../../crates/bevy_voxel_anim/src/render/indirect.rs). Report native, possible emulation or direct-only. CPU-counted indirect permits possible emulation with that label. Re-evaluate on device recreation and invalidate old bindings, prepared batches and reports.
 2. Check the current visible union, page and pose bindings, dispatch limits and each view's pipeline, target format and MSAA. `NoIndirectDrawing` rules out indirect for that view alone. A changed camera must not downgrade unrelated views. If union preparation fails, discard the whole stale or incomplete result.
 3. When fallback is allowed, prefer compute/direct over vertex/direct after an indirect failure. Use vertex/direct only if its own inputs and pipeline are ready. Missing shared assets stay pending. Report a terminal error if no supported path remains. A partially submitted run cannot be replayed safely. Record actual mixed frames and never draw a submitted member twice.
 
@@ -549,12 +549,30 @@ Start with a behavioural baseline and a mechanical rename. Keep character termin
 | `CharacterSlot` | `CloudInstanceSlot` | Index into the instance table where that is its actual role |
 | `render/characters.rs` | `render/instances.rs` | Table implementation and associated tests |
 
-- [ ] Trace [extraction](../../crates/bevy_voxel_anim/src/render.rs), the [table](../../crates/bevy_voxel_anim/src/render/characters.rs), [Ultra preparation](../../crates/bevy_voxel_anim/src/render/raster/pass.rs), Rust/WESL mirrors, diagnostic shaders, tests, docs and the crate guide. Update these links when moving files. Check each slot's meaning before renaming it.
-- [ ] Distinguish stable host identity, recyclable instance row, pose page and slot, Classic hardware instance index, camera-local draw index and winner rank. Ultra reads extracted rows to build its own draw records. Two Classic hardware instances still represent one logical cloud.
-- [ ] Preserve row packing, shader offsets, binding numbers, stable tie order, free-slot reuse, dirty-range merging and frozen snapshots. Compare layout tests and existing image hashes before changing representation.
-- [ ] Inventory the 17-matrix assumptions in asset validation, CPU bounds and pose evaluation, [pose storage](../../crates/bevy_voxel_anim/src/poses.rs), `MeshTag`, [vertex skinning](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), [compute skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl), Ultra admission and capture. Separate matrix stride from palette size, packed flag offsets and the five-bit bone index in each point.
+- [x] Trace [extraction](../../crates/bevy_voxel_anim/src/render.rs), the [table](../../crates/bevy_voxel_anim/src/render/instances.rs), [Ultra preparation](../../crates/bevy_voxel_anim/src/render/raster/pass.rs), Rust/WESL mirrors, diagnostic shaders, tests, docs and the crate guide. Check each slot's meaning before renaming it.
+- [x] Distinguish stable host identity, recyclable instance row, pose page and slot, Classic hardware instance index, camera-local draw index and winner rank. Ultra reads extracted rows to build its own draw records. Two Classic hardware instances still represent one logical cloud.
+- [x] Preserve row packing, shader offsets, binding numbers, stable tie order, free-slot reuse, dirty-range merging and frozen snapshots. Compare layout tests and existing image hashes before changing representation.
+- [x] Inventory the 17-matrix assumptions in asset validation, CPU bounds and pose evaluation, [pose storage](../../crates/bevy_voxel_anim/src/poses.rs), `MeshTag`, [vertex skinning](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), [compute skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl), Ultra admission and capture. Separate matrix stride from palette size, packed flag offsets and the five-bit bone index in each point.
 
 **Review 3A** — Confirm the rename preserves the GPU contract. Keep 17 as the RWR compatibility limit. [Plan 20](plan_00020_extended_voxel_rigs.md#pose-table-design) owns extended loading, CPU playback, bounds and public migration. [3D](#3d--supply-independent-poses) tests the renderer side with supplied matrices. Feed its results back to Plan 20 before implementing production tables there.
+
+#### 3A inventory
+
+The [slot guide](../../crates/bevy_voxel_anim/docs/render-architecture.md#which-slot-identifies-a-cloud) distinguishes host identity, storage, pose and per-view addressing. The private `CloudDrawBinding` supplies the table binding, hardware instance range and pose slot. The public visibility probe’s `CharacterDraw` is a distinct diagnostic record. Preserve that API, the CPU culling fixture and RWR terminology outside the renderer.
+
+| Boundary | Current dependency | Implication for 3B–D |
+| --- | --- | --- |
+| [RWR model](../../crates/bevy_rwr_assets/src/model.rs) and [cache](../../crates/bevy_voxel_anim/src/cache.rs) | Prefix validation, retained sticks and rest arrays use `MAX_BONES`. | Keep 17 for RWR. Supply synthetic matrices directly in 3D. |
+| [Playback](../../crates/bevy_voxel_anim/src/components.rs), [bounds](../../crates/bevy_voxel_anim/src/bounds.rs) and [culling](../../crates/bevy_voxel_anim/src/animation/culling.rs) | Bone and skin arrays, per-bone boxes and conservative offsets assume the same capacity. | Require conservative bounds from the fixture. Plan 20 must extend all three before admitting larger RWR rigs. |
+| [Packing](../../crates/bevy_voxel_anim/src/point_buffer.rs) and [colour](../../crates/bevy_voxel_anim/src/shaders/common/colour.wesl) | Five bits encode indices 0–31. The palette has explicit colours for 0–15 and defaults to white. F7’s modulo 17 is a colour cycle. | Validate actual rig length before packing. Use distinct transforms to check bones 16, 17 and 31. Decide extended debug colours separately. |
+| [Pose upload](../../crates/bevy_voxel_anim/src/poses.rs) and [capture](../../crates/bevy_voxel_anim/src/snapshot.rs) | `MeshTag` carries the local pose slot. A snapshot reads one typed row and rebinds it at slot zero. | Retain the page and stride through capture. Make the pose input optional for static geometry. |
+| [Bindings](../../crates/bevy_voxel_anim/src/render/bindings.rs), [draw](../../crates/bevy_voxel_anim/src/render/draw.rs) and [Ultra admission](../../crates/bevy_voxel_anim/src/render/raster.rs) | Range checks use the 1,088-byte Rust pose. Ultra expects a shared page pair. Both vertex and compute skinning index arrays of 17 matrices. | Match the bound page to its shader stride and range checks. Test slot one in both tables. The 16-bit pose slot, palette flag at bit 16 and bias shift of 17 stay unchanged. |
+
+#### 3A verification · working tree over `5f3653e`
+
+- `cargo test --release --locked -p bevy_voxel_anim --lib --features bevy/statically-linked-dxc` via the built test executable passed 304 tests with 148 ignored by default. The [two-row check](../../crates/bevy_voxel_anim/src/render/instances/tests.rs) compares encoded bytes, shader fields and the 64-byte read-only binding. On Vulkan and DX12, explicitly ran the five `gpu_instance_table_` tests and two skinning tests covering frozen poses and recycled visibility slots. All seven passed on each backend.
+- Reused [Plan 34’s comparisons](plan_00034_voxel_visibility_optimisation.md#3g--qualify-fades-and-captures) with fresh static-DXC release builds. Local `target/typed-point-and-pose/5f3653e/3a/verify.py` ran `library`, `viewer` and `photos` separately. All 60 supervised jobs passed across Vulkan and DX12. The 58 decoded PNGs (Low Classic, High and Ultra F12 and CLI) and 28 raw viewer frames matched their respective references. No interactive review or performance measurements.
+- `cargo fmt --all --check`, strict library Clippy with and without `visibility-probe`, `cargo check --locked -p bevy_voxel_anim --tests --features visibility-probe` and `git diff --check` passed. The optional probe test build was compile-only.
 
 ### 3B — Describe a cloud
 
@@ -795,6 +813,7 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 2.5 · Profile rollout | `1504829` · Medium hosts the opt-in prototype. High uses compacted Classic billboards. | Move compute rasterisation to Ultra. Require Standard or better on High and Ultra. See the [profile comparison](#25-results--based-on-1504829). Review D approved. Keep Ultra opt-in for now and prefer it for eligible interactive Auto views at promotion. |
 | 2.6 · Build availability | [Build audit](#stage-26--build-ultra-into-every-release) at `4400b68` and [qualification](#26c-results--63fbe4a) at `63fbe4a` plus F7 fix | Approved the scope on 28 December 2026. Signed off after the two F7 fixes through `7b73f89`. Keep Ultra available in all builds, selected explicitly, with Auto on Low. |
 | Stage 3 direction | `585ae94` · Review of Plans 20, 25, 34, 46 and 47 | Approved 3A–I. Start privately with Ultra then Low, one renderer, typed layout registration and specialised projection into shared candidates. Defer 64 bones. |
+| 3A · Renderer names | [Inventory and verification](#3a-inventory) over `5f3653e` | Awaiting review. Recommend retaining the packed row and describing optional pose inputs separately in 3B. |
 | C · Typed layouts | | |
 | D · Generalised strategies | | |
 | E · Crate boundary | | |

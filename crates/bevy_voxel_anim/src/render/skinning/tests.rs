@@ -95,7 +95,7 @@ fn gpu_scratch_separates_shared_models_and_replaces_buffers() {
     let points = PointPool::default()
         .allocate(&[point(0); 3], &mut assets)
         .unwrap();
-    let mut table = characters::CharacterTable::default();
+    let mut table = instances::CloudInstanceTable::default();
     for _ in 0..2 {
         let entity = world
             .spawn(BillboardBuffers {

@@ -1,6 +1,6 @@
 //! Skin the visible union once before all cameras draw.
 mod dispatch;
-use super::{BillboardBuffers, characters};
+use super::{BillboardBuffers, instances};
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
@@ -23,14 +23,14 @@ pub(super) fn register(app: &mut SubApp) {
         Render,
         (prepare, dispatch::run)
             .chain()
-            .after(characters::prepare)
+            .after(instances::prepare)
             .after(super::bindings::prepare)
             .in_set(RenderSystems::PrepareBindGroups),
     );
 }
 
 fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {
-    // Vertex stage uses characters, points, centres, offsets and Bevy visibility.
+    // Vertex stage uses instances, points, centres, offsets and Bevy visibility.
     if !compute
         || limits.max_compute_workgroup_size_x < 128
         || limits.max_compute_invocations_per_workgroup < 128
@@ -199,7 +199,7 @@ impl Draws<'_, '_> {
 pub(super) fn prepare(
     mut scratch: ResMut<SkinningScratch>,
     device: Res<RenderDevice>,
-    table: Res<characters::CharacterTable>,
+    table: Res<instances::CloudInstanceTable>,
     draws: Draws,
 ) {
     if draws

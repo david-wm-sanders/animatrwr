@@ -1197,7 +1197,7 @@ A separate instrumented build from `git archive e336454` counted successful inde
 | Full grid | 266 | 17,024 B | 17,024 B |
 | Partial grid | 171–173 | 11,072 B | 11,072 B |
 
-**Table and layout** — [CharacterTable](../../../crates/bevy_voxel_anim/src/render/characters.rs) keys rows by the complete render entity, including generation. Extraction requests each valid row before checking visibility. Cameras share the same row, and separate captures keep independent rows even when each pose buffer uses row zero. Draw metadata retains the point count and page identity.
+**Table and layout** — [CharacterTable](../../../crates/bevy_voxel_anim/src/render/instances.rs) keys rows by the complete render entity, including generation. Extraction requests each valid row before checking visibility. Cameras share the same row, and separate captures keep independent rows even when each pose buffer uses row zero. Draw metadata retains the point count and page identity.
 
 The two-record storage test checks Rust bytes against `encase` and the field order and types in WESL. Three affine vectors and four packed words occupy 64 bytes per row. The read-only vertex binding has no dynamic offset. Capacity respects the device buffer and binding sizes, addressable memory and the exclusive end of `2*s..2*s+2`. The vertex stage needs two storage bindings for points and poses, one for characters and a fourth when Bevy stores visibility ranges in a storage buffer.
 
@@ -1236,7 +1236,7 @@ A separate copy under `target/voxel-rendering/97901f2/mixed/` capped pages at 16
 
 ##### 6C.3a — Detect changed rows
 
-- [x] In [`CharacterTable::sync`](../../../crates/bevy_voxel_anim/src/render/characters.rs), reuse the CPU records in `RawBufferVec<Character>`. Compare the previous 64 bytes with the newly packed record before replacing it. Bevy change ticks alone can flag identical values.
+- [x] In [`CharacterTable::sync`](../../../crates/bevy_voxel_anim/src/render/instances.rs), reuse the CPU records in `RawBufferVec<Character>`. Compare the previous 64 bytes with the newly packed record before replacing it. Bevy change ticks alone can flag identical values.
 - [x] Track dirty slots in reusable scratch space. Always initialise new and recycled slots, even when their bytes match the previous occupant. Remove retired slots from pending writes and discard indices beyond the trimmed table length.
 - [x] Test each field independently, including a colour or width edit that rounds to the same packed value. A changed point offset or pose slot affects the record. A page change at the same offset, a new point count or a different group 3 binding belongs to draw metadata. Keep future indirect command invalidation separate.
 - [x] Initially retain full writes and check that the predicted dirty set matches the expected slots across insertion, culling, removal and reuse.
@@ -1251,7 +1251,7 @@ Formatting, workspace all-target checks and strict Clippy passed. The standalone
 - [x] Test empty, unchanged, single, adjacent, scattered and all-changed inputs. For example, slots `[7, 3, 4, 3]` give `3..5` and `7..8`, two writes totalling 192 bytes.
 - [x] Compare the range count and bytes with a full write of `rows.len() * 64`. Retained GPU capacity can be larger. Start with exact ranges for partial changes, then use the measurements in 6C.4 to decide whether fragmented updates warrant an earlier switch to a full write.
 
-**6C.3b results · based on `9926ffc`** — [`planned_writes`](../../../crates/bevy_voxel_anim/src/render/characters.rs) walks the dirty flags in slot order and yields a half-open range for each contiguous run. It needs no sorting or additional allocation. These are predicted writes for an existing 266-row buffer. The renderer still submits one full write of 17,024 bytes.
+**6C.3b results · based on `9926ffc`** — [`planned_writes`](../../../crates/bevy_voxel_anim/src/render/instances.rs) walks the dirty flags in slot order and yields a half-open range for each contiguous run. It needs no sorting or additional allocation. These are predicted writes for an existing 266-row buffer. The renderer still submits one full write of 17,024 bytes.
 
 | Changes | Planned writes | Planned bytes |
 | --- | ---: | ---: |
@@ -1269,7 +1269,7 @@ The GPU test also checked that shrinking the populated span to one changed row p
 - [x] On an unchanged frame, reuse the valid binding and restore draw readiness without a queue write. Keep empty tables unbound. Clear pending changes only when the current buffer is ready. Verify stale entities cannot draw or acknowledge a capture.
 - [x] Read back GPU bytes after sparse updates, slot reuse and growth. Confirm untouched live rows survive, changed rows match their packed CPU records and the bind group stays stable while the buffer stays bound.
 
-**6C.3c results · based on `4b68f87`** — [`CharacterTable::upload`](../../../crates/bevy_voxel_anim/src/render/characters.rs) reserves capacity first and checks the current buffer ID. A new binding requires a full write, including unchanged live rows after growth. Otherwise the renderer writes the planned ranges, skips the queue on clean frames and keeps the group. It checks partial ranges against the populated length. A failed or out-of-bounds range triggers a full write after any ranges already queued.
+**6C.3c results · based on `4b68f87`** — [`CharacterTable::upload`](../../../crates/bevy_voxel_anim/src/render/instances.rs) reserves capacity first and checks the current buffer ID. A new binding requires a full write, including unchanged live rows after growth. Otherwise the renderer writes the planned ranges, skips the queue on clean frames and keeps the group. It checks partial ranges against the populated length. A failed or out-of-bounds range triggers a full write after any ranges already queued.
 
 GPU readback covered two disjoint ranges (`0..2` and `4..5`), a clean frame, slot reuse and growth on two independently initialised devices. The sparse test left a retired row between updates. Its GPU bytes stayed untouched until reassignment, while the old entity remained ineligible to draw. The [draw command](../../../crates/bevy_voxel_anim/src/render.rs) skips unavailable rows before submission and capture acknowledgement. A forced range beyond the CPU slice but within GPU capacity verified full recovery.
 
@@ -1328,7 +1328,7 @@ Start with a configurable maximum of `B` writes per character table per frame. T
 
 ##### 6C.4a — Plan the cheapest merges
 
-- [x] Extend [`planned_writes`](../../../crates/bevy_voxel_anim/src/render/characters.rs) from the exact ranges in `d4446f9`. Keep zero writes for a clean table. Merge across clean gaps of at most `G` rows first. Start with `G = 1` so alternating rows coalesce. Use `G = 0` to isolate the effect of the budget.
+- [x] Extend [`planned_writes`](../../../crates/bevy_voxel_anim/src/render/instances.rs) from the exact ranges in `d4446f9`. Keep zero writes for a clean table. Merge across clean gaps of at most `G` rows first. Start with `G = 1` so alternating rows coalesce. Use `G = 0` to isolate the effect of the budget.
 - [x] If more than `B` ranges remain, merge across the shortest remaining gaps until the plan fits. Equivalently, preserve the largest `B − 1` gaps. Each crossed gap costs `64 × clean rows` extra bytes and removes one call. Break ties consistently by slot order.
 - [x] Plan the entire update before issuing writes. Keep only the first and last dirty positions and the largest gaps in bounded, reusable scratch space. Emit ascending, non-overlapping half-open ranges. Exclude clean leading and trailing rows. Require `B ≥ 1`.
 - [x] Test zero changes, one row, all rows, alternating rows, equal gaps, separated clusters, `B = 1`, exactly `B` ranges and `B + 1` ranges. For small masks, compare with exhaustive partitions to verify minimum extra bytes under the budget after the initial gap rule.
@@ -1735,7 +1735,7 @@ Workspace formatting, the locked all-target workspace check, both standard Clipp
 
 The [group planner](../../../crates/bevy_voxel_anim/src/render/indirect.rs) writes one 20-byte `DrawIndexedIndirectArgs` per eligible character per view in phase order. All groups share one reusable indirect buffer. A run starts at `range.start × 20` bytes and covers `range.len()` commands. Each non-empty frame uploads the active prefix once. Step 4 must use the current ranges even when the retained allocation is larger.
 
-The [shared index prefix](../../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) checks the six indices per point. The [direct draw’s instance range](../../../crates/bevy_voxel_anim/src/render/characters.rs) selects both layers from the actual character slot. Invalid ranges, overflow or exceeding the device buffer limit discard the whole candidate list for that frame. All draws still submit directly.
+The [shared index prefix](../../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) checks the six indices per point. The [direct draw’s instance range](../../../crates/bevy_voxel_anim/src/render/instances.rs) selects both layers from the actual character slot. Invalid ranges, overflow or exceeding the device buffer limit discard the whole candidate list for that frame. All draws still submit directly.
 
 **Evidence · based on `e1f5e07`** — A synthetic grid of 266 commands fits exactly 5,320 bytes and fails at a 5,319-byte limit. Two views with slots 9, 2 and 9 produced first instances 18, 4 and 18. GPU readback verified the five words in each record across buffer growth and reuse. An invalid final slot cleared the partial list. All 77 compute-enabled plugin checks passed, including 11 adapter tests.
 
@@ -2509,7 +2509,7 @@ For example, visibility bits `1 0 1 1 0 0 1 0` in point order produce local indi
 | `index_count` | `6 × survivors` | Two triangles per retained point. Write zero for an empty character to invalidate any previous draw. |
 | `instance_count` | `2` | Main and outline use the same compacted list. |
 | `first_index` / `base_vertex` | `0` / `0` | Read the shared index buffer from the beginning and preserve corner decoding. |
-| `first_instance` | `character_slot × 2` | Preserve the [character and layer lookup](../../../crates/bevy_voxel_anim/src/render/characters.rs). |
+| `first_instance` | `character_slot × 2` | Preserve the [character and layer lookup](../../../crates/bevy_voxel_anim/src/render/instances.rs). |
 
 The survivor count sizes **one draw**. E6's [command compaction](../../../crates/bevy_voxel_anim/src/render/indirect/gpu.rs) also determines **how many draws** a binding run submits. Use fixed run lengths initially, including zero-index commands. If empty commands prove costly, evaluate a separate stable E6 pass over completed commands. Never rely on workgroup completion order or a workgroup barrier to synchronise an entire run.
 

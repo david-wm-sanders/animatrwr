@@ -12,7 +12,7 @@ use crate::{
     point_buffer::pack_color,
     render::{
         BillboardBuffers,
-        characters::CharacterTable,
+        instances::CloudInstanceTable,
         skinning::SkinningScratch,
         surface::{SurfaceRequest, Surfaces, composite::parameters},
     },
@@ -222,7 +222,7 @@ impl Trial {
         let device = world.resource::<RenderDevice>();
         let [a, b] = views.map(|v| &world.resource::<Surfaces>().views[&v]);
         let (centres, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
-        let table = world.resource::<CharacterTable>();
+        let table = world.resource::<CloudInstanceTable>();
         let pages = world.resource::<RenderAssets<GpuShaderBuffer>>();
         let inputs = [a, b].map(|surface| {
             let draw = surface.ready.first().unwrap().draw;

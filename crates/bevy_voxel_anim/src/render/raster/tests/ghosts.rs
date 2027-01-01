@@ -6,7 +6,7 @@ use crate::{
     components::SkeletonData,
     point_buffer::pack_points,
     render::{
-        Character,
+        GpuCloudInstance,
         raster::{
             layout::Reservation,
             pass::CameraPass,
@@ -128,7 +128,7 @@ impl Cloud {
             0,
             bytemuck::cast_slice(&draw.pose),
         );
-        let row = Character::new(
+        let row = GpuCloudInstance::new(
             &GlobalTransform::from_translation(position),
             0,
             0,

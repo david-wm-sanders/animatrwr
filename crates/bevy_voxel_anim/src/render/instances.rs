@@ -1,5 +1,5 @@
 //! One storage row per render entity, independent of the view and pose buffer.
-use super::{BillboardPipeline, Character, POSE_SLOT_MASK};
+use super::{BillboardPipeline, GpuCloudInstance, POSE_SLOT_MASK};
 use bevy::{
     ecs::entity::EntityHashMap,
     prelude::*,
@@ -73,7 +73,7 @@ fn budgeted_writes<const B: usize>(
     })
 }
 
-pub(super) fn instances(slot: u32) -> Option<Range<u32>> {
+pub(super) fn draw_instances(slot: u32) -> Option<Range<u32>> {
     let start = slot.checked_mul(2)?;
     Some(start..start.checked_add(2)?)
 }
@@ -85,7 +85,7 @@ fn row_limit(max_size: u64, max_binding: u64, vertex_buffers: u32) -> usize {
         return 0;
     }
     let bytes = max_size.min(max_binding).min(isize::MAX as u64);
-    let rows = bytes / size_of::<Character>() as u64;
+    let rows = bytes / size_of::<GpuCloudInstance>() as u64;
     usize::try_from(rows.min(u64::from(u32::MAX / 2))).unwrap_or(0)
 }
 
@@ -100,40 +100,40 @@ pub(super) fn capacity(device: &RenderDevice) -> usize {
 
 pub(super) fn layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor::new(
-        "voxel characters",
+        "voxel cloud instances",
         &BindGroupLayoutEntries::single(
             ShaderStages::VERTEX,
-            storage_buffer_read_only::<Character>(false),
+            storage_buffer_read_only::<GpuCloudInstance>(false),
         ),
     )
 }
 
-pub(super) struct CharacterDraw<'a> {
+pub(super) struct CloudDrawBinding<'a> {
     pub group: &'a BindGroup,
     pub instances: Range<u32>,
     pub pose_slot: u32,
 }
 
 #[derive(Resource)]
-pub(super) struct CharacterTable {
-    requested: EntityHashMap<Character>,
+pub(super) struct CloudInstanceTable {
+    requested: EntityHashMap<GpuCloudInstance>,
     slots: EntityHashMap<u32>,
     free: Vec<u32>,
-    rows: RawBufferVec<Character>,
+    rows: RawBufferVec<GpuCloudInstance>,
     // One flag per slot keeps pending changes in row order across extractions.
     dirty: Vec<bool>,
     ready: bool,
     binding: Option<(BufferId, BindGroup)>,
 }
 
-impl Default for CharacterTable {
+impl Default for CloudInstanceTable {
     fn default() -> Self {
         let mut usage = BufferUsages::STORAGE;
         if cfg!(test) {
             usage |= BufferUsages::COPY_SRC;
         }
         let mut rows = RawBufferVec::new(usage);
-        rows.set_label(Some("voxel characters"));
+        rows.set_label(Some("voxel cloud instances"));
         Self {
             requested: default(),
             slots: default(),
@@ -146,12 +146,12 @@ impl Default for CharacterTable {
     }
 }
 
-impl CharacterTable {
+impl CloudInstanceTable {
     pub(super) fn slot_count(&self) -> usize {
         self.rows.len()
     }
 
-    pub(super) fn extracted(&self, entity: Entity) -> Option<Character> {
+    pub(super) fn extracted(&self, entity: Entity) -> Option<GpuCloudInstance> {
         self.requested.get(&entity).copied()
     }
 
@@ -159,36 +159,36 @@ impl CharacterTable {
         self.rows.buffer()
     }
 
-    pub(super) fn request(&mut self, entity: Entity, character: Character) {
+    pub(super) fn request(&mut self, entity: Entity, instance: GpuCloudInstance) {
         self.ready = false;
-        self.requested.insert(entity, character);
+        self.requested.insert(entity, instance);
     }
 
     pub(super) fn slot(&self, entity: Entity) -> Option<u32> {
         self.slots.get(&entity).copied()
     }
 
-    pub(super) fn row(&self, entity: Entity) -> Option<(u32, &Character)> {
+    pub(super) fn row(&self, entity: Entity) -> Option<(u32, &GpuCloudInstance)> {
         let slot = self.slot(entity)?;
         Some((slot, self.rows.values().get(slot as usize)?))
     }
 
-    pub(super) fn ready_row(&self, entity: Entity) -> Option<(u32, &Character, &BindGroup)> {
+    pub(super) fn ready_row(&self, entity: Entity) -> Option<(u32, &GpuCloudInstance, &BindGroup)> {
         if !self.ready {
             return None;
         }
         let (_, group) = self.binding.as_ref()?;
-        let (slot, character) = self.row(entity)?;
-        Some((slot, character, group))
+        let (slot, instance) = self.row(entity)?;
+        Some((slot, instance, group))
     }
 
     // Resolve at submission time. A phase item may outlive its original row.
-    pub(super) fn draw(&self, entity: Entity) -> Option<CharacterDraw<'_>> {
-        let (slot, character, group) = self.ready_row(entity)?;
-        Some(CharacterDraw {
+    pub(super) fn draw(&self, entity: Entity) -> Option<CloudDrawBinding<'_>> {
+        let (slot, instance, group) = self.ready_row(entity)?;
+        Some(CloudDrawBinding {
             group,
-            instances: instances(slot)?,
-            pose_slot: character.packed_pose_palette_bias & POSE_SLOT_MASK,
+            instances: draw_instances(slot)?,
+            pose_slot: instance.packed_pose_palette_bias & POSE_SLOT_MASK,
         })
     }
 
@@ -202,7 +202,7 @@ impl CharacterTable {
                 end = end.max(*slot as usize + 1);
                 true
             } else {
-                self.rows.set(*slot, Character::default());
+                self.rows.set(*slot, GpuCloudInstance::default());
                 self.dirty[*slot as usize] = false;
                 self.free.push(*slot);
                 false
@@ -231,8 +231,8 @@ impl CharacterTable {
                 let Ok(slot) = u32::try_from(self.rows.len()) else {
                     continue;
                 };
-                if self.rows.len() >= limit || instances(slot).is_none() {
-                    error_once!("Voxel character table exceeds the device limit of {limit} rows");
+                if self.rows.len() >= limit || draw_instances(slot).is_none() {
+                    error_once!("Cloud instance table exceeds the device limit of {limit} rows");
                     continue;
                 }
                 self.rows.push(record);
@@ -273,7 +273,7 @@ impl CharacterTable {
                 if range.end > len || self.rows.write_buffer_range(queue, range).is_err() {
                     // This later write supersedes any ranges already queued for this frame.
                     warn_once!(
-                        "Could not upload a voxel character range, refreshing the full table"
+                        "Could not upload a cloud instance range, refreshing the full table"
                     );
                     self.rows.write_buffer(device, queue);
                     break;
@@ -287,7 +287,7 @@ impl CharacterTable {
                 return;
             };
             let group = device.create_bind_group(
-                "voxel characters",
+                "voxel cloud instances",
                 layout,
                 &BindGroupEntries::single(buffer.as_entire_binding()),
             );
@@ -299,16 +299,16 @@ impl CharacterTable {
 }
 
 pub(super) fn prepare(
-    mut table: ResMut<CharacterTable>,
+    mut table: ResMut<CloudInstanceTable>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     cache: Res<PipelineCache>,
     pipeline: Res<BillboardPipeline>,
 ) {
-    let limit = pipeline.character_limit;
+    let limit = pipeline.instance_limit;
     table.sync(limit);
     if limit > 0 {
-        let layout = cache.get_bind_group_layout(&pipeline.character);
+        let layout = cache.get_bind_group_layout(&pipeline.instance_layout);
         table.upload(&device, &queue, &layout, limit);
     }
 }

@@ -1,7 +1,7 @@
 //! Persistent resources for one view. The depth attachment belongs to Bevy
 //! and may change independently of the point and pose pages.
 use super::{
-    Character, ExtractedView, RenderDevice, RenderQueue, Views,
+    ExtractedView, GpuCloudInstance, RenderDevice, RenderQueue, Views,
     capacity::Feedback,
     layout::{CHUNK, Reservation},
     pipelines::{Entry, Ready, Slot},
@@ -206,7 +206,7 @@ impl CameraPass {
         &mut self,
         queue: &RenderQueue,
         view: &ExtractedView,
-        rows: &[Character],
+        rows: &[GpuCloudInstance],
         counts: &[u32],
         outlines: crate::VoxelOutlineSettings,
         selection: Option<crate::render::glow::Owners>,

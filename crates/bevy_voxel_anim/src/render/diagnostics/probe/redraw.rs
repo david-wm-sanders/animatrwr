@@ -1,7 +1,7 @@
 //! Matched hardware replays for the opt-in probe. Keep the original
 //! vertex-skinned audit independent of this posed-centre comparison.
 use super::{
-    Character, Draw, Replay,
+    Draw, GpuCloudInstance, Replay,
     compaction::{COMMAND_WORDS, Compaction},
 };
 use bevy::{
@@ -60,7 +60,7 @@ impl Pipelines {
             &BindGroupLayoutEntries::with_indices(
                 ShaderStages::VERTEX,
                 (
-                    (0, storage_buffer_read_only::<Character>(false)),
+                    (0, storage_buffer_read_only::<GpuCloudInstance>(false)),
                     (3, storage_buffer_read_only::<u32>(false)),
                 ),
             ),

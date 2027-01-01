@@ -10,7 +10,7 @@ struct Camera {
 }
 
 // Mirror the renderer's 64-byte character row.
-struct Character {
+struct GpuCloudInstance {
     world_from_local: mat3x4<f32>,
     color: u32,
     pose: u32,
@@ -19,7 +19,7 @@ struct Character {
 }
 
 @group(0) @binding(0) var<uniform> cam: Camera;
-@group(0) @binding(1) var<storage, read> characters: array<Character>;
+@group(0) @binding(1) var<storage, read> cloud_instances: array<GpuCloudInstance>;
 @group(0) @binding(2) var<storage, read> centres: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> jobs: array<Job>;
 
@@ -70,7 +70,7 @@ struct Corners {
     d: vec3<f32>,
 }
 
-fn corners(center: vec3<f32>, ch: Character, layer: u32) -> Corners {
+fn corners(center: vec3<f32>, ch: GpuCloudInstance, layer: u32) -> Corners {
     // Both widths are half floats in tenths. The upper 15 bits of pose hold
     // a non-negative half-float bias with its zero sign bit omitted.
     let width = unpack2x16float(ch.widths)[layer] * 0.1;

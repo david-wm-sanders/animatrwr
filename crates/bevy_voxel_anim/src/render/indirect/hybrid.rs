@@ -2,13 +2,13 @@
 //! member's index count and the original point numbers behind that prefix.
 use super::{DrawGroups, DrawState, Member};
 use crate::render::{
-    Character,
-    characters::CharacterTable,
+    GpuCloudInstance,
     diagnostics::{
         VisibilityMode,
         compaction::{Compaction, Job},
         live, visibility,
     },
+    instances::CloudInstanceTable,
     skinning::SkinningScratch,
 };
 use bevy::{
@@ -116,7 +116,7 @@ impl FromWorld for Hybrid {
                 &BindGroupLayoutEntries::with_indices(
                     ShaderStages::VERTEX,
                     (
-                        (0, storage_buffer_read_only::<Character>(false)),
+                        (0, storage_buffer_read_only::<GpuCloudInstance>(false)),
                         (3, storage_buffer_read_only::<u32>(false)),
                     ),
                 ),
@@ -263,7 +263,7 @@ impl Hybrid {
         encoder: &mut bevy::render::render_resource::CommandEncoder,
     ) -> Ready {
         let device = world.resource::<RenderDevice>();
-        let rows = world.resource::<CharacterTable>().row_buffer().unwrap();
+        let rows = world.resource::<CloudInstanceTable>().row_buffer().unwrap();
         let (centres, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
         let classic = &self.kernels.as_ref().unwrap().classic;
         let mut jobs = Vec::new();
@@ -373,7 +373,7 @@ pub(super) struct Inputs<'w, 's> {
         &'static ExtractedView,
         (Without<TemporalJitter>, Without<MainPassResolutionOverride>),
     >,
-    table: Res<'w, CharacterTable>,
+    table: Res<'w, CloudInstanceTable>,
     skinning: Res<'w, SkinningScratch>,
     device: Res<'w, RenderDevice>,
     queue: Res<'w, RenderQueue>,

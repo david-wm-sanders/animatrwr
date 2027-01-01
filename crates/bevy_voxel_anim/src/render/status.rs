@@ -283,7 +283,7 @@ impl FromWorld for Audit {
             generation: GENERATION.fetch_add(1, Relaxed),
             frame: 0,
             device: Capabilities {
-                vertex: super::characters::capacity(device) > 0,
+                vertex: super::instances::capacity(device) > 0,
                 compute,
                 indirect,
             },

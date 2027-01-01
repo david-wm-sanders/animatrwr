@@ -37,7 +37,7 @@ fn visible(@builtin(global_invocation_id) id: vec3<u32>) {
     let layer = id.y % LAYERS;
     let inset = cam.pass_id == 0u;
     if COUNT_WORK && inset && point == 0u && layer == 0u { count(0u, job.count); }
-    let ch = characters[job.slot];
+    let ch = cloud_instances[job.slot];
     let center = centres[job.centre_start + point] * ch.world_from_local;
     let clip = project(center);
     if clip.w <= clip.z + 0.001 || clip.z < 0.0 {

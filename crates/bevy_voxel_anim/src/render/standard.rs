@@ -215,7 +215,7 @@ fn crease_strength(projected: f32) -> f32 {
 
 pub(super) fn style(
     view: &ExtractedView,
-    row: &crate::render::Character,
+    row: &crate::render::GpuCloudInstance,
     outlines: crate::VoxelOutlineSettings,
 ) -> [u32; 5] {
     let camera = &view.world_from_view;

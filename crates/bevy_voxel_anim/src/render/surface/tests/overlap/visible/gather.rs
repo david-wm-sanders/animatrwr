@@ -36,7 +36,7 @@ impl Frame<'_> {
     // and posed range in gather, decode and cross-page composition.
     pub(super) fn jobs(&self) -> impl Fn(usize) -> Job + '_ {
         let route = self.world.resource::<Route>();
-        let table = self.world.resource::<CharacterTable>();
+        let table = self.world.resource::<CloudInstanceTable>();
         let (_, ranges) = self
             .world
             .resource::<SkinningScratch>()

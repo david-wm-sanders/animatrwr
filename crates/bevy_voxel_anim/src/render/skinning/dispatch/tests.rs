@@ -8,7 +8,7 @@ use crate::{
         PointPool,
         tests::{new_device, point, prepare as upload, read_buffer, upload_points},
     },
-    render::{Character, bindings, skinning},
+    render::{GpuCloudInstance, bindings, skinning},
 };
 use bevy::{ecs::system::RunSystemOnce, render::settings::RenderResources};
 use bevy_rwr_assets::MAX_BONES;
@@ -65,7 +65,7 @@ fn init_world(gpu: &RenderResources, masked: bool) -> World {
 fn read_centres(world: &World, gpu: &RenderResources, entity: Entity) -> Vec<Vec4> {
     let scratch = world.resource::<SkinningScratch>();
     let slot = world
-        .resource::<characters::CharacterTable>()
+        .resource::<instances::CloudInstanceTable>()
         .row(entity)
         .unwrap()
         .0;
@@ -139,7 +139,7 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
     for id in [points.id(), live.id(), frozen.id()] {
         upload(&gpu, &mut pages, &assets, id);
     }
-    let mut table = characters::CharacterTable::default();
+    let mut table = instances::CloudInstanceTable::default();
     let mut groups = VoxelBindGroups::default();
     let [first, second, photo] = [(&live, 0), (&live, 1), (&frozen, 0)].map(|(poses, slot)| {
         let buffers = BillboardBuffers {
@@ -150,7 +150,7 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
         let entity = world.spawn(buffers).id();
         table.request(
             entity,
-            Character {
+            GpuCloudInstance {
                 point_offset: points.point_offset(),
                 packed_pose_palette_bias: slot | crate::render::FLAG_BONE_COLOR,
                 ..default()
@@ -256,7 +256,7 @@ fn masked_jobs_follow_sparse_visibility_and_recycled_slots() {
 
     // Only slots 0 and 33 have jobs. Neither the job index nor the pose
     // slot can substitute for the character slot in the visibility mask.
-    let mut table = characters::CharacterTable::default();
+    let mut table = instances::CloudInstanceTable::default();
     let mut entities = (0..34)
         .map(|_| world.spawn_empty().id())
         .collect::<Vec<_>>();
@@ -299,7 +299,7 @@ fn masked_jobs_follow_sparse_visibility_and_recycled_slots() {
     world.resource_mut::<SkinningMask>().changed = false;
     world.despawn(first);
     entities[0] = world.spawn(buffers).id();
-    let mut table = world.resource_mut::<characters::CharacterTable>();
+    let mut table = world.resource_mut::<instances::CloudInstanceTable>();
     for &entity in &entities {
         table.request(entity, default());
     }

@@ -32,7 +32,7 @@ fn key() -> DrawKey {
         pipeline: RenderPipelineId::new(),
         indices: BufferId::new(),
         format: IndexFormat::Uint16,
-        characters: BindGroupId::new(),
+        instance_group: BindGroupId::new(),
         posed: BindGroupId::new(),
     }
 }
@@ -216,7 +216,7 @@ fn changing_any_draw_binding_or_view_starts_a_new_run() {
             ..a
         },
         DrawKey {
-            characters: BindGroupId::new(),
+            instance_group: BindGroupId::new(),
             ..a
         },
         DrawKey {

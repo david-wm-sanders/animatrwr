@@ -1,7 +1,7 @@
 //! Decide once per frame whether both private passes can replace the opaque draw.
 use super::{Attachments, OWNER, Requests, SurfaceRequest, Surfaces, composite};
 use crate::render::{
-    BillboardBuffers, BillboardPipeline, characters, shared_index_buffer::SharedIndexBuffer,
+    BillboardBuffers, BillboardPipeline, instances, shared_index_buffer::SharedIndexBuffer,
     skinning, status,
 };
 use bevy::{
@@ -74,7 +74,7 @@ pub(super) struct Inputs<'w, 's> {
     cache: Res<'w, PipelineCache>,
     billboard: Res<'w, BillboardPipeline>,
     skinning: Res<'w, skinning::Pipelines>,
-    table: Res<'w, characters::CharacterTable>,
+    table: Res<'w, instances::CloudInstanceTable>,
     prepared: Res<'w, skinning::Prepared>,
     scratch: Res<'w, skinning::SkinningScratch>,
     indices: Res<'w, SharedIndexBuffer>,
@@ -191,11 +191,11 @@ impl Inputs<'_, '_> {
         {
             return None;
         }
-        let (slot, character, rows) = self.table.ready_row(draw)?;
+        let (slot, instance, rows) = self.table.ready_row(draw)?;
         let raster = self.raster(draw, slot, rows, buffers, owner)?;
         let (centres, ranges) = self.scratch.posed_centres()?;
         let page = &self.pages.get(buffers.points.id())?.buffer;
-        let words = composite::parameters(character, request, ranges[slot as usize].start);
+        let words = composite::parameters(instance, request, ranges[slot as usize].start);
         let group = self
             .composite
             .bind(pair, draw, page, centres, words, composite);
@@ -225,7 +225,7 @@ impl Inputs<'_, '_> {
         {
             return None;
         }
-        let instances = characters::instances(slot)?;
+        let instances = instances::draw_instances(slot)?;
         let (buffer, format, count) = self.indices.prefix(points as usize)?;
         Some(Raster {
             owner: owner.clone(),

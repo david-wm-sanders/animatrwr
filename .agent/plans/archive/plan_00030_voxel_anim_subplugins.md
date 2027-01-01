@@ -136,7 +136,7 @@ The new [playback integration test](../../../crates/bevy_voxel_anim/tests/playba
 ## Stage 3 — Organise renderer modules and tests
 
 - [x] Separate extraction, pipeline specialisation, queueing and drawing in [render.rs](../../../crates/bevy_voxel_anim/src/render.rs) where each has a clear owner. Preserve shader paths, bindings, packed layouts and render schedules.
-- [x] Move large inline tests, starting with [character storage](../../../crates/bevy_voxel_anim/src/render/characters.rs), into sibling test modules. Retain private access and coverage. Avoid widening visibility solely to move files.
+- [x] Move large inline tests, starting with [character storage](../../../crates/bevy_voxel_anim/src/render/instances.rs), into sibling test modules. Retain private access and coverage. Avoid widening visibility solely to move files.
 - [x] Compile all three feature configurations and run affected tests. Keep the current [render architecture](../../../crates/bevy_voxel_anim/docs/render-architecture.md) accurate as files move.
 
 ### Stage 3 results · based on `945d676`

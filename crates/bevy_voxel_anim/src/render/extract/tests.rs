@@ -8,7 +8,7 @@ fn check_extraction(render: &mut World, entity: Entity, visible: bool, valid: bo
     use bevy::ecs::system::RunSystemOnce;
     render.run_system_once(extract_billboards).unwrap();
     assert_eq!(render.get::<BillboardBuffers>(entity).is_some(), visible);
-    let mut table = render.resource_mut::<characters::CharacterTable>();
+    let mut table = render.resource_mut::<instances::CloudInstanceTable>();
     table.sync(1);
     assert_eq!(table.row(entity).is_some(), valid);
 }
@@ -20,7 +20,7 @@ fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
     let mut render = World::new();
     render.init_resource::<VoxelBindGroups>();
     render.init_resource::<crate::VoxelOutlineSettings>();
-    render.init_resource::<characters::CharacterTable>();
+    render.init_resource::<instances::CloudInstanceTable>();
     let mut pool = crate::point_pool::PointPool::default();
     let mut buffers = Assets::default();
     let model =
@@ -58,17 +58,17 @@ fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
     main.insert_resource(buffers);
     render.insert_resource(main);
     check_extraction(&mut render, entity, true, true);
-    let (_, character) = render
-        .resource::<characters::CharacterTable>()
+    let (_, instance) = render
+        .resource::<instances::CloudInstanceTable>()
         .row(entity)
         .unwrap();
     assert_eq!(
-        Affine3::from_transpose(character.world_from_local),
+        Affine3::from_transpose(instance.world_from_local),
         Affine3::from(transform.affine())
     );
-    assert_eq!(character.packed_pose_palette_bias, 0x8200_0007);
-    assert_eq!(character.packed_widths, 0x4cc0_4b80); // 19 and 15 tenths
-    assert_eq!(character.point_offset as usize, first.point_count());
+    assert_eq!(instance.packed_pose_palette_bias, 0x8200_0007);
+    assert_eq!(instance.packed_widths, 0x4cc0_4b80); // 19 and 15 tenths
+    assert_eq!(instance.point_offset as usize, first.point_count());
     assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
 
     // Each failure starts with a valid extraction and must release the previous range.

@@ -22,7 +22,7 @@ var<workgroup> reservation: u32;
 // Both cameras look along Z, so depth is constant across a billboard.
 fn closest(job: Job, pixel: vec2u, lane: u32) -> Hit {
     let pos = vec2i(pixel) * 256 + samples[lane];
-    let ch = characters[job.slot];
+    let ch = cloud_instances[job.slot];
     var hit = Hit(-1., 0u);
     // Match GreaterEqual and the hardware main-then-outline draw order.
     for (var layer = 0u; layer < 2u; layer++) {

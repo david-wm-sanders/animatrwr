@@ -642,7 +642,7 @@ fn trial_releases_the_whole_view_and_recovers() {
     let slot = app
         .sub_app(RenderApp)
         .world()
-        .resource::<CharacterTable>()
+        .resource::<CloudInstanceTable>()
         .slot(original)
         .unwrap();
     let bypassed = |a: &App| {
@@ -669,7 +669,7 @@ fn trial_releases_the_whole_view_and_recovers() {
     let world = app.sub_app(RenderApp).world();
     let replacement = world.resource::<Route>().draws[0].0;
     assert_ne!(original, replacement);
-    let table = world.resource::<CharacterTable>();
+    let table = world.resource::<CloudInstanceTable>();
     assert_eq!(table.slot(original), None);
     assert_eq!(table.slot(replacement), Some(slot));
     let compositor = Compositor::new(&app);

@@ -8,7 +8,7 @@ mod layout;
 mod pass;
 mod pipelines;
 
-use super::{BillboardBuffers, BillboardDraw, Character, characters::CharacterTable};
+use super::{BillboardBuffers, BillboardDraw, GpuCloudInstance, instances::CloudInstanceTable};
 use crate::{VoxelPath, VoxelViewReport, point_pool::Uploads};
 use VoxelRasterIssue as Issue;
 use bevy::{
@@ -236,7 +236,7 @@ struct Inputs<'w, 's> {
     queue: Res<'w, RenderQueue>,
     server: Res<'w, AssetServer>,
     cache: Res<'w, PipelineCache>,
-    table: Res<'w, CharacterTable>,
+    table: Res<'w, CloudInstanceTable>,
     draws: Query<'w, 's, &'static BillboardBuffers>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     uploads: Res<'w, Uploads>,
@@ -245,9 +245,9 @@ struct Inputs<'w, 's> {
 #[derive(Default)]
 struct Partition {
     selection: super::glow::Owners,
-    rows: Vec<Character>,
+    rows: Vec<GpuCloudInstance>,
     counts: Vec<u32>,
-    private: Vec<(Entity, Character, u32, f32)>,
+    private: Vec<(Entity, GpuCloudInstance, u32, f32)>,
     hidden: usize,
 }
 impl Inputs<'_, '_> {
@@ -554,7 +554,7 @@ impl Views {
 }
 
 impl Partition {
-    fn passes(self) -> impl Iterator<Item = (Vec<Character>, Vec<u32>, Option<f32>)> {
+    fn passes(self) -> impl Iterator<Item = (Vec<GpuCloudInstance>, Vec<u32>, Option<f32>)> {
         let opaque = (!self.rows.is_empty()).then_some((self.rows, self.counts, None));
         let fading = self
             .private
