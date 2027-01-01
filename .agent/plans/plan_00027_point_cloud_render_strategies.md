@@ -93,7 +93,7 @@ Verify fallback using the actual rendering path. Keep disabled settings, F12, CL
 
 ### Opt-in High
 
-**Runtime selection in [Pre-7C.7B](archive/plan_00018_voxel_rendering.md#b--select-high-at-runtime).** [Try High](../../tools/voxel-visibility/README.md#try-high-in-the-viewer) without a feature flag. Only offline research tools require `visibility-probe`. High still conservatively tests both footprints before drawing main squares. The [16 px cutoff](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) conservatively retains large billboards.
+**Runtime selection in [Pre-7C.7B](archive/plan_00018_voxel_rendering.md#b--select-high-at-runtime).** [Try High](../../tools/voxel-visibility/README.md#try-high-in-the-viewer) without a feature flag. Only offline research tools require `visibility-probe`. [High with Standard contours](plan_00034_voxel_visibility_optimisation.md#3c--qualify-and-review) tests the body alone. Classic retains both footprints. [Plan 34](plan_00034_voxel_visibility_optimisation.md#3e--qualify-the-new-workgroup-order) owns the workgroup order trials for High, Ultra, fades and captures. The [16 px cutoff](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) conservatively retains large billboards.
 
 **Backends approved in [Pre-7C.7D](archive/plan_00018_voxel_rendering.md#d3--measure-and-decide).** High accepts Vulkan and DX12 with the same 4× MSAA, viewport and device limits. Keep Bevy's adapter selection. Vulkan wins equal rankings. Set `WGPU_BACKEND=dx12` to select DX12 on Windows. High uses CPU-counted indirect runs. The [separate DX12 issue](archive/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) affects Medium with experimental `gpu-indirect`.
 

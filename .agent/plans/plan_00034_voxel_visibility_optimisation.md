@@ -1,10 +1,10 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Stage 3D approved · Opaque High integration next · High with Standard contours · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
+**Status** — Stage 3D approved · Priorities 3E → 3F → 3G · Keep 16 px and 4× MSAA · Adaptive bypass and caching deferred
 
-**Handover** — [Stage 3C](#3c--qualify-and-review) qualified `34fe670` against `20c4c2e` on Vulkan and DX12. Retain body-only visibility for Standard and both layers for Classic. [Stage 3D](#3d--profile-the-standard-contour-filter) identified a faster order for High’s MSAA workgroups. Integrate it for opaque High and qualify the change in [3E](#3e--qualify-the-new-workgroup-order). Stage 4 is deferred.
+**Handover** — [Stage 3C](#3c--qualify-and-review) qualified `34fe670` against `20c4c2e` on Vulkan and DX12. Retain body-only visibility for Standard and both layers for Classic. [Stage 3D](#3d--profile-the-standard-contour-filter) identified a faster order for High’s MSAA workgroups. Start with [opaque High](#3e--qualify-the-new-workgroup-order), then test [opaque Ultra](#3f--test-opaque-ultra) and [fades and captures](#3g--qualify-fades-and-captures). Review each result before widening use. Stage 4 remains deferred.
 
-Can High skip tests for the Classic outline without losing a single visible body sample? Measure the whole frame, including the resulting change in hardware overdraw. A smaller visibility workload alone does not establish a win.
+Can we cut Standard contour time by scheduling the four sample groups of each block closer together? Keep sample storage and shading identical while testing dispatch order. Measure the whole frame as well as the filter.
 
 ## Progress
 
@@ -14,7 +14,10 @@ Can High skip tests for the Classic outline without losing a single visible body
 | 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Checkpoint A if resumed |
 | 3 | [Match visibility to the draw](#stage-3--match-visibility-to-the-draw) | [3A controls](#3a--establish-current-controls) approved · [3B body only](#3b--test-only-the-body-for-standard) verified · [3C review](#3c--qualify-and-review) approved |
 | 3D | [Profile the Standard contour filter](#3d--profile-the-standard-contour-filter) | Approved |
-| 3E | [Qualify the new workgroup order](#3e--qualify-the-new-workgroup-order) | Next · Review before wider use |
+| 3E | [Qualify the new workgroup order](#3e--qualify-the-new-workgroup-order) | Priority 1 · Opaque High |
+| 3F | [Test opaque Ultra](#3f--test-opaque-ultra) | Priority 2 · After 3E review |
+| 3G | [Qualify fades and captures](#3g--qualify-fades-and-captures) | Priority 3 · After 3F review |
+| 3H | [Compare tile-local sample planes](#3h--compare-tile-local-sample-planes) | Conditional · Only if sample traffic still warrants it |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Deferred · B if resumed |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
 | 6 | [Reduce competing atomic writes](#stage-6--reduce-competing-atomic-writes) | Proposed · C |
@@ -384,7 +387,31 @@ All 124 measured or verification processes passed supervision. Maximum sampled b
 - [ ] Compare packed samples and resolved pixels against the original order. Include non-aligned viewports, walls, F7, glow, overlapping fades and simultaneous capture.
 - [ ] Repeat the 3D controls at 800 × 600 and 1080p, then qualify 1440p and 4K on both APIs. Check startup, filter, presentation and full frame times separately.
 
-**Review** — Decide whether to keep the change and which other pass merits a separate trial. Consider tile-local sample planes only if the remaining cost warrants changing the consumers.
+**Review 3E** — Retain the mapping for opaque High only if samples match and the gain survives integration. Record both APIs and any small-viewport regressions. Use this decision as the baseline for 3F.
+
+### 3F — Test opaque Ultra
+
+- [ ] Compare Ultra against its own original order. Its [raster pipelines](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) supply storage winners and Regional 64 empty-block information where High reads hardware attachments.
+- [ ] Share the [WESL mapping](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) for eligible dense four-sample dispatches. Decode before checking for empty blocks and apply the window origin once. Preserve compact queues, actor-indexed Z dispatches and private windows.
+- [ ] Match packed samples and resolved pixels on Vulkan and DX12. Exercise odd block counts, partial edge blocks, clearing reused outputs after motion, regional overflow and recovery. Verify the active route and repeat the 3E timing matrix with sparse and dense coverage.
+
+**Review 3F** — Decide independently whether to enable the order on opaque Ultra. Record filter and frame costs alongside the High result.
+
+### 3G — Qualify fades and captures
+
+- [ ] Inventory the remaining Standard dispatches on High and Ultra. Try the mapping separately for each compatible four-sample window. Preserve existing indexing whenever Z also selects an actor.
+- [ ] Move, shrink, remove and reuse [private fade windows](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) with nonzero origins. Cover a single fade, overlapping fades, mixed and all-fading views, walls and selection glow. Compare per-sample owners, depth and composited colour, including transparency ordering.
+- [ ] Check F12 alongside a live view and Photographrwr shots, sequences and catalogues. Compare transparent RGBA with glow off and on. Verify the viewer and capture cannot affect one another and that Classic and fallback routes stay unchanged.
+- [ ] Compare against approved hashes first, then investigate any mismatches. On both APIs measure private filter time, frame time and export time separately from correctness runs.
+
+**Review 3G** — Record which paths benefit and which retain their existing order. Require identical output for each adopted path. Decide whether enough cost remains to open 3H.
+
+### 3H — Compare tile-local sample planes
+
+- [ ] If warranted, compare four contiguous sample records per pixel with four sample planes inside each 8 × 8 output tile. In the latter layout each sample group writes adjacent pixels. Keep the same record size and sample identities.
+- [ ] Separate the effects of layout and dispatch order by testing each alone and together. Include all readers and writers, especially presentation, selection glow, fades and transparency resolve. Verify sample parity, peak storage and end-to-end time against the accepted 3E–3G paths.
+
+**Review 3H** — Change the shared layout only if the full pipeline benefits. The isolated write controls in 3D cannot establish that. Keep [other locality experiments](plan_00043_voxel_renderer_follow_ups.md#other-workgroup-order-experiments) separate.
 
 ### Deferred Classic experiment
 
@@ -446,6 +473,9 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 | 3B · Body-only candidate | `20c4c2e` plus change · Vulkan and DX12 exact sample parity · zero outline work across 96 stops | Keep for 3C qualification. Frame cost remains unmeasured. |
 | 3C · Body-only visibility | `34fe670` · 17 exact comparisons per API · 72 headless measurements and 40 windowed checks | Approved · Retain body only for Standard, defer Stage 4 and profile contours next. |
 | 3D · Standard filter | `bacc5e8` · 40 matching reordered captures · two APIs | Approved · Test neighbouring MSAA groups on opaque High. |
+| 3E · Opaque High | | |
+| 3F · Opaque Ultra | | |
+| 3G · Fades and captures | | |
 | B · Interior coverage | | |
 | C · Depth and contention | | |
 | D · Combined results | | |
