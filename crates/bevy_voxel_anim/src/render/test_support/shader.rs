@@ -7,11 +7,11 @@ use bevy::render::{
 };
 use wesl::{CompileOptions, resolver::VirtualResolver};
 
-pub(in crate::render) const DECODER_MODULE: &str = "bevy_voxel_anim::shaders::formats::voxel8";
-pub(in crate::render) const DECODER: &str = include_str!("../../shaders/formats/voxel8.wesl");
-pub(in crate::render) const SKIN_CENTRES: &str = include_str!("../../skin_centres.wesl");
-pub(in crate::render) const SKINNING: &str = include_str!("../../shaders/animation/skinning.wesl");
-pub(in crate::render) const CONTOURS: &str = include_str!("../../shaders/raster/contours.wesl");
+pub(in crate::render) const DECODER_MODULE: &str = "bevy_animated_pointclouds::shaders::formats::voxel8";
+pub(in crate::render) const DECODER: &str = include_str!("../../../../bevy_animated_pointclouds/src/shaders/formats/voxel8.wesl");
+pub(in crate::render) const SKIN_CENTRES: &str = include_str!("../../../../bevy_animated_pointclouds/src/skin_centres.wesl");
+pub(in crate::render) const SKINNING: &str = include_str!("../../../../bevy_animated_pointclouds/src/shaders/animation/skinning.wesl");
+pub(in crate::render) const CONTOURS: &str = include_str!("../../../../bevy_animated_pointclouds/src/shaders/raster/contours.wesl");
 pub(in crate::render) const ULTRA_CONTOURS: &str = "RINGS,REJECT_EMPTY,SINGLE_VIEW,VIEW_BATCH";
 
 pub(in crate::render) fn compile(
@@ -29,7 +29,7 @@ pub(in crate::render) fn compile(
 }
 
 pub(in crate::render) const POSITION_COLOUR: &str =
-    include_str!("../../shaders/formats/position_colour.wesl");
+    include_str!("../../../../bevy_animated_pointclouds/src/shaders/formats/position_colour.wesl");
 
 pub(in crate::render) fn compile_modules(
     entry: &str,
@@ -39,37 +39,37 @@ pub(in crate::render) fn compile_modules(
     position: Option<&str>,
 ) -> Result<String, String> {
     let mut resolver = VirtualResolver::new();
-    let root: wesl::syntax::ModulePath = "bevy_voxel_anim::skin_centres".parse().unwrap();
+    let root: wesl::syntax::ModulePath = "bevy_animated_pointclouds::skin_centres".parse().unwrap();
     resolver.add_module(root.clone(), entry.into());
     for (path, source) in [
         (
-            "bevy_voxel_anim::shaders::common::colour",
-            include_str!("../../shaders/common/colour.wesl"),
+            "bevy_animated_pointclouds::shaders::common::colour",
+            include_str!("../../../../bevy_animated_pointclouds/src/shaders/common/colour.wesl"),
         ),
         (
-            "bevy_voxel_anim::shaders::raster::footprint",
-            include_str!("../../shaders/raster/footprint.wesl"),
+            "bevy_animated_pointclouds::shaders::raster::footprint",
+            include_str!("../../../../bevy_animated_pointclouds/src/shaders/raster/footprint.wesl"),
         ),
         (
-            "bevy_voxel_anim::shaders::raster::candidate",
-            include_str!("../../shaders/raster/candidate.wesl"),
+            "bevy_animated_pointclouds::shaders::raster::candidate",
+            include_str!("../../../../bevy_animated_pointclouds/src/shaders/raster/candidate.wesl"),
         ),
         (
-            "bevy_voxel_anim::shaders::raster::compact",
-            include_str!("../../shaders/raster/compact.wesl"),
+            "bevy_animated_pointclouds::shaders::raster::compact",
+            include_str!("../../../../bevy_animated_pointclouds/src/shaders/raster/compact.wesl"),
         ),
         (
-            "bevy_voxel_anim::shaders::raster::atlas",
-            include_str!("../../shaders/raster/atlas.wesl"),
+            "bevy_animated_pointclouds::shaders::raster::atlas",
+            include_str!("../../../../bevy_animated_pointclouds/src/shaders/raster/atlas.wesl"),
         ),
     ] {
         resolver.add_module(path.parse().unwrap(), source.into());
     }
     for (path, module) in [
         (DECODER_MODULE, decoder),
-        ("bevy_voxel_anim::shaders::animation::skinning", skinning),
+        ("bevy_animated_pointclouds::shaders::animation::skinning", skinning),
         (
-            "bevy_voxel_anim::shaders::formats::position_colour",
+            "bevy_animated_pointclouds::shaders::formats::position_colour",
             position,
         ),
     ] {

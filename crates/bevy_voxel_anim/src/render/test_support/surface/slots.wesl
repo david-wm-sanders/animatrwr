@@ -1,7 +1,7 @@
 // Stage 6D single-character storage comparison. Both paths use baked
 // candidates. Extra reserved space never changes the active pixel count.
-import bevy_voxel_anim::shaders::raster::footprint::Candidate;
-import bevy_voxel_anim::shaders::common::colour::linear_rgba8;
+import bevy_animated_pointclouds::shaders::raster::footprint::Candidate;
+import bevy_animated_pointclouds::shaders::common::colour::linear_rgba8;
 
 @if(NARROW)
 @group(0) @binding(0) var<storage, read> owners: array<vec2<u32>>;

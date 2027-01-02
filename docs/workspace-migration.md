@@ -105,7 +105,7 @@ Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or stora
 
 ### Cloud instance storage table
 
-Group 2 binds one read-only [cloud instance table](../crates/bevy_voxel_anim/src/render/instances.rs) with a 64-byte stride. Each live or frozen render child has a slot shared across views. Slots survive temporary culling. The renderer uploads the populated span when it creates or replaces the GPU buffer. With the same buffer, it writes adjacent changed rows together and skips instance writes when the packed records are unchanged. Bone matrices update independently. The vertex stage requires three storage bindings for instances, points and poses, plus one when Bevy stores visibility ranges in a storage buffer.
+Group 2 binds one read-only [cloud instance table](../crates/bevy_animated_pointclouds/src/render/instances.rs) with a 64-byte stride. Each live or frozen render child has a slot shared across views. Slots survive temporary culling. The renderer uploads the populated span when it creates or replaces the GPU buffer. With the same buffer, it writes adjacent changed rows together and skips instance writes when the packed records are unchanged. Bone matrices update independently. The vertex stage requires three storage bindings for instances, points and poses, plus one when Bevy stores visibility ranges in a storage buffer.
 
 Three full-precision affine rows include translation and retain non-uniform scale, reflection and shear. The remaining four words hold the following data.
 
@@ -236,7 +236,7 @@ fn full_pose_table(failure: &VoxelSpawnFailed) -> Option<u32> {
 
 ## Shared index buffer
 
-The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) per render device. Remove the experimental `c3` feature from manifests and commands. Run `cargo dev` for the viewer. Standalone hosts still add `VoxelAnimPlugin` after `DefaultPlugins` and use the same character spawn helpers.
+The standard build uses one [shared index buffer](../crates/bevy_animated_pointclouds/src/render/shared_index_buffer.rs) per render device. Remove the experimental `c3` feature from manifests and commands. Run `cargo dev` for the viewer. Standalone hosts still add `VoxelAnimPlugin` after `DefaultPlugins` and use the same character spawn helpers.
 
 | Previous API | How to migrate |
 | --- | --- |
@@ -250,7 +250,7 @@ Query `bevy_voxel_anim::BillboardBuffers` alongside `BillboardDraw` on live and 
 
 `VoxelAnimPlugin` extracts a strong copy of the child's buffers. For Classic, given cloud instance slot `s`, one indexed draw uses instances `2*s` and `2*s+1`. The shader reads the cloud instance row with `instance_index >> 1`. The low bit selects the main layer (0) or outline (1). Both layers use the same point allocation, transform and pose slot.
 
-The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the cloud instance record. The low two bits still select the corner. Each instance draws exactly `point_count()` quads from that allocation. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
+The [opaque draw](../crates/bevy_animated_pointclouds/src/render/mod.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the cloud instance record. The low two bits still select the corner. Each instance draws exactly `point_count()` quads from that allocation. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
 ### Custom voxel bind groups
 

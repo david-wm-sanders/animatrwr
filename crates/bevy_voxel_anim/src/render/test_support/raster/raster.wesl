@@ -1,7 +1,7 @@
 // Test-only centre and billboard rasterisers. All draws finish a phase before the next phase
 // starts, so depth, owner and colour can never come from different points.
-import bevy_voxel_anim::shaders::raster::footprint::{draw, centres, depth_in_range, biased_z, project_square, sample_xy, square_at, Square};
-import bevy_voxel_anim::shaders::raster::candidate::{point_colour, posed};
+import bevy_animated_pointclouds::shaders::raster::footprint::{draw, centres, depth_in_range, biased_z, project_square, sample_xy, square_at, Square};
+import bevy_animated_pointclouds::shaders::raster::candidate::{point_colour, posed};
 
 // Least-significant word first so both paths share clearing and resolve.
 // The packed pass needs only storage atomicMax, never a 64-bit atomic load.

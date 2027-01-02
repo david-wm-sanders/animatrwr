@@ -32,7 +32,7 @@ pub(super) fn check_fragments(world: &World, case: &Case, direct: &Work) {
 const SHADER: &str = concat!(
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/src/render/diagnostics/projection.wgsl"
+        "/../bevy_animated_pointclouds/src/render/diagnostics/projection.wgsl"
     )),
     "\n",
     include_str!("crossing.wgsl")

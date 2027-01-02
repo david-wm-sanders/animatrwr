@@ -31,7 +31,7 @@ fn init_world(gpu: &RenderResources, masked: bool) -> World {
         decoder.id(),
         Shader::from_wesl(
             DECODER,
-            "embedded://bevy_voxel_anim/shaders/formats/voxel8.wesl",
+            "embedded://bevy_animated_pointclouds/shaders/formats/voxel8.wesl",
         ),
     );
     let skinning = assets.reserve_handle();
@@ -39,13 +39,13 @@ fn init_world(gpu: &RenderResources, masked: bool) -> World {
         skinning.id(),
         Shader::from_wesl(
             SKINNING,
-            "embedded://bevy_voxel_anim/shaders/animation/skinning.wesl",
+            "embedded://bevy_animated_pointclouds/shaders/animation/skinning.wesl",
         ),
     );
     let shader = assets.reserve_handle();
     cache.set_shader(
         shader.id(),
-        Shader::from_wesl(SKIN_CENTRES, "embedded://bevy_voxel_anim/skin_centres.wesl"),
+        Shader::from_wesl(SKIN_CENTRES, "embedded://bevy_animated_pointclouds/skin_centres.wesl"),
     );
     let pipelines = Pipelines::new(&cache, Some(shader), masked);
     cache.process_queue();

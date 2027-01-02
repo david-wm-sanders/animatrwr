@@ -75,7 +75,7 @@ cargo run --locked -p bevy_voxel_anim --example playback
 | Playback example | `MinimalPlugins`, transform and asset plugins, `MeshPlugin`, explicit `ShaderBuffer` asset registration and the full plugin. | Neither present. Prints particle 2 without drawing. |
 | Playback integration tests | Similar minimal setup without transform propagation in `core_app`. Tests can preinstall `RwrAssetPlugin`. | Neither present. Tests inspect geometry, slots and frozen draws in the main world. |
 
-[`render::register`](../../../crates/bevy_voxel_anim/src/render.rs) returns early without `RenderApp`. The full plugin still embeds shaders and installs main-world preparation and upload systems. `RenderDevice` is optional there, but `Assets<ShaderBuffer>` is a required system parameter. Dropping render registration alone would still allocate point records and pose rows. The examples install `MeshPlugin` today. Test whether it can be omitted rather than assuming it is required.
+[`render::register`](../../../crates/bevy_animated_pointclouds/src/render/mod.rs) returns early without `RenderApp`. The full plugin still embeds shaders and installs main-world preparation and upload systems. `RenderDevice` is optional there, but `Assets<ShaderBuffer>` is a required system parameter. Dropping render registration alone would still allocate point records and pose rows. The examples install `MeshPlugin` today. Test whether it can be omitted rather than assuming it is required.
 
 **One character from request to draw** — Trace the [example arm](../../../crates/bevy_voxel_anim/examples/assets/arm.model) through the common path. The final two steps describe the graphical host by source inspection. The example stops before render extraction.
 
@@ -101,7 +101,7 @@ The [current entry point](../../../crates/bevy_voxel_anim/src/lib.rs) configures
 | Animate | `animate_skeletons` reads time, assets and optional loop override. Its local sampler updates `SkeletonData`, `AnimationPlayer` and `ClipTransition`. Read completion messages and the evaluated pose after this set. | Playback |
 | UploadMaterials and DebugDraw | `poses::upload` and `update_bone_colors` apply `VoxelRenderSettings` and per-child overrides. [Stick overlays](../../../src/plugins/viewer/debug.rs) follow. | Renderer for uploads, host for overlays |
 | `PostUpdate` and `Last` | Update bounds between transform propagation and visibility. Photographrwr checks the character after propagation. [F12](../../../src/plugins/viewer/photo.rs) snapshots the final camera and appearance in `Last`. | Renderer for bounds and snapshot access, host for capture |
-| `ExtractSchedule`, `RenderStartup`, `Render` and render graph | Extract draws and point leases, specialise pipelines, queue visible entities and prepare pages, indices, character rows and bindings. Optional [compute dispatch](../../../crates/bevy_voxel_anim/src/render/skinning.rs) follows row and binding preparation. Multi-draw groups are built at graph start. | Renderer |
+| `ExtractSchedule`, `RenderStartup`, `Render` and render graph | Extract draws and point leases, specialise pipelines, queue visible entities and prepare pages, indices, character rows and bindings. Optional [compute dispatch](../../../crates/bevy_animated_pointclouds/src/render/skinning.rs) follows row and binding preparation. Multi-draw groups are built at graph start. | Renderer |
 
 **Readiness** — A prepared root has a player, asset references and initially empty `SkeletonData`. The [viewer startup hooks](../../../src/plugins/viewer/catalog/startup.rs) can hold a pose after Prepare and resume after Animate, before UploadMaterials. Empty clips currently skip evaluation. A sampled frame with the wrong particle count logs once and leaves the previous pose untouched. Neither case currently produces a spawn failure. Photographrwr checks for nonempty particles, matching draw data and valid framing before waiting for GPU acknowledgement.
 
@@ -135,13 +135,13 @@ The new [playback integration test](../../../crates/bevy_voxel_anim/tests/playba
 
 ## Stage 3 — Organise renderer modules and tests
 
-- [x] Separate extraction, pipeline specialisation, queueing and drawing in [render.rs](../../../crates/bevy_voxel_anim/src/render.rs) where each has a clear owner. Preserve shader paths, bindings, packed layouts and render schedules.
-- [x] Move large inline tests, starting with [character storage](../../../crates/bevy_voxel_anim/src/render/instances.rs), into sibling test modules. Retain private access and coverage. Avoid widening visibility solely to move files.
+- [x] Separate extraction, pipeline specialisation, queueing and drawing in [render.rs](../../../crates/bevy_animated_pointclouds/src/render/mod.rs) where each has a clear owner. Preserve shader paths, bindings, packed layouts and render schedules.
+- [x] Move large inline tests, starting with [character storage](../../../crates/bevy_animated_pointclouds/src/render/instances.rs), into sibling test modules. Retain private access and coverage. Avoid widening visibility solely to move files.
 - [x] Compile all three feature configurations and run affected tests. Keep the current [render architecture](../../../crates/bevy_voxel_anim/docs/render-architecture.md) accurate as files move.
 
 ### Stage 3 results · based on `945d676`
 
-[Extraction](../../../crates/bevy_voxel_anim/src/render/extract.rs), [pipeline specialisation](../../../crates/bevy_voxel_anim/src/render/pipeline.rs), [queueing](../../../crates/bevy_voxel_anim/src/render/queue.rs) and [drawing](../../../crates/bevy_voxel_anim/src/render/draw.rs) now have private modules. Registration, shared component and row definitions stay in `render.rs`. The shader loader stays there too because `embedded_path!` resolves relative to its source file.
+[Extraction](../../../crates/bevy_animated_pointclouds/src/render/extract.rs), [pipeline specialisation](../../../crates/bevy_animated_pointclouds/src/render/pipeline.rs), [queueing](../../../crates/bevy_animated_pointclouds/src/render/queue.rs) and [drawing](../../../crates/bevy_animated_pointclouds/src/render/draw.rs) now have private modules. Registration, shared component and row definitions stay in `render.rs`. The shader loader stays there too because `embedded_path!` resolves relative to its source file.
 
 Moved 25 tests into child modules for extraction, character storage, compute scratch space and multi-draw grouping. Their assertions are unchanged. The [render guide](../../../crates/bevy_voxel_anim/docs/render-architecture.md#from-pose-to-pixels) follows the new file layout.
 
@@ -204,17 +204,17 @@ The split changes runtime setup. Both builds still compile the same Bevy renderi
 
 ## Stage 6 — Separate submission and device setup
 
-- [x] Separate [indirect draw grouping](../../../crates/bevy_voxel_anim/src/render/indirect.rs) from compute dispatch. Preserve the current feature dependency, direct fallback, per-view eligibility and capture acknowledgements.
+- [x] Separate [indirect draw grouping](../../../crates/bevy_animated_pointclouds/src/render/indirect.rs) from compute dispatch. Preserve the current feature dependency, direct fallback, per-view eligibility and capture acknowledgements.
 - [x] Consolidate device limit handling previously split between [cache invalidation](../../../crates/bevy_voxel_anim/src/cache.rs) and spawn preparation. Configure point and pose limits before allocation. Exercise absent and recreated devices.
 - [x] Verify pose-slot reuse, geometry eviction, shared point lifetimes and frozen captures. Keep the shared index buffer and character table under one render-world owner each.
 
 ### Stage 6 results · feature branch after Stage 5
 
-The [indirect module](../../../crates/bevy_voxel_anim/src/render/indirect.rs) owns adapter support, per-view grouping, command uploads and submission tracking. [Compute dispatch](../../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) exposes the prepared pipeline ID, slot, point count and binding through read-only methods. The planner no longer reads compute jobs or batch internals. The dependency on compute skinning stays in place. Only multi-draw schedules grouping and upload at the start of the render graph.
+The [indirect module](../../../crates/bevy_animated_pointclouds/src/render/indirect.rs) owns adapter support, per-view grouping, command uploads and submission tracking. [Compute dispatch](../../../crates/bevy_animated_pointclouds/src/render/skinning/dispatch.rs) exposes the prepared pipeline ID, slot, point count and binding through read-only methods. The planner no longer reads compute jobs or batch internals. The dependency on compute skinning stays in place. Only multi-draw schedules grouping and upload at the start of the render graph.
 
 The [main-world setup](../../../crates/bevy_voxel_anim/src/spawn/rendered.rs) reads the device once on arrival or change and configures both allocators during Geometry, before Prepare. Without a device, configured limits remain intact. The [device test](../../../crates/bevy_voxel_anim/src/plugin_tests.rs) starts without a device, forces zero limits, then installs and replaces real devices. Each new root received the next pose slot in the same update and the original root kept its slot. This checks reconfiguration on one adapter. It does not test migrating existing allocations to a smaller GPU.
 
-**Verification on top of `d78bbac` and the Stage 5 working tree.** [Render registration](../../../crates/bevy_voxel_anim/src/render.rs) still owns one character table and shared index buffer. Logs are under `target/voxel-anim-refactor/d78bbac-stage6/`.
+**Verification on top of `d78bbac` and the Stage 5 working tree.** [Render registration](../../../crates/bevy_animated_pointclouds/src/render/mod.rs) still owns one character table and shared index buffer. Logs are under `target/voxel-anim-refactor/d78bbac-stage6/`.
 
 - `cargo test --locked -p bevy_voxel_anim -- --include-ignored --test-threads=1` passed 75 tests. The same run with `--features experimental-compute-skinning` or `--features experimental-multi-draw` passed 87 each, including slot reuse, point lease lifetimes, eviction and device recreation.
 - With `bevy_voxel_anim/experimental-multi-draw` enabled, all five `photographrwr_` and both `f12_preserves_` GPU fixtures passed. The `bevy_voxel_anim::render::indirect=trace` log confirmed native support and separate live and frozen submissions. The captured runs contained one draw apiece. Multi-member runs and unsupported devices remain covered by synthetic tests. No GPU validation errors surfaced.

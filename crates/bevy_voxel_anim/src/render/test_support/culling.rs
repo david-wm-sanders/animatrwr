@@ -14,7 +14,7 @@ use bevy::{
 
 pub const VISIBILITY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/src/voxel_visibility.wesl"
+    "/../bevy_animated_pointclouds/src/voxel_visibility.wesl"
 ));
 pub const DEPTH: &str = include_str!("culling/depth.wesl");
 

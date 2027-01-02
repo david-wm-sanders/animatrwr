@@ -7,7 +7,12 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+static-cloud = ["bevy/bevy_window"]
+visibility-probe = []
+
 [dependencies]
+bevy_msaa_oit = { path = "../bevy_msaa_oit" }
 bevy = { workspace = true, features = ["bevy_asset", "bevy_log", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 thiserror.workspace = true

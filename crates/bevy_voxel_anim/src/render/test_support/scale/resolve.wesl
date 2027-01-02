@@ -1,9 +1,9 @@
 // One screen tile has a linked list of actor tiles. The link index is
 // the actor tile index plus one, with zero denoting an empty list.
 // Each node keeps the original actor slot, even for shared point data.
-import bevy_voxel_anim::shaders::raster::compact::TILE;
-import bevy_voxel_anim::shaders::raster::candidate::points;
-import bevy_voxel_anim::shaders::common::colour::linear_rgba8;
+import bevy_animated_pointclouds::shaders::raster::compact::TILE;
+import bevy_animated_pointclouds::shaders::raster::candidate::points;
+import bevy_animated_pointclouds::shaders::common::colour::linear_rgba8;
 
 struct View { size: vec2<u32>, opacity: vec2<f32>, }
 @group(0) @binding(0) var<uniform> view: View;

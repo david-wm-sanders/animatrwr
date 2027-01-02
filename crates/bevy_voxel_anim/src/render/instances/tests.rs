@@ -455,7 +455,7 @@ fn storage_layout_matches_both_instance_records() {
         encoded.into_inner(),
         bytemuck::cast_slice::<_, u8>(&records)
     );
-    let shader = include_str!("../../skinned_billboard.wesl");
+    let shader = include_str!("../../../../bevy_animated_pointclouds/src/skinned_billboard.wesl");
     let fields = shader
         .split_once("struct GpuCloudInstance {")
         .unwrap()

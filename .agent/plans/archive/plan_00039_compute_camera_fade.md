@@ -32,11 +32,11 @@ Make nearby characters and their ink fade together by default in single view and
 
 ## 39B — Add ordered dithering
 
-- [x] Share the [capsule calculation](../../../crates/bevy_voxel_anim/src/proximity.rs) with a [lightweight per-camera path](../../../crates/bevy_voxel_anim/src/render/dither.rs). Supply per-view factors to both billboard variants without modifying shared pose or character data. Keep the disabled path cheap and capture cameras unaffected.
-- [x] Start with a small Bayer threshold matrix in the [billboard fragment shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Compare physical pixel coordinates and the character factor before writing colour or depth. All overlapping voxels and both Classic instances must agree on each hole. Keep the pattern stable across frames. Fully hidden writes nothing and fully opaque keeps the original coverage.
+- [x] Share the [capsule calculation](../../../crates/bevy_voxel_anim/src/proximity.rs) with a [lightweight per-camera path](../../../crates/bevy_animated_pointclouds/src/render/dither.rs). Supply per-view factors to both billboard variants without modifying shared pose or character data. Keep the disabled path cheap and capture cameras unaffected.
+- [x] Start with a small Bayer threshold matrix in the [billboard fragment shader](../../../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl). Compare physical pixel coordinates and the character factor before writing colour or depth. All overlapping voxels and both Classic instances must agree on each hole. Keep the pattern stable across frames. Fully hidden writes nothing and fully opaque keeps the original coverage.
 - [x] Test quarter, half and three-quarter coverage over complete matrix periods. Verify opaque neighbours show through holes, with no exposed interior voxels or floating outlines. Consider explicit MSAA sample masks only if the pattern is distracting.
 
-**Why include GPU-built indirect?** It already skins in compute. [Registration](../../../crates/bevy_voxel_anim/src/render.rs) only installs private surfaces for ordinary compute direct and indirect. [CPU-built runs](../../../crates/bevy_voxel_anim/src/render/indirect.rs) exclude diverted actors. The [GPU draw builder](../../../crates/bevy_voxel_anim/src/render/indirect/gpu.rs) and [command shader](../../../crates/bevy_voxel_anim/src/voxel_commands.wesl) currently use camera visibility without a separate exclusion for private surfaces. Blending a second copy over an opaque one would leave the character solid. Dithering keeps the existing command list and trades smoothness for a smaller change. This is an implementation choice, not a hardware restriction.
+**Why include GPU-built indirect?** It already skins in compute. [Registration](../../../crates/bevy_animated_pointclouds/src/render/mod.rs) only installs private surfaces for ordinary compute direct and indirect. [CPU-built runs](../../../crates/bevy_animated_pointclouds/src/render/indirect.rs) exclude diverted actors. The [GPU draw builder](../../../crates/bevy_animated_pointclouds/src/render/indirect/gpu.rs) and [command shader](../../../crates/bevy_animated_pointclouds/src/voxel_commands.wesl) currently use camera visibility without a separate exclusion for private surfaces. Blending a second copy over an opaque one would leave the character solid. Dithering keeps the existing command list and trades smoothness for a smaller change. This is an implementation choice, not a hardware restriction.
 
 ### 39B results · Based on `4bef12d`
 
@@ -153,7 +153,7 @@ Each round alternates the order of the solo and paired scenes. Run fade off, on,
 
 ### High pipeline prewarming
 
-Based on `4304315`. [High](../../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) prepares both Standard owner pipelines from the camera's mesh pipeline key. The last opaque draw can leave the group without changing that key. The solo fade reuses the ordinary owner already prepared alongside the compacted owner. Visibility previews retain their separate shader variants.
+Based on `4304315`. [High](../../../crates/bevy_animated_pointclouds/src/render/indirect/standard.rs) prepares both Standard owner pipelines from the camera's mesh pipeline key. The last opaque draw can leave the group without changing that key. The solo fade reuses the ordinary owner already prepared alongside the compacted owner. Visibility previews retain their separate shader variants.
 
 The [39E test](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery/cost.rs) checks Standard with the cowboy alone at 32 units, moves straight to 22.5 and checks the first fade frame when its status is published on the next update. Initial camera startup still allows fallback while pipelines compile.
 
@@ -166,7 +166,7 @@ The original compute investigation below records the opt-in behaviour at the tes
 ## Baseline at `4c76419`
 
 - The original review command enabled Medium compute rasterisation. Without the proximity flag the camera can cross individual billboards abruptly. The [F8 opacity preview](../../../src/plugins/viewer/opacity.rs) is a separate single-view effect. It cannot exercise LAB BENCH proximity.
-- The [viewer](../../../src/main.rs) installs `VoxelCameraFade` on request. [Raster extraction](../../../crates/bevy_voxel_anim/src/render/raster.rs) at that revision excluded the camera whenever the marker is present, even when no actor is close. The [billboard implementation](../../../crates/bevy_voxel_anim/src/render/surface.rs) already computes per-view factors. Testing the flag alone cannot prove that compute performed the fade.
+- The [viewer](../../../src/main.rs) installs `VoxelCameraFade` on request. [Raster extraction](../../../crates/bevy_animated_pointclouds/src/render/raster.rs) at that revision excluded the camera whenever the marker is present, even when no actor is close. The [billboard implementation](../../../crates/bevy_animated_pointclouds/src/render/surface.rs) already computes per-view factors. Testing the flag alone cannot prove that compute performed the fade.
 - [Plan 18 · 7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) established the distance curve. [Plan 25 · 9.3](plan_00025_compute_rasterisation.md#93-results) proved a single private compute surface in a test adapter. That renderer used one shared opaque winner per sample. Applying alpha after that selection would lose the rear character.
 
 ## Plan 27 integration
@@ -179,7 +179,7 @@ The user reported pronounced pop-in and pop-out in Ultra while passing close to 
 
 **What we checked.** The [original test](../../../src/plugins/viewer/tests/offscreen/colour/raster.rs) settled at three distances. Comparing saved `mid.rgba` pixels under `target/profile-27/1504829/final-*-fade-*/images/` found 94 differing pixels out of 480,000 between High and Ultra on each API. On Vulkan, Medium, High and Ultra all produced green ink at RGB (16, 188, 19) over (26, 26, 31), consistent with 50% opacity in linear colour. This checks one settled blend. It cannot establish continuity during movement.
 
-**Two mechanisms to separate.** [Projection](../../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl) rejects a whole square when its centre crosses the near plane. A protruding limb can reach that plane while the bind axis remains farther away. The next surface can then win abruptly. [Presentation](../../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl) applies the same character factor to each winning sample. If a replacement from the same character really becomes fully opaque mid-fade, investigate classification, fallback and duplicate opaque draws before tuning the distance curve.
+**Two mechanisms to separate.** [Projection](../../../crates/bevy_animated_pointclouds/src/shaders/raster/footprint.wesl) rejects a whole square when its centre crosses the near plane. A protruding limb can reach that plane while the bind axis remains farther away. The next surface can then win abruptly. [Presentation](../../../crates/bevy_animated_pointclouds/src/shaders/raster/camera.wesl) applies the same character factor to each winning sample. If a replacement from the same character really becomes fully opaque mid-fade, investigate classification, fallback and duplicate opaque draws before tuning the distance curve.
 
 ### How one fade works
 
@@ -189,8 +189,8 @@ Remove the fading character before selecting opaque winners. Otherwise it can wi
 
 | Route | How the private surface is produced |
 | --- | --- |
-| [High](../../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) | Present opaque neighbours first. Reuse the multisample attachments for a direct main-only hardware draw of the fading character and filter its own Standard contours. |
-| [Ultra](../../../crates/bevy_voxel_anim/src/render/raster.rs) | Reserve a second full-view compute pass for the fading character within the 2 GiB budget. Keep the background colour and depth available while computing the character’s own nearest voxels and contours. |
+| [High](../../../crates/bevy_animated_pointclouds/src/render/indirect/standard.rs) | Present opaque neighbours first. Reuse the multisample attachments for a direct main-only hardware draw of the fading character and filter its own Standard contours. |
+| [Ultra](../../../crates/bevy_animated_pointclouds/src/render/raster.rs) | Reserve a second full-view compute pass for the fading character within the 2 GiB budget. Keep the background colour and depth available while computing the character’s own nearest voxels and contours. |
 
 Apply the same factor to the winning surface and its ink once per MSAA sample. A second mid-fade character requires ordering the two surfaces at each sample. Until Stage 4, route that view through ordinary billboards.
 
@@ -261,7 +261,7 @@ These are measured opacities on the first sampled frame after the targeted centr
 
 **Verification.** RTX 5070 Ti, driver 617.42, 800 × 600, 4× MSAA. All 13 supervised runs recovered, with at most 489 MiB sampled board growth above idle. The last four production-curve controls used `D82B52A1` (Ultra cowboy and snowman) and `06B0DD86` (Medium and High snowman). The final callback extraction passed formatting and release Clippy with `--no-deps`. Existing warnings remain outside the new module. Local hashes are in `sweeps.json` and `controls.json` under `target/fade-39/a3e016f/`.
 
-**Panda comparison caveat.** The [paired test](../../../src/plugins/viewer/tests/offscreen/colour/raster.rs) doubles the rear panda’s transform scale. Its voxel centres spread apart while the [billboard width](../../../crates/bevy_voxel_anim/src/render.rs) stays at 1.5 world units. This can expose gaps and internal contours even in the rear-only image. The [normal LAB BENCH grid](../../../src/plugins/viewer/stress_test.rs) uses translation alone. Use a unit-scale panda for future visual comparisons and move it closer if more overlap is needed. Keep the existing captures as blend controls.
+**Panda comparison caveat.** The [paired test](../../../src/plugins/viewer/tests/offscreen/colour/raster.rs) doubles the rear panda’s transform scale. Its voxel centres spread apart while the [billboard width](../../../crates/bevy_animated_pointclouds/src/render/mod.rs) stays at 1.5 world units. This can expose gaps and internal contours even in the rear-only image. The [normal LAB BENCH grid](../../../src/plugins/viewer/stress_test.rs) uses translation alone. Use a unit-scale panda for future visual comparisons and move it closer if more overlap is needed. Keep the existing captures as blend controls.
 
 #### Shared 15–30 unit range
 

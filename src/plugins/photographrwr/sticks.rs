@@ -267,8 +267,9 @@ mod tests {
 
     #[test]
     fn palette_matches_billboard_bone_indices() {
-        let palette =
-            include_str!("../../../crates/bevy_voxel_anim/src/shaders/common/colour.wesl");
+        let palette = include_str!(
+            "../../../crates/bevy_animated_pointclouds/src/shaders/common/colour.wesl"
+        );
         for (bone, [r, g, b, a]) in COLOURS.iter().enumerate() {
             let case = if bone + 1 == MAX_BONES {
                 "default".to_owned()

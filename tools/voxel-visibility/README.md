@@ -41,7 +41,7 @@ Add `--check-reference` to require every per-frame counter to match the [origina
 
 - The [example](main.rs) requests compute skinning with direct submission and explicitly inserts `VisibilityProbe` before `VoxelAnimPlugin`. Enabling the feature alone leaves other hosts unchanged.
 - At 800 × 600 and 1920 × 1080, each run measures near and distant single views, full and partial grids, and a two-character overlap control. Each ordinary scene has two identical paused captures, twelve playback steps at 30 Hz and twelve 1.5° orbit steps. The four control frames check isolation, occlusion, equal-depth draw order and the foreground alone.
-- The [diagnostic](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/mod.rs) replays the hardware draws using the production vertex shader, recording coverage and the winning ID at each sample. The [compute shader](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/project.wgsl) projects the existing posed centres independently. It resolves reverse-Z first and breaks ties by draw, layer and point. Reference bits classify differences without affecting which candidate wins.
+- The [diagnostic](../../crates/bevy_animated_pointclouds/src/render/diagnostics/probe/mod.rs) replays the hardware draws using the production vertex shader, recording coverage and the winning ID at each sample. The [compute shader](../../crates/bevy_animated_pointclouds/src/render/diagnostics/probe/project.wgsl) projects the existing posed centres independently. It resolves reverse-Z first and breaks ties by draw, layer and point. Reference bits classify differences without affecting which candidate wins.
 - The runner checks paused repeats, both overlap controls, character identities, reference bitsets and saved sample IDs across two fresh runs. It fails on incomplete captures, diverging repeats or a requested baseline mismatch. Inspect the failing case's log under `first/` or `repeat/`.
 - A passing repeat can contain differences between renderers. In the original 216 frames the compute mask lost 167 contributing voxels counted once per frame. See [7C.2 results](../../.agent/plans/archive/plan_00018_voxel_rendering.md#7c2ab-results--c6e1916) for the remaining limitations.
 
@@ -56,7 +56,7 @@ A second hardware draw needs every point that contributes **any** main or outlin
 
 ## Verify compaction and draw arguments
 
-The headless run also builds a separate bitset for **1/256 px and 4 ULPs**. Both layers mark the same point. After the visibility passes, [compact.wgsl](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) scans up to 128 words per batch and writes ordered local point indices and one indexed indirect command per character. The [job table](../../crates/bevy_voxel_anim/src/render/diagnostics/job.wgsl) uses draw order for commands and posed-centre offsets for remap ranges.
+The headless run also builds a separate bitset for **1/256 px and 4 ULPs**. Both layers mark the same point. After the visibility passes, [compact.wgsl](../../crates/bevy_animated_pointclouds/src/render/diagnostics/compact.wgsl) scans up to 128 words per batch and writes ordered local point indices and one indexed indirect command per character. The [job table](../../crates/bevy_animated_pointclouds/src/render/diagnostics/job.wgsl) uses draw order for commands and posed-centre offsets for remap ranges.
 
 - The CPU checks every bit, live index and command field against the original candidate mask (bit 9). Empty draws have zero indices. Each `.draws` row includes the start of the reserved range and the verified survivor count.
 - Open `compaction.csv` to compare retained points, empty commands, batch counts and scratch bytes by frame. Padding lanes have no input word. The remap column includes any gaps between ranges. The three byte columns cover the bitset, remap and commands only.
@@ -78,7 +78,7 @@ python tools/voxel-visibility/compare.py --output target/visibility/redraw-01 --
 
 For a quick overlap check, append `--redraw` to a single scene command such as `voxel_visibility.exe controls small target/visibility/overlap-01`. Indirect execution and nonzero first-instance support are required. The log reports native or potentially emulated multi-draw support. An unavailable path fails the explicit request. Omit the flag to keep the original direct-only probe.
 
-The [redraw pass](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/redraw.rs) compares two additional private hardware renders. Both use the same compute-skinned centres. The control draws all points directly. The candidate reads the GPU-written remap and submits one fixed-count indexed multi-draw per contiguous binding run, including zero-index commands. The probe reads back diagnostics only after recording the comparison.
+The [redraw pass](../../crates/bevy_animated_pointclouds/src/render/diagnostics/probe/redraw.rs) compares two additional private hardware renders. Both use the same compute-skinned centres. The control draws all points directly. The candidate reads the GPU-written remap and submits one fixed-count indexed multi-draw per contiguous binding run, including zero-index commands. The probe reads back diagnostics only after recording the comparison.
 
 Inspect `redraw.csv` or a frame's `.redraw` file. The probe checks all four samples and the hardware-resolved `Rgba8UnormSrgb` images. It compares every pixel, including the background, before viewer post-processing or UI. Any difference fails the run.
 
@@ -121,7 +121,7 @@ In interactive High, press **F7** to cycle the preview. The shortcut also appear
 | 3 | Camera depth | Near is bright and far is dark. This is logarithmic view depth including outline bias. The hardware still decides which samples appear. |
 | 4 | Off | Restore normal colours and stop readback. |
 
-The [sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) copies just the live indirect commands at most four times per second. For each member it compares the original index count with the GPU count from that frame. Six indices make one point. Classic shares that point across both instances. A zero-index command contributes only to the submitted total. The 16 px limit can retain the entire model. Use the offline ownership probe to find exact winners and overdraw.
+The [sampler](../../crates/bevy_animated_pointclouds/src/render/diagnostics/live.rs) copies just the live indirect commands at most four times per second. For each member it compares the original index count with the GPU count from that frame. Six indices make one point. Classic shares that point across both instances. A zero-index command contributes only to the submitted total. The 16 px limit can retain the entire model. Use the offline ownership probe to find exact winners and overdraw.
 
 Sampling is asynchronous. A pending copy prevents another request. Both numbers come from one sampled frame and stay visible while animated characters cross the edges of the view. Switching scenes, resizing or stopping at a new camera position can briefly show a waiting message. A bypass means ordinary indirect drawing without compaction, for example on an unsupported MSAA pattern. Fallback or a failed readback leaves counts unavailable. F12 and Photographrwr use ordinary colours.
 
@@ -168,7 +168,7 @@ if ($LASTEXITCODE) { throw 'Build failed' }
     -Output target/visibility/bench-01
 ```
 
-The control uploads full-model indirect arguments. The [candidate](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) keeps the same skinning, character order and binding runs. It examines one footprint per point for Standard and both for Classic. For each frame it clears a reverse-Z depth plane and a point bitset, projects billboards twice using only 1/256 px and 4 ULPs, then writes the remap and indirect commands on the GPU. Bevy submits that work before the ordinary opaque draw. The experiment recomputes visibility even while paused.
+The control uploads full-model indirect arguments. The [candidate](../../crates/bevy_animated_pointclouds/src/render/indirect/hybrid.rs) keeps the same skinning, character order and binding runs. It examines one footprint per point for Standard and both for Classic. For each frame it clears a reverse-Z depth plane and a point bitset, projects billboards twice using only 1/256 px and 4 ULPs, then writes the remap and indirect commands on the GPU. Bevy submits that work before the ordinary opaque draw. The experiment recomputes visibility even while paused.
 
 Neither benchmark registers the comparison probe, copies images or point counts to the CPU, or waits for readback. Both report `active=compute-indirect`. Only the candidate reports `compacted_members`, the number of character commands submitted with remapped indices during measured playback and pause. This must equal `members`, including zero-index commands. It is not a surviving voxel count. The runner checks this and labels that route `compact-indirect`.
 

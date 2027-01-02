@@ -1,9 +1,22 @@
 //! Typed cloud resources shared by all providers in a Bevy app.
 use bevy::prelude::*;
-/// Install after Bevy's asset plugin. Layout providers can also install it
-/// implicitly. The adapter supplies the draw systems during extraction.
-pub struct AnimatedPointCloudPlugin;
-impl Plugin for AnimatedPointCloudPlugin {
+extern crate self as bevy_animated_pointclouds;
+pub use strategy::*;
+// Private render probes compile in the adapter's test harness with its fixtures.
+// Integration tests exercise this library's normal plugin and shader namespace.
+#[cfg(not(test))]
+mod render;
+mod shader_assets;
+#[cfg(all(not(test), feature = "static-cloud"))]
+pub use render::static_cloud;
+#[cfg(not(test))]
+pub use render::{
+    AnimatedPointCloudPlugin, VoxelBindGroups, VoxelRenderStatus, VoxelVisibilityMasks,
+    VoxelVisibilityProbe, diagnostics,
+};
+
+struct CloudResourcesPlugin;
+impl Plugin for CloudResourcesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Registry>()
             .configure_sets(PostUpdate, (CloudSet::Lease, CloudSet::Stage).chain());
@@ -13,6 +26,9 @@ impl Plugin for AnimatedPointCloudPlugin {
                 .contains_resource::<Assets<bevy::render::storage::ShaderBuffer>>()
         {
             app.init_asset::<bevy::render::storage::ShaderBuffer>();
+        }
+        if app.world().contains_resource::<AssetServer>() {
+            shader_assets::embed(app);
         }
     }
 }
@@ -51,8 +67,8 @@ impl CloudAppExt for App {
     fn try_register_cloud_layout<L: CloudLayout + TypePath>(
         &mut self,
     ) -> Result<&mut Self, LayoutError> {
-        if !self.is_plugin_added::<AnimatedPointCloudPlugin>() {
-            self.add_plugins(AnimatedPointCloudPlugin);
+        if !self.is_plugin_added::<CloudResourcesPlugin>() {
+            self.add_plugins(CloudResourcesPlugin);
         }
         self.world_mut()
             .resource_mut::<Registry>()

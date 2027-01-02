@@ -54,10 +54,10 @@ fn start_configured(external: bool, timed: bool, size: UVec2, oit_fades: bool) -
     if profile() == "rings" {
         // Test-only cost control. Omit just the cross-actor exterior search
         // before the camera loads its shader. This loses foreground ink.
-        let path = std::path::Path::new("bevy_voxel_anim/shaders/raster/contours.wesl");
+        let path = std::path::Path::new("bevy_animated_pointclouds/shaders/raster/contours.wesl");
         let shader = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/crates/bevy_voxel_anim/src/shaders/raster/contours.wesl"
+            "/crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl"
         ));
         let search = "@if(VIEW_BATCH) line = foreground_ink(centre, wall, line, lane);";
         assert_eq!(shader.matches(search).count(), 1);

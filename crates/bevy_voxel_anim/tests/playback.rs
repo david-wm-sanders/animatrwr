@@ -205,18 +205,26 @@ fn plugin_embeds_render_shaders_without_a_render_app() {
         .register_asset_loader(ShaderLoader);
     let server = app.world().resource::<AssetServer>();
     let shaders = [
-        "embedded://bevy_voxel_anim/skinned_billboard.wesl",
-        "embedded://bevy_voxel_anim/skin_centres.wesl",
-        "embedded://bevy_voxel_anim/shaders/formats/voxel8.wesl",
-        "embedded://bevy_voxel_anim/shaders/animation/skinning.wesl",
-        "embedded://bevy_voxel_anim/shaders/common/colour.wesl",
-        "embedded://bevy_voxel_anim/shaders/raster/camera.wesl",
-        "embedded://bevy_voxel_anim/shaders/raster/distribute.wesl",
-        "embedded://bevy_voxel_anim/shaders/raster/contours.wesl",
-        "embedded://bevy_voxel_anim/shaders/raster/footprint.wesl",
-        "embedded://bevy_voxel_anim/shaders/raster/candidate.wesl",
-        "embedded://bevy_voxel_anim/shaders/raster/compact.wesl",
-        "embedded://bevy_voxel_anim/shaders/raster/atlas.wesl",
+        #[cfg(feature = "visibility-probe")]
+        "embedded://bevy_animated_pointclouds/render/diagnostics/probe/owners.wesl",
+        "embedded://bevy_animated_pointclouds/voxel_commands.wesl",
+        "embedded://bevy_animated_pointclouds/voxel_visibility.wesl",
+        "embedded://bevy_animated_pointclouds/surface_composite.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/formats/position_colour.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/project_static.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/selection.wesl",
+        "embedded://bevy_animated_pointclouds/skinned_billboard.wesl",
+        "embedded://bevy_animated_pointclouds/skin_centres.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/formats/voxel8.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/animation/skinning.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/common/colour.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/camera.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/distribute.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/contours.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/footprint.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/candidate.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/compact.wesl",
+        "embedded://bevy_animated_pointclouds/shaders/raster/atlas.wesl",
     ]
     .map(|path| server.load::<Shader>(path));
     let start = Instant::now();
@@ -1093,4 +1101,23 @@ fn failed_load_stops_polling_even_when_the_other_asset_is_pending() {
         assert!(world.get::<Children>(entity).is_none());
     }
     assert_eq!(count::<SkinnedBillboard>(world), 0);
+}
+
+#[test]
+fn renderer_is_shared_and_playback_only_stays_independent() {
+    use bevy_animated_pointclouds::{AnimatedPointCloudPlugin, Registry};
+    use bevy_voxel_anim::{VoxelAnimPlugin, VoxelPlaybackPlugin};
+    for first in [false, true] {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        if first {
+            app.add_plugins(AnimatedPointCloudPlugin);
+        }
+        app.add_plugins(VoxelAnimPlugin);
+        assert!(app.world().contains_resource::<Registry>());
+        assert_eq!(app.get_added_plugins::<AnimatedPointCloudPlugin>().len(), 1);
+    }
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
+    assert!(!app.world().contains_resource::<Registry>());
 }

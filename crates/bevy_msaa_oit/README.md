@@ -54,7 +54,7 @@ fn main() {
 - Use a full-target HDR 3D camera with 4× RGBA16F colour and sampleable 4× Depth32Float. Keep Bevy's native OIT on a separate, single-sample camera.
 - Use CPU-readable triangle lists with `Float32x3` positions and constant, unlit `StandardMaterial` base colour with `AlphaMode::Blend`. Textures, vertex colours, lighting, skinning, morphs, transmission and depth bias are outside the verified scope.
 - Opaque depth occludes participants. Ordinary transparent draws stay in Bevy's phase and do not share the participant order. Include both panes if they intersect.
-- The [experimental provider](src/experimental.rs) allows one additional source per render view. The [voxel provider](../bevy_voxel_anim/src/render/raster/fades.rs) can supply many independently fading characters through that one source. Adding a participating mesh interleaves its fragments with the character surfaces at each sample. The interface can change.
+- The [experimental provider](src/experimental.rs) allows one additional source per render view. The [voxel provider](../bevy_animated_pointclouds/src/render/raster/fades.rs) can supply many independently fading characters through that one source. Adding a participating mesh interleaves its fragments with the character surfaces at each sample. The interface can change.
 
 ## Capacity and failures
 

@@ -3,11 +3,11 @@ use super::atlas::Style;
 
 pub const ATLAS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/src/shaders/raster/atlas.wesl"
+    "/../bevy_animated_pointclouds/src/shaders/raster/atlas.wesl"
 ));
 pub const DISTRIBUTE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/src/shaders/raster/distribute.wesl"
+    "/../bevy_animated_pointclouds/src/shaders/raster/distribute.wesl"
 ));
 pub const RESOLVE: &str = include_str!("resolve.wesl");
 

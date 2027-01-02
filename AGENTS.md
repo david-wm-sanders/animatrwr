@@ -7,7 +7,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 | Area | Where to resume |
 | --- | --- |
 | Conditional · Voxel visibility | [00034 · Stage 3H](.agent/plans/plan_00034_voxel_visibility_optimisation.md#3h--compare-tile-local-sample-planes) · Revisit sample storage only if profiling warrants it. |
-| Next · Reusable renderer | [00027 · Stage 5C.6](.agent/plans/plan_00027_point_cloud_render_strategies.md#5c6--move-render-systems-and-shaders-together) · Move renderer systems and shaders together. |
+| Next · Reusable renderer | [00027 · Stage 5C.7](.agent/plans/plan_00027_point_cloud_render_strategies.md#5c7--exercise-the-extension-and-fallback-paths) · Prove a custom decoder and verify GPU parity and fallback. |
 
 Follow the user's current request. Check the handover and review log against the working tree.
 

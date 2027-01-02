@@ -140,7 +140,7 @@ Press F5 to cycle Disabled → Faces → Neighbours → Disabled. The selection 
 If coverage needs improvement, compare each candidate against the original and the unmodified `Faces` run.
 
 1. Increase billboard size to 1.6, then 1.7. Check for thicker silhouettes, obscured details and additional fragment work. Keep animated bounds conservative for both passes.
-2. At size 1.5, prototype opacity falloff near billboard edges in the [fragment shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Correctly apply the falloff through the material's coverage or blending configuration. Check depth writes, overlapping points, MSAA and outline visibility.
+2. At size 1.5, prototype opacity falloff near billboard edges in the [fragment shader](../../../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl). Correctly apply the falloff through the material's coverage or blending configuration. Check depth writes, overlapping points, MSAA and outline visibility.
 3. Combine the best larger size with edge falloff. Measure whether the added coverage fills gaps without introducing halos or enough overdraw to erase the speedup.
 4. Compare `Neighbours` at the original settings as the conservative alternative.
 

@@ -12,8 +12,8 @@ fn counted_commands_match_cpu_order_across_tiles_groups_and_empty_views() {
     cache.set_shader(
         shader.id(),
         Shader::from_wesl(
-            include_str!("../../../voxel_commands.wesl"),
-            "embedded://bevy_voxel_anim/voxel_commands.wesl",
+            include_str!("../../../../../bevy_animated_pointclouds/src/voxel_commands.wesl"),
+            "embedded://bevy_animated_pointclouds/voxel_commands.wesl",
         ),
     );
     let mut commands = Commands::new(&cache, Some(shader));

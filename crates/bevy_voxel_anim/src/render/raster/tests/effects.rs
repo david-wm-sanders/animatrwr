@@ -1,7 +1,7 @@
 //! The two Standard producers share the contour shader and camera presentation.
 use crate::render::test_support::shader::{CONTOURS, ULTRA_CONTOURS, kernel_bindings, validate};
 
-const CAMERA: &str = include_str!("../../../shaders/raster/camera.wesl");
+const CAMERA: &str = include_str!("../../../../../bevy_animated_pointclouds/src/shaders/raster/camera.wesl");
 
 #[test]
 fn standard_contour_variants_match_the_viewer() {

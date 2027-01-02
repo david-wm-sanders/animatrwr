@@ -84,7 +84,7 @@ mod tests {
             assert_eq!(word >> 27, point.bone_index);
             assert_eq!(&record[4..], &[255, 0, 128, 64]);
         }
-        let shader = include_str!("skinned_billboard.wesl");
+        let shader = include_str!("../../bevy_animated_pointclouds/src/skinned_billboard.wesl");
         assert!(shader.contains(&format!(
             "const MAX_BONES: u32 = {}u;",
             bevy_rwr_assets::MAX_BONES

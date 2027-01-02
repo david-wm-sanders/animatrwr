@@ -5,7 +5,7 @@ use super::*;
 
 pub const SOURCE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/src/shaders/raster/compact.wesl"
+    "/../bevy_animated_pointclouds/src/shaders/raster/compact.wesl"
 ));
 pub const BLOCK: u32 = 256;
 pub const THREADS: u32 = 128;

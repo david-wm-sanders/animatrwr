@@ -20,7 +20,7 @@ Proceed directly from Stage 2 to Stage 7. Checkpoints B and C are skipped. The d
 
 ## Why would a camera-facing voxel need bone rotation?
 
-The [billboard shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) transforms a voxel's **centre** with its skin matrix. It then uses the camera's right and up vectors to draw a square around that centre. The square faces the camera regardless of where the arm points.
+The [billboard shader](../../../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl) transforms a voxel's **centre** with its skin matrix. It then uses the camera's right and up vectors to draw a square around that centre. The square faces the camera regardless of where the arm points.
 
 Imagine a sleeve with one coloured voxel two units off the forearm's axis. Bending the elbow moves that voxel with the forearm. Rolling the forearm by 90° moves the voxel a quarter of the way around the axis, even when the elbow and hand stay still. A voxel exactly on the axis would stay put during the roll. Both squares still face the camera.
 

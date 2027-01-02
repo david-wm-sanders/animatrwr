@@ -12,9 +12,9 @@ workspace = true
 parallel-playback = ["bevy/multi_threaded"]
 # Private render targets, ownership replay and instrumented camera sweeps.
 # Live compaction and asynchronous HUD counts are available without this feature.
-visibility-probe = []
+visibility-probe = ["bevy_animated_pointclouds/visibility-probe"]
 # Private static renderer fixture. No general-purpose host API yet.
-static-cloud = ["bevy/bevy_window", "bevy/bevy_log"]
+static-cloud = ["bevy_animated_pointclouds/static-cloud"]
 
 [[example]]
 name = "static_cloud"
@@ -23,13 +23,13 @@ required-features = ["static-cloud"]
 [dependencies]
 bevy_animated_pointclouds = { path = "../bevy_animated_pointclouds" }
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
-bevy_msaa_oit = { path = "../bevy_msaa_oit" }
 bevy_rwr_assets = { path = "../bevy_rwr_assets" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 half = "2.7.1"
 thiserror.workspace = true
 
 [dev-dependencies]
+bevy_msaa_oit = { path = "../bevy_msaa_oit" }
 blake3 = "1.8"
 # Compile the same WESL modules as Bevy for standalone compute trials.
 wesl = { version = "0.6", features = ["naga-ext"] }

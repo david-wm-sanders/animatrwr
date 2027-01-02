@@ -12,7 +12,11 @@ use bevy::{
 pub use bevy_animated_pointclouds::BillboardCapture;
 
 type LiveDraw = (
-    super::render::DrawSource,
+    (
+        &'static BillboardDraw,
+        &'static BillboardBuffers,
+        &'static MeshTag,
+    ),
     &'static SkinnedUniforms,
     &'static GlobalTransform,
 );
@@ -24,7 +28,7 @@ pub struct VoxelDraws<'w, 's> {
     server: Res<'w, AssetServer>,
     draws: Query<'w, 's, LiveDraw, With<SkinnedBillboard>>,
     outlines: Option<Res<'w, crate::VoxelOutlineSettings>>,
-    effects: Query<'w, 's, &'static crate::render::raster::PointEffect>,
+    effects: Query<'w, 's, &'static bevy_animated_pointclouds::PointEffect>,
 }
 
 /// A frozen pose with independent uniforms and strong handles to shared geometry.
@@ -36,7 +40,7 @@ pub struct VoxelSnapshot {
     transform: Transform,
     server: AssetServer,
     pose: super::poses::Pose,
-    effect: Option<crate::render::raster::PointEffect>,
+    effect: Option<bevy_animated_pointclouds::PointEffect>,
 }
 
 impl VoxelDraws<'_, '_> {

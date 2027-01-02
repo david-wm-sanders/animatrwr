@@ -6,7 +6,7 @@
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
-Make [the renderer](../../../crates/bevy_voxel_anim/src/render) easier to navigate and maintain. Preserve the experiments in a reproducible source snapshot **(A)** and keep a smaller, permanent regression suite beside the code it protects **(C)**. Defer a [separate research crate (B)](#future-research) until a new experiment needs it.
+Make [the renderer](../../../crates/bevy_animated_pointclouds/src/render) easier to navigate and maintain. Preserve the experiments in a reproducible source snapshot **(A)** and keep a smaller, permanent regression suite beside the code it protects **(C)**. Defer a [separate research crate (B)](#future-research) until a new experiment needs it.
 
 Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bevy_voxel_anim/src`. Preserve the camera, fallback and lifetime checks used to qualify [Ultra](../plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release). Report any shortfall with the live dependencies that justify it.
 
@@ -165,7 +165,7 @@ The [sparse trial adapter](../../../crates/bevy_voxel_anim/src/render/surface/te
 
 **Results based on `5f6de1a`.** All four checks passed with `cargo test --locked -p bevy_voxel_anim --lib render::raster::tests::effects` and with `--features visibility-probe`. The complete binaries passed 302 and 305 tests respectively. Three tests moved and one was added. Both lists of 227 ignored tests matched 3B. Workspace formatting and strict plugin library Clippy passed. Test Clippy retained 41 warnings. These checks validate shader interfaces on the CPU. No new image or timing claims. Local inventories and logs are in `target/renderer-cleanup/5f6de1a/`.
 
-**Retirement review.** Both High and Ultra use [contours.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) and [camera.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl). [High](../../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) reads multisampled hardware attachments. [Ultra](../../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) reads compute buffers and rejects empty blocks. Keep both variants and the [opaque and fading presentation layouts](../../../crates/bevy_voxel_anim/src/render/standard.rs).
+**Retirement review.** Both High and Ultra use [contours.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl) and [camera.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/camera.wesl). [High](../../../crates/bevy_animated_pointclouds/src/render/indirect/standard/filter.rs) reads multisampled hardware attachments. [Ultra](../../../crates/bevy_animated_pointclouds/src/render/raster/pipelines.rs) reads compute buffers and rejects empty blocks. Keep both variants and the [opaque and fading presentation layouts](../../../crates/bevy_animated_pointclouds/src/render/standard.rs).
 
 The dense contour adapter still serves `profile_surface_review`. The original effects shader still serves projection, parity, depth and paged comparisons. The atlas tests still compile glow, compact and wave-list variants. Review these with their consumers at Checkpoint B. All shader sources remain unchanged.
 
@@ -242,7 +242,7 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 
 | Historical check | Retained coverage |
 | --- | --- |
-| `strict_requires_one_complete_replacement` | [`strict_report_requires_every_member_and_no_fallback`](../../../crates/bevy_voxel_anim/src/render/raster.rs) rejects incomplete, duplicate and fallback submissions using the actual plugin report. |
+| `strict_requires_one_complete_replacement` | [`strict_report_requires_every_member_and_no_fallback`](../../../crates/bevy_animated_pointclouds/src/render/raster.rs) rejects incomplete, duplicate and fallback submissions using the actual plugin report. |
 | `packed_and_subgroup_requirements_are_independent` | The same name under `render::raster::tests` now tests the production device check with each required feature removed in turn. |
 | `verify_bevy_resident` | [`resident::verify_resident_inputs`](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/resident.rs) compares bound page identities, the first GPU skinning job and nine images across the cowboy, panda, pose, palette, frozen copy and recovery. |
 | `verify_bevy_resident_failures` | [Plugin](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin.rs) budget and missing-feature tests, [3A lifetime and recovery](#stage-3a--plugin-regressions) and [3F attachment checks](#stage-3f--view-admission-and-routing). Refusal on a feature-limited device leaves no raster pipeline or camera state. The adapter alone promises retention of the old buffer ID after a refused resize. |
@@ -264,7 +264,7 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 - [x] Exercise foreground occlusion and reveal through the installed plugin. Check individual samples before presentation so hardware depth testing cannot hide a broken compute pass.
 - [x] Compare the inventories and results, then classify the depth hierarchy controls for Checkpoint B.
 
-**Coverage decision · based on `c4cac3b`.** The [installed pipelines](../../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) snapshot Bevy’s opaque depth at four samples per pixel. [The atlas](../../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) tests candidate depths against those samples. Only the research adapter builds a hierarchy to skip work before skinning.
+**Coverage decision · based on `c4cac3b`.** The [installed pipelines](../../../crates/bevy_animated_pointclouds/src/render/raster/pipelines.rs) snapshot Bevy’s opaque depth at four samples per pixel. [The atlas](../../../crates/bevy_animated_pointclouds/src/shaders/raster/atlas.wesl) tests candidate depths against those samples. Only the research adapter builds a hierarchy to skip work before skinning.
 
 | Historical check | What to retain |
 | --- | --- |
@@ -469,7 +469,7 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 
 **Scope · based on `f2611f2`.** Move the [scale forecasts](../../../crates/bevy_voxel_anim/src/render/test_support/scale.rs), [synthetic actors](../../../crates/bevy_voxel_anim/src/render/test_support/scale/fixture.rs) and [atlas admission](../../../crates/bevy_voxel_anim/src/render/test_support/scale/atlas.rs) into test support. The historical device replays use these same calculations. No production renderer changes.
 
-**Baseline correction.** The first Vulkan `verify_actor_tiles` stopped at the rear sample in `check_depth`. Since `51d549b`, [interior lines](../../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) use black. Only the exterior uses the selected blue ink. Correct that one expected colour, keep the depth and blue exterior assertions, and establish a fresh baseline before extracting the fixtures. The failed process recovered and its logs remain under `vulkan-control-verify_actor_tiles`.
+**Baseline correction.** The first Vulkan `verify_actor_tiles` stopped at the rear sample in `check_depth`. Since `51d549b`, [interior lines](../../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl) use black. Only the exterior uses the selected blue ink. Correct that one expected colour, keep the depth and blue exterior assertions, and establish a fresh baseline before extracting the fixtures. The failed process recovered and its logs remain under `vulkan-control-verify_actor_tiles`.
 
 | Original coverage | Decision for Checkpoint B |
 | --- | --- |
@@ -896,7 +896,7 @@ Work across both families without intermediate checkpoints. Pause if a required 
 
 **Scope.** The approved removals cover the standalone raster tree, its private controls, 15 trial camera checks, the `TrialSurface` draw hook and obsolete sparse outline, capture, batching and overdraw variants. The [family inventory](../ref/plan_00042_renderer_inventory.md#stage-4b-retirements) records the historical implementations and surviving checks. Restore the [4A snapshot](#stage-4a-recovery-snapshot) for retired experiments. The 190 affected links point to that revision. Active scripts and the serial benchmark example still use retained paths.
 
-**Replacement.** The [ghost fixture](../../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts.rs) compiled alongside the trial before retirement. It runs two independent Standard camera passes through the same [rasterisation step](../../../crates/bevy_voxel_anim/src/render/raster/pass.rs) as the viewer and feeds their sample winners to the mixed MSAA provider. The production pass still presents each layer immediately after rasterisation. Keep the CPU comparison, both camera directions, equal-depth ties, crossing and sloped panes and bounded versus full output. All development dependencies still have consumers. No public API, manifest or lockfile changes.
+**Replacement.** The [ghost fixture](../../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts.rs) compiled alongside the trial before retirement. It runs two independent Standard camera passes through the same [rasterisation step](../../../crates/bevy_animated_pointclouds/src/render/raster/pass.rs) as the viewer and feeds their sample winners to the mixed MSAA provider. The production pass still presents each layer immediately after rasterisation. Keep the CPU comparison, both camera directions, equal-depth ties, crossing and sloped panes and bounded versus full output. All development dependencies still have consumers. No public API, manifest or lockfile changes.
 
 **Combined verification.** The 4A commands used the same locked workspace. Logs and exact inventories are under `target/renderer-cleanup/8a0f4b2/`. Comparing full names and ignored status gave identical changes in both builds. Retired 56 regular and 93 ignored tests, moved four effect references and one ghost test, and added one regular WGSL validation.
 
@@ -917,7 +917,7 @@ Start from `2123fd6` and the [4B results](#4b-results). Of 44,168 Rust code line
 
 #### 4C.1 — Retire isolated fixtures
 
-The candidates below contain **1,612 Rust code lines** before extracting shared helpers or retaining assertions. Paths are relative to [render/](../../../crates/bevy_voxel_anim/src/render). The last three rows live under `surface/tests/overlap/visible/review/`.
+The candidates below contain **1,612 Rust code lines** before extracting shared helpers or retaining assertions. Paths are relative to [render/](../../../crates/bevy_animated_pointclouds/src/render). The last three rows live under `surface/tests/overlap/visible/review/`.
 
 | Candidate | Rust lines | Proposed action |
 | --- | ---: | --- |
@@ -949,8 +949,8 @@ Removed 527 physical lines from 12 private test shaders (168 WESL and 359 WGSL).
 
 #### 4C.2 — Simplify WESL variants
 
-- [x] Trace selections from [production pipelines](../../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs), diagnostics, imports and test helpers. Check dynamically constructed flags such as `ROUNDS_{rounds}` before classifying a variant as unused.
-- [x] In [distribute.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl), investigate `LOCKSTEP`, `COMBINE`, `AUDIT_WRITES`, `WAVE_DEPTH`, `VOTE_TAIL`, `LATER`, `CENTRE_ONLY` and `EARLY_SCENE`. Check `COUNT_ONLY` across [atlas.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) and [footprint.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl). None of these nine flags has a remaining selector.
+- [x] Trace selections from [production pipelines](../../../crates/bevy_animated_pointclouds/src/render/raster/pipelines.rs), diagnostics, imports and test helpers. Check dynamically constructed flags such as `ROUNDS_{rounds}` before classifying a variant as unused.
+- [x] In [distribute.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/distribute.wesl), investigate `LOCKSTEP`, `COMBINE`, `AUDIT_WRITES`, `WAVE_DEPTH`, `VOTE_TAIL`, `LATER`, `CENTRE_ONLY` and `EARLY_SCENE`. Check `COUNT_ONLY` across [atlas.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/atlas.wesl) and [footprint.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/footprint.wesl). None of these nine flags has a remaining selector.
 - [x] Remove only confirmed unused branches, private bindings and matching obsolete test cases. Validate the retained WESL combinations, entry points, binding layouts and workgroup storage. Preserve the viewer's packed shading, wave scan, camera depth and Standard contours. Rebuild the embedded shaders for Stage 5.
 
 #### 4C.2 results

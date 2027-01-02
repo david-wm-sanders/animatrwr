@@ -1,8 +1,8 @@
 // Stage 7D. Each view owns a current-frame opaque depth page. Four
 // reverse-Z samples per pixel. Zero is an uncovered sample and prevents
 // that cell from proving occlusion. Transparent clouds never write here.
-import bevy_voxel_anim::shaders::raster::footprint::Candidate;
-import bevy_voxel_anim::shaders::raster::footprint::locations;
+import bevy_animated_pointclouds::shaders::raster::footprint::Candidate;
+import bevy_animated_pointclouds::shaders::raster::footprint::locations;
 
 struct Info {
     size: vec2<u32>,

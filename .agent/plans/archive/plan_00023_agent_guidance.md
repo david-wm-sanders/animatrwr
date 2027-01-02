@@ -132,7 +132,7 @@ Use [Plan 30's playback split](plan_00030_voxel_anim_subplugins.md) as the first
 3. The [consumer example](../../../crates/bevy_voxel_anim/src/components.rs) orders a `MessageReader` after `Animate`. A new [standalone regression](../../../crates/bevy_voxel_anim/tests/playback.rs) checks the final arm tip during the spawn update and checks the same reader again next update. The [viewer tests](../../../src/plugins/viewer/tests.rs) use message cursors to check single completion and loop behaviour across grid changes. The live [Replay label](../../../src/plugins/viewer/ui/tools/presentation.rs) instead inspects the player and clip.
 4. Compare [toolbar activation](../../../src/plugins/viewer/ui/tools.rs). An `On<Activate>` observer runs when the widget event is triggered. It filters disabled tools, then writes a separate buffered `Control` message for [input staging](../../../src/plugins/viewer/input.rs).
 
-**Boundary review.** `cargo tree --locked --depth 1` with `-i bevy_voxel_anim` and `-p bevy_voxel_anim` identified [animatrwr](../../../Cargo.toml) as the only reverse workspace dependency. The [crate manifest](../../../crates/bevy_voxel_anim/Cargo.toml) includes Bevy rendering at build time even for playback-only hosts. OIT, the GPU harness and shader trial tools are dev-dependencies. The app forwards `visibility-probe` for offline examples. [Live diagnostics](../../../crates/bevy_voxel_anim/src/render/diagnostics/mod.rs) remain available by default.
+**Boundary review.** `cargo tree --locked --depth 1` with `-i bevy_voxel_anim` and `-p bevy_voxel_anim` identified [animatrwr](../../../Cargo.toml) as the only reverse workspace dependency. The [crate manifest](../../../crates/bevy_voxel_anim/Cargo.toml) includes Bevy rendering at build time even for playback-only hosts. OIT, the GPU harness and shader trial tools are dev-dependencies. The app forwards `visibility-probe` for offline examples. [Live diagnostics](../../../crates/bevy_animated_pointclouds/src/render/diagnostics/mod.rs) remain available by default.
 
 **Separate review.** [Shared-buffer tests](../../../tests/shared_index_buffer.rs) and [photography tests](../../../src/plugins/viewer/photo.rs) inspect `BillboardBuffers` and `VoxelBindGroups`. Consider whether narrower diagnostics could serve those consumers before changing visibility. No missing playback extension point surfaced. The gap was an in-schedule regression test.
 
@@ -433,7 +433,7 @@ Approved on 29 December 2026. Retain both local guides, the verification matrix 
 
 ### Restore strict Clippy for the animation crate
 
-Reproduced the [Stage 2B](#2b-results) diagnostics on `4b0a93f` with Clippy 0.1.100. The optional [visibility replay](../../../crates/bevy_voxel_anim/src/render/diagnostics/probe/replay.rs) added one fixed-size chunk and one empty-slice diagnostic.
+Reproduced the [Stage 2B](#2b-results) diagnostics on `4b0a93f` with Clippy 0.1.100. The optional [visibility replay](../../../crates/bevy_animated_pointclouds/src/render/diagnostics/probe/replay.rs) added one fixed-size chunk and one empty-slice diagnostic.
 
 | Diagnostic | Count | Follow-up |
 | --- | ---: | --- |

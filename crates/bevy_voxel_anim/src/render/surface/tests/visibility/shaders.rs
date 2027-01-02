@@ -6,7 +6,7 @@ use bevy_msaa_oit::experimental::ResolveShader;
 // Include the complete, binding-free colour module without parsing shader text.
 fn decoder() -> String {
     concat!(
-        include_str!("../../../../shaders/common/colour.wesl"),
+        include_str!("../../../../../../bevy_animated_pointclouds/src/shaders/common/colour.wesl"),
         "\n",
         include_str!("../overlap/visible/compact/decode.wgsl")
     )

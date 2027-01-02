@@ -86,7 +86,7 @@ Keep [smooth GPU-indirect and model-specific fades](plan_00041_smooth_gpu_indire
 Revisit these only if profiling identifies a significant cost after Plan 34’s contour work. Check exact samples and whole-frame timings on Vulkan and DX12.
 
 - **Transparency resolve.** The [OIT shader](../../crates/bevy_msaa_oit/src/mesh.wgsl) already groups four sample slices per tile slot. Test whether arranging neighbouring occupied tiles together improves locality for sparse coverage and deep stacks. Preserve per-sample depth and transparency order.
-- **Regional 64 shading.** The [raster shader](../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl) handles the samples together within a tile. Compare row-major dispatch with grouping nearby tiles that read the same regional candidate list. Keep candidate order, tie-breaking and overflow recovery unchanged.
+- **Regional 64 shading.** The [raster shader](../../crates/bevy_animated_pointclouds/src/shaders/raster/distribute.wesl) handles the samples together within a tile. Compare row-major dispatch with grouping nearby tiles that read the same regional candidate list. Keep candidate order, tie-breaking and overflow recovery unchanged.
 
 ## Optional comparisons
 

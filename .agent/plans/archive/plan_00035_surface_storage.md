@@ -15,8 +15,8 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 | Resource | What survives at each sample? |
 | --- | --- |
 | Bevy opaque colour and depth | The scene behind the fading cloud, provided the cloud was excluded from opaque rendering |
-| [High visibility scratch](../../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) | A depth estimate used to conservatively retain points. The per-point masks do not identify a unique winner per sample |
-| [Offline reference](../../../crates/bevy_voxel_anim/src/render/diagnostics/probe/replay.rs) | Exact hardware ownership and depth for diagnostic comparisons |
+| [High visibility scratch](../../../crates/bevy_animated_pointclouds/src/render/diagnostics/visible.wgsl) | A depth estimate used to conservatively retain points. The per-point masks do not identify a unique winner per sample |
+| [Offline reference](../../../crates/bevy_animated_pointclouds/src/render/diagnostics/probe/replay.rs) | Exact hardware ownership and depth for diagnostic comparisons |
 | Proposed live effect surface | One winning point and layer in `R32Uint` and its hardware depth in `Depth32Float`, both at 4× MSAA |
 
 **Single-character baseline.** For 7C.7B use one viewport-sized pair for one fading character. Keep the opaque scene in Bevy’s attachments. Exclude the fading character from opaque depth and High’s shared occluders. A fully faded torso reveals the scene behind it. Its own deeper voxels stay hidden.
@@ -72,8 +72,8 @@ Keep the single-character baseline available for comparison. Record whether capa
 - [x] Establish the CPU reference using each instance's hardware winner per sample. Reject winners behind opaque depth and blend in stable far-to-near order before resolve. Verify 0%, 50% and 100% opacity, including the 50% front, 25% rear and 25% wall case. The arm fixture covers a thick section, thin tips, outline-only overlaps and depth crossings within a pixel.
 - [x] Compare GPU composition against the [reference](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap.rs) for independently varying opacities. Compare sample IDs, depths, linear colour and the resolved image. Extend coverage to full characters with thick torsos.
 
-- [x] Preserve the original point and layer after compaction. The rectangle identifies the instance. The [shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) remaps the compacted ordinal to the original model-local point, then writes `1 + 2 × local_point + layer` (main 0, outline 1). The [D.5 audit](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/audit.rs) compared occupied samples against the unfiltered draw before sorting reused the owner word.
-- [x] Reserve zero for empty samples and reject unencodable point counts. The [boundary test](../../../crates/bevy_voxel_anim/src/render/surface/tests/owners.rs) checks zero, the last representable count and the first overflow. The [shared index buffer](../../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) has separate draw limits.
+- [x] Preserve the original point and layer after compaction. The rectangle identifies the instance. The [shader](../../../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl) remaps the compacted ordinal to the original model-local point, then writes `1 + 2 × local_point + layer` (main 0, outline 1). The [D.5 audit](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/audit.rs) compared occupied samples against the unfiltered draw before sorting reused the owner word.
+- [x] Reserve zero for empty samples and reject unencodable point counts. The [boundary test](../../../crates/bevy_voxel_anim/src/render/surface/tests/owners.rs) checks zero, the last representable count and the first overflow. The [shared index buffer](../../../crates/bevy_animated_pointclouds/src/render/shared_index_buffer.rs) has separate draw limits.
 
 **Checkpoint A approved** — Use the [two-ghost reference and captures](plan_00018_voxel_rendering.md#7c7d2-results) to compare storage strategies. Keep the reference independent of tile assignment and grouping.
 
@@ -778,7 +778,7 @@ These are requested winner-storage bytes. The directory includes its reservation
 
 The first Vulkan timing process reached the **dense** 3840 × 2160 full grid after the 1080p cases. The [collector](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review.rs) exhausted 480 measurement updates with only 48 of 120 required fresh, complete GPU timestamp sets. This count cannot establish how many frames completed or remained queued. Exclude the entire timing run from comparisons. The retry stopped during compilation. See `target/3d2-surface-666c642/vulkan-1-gpu.log`.
 
-The user observed the 16 GB card filling and 100% GPU 3D utilisation. Memory returned to about 1.6 GiB after stopping. No peak trace was recorded. The camera-colour trial waited for frame completion, while this loop could run ahead. [Hybrid::surface_page](../../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) also creates new visibility and compaction buffers per atlas page. These are plausible contributors. The evidence cannot establish a leak or attribute the peak to sparse tiles.
+The user observed the 16 GB card filling and 100% GPU 3D utilisation. Memory returned to about 1.6 GiB after stopping. No peak trace was recorded. The camera-colour trial waited for frame completion, while this loop could run ahead. [Hybrid::surface_page](../../../crates/bevy_animated_pointclouds/src/render/indirect/hybrid.rs) also creates new visibility and compaction buffers per atlas page. These are plausible contributors. The evidence cannot establish a leak or attribute the peak to sparse tiles.
 
 At 4K, four samples × four bytes × 3840 × 2160 costs **126.6 MiB per page** before point masks. Two fresh pages per frame cost 253.1 MiB. If 60 such frames retained separate buffers simultaneously, visibility alone would occupy about 14.83 GiB. This illustrates the risk. Queue depth was unmeasured.
 
@@ -793,7 +793,7 @@ At 4K, four samples × four bytes × 3840 × 2160 costs **126.6 MiB per page** b
 
 **Decision** — Keep clipped rectangles if sparse allocation saves too little after overhead. Proceed to 3E with the best verified layout either way.
 
-**Scratch changes for Checkpoint A · based on `fc4e057`.** The [test-only budget](../../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) checks every page with the existing visibility planner. The [fixed fixture](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.rs) owns one buffer until it is dropped or rebuilt. Depth and masks are cleared before each page’s compute, raster and gather sequence. Both dense and sparse trials use it. Page jobs, remaps and indirect arguments remain independent and are budgeted per frame. Each construction logs requested visibility and compaction bytes and the page count.
+**Scratch changes for Checkpoint A · based on `fc4e057`.** The [test-only budget](../../../crates/bevy_animated_pointclouds/src/render/indirect/hybrid.rs) checks every page with the existing visibility planner. The [fixed fixture](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.rs) owns one buffer until it is dropped or rebuilt. Depth and masks are cleared before each page’s compute, raster and gather sequence. Both dense and sparse trials use it. Page jobs, remaps and indirect arguments remain independent and are budgeted per frame. Each construction logs requested visibility and compaction bytes and the page count.
 
 For the interrupted two-page 4K example, the old depth request was 253.1 MiB per frame. The guarded dense pilot logged one reusable 126.63 MiB allocation including the largest mask prefix. Actual peak VRAM is unknown. The CPU test checks reversed page order, unequal mask sizes, invalid membership, growth and exact device limits. The supervised checks through 1080p found no stale-mask differences against the unfiltered controls.
 
@@ -1461,7 +1461,7 @@ Full had four crowded tiles among 59,664 occupied screen tiles. All four shared 
 | Winner raster | −0.022 | −0.026 |
 | Measured GPU total | +4.986 | +6.045 |
 
-The [visibility kernel](../../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) visits projected pixel boxes for the main and outline layers, testing four samples per pixel. Above 16 px a layer bypasses these loops. Below the cutoff, larger footprints can increase work even with fewer points. The opaque High Vulkan control corroborates this. Depth rose from 1.401 to 3.205 ms and mask from 0.705 to 1.953 ms while the prefix scan stayed below 0.012 ms. The trial groups visibility and remapping in one timer. Separating sample visits, early exits, cutoff skips and atomic contention would need an untimed work-counter comparison and GPU profiling. Independent medians need not sum to the median total.
+The [visibility kernel](../../../crates/bevy_animated_pointclouds/src/render/diagnostics/visible.wgsl) visits projected pixel boxes for the main and outline layers, testing four samples per pixel. Above 16 px a layer bypasses these loops. Below the cutoff, larger footprints can increase work even with fewer points. The opaque High Vulkan control corroborates this. Depth rose from 1.401 to 3.205 ms and mask from 0.705 to 1.953 ms while the prefix scan stayed below 0.012 ms. The trial groups visibility and remapping in one timer. Separating sample visits, early exits, cutoff skips and atomic contention would need an untimed work-counter comparison and GPU profiling. Independent medians need not sum to the median total.
 
 <details>
 <summary>4K timings and allocator readings</summary>
@@ -1502,7 +1502,7 @@ The first four columns isolate atlas clears, shaded winner draws, full-screen bl
 
 Can the atlas depth test pick the frontmost sample efficiently if we send it every voxel of each visible character? Test this before changing the 16 px cutoff or adding an adaptive policy. Keep A for single characters and B2 for grids.
 
-- [x] Add a test-only route that skips per-page compute visibility, remapping and indirect argument generation. Reuse the [unfiltered indexed draw](../../../crates/bevy_voxel_anim/src/render/surface/ownership.rs), 4× MSAA, outline, depth/owner attachments, gather, packed output and blend.
+- [x] Add a test-only route that skips per-page compute visibility, remapping and indirect argument generation. Reuse the [unfiltered indexed draw](../../../crates/bevy_animated_pointclouds/src/render/surface/ownership.rs), 4× MSAA, outline, depth/owner attachments, gather, packed output and blend.
 - [x] Compare hardware winners, packed samples and resolved images with the dense reference and approved per-backend captures. Check single, partial and full at 1080p and 4K.
 - [x] Time matched fixed-pose comparisons on Vulkan and DX12. Separate GPU diagnostics from serial latency. Check raster cost, compaction, total and memory recovery. Review before changing any default.
 
@@ -1955,7 +1955,7 @@ These BLAKE3 prefixes identify each case’s opening state. The single and grid 
 - `reuse` repeats the resized setup but retains one same-size 4× MSAA owner and depth pair across the serial comparisons. Release it before resizing. Keep the full allocation charged to the trial while it is live. Use fresh winners for each block.
 - In separate profile processes timestamp manual gather and composition directly on their wgpu encoders. Resolve queries after each block. Record elapsed CPU times around the extraction update, scratch preparation, gather and wait, composition and wait, and final cleanup. GPU times lie inside the CPU intervals. Never add them together.
 
-**Finding · `ef65b3c` plus trial changes.** Recreating a 4× MSAA R32Uint owner texture and Depth32Float depth texture every frame caused most of the observed penalty in this fixture. Together these represent 112.5 MiB at 2560 × 1440. Reversing the order after the full 6D setup preserved the slowdown. Reusing the pair removed it in either order. The [live surface path](../../../crates/bevy_voxel_anim/src/render/surface.rs) already retains matching attachments per camera. No production change was required.
+**Finding · `ef65b3c` plus trial changes.** Recreating a 4× MSAA R32Uint owner texture and Depth32Float depth texture every frame caused most of the observed penalty in this fixture. Together these represent 112.5 MiB at 2560 × 1440. Reversing the order after the full 6D setup preserved the slowdown. Reusing the pair removed it in either order. The [live surface path](../../../crates/bevy_animated_pointclouds/src/render/surface.rs) already retains matching attachments per camera. No production change was required.
 
 | Setup and timed order | Shaded 16 B p50 / p95 ms | Compact 8 B p50 / p95 ms |
 | --- | ---: | ---: |

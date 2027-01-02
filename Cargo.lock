@@ -429,6 +429,7 @@ name = "bevy_animated_pointclouds"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bevy_msaa_oit",
  "bytemuck",
  "half",
  "thiserror 2.0.20",

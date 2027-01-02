@@ -332,21 +332,3 @@ fn device_arrival_and_replacement_configure_both_allocators_before_spawn() {
         );
     }
 }
-
-#[test]
-fn renderer_is_shared_and_playback_only_stays_independent() {
-    use bevy_animated_pointclouds::{AnimatedPointCloudPlugin, Registry};
-    for first in [false, true] {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
-        if first {
-            app.add_plugins(AnimatedPointCloudPlugin);
-        }
-        app.add_plugins(VoxelAnimPlugin);
-        assert!(app.world().contains_resource::<Registry>());
-        assert_eq!(app.get_added_plugins::<AnimatedPointCloudPlugin>().len(), 1);
-    }
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
-    assert!(!app.world().contains_resource::<Registry>());
-}

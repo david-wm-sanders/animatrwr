@@ -19,7 +19,7 @@ The key difference is what an instance represents.
 | First instance | First point in the allocated range | Twice the character slot |
 | First index and base vertex | Offsets into shared mesh storage | Both zero with our shared index buffer |
 
-Upstream includes the [parent cloud in its batch key](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/phase.rs#L129-L153). Using a character ID in our equivalent key would separate the very draws we want to combine. Our [billboard shader](../crates/bevy_voxel_anim/src/skinned_billboard.wesl) already recovers the character slot and layer from the instance index.
+Upstream includes the [parent cloud in its batch key](https://github.com/rlamarche/bevy_pointcloud/blob/15a75807c78fe955e3cfa8370a212b342dc2eaf7/src/render/phase.rs#L129-L153). Using a character ID in our equivalent key would separate the very draws we want to combine. Our [billboard shader](../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl) already recovers the character slot and layer from the instance index.
 
 **Experiment** — Group consecutive draws that share the pipeline, index format and bound buffers. Preserve slot IDs even when culling leaves gaps. Compare against direct draws with the same compute-skinned centres. Check that two characters sharing a model can play different poses in one batch. Measure native and emulated multi-draw separately and retain a direct path for [less capable hardware](../.agent/plans/archive/plan_00018_voxel_rendering.md#hardware-coverage-and-fallback).
 

@@ -78,22 +78,24 @@ mod point_buffer;
 mod point_pool;
 mod poses;
 mod proximity;
+// Compile the private renderer probes alongside the RWR fixtures in unit tests.
+#[cfg(test)]
+#[path = "../../bevy_animated_pointclouds/src/render/mod.rs"]
 mod render;
+#[cfg(not(test))]
+use bevy_animated_pointclouds as render;
+#[cfg(test)]
+use bevy_animated_pointclouds::{CameraCapsule, PrewarmVoxelCameraFade, VoxelPoint8};
 mod rotation;
 mod strategy;
-pub use render::diagnostics;
-pub use render::glow::VoxelSelectionGlow;
-pub use render::indirect::standard::VoxelStandardCamera;
-pub use render::raster::{
-    VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRasterReport,
+pub use bevy_animated_pointclouds::{
+    VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRasterReport, VoxelSelectionGlow,
+    VoxelSkinningWork, VoxelStandardCamera, VoxelStatusPublished, VoxelViewReport,
 };
 #[cfg(feature = "static-cloud")]
 #[doc(hidden)]
 pub use render::static_cloud;
-pub use render::status::{
-    VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished, VoxelViewReport,
-};
-pub use render::visibility::{VoxelVisibilityMasks, VoxelVisibilityProbe};
+pub use render::{VoxelRenderStatus, VoxelVisibilityMasks, VoxelVisibilityProbe, diagnostics};
 pub use strategy::{
     VoxelFallback, VoxelIndirectSupport, VoxelPath, VoxelPreferenceError, VoxelRenderIssue,
     VoxelRenderPreferences, VoxelRenderStrategy, VoxelSubmission,
@@ -195,26 +197,17 @@ struct VoxelRenderPlugin;
 
 impl Plugin for VoxelRenderPlugin {
     fn build(&self, app: &mut App) {
-        use bevy_animated_pointclouds::CloudAppExt;
-        if let Err(e) = app.try_register_cloud_layout::<RwrLayout>() {
-            error!("{e}");
-            return;
-        }
         #[cfg(test)]
-        if let Err(e) =
-            app.try_register_cloud_layout::<bevy_animated_pointclouds::SkinnedVoxels<32>>()
         {
-            error!("{e}");
-            return;
+            use bevy_animated_pointclouds::CloudAppExt;
+            app.try_register_cloud_layout::<RwrLayout>()
+                .unwrap()
+                .try_register_cloud_layout::<bevy_animated_pointclouds::SkinnedVoxels<32>>()
+                .unwrap();
         }
-        #[cfg(feature = "static-cloud")]
-        if let Err(e) = app.try_register_cloud_layout::<bevy_animated_pointclouds::StaticCloud>() {
-            error!("{e}");
-            return;
+        if !app.is_plugin_added::<render::AnimatedPointCloudPlugin>() {
+            app.add_plugins(render::AnimatedPointCloudPlugin);
         }
-        app.init_resource::<VoxelRenderPreferences>()
-            .init_resource::<VoxelRenderStatus>();
-        render::register(app);
         app.init_resource::<VoxelRenderSettings>()
             .init_resource::<VoxelGeometryCache>();
         schedule::register_rendering(app);

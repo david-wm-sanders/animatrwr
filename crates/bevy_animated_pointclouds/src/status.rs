@@ -156,40 +156,6 @@ impl VoxelViewReport {
     }
 }
 
-/// Completed camera reports from the previous render schedule.
-#[derive(Resource, Default)]
-pub struct VoxelRenderStatus(Vec<VoxelViewReport>, Vec<Entity>, Vec<VoxelRasterReport>);
-
-impl VoxelRenderStatus {
-    #[doc(hidden)]
-    pub fn publication(
-        &mut self,
-    ) -> (
-        &mut Vec<VoxelViewReport>,
-        &mut Vec<Entity>,
-        &mut Vec<VoxelRasterReport>,
-    ) {
-        (&mut self.0, &mut self.1, &mut self.2)
-    }
-
-    /// Whether hardware Standard contours reached this camera last frame.
-    pub fn standard(&self, camera: Entity) -> bool {
-        self.1.contains(&camera)
-    }
-    /// Outcome of the previous frame's explicit Standard camera request.
-    pub fn raster(&self, camera: Entity) -> Option<&VoxelRasterReport> {
-        self.2.iter().find(|v| v.camera == camera)
-    }
-    /// Find the last report for this main-world camera.
-    pub fn view(&self, camera: Entity) -> Option<&VoxelViewReport> {
-        self.0.iter().find(|r| r.camera == camera)
-    }
-    /// All views, including those with no visible billboards.
-    pub fn views(&self) -> &[VoxelViewReport] {
-        &self.0
-    }
-}
-
 /// Order render extraction consumers after publication of the previous frame.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct VoxelStatusPublished;
