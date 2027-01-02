@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint D approved · 5B contract drafted · Review before 5C
+**Status** — Checkpoint D approved · 5B design recorded · 5C.1 next
 
-**Handover** — Review the [5B contract](#5b-interface-contract-for-review) at `2a282dd` plus the CPU trial. Decide whether to retain the OIT dependency during the [5C extraction](#5c--create-the-private-workspace-crate). No renderer code has moved. Keep Matrix32 experimental, mesh participation explicit and Auto unchanged.
+**Handover** — [5B](#5b-interface-contract-for-review) recorded at `ab5bc04`. Start with [5C.1](#5c1--establish-the-crate-and-dependency-direction). Keep the existing OIT dependency during extraction as the working proposal. Review ownership after 5C.5 and the standalone handoff after 5C.8. No renderer code has moved.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -35,8 +35,16 @@ Can the same animated character run on a device with vertex storage, take advant
 | 4E | [Transparency](#4e--qualify-transparency) | Complete |
 | 5 | [Extract a private renderer crate](#stage-5--extract-a-private-renderer-crate) | In progress · Checkpoint E |
 | 5A | [Audit renderer coupling](#5a--audit-renderer-coupling) | Complete |
-| 5B | [Design the public interface](#5b--design-the-public-interface) | Design ready for review |
-| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Pending |
+| 5B | [Design the public interface](#5b--design-the-public-interface) | Design recorded |
+| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Planned |
+| 5C.1 | [Establish the crate and dependency direction](#5c1--establish-the-crate-and-dependency-direction) | Next |
+| 5C.2 | [Move layout contracts and validation](#5c2--move-layout-contracts-and-validation) | Pending |
+| 5C.3 | [Transfer geometry ownership](#5c3--transfer-geometry-ownership) | Pending |
+| 5C.4 | [Transfer pose storage and staging](#5c4--transfer-pose-storage-and-staging) | Pending |
+| 5C.5 | [Remove renderer dependencies on RWR](#5c5--remove-renderer-dependencies-on-rwr) | Pending |
+| 5C.6 | [Move render systems and shaders together](#5c6--move-render-systems-and-shaders-together) | Pending |
+| 5C.7 | [Exercise the extension and fallback paths](#5c7--exercise-the-extension-and-fallback-paths) | Pending |
+| 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Pending |
 | 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Pending |
 | 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Pending |
 | 5F | [Verify isolation and parity](#5f--verify-isolation-and-parity) | Pending |
@@ -1396,12 +1404,61 @@ Existing controls passed with `cargo test --offline --locked -p bevy_voxel_anim 
 
 ### 5C — Create the private workspace crate
 
-- [ ] Implement the [5B contract](#5b-interface-contract-for-review). Test aliases, duplicate and conflicting providers, invalid capacities, missing decoders, incompatible fallbacks and multiple provider installation. Verify one upload per revision, asset replacement during capture, pose source changes and recycled rows.
-- [ ] Keep the built-in static and packed formats on the same registration path as a downstream marker. Exercise an actual WESL decoder before exposing a general extension API.
+**Goal.** Make the existing viewer use one renderer through a thin compatibility layer in `bevy_voxel_anim`. Give [5D](#5d--prove-standalone-consumers) a renderer it can consume independently. Leave the RWR package name and high-level entry points in place until [5E](#5e--migrate-and-rename-the-rwr-integration).
 
-- [ ] Add `crates/bevy_animated_pointclouds` and migrate renderer internals behind the 5B interface. Keep the existing adapter buildable. Register systems and shared resources once across multiple layout providers.
-- [ ] Move shader assets with their owners and verify embedded imports, specialisation and missing-layout errors. Preserve the shared projected candidates and per-view strategy checks. Keep unsupported combinations explicit.
-- [ ] Preserve [Plan 37’s composition boundary](archive/plan_00037_unified_transparency.md#stage-5--reusable-bevy-plugin-and-upstream-review). Verify a mesh-only app needs no point-cloud dependency and a cloud-only view allocates no mesh fragment buffers.
+**Migration rule.** Move ownership in one direction, from the adapter to the renderer. Keep one implementation of each path. While the draw systems still live in the adapter, use narrow temporary accessors for the resources they need. List these as they appear and remove them once their consumers move. Keep the [5B contract](#5b-interface-contract-for-review), Auto policy and existing fallback behaviour as controls.
+
+#### 5C.1 — Establish the crate and dependency direction
+
+- [ ] Add `crates/bevy_animated_pointclouds` to the workspace with inherited lints, workspace Bevy settings and `publish = false`. Start with only the dependencies used by this step. Add the one-way dependency from `bevy_voxel_anim` for plugin installation. Review the lockfile.
+- [ ] Introduce `AnimatedPointCloudPlugin` and a single registration owner. Support an app without `RenderApp`. Test installing through the adapter and installing the renderer first, with multiple providers and one set of shared resources. Keep playback-only hosts free of renderer setup.
+- [ ] Check the new package on its own and inspect `cargo tree -p bevy_animated_pointclouds -e normal,build,dev`. Exclude the adapter, RWR assets, catalogue, discovery and viewer from all three edge kinds. Confirm the host still builds.
+
+#### 5C.2 — Move layout contracts and validation
+
+- [ ] Move the packed record, `PositionColour`, `NoPose`, `MatrixPose<N>`, built-in aliases and typed registration errors. Keep RWR coordinate conversion and `RwrLayout = SkinnedVoxels<17>` in the adapter. Separate layout descriptors from GPU pipeline creation.
+- [ ] Test a downstream marker, tuple alias identity, repeated registrations, conflicting descriptors, missing decoders, invalid capacities and active rig lengths. A rejected registration must leave the registry unchanged.
+- [ ] Define route capabilities for each layout. Keep Matrix32 experimental. Test a legal type without a shader and a raster-only layout on a vertex fallback. Reject unsupported combinations before binding any page with the wrong stride.
+
+#### 5C.3 — Transfer geometry ownership
+
+- [ ] Implement validated `PointCloud<L>` assets and `PointCloud3d<L>` handles over typed pools. Move page growth, dirty uploads and revision tracking. Keep model caching and invalidation upstream. Adapt the existing cache to retain handles and read renderer-owned allocation statistics.
+- [ ] Verify static bounds, pre-quantisation opacity and required matrix counts. Test shared instances, offset reuse, device limits, asset replacement and removal while extraction or a frozen capture still holds the previous revision.
+- [ ] Show that unchanged geometry incurs no repeat upload, a replacement uploads once per device, and published draws never mix revisions. Preserve upload ordering after page growth and before view admission.
+
+#### 5C.4 — Transfer pose storage and staging
+
+- [ ] Implement the simple component and bulk writer against the same typed page allocator. Keep clocks, skeleton sampling, parallel evaluation and RWR-specific dirty selection in the adapter. Preserve direct writes into staging destinations.
+- [ ] Test initialisation, omitted rows, duplicate writers, source changes, stale generations, slot recycling and buffer recreation. Cover both 1,088-byte and 2,048-byte strides. Check that static-only scenes allocate no pose rows.
+- [ ] Verify serial and parallel playback against the same sampled poses. Exercise paused edits, seeking and off-camera re-entry. Compare dirty rows and upload counts against the existing staging controls.
+
+#### 5C.5 — Remove renderer dependencies on RWR
+
+- [ ] Introduce a common extracted draw with validated geometry, optional pose, stable owner, transform, bounds, appearance and effects. Support a standalone entity and an RWR root with a draw child. Remove renderer queries for skeletons, model caches and animation clocks.
+- [ ] Resolve bone colours, fade geometry and frozen snapshot inputs in the adapter. Transfer per-camera requests, status publication and capture acknowledgements to renderer-owned types. Test removal of effects, missing bounds, live despawn during capture and mismatched capture requests.
+- [ ] Inventory remaining reverse references, private test helpers, feature flags and shader paths against the [5A audit](#5a--audit-renderer-coupling). Move procedural fixtures with their owners and keep asset-backed tests upstream.
+
+**Review before moving the render systems.** Confirm the dependency graph, compatibility surface and ownership changes. List any remaining reason a renderer module would need to import the adapter. Resolve these before 5C.6.
+
+#### 5C.6 — Move render systems and shaders together
+
+- [ ] Transfer the coupled render systems and their registration to the new crate. Include shared indices and instance data, billboard and indirect paths, visibility, Ultra, Standard contours, glow, private surfaces, diagnostics and status. Keep the existing plugin as the integration entry point. Avoid simultaneous registration of old and new systems.
+- [ ] Update embedded asset paths, WESL imports, shader libraries, offline resolvers and feature-gated diagnostics in the same change. Preserve shader logic and the common projected candidate. Check shader loading with default and diagnostic features, plus registration without a render device.
+- [ ] Retain `bevy_msaa_oit` during this move as proposed in 5B. Isolate provider calls and preserve [Plan 37’s composition boundary](archive/plan_00037_unified_transparency.md#stage-5--reusable-bevy-plugin-and-upstream-review). Leave optionality to 5F. Remove temporary accessors once both sides of each call live in the renderer.
+
+#### 5C.7 — Exercise the extension and fallback paths
+
+- [ ] Run a consumer-defined marker through a real WESL decoder with existing deformation. Use the same registration path as the built-ins. Test missing modules, mismatched layouts and unsupported camera combinations. Keep arbitrary external shaders experimental.
+- [ ] Compare opaque, fading and overlapping clouds with [4E](#4e--qualify-transparency) on supported routes. Include a participating pane, whole-view rejection and recovery. Verify a cloud-only view allocates no mesh fragment buffers and a mesh-only build has no point-cloud dependency.
+- [ ] Confirm global defaults, camera overrides, the single live High remap and independent Ultra views. Check the requested route and frozen style through readback, including F12 while the live camera changes.
+
+#### 5C.8 — Verify the handoff to standalone examples
+
+- [ ] Run focused tests after each ownership change. At handoff run formatting, strict Clippy, both library suites, playback integration and host checks. Inspect default, minimal and relevant feature combinations separately. Record commands, revisions, ignored checks and remaining compatibility exports.
+- [ ] Use the GPU supervisor and hash-first workflow for representative Low, Medium, High and Ultra captures. Compare with the [4C controls](#4c--verify-admission-and-fallback) and record unresolved differences. Reserve the full workload and memory comparison for 5F.
+- [ ] Review the public API from a consumer's perspective. Confirm no RWR dependencies or duplicated renderer systems and identify any blockers to the three procedural examples. Keep the RWR rename and any public export removals for 5E review.
+
+**Exit review.** Agree whether the extracted renderer is ready for [5D](#5d--prove-standalone-consumers). Checkpoint E remains the final decision on retaining the split.
 
 ### 5D — Prove standalone consumers
 
@@ -1418,7 +1475,7 @@ Build these procedural examples under `crates/bevy_animated_pointclouds/examples
 
 ### 5E — Migrate and rename the RWR integration
 
-- [ ] Adapt playback, model caching, bounds, pose uploads, bone colours and snapshots to the shared renderer. Preserve host scheduling, capture completion and existing behaviour. Document any compatibility exports and migration steps.
+- [ ] Finalise the 5C compatibility layer for playback, model caching, bounds, pose uploads, bone colours and snapshots after the 5D consumer review. Preserve host scheduling, capture completion and existing behaviour. Document any compatibility exports and migration steps.
 - [ ] Once the independent consumer works, rename `bevy_voxel_anim` to `bevy_rwr_anim` in a separate mechanical commit. Update workspace manifests, lockfile, imports, embedded paths, examples, scripts, guides, skills and active links. Preserve historical evidence.
 
 ### 5F — Verify isolation and parity
@@ -1467,5 +1524,5 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 5A · Coupling audit | [Source and Cargo review](#5a--audit-renderer-coupling) at `837d4ff` | Recommend 5B. Resolve pool ownership, pose specialisation, entity mapping and shader paths before moving code. |
 | 5B · Layout design | [Built-ins and custom markers](#5b--design-the-public-interface) | Approved B + C, including `SkinnedVoxels<N>`, `StaticCloud` and `RwrLayout = SkinnedVoxels<17>`. Defer D. |
 | 5B · API direction | [Approved choices](#approved-api-direction) | Asset-first geometry, component and bulk poses, optional effects, automatic static bounds and camera overrides. Prove decoding first, investigate optional OIT and preserve high-level APIs. |
-| 5B · Interface contract | [Design and CPU trial](#5b-interface-contract-for-review) at `2a282dd` | Review before 5C. Recommend keeping the existing resolver through extraction, then testing feature isolation separately. |
+| 5B · Interface contract | [Design and CPU trial](#5b-interface-contract-for-review) at `2a282dd` | Design recorded at `ab5bc04`. Proposed OIT isolation check in 5F. |
 | E · Crate boundary | | |
