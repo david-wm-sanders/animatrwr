@@ -2,6 +2,27 @@
 
 Use [the skill's command setup](../SKILL.md) for `$tool`. Run these commands from the workspace root.
 
+## Transparent NTFS compression
+
+On Windows with NTFS, keep raw captures usable in place. Preview specific experiment directories, review the counts and confirm the scope with the user before applying. The preview reports logical bytes. Check the audit for actual savings. Run outside timing and stop concurrent writers.
+
+```powershell
+python "$tool" compress-captures target/study
+python "$tool" compress-captures target/study --apply --save experiments/study-ntfs.jsonl
+```
+
+The command skips already compressed files, PNG, WebP and build directories. It passes only individual raw files to `compact.exe`. It rejects hard-linked captures and incomplete scans. Each batch records the original SHA-256 before compression and verifies the same file afterwards. Use a fresh audit path. After an interruption, compare any `pending` entries lacking a matching `verified` line against the saved hashes before resuming. A new preview skips already compressed files even if verification was interrupted.
+
+For new runs, prepare the capture root once. If it already exists, check its `Compressed` attribute first. Use a fresh empty subdirectory when the existing root contains files and lacks compression.
+
+```powershell
+New-Item -ItemType Directory -Path target/captures
+python "$tool" compress-captures target/captures --inherit
+python "$tool" compress-captures target/captures --inherit --apply --save experiments/captures-root-ntfs.jsonl
+```
+
+Direct new captures to `target/captures/<study>/<run>/`. New files of **every format** and new subdirectories inherit the setting. Existing files moved into the tree may retain their original attributes. Keep executables, Cargo profiles and timing outputs elsewhere. Recheck inheritance if the root is recreated. To undo compression, allow space for expansion and use `compact.exe /U` on specific files or the directory. Unmarking the directory alone changes future writes.
+
 ## Formats and metadata
 
 Record approved outputs once. Use a fresh filename outside `target/`. Keep a local manifest under `experiments/` or a small, reviewed baseline in the owning plan's references. Never replace a baseline without approval. Compare each new run using the same relative paths. A match needs only the JSON and new outputs. Keep backend, scene, pass, frame and repeat in paths or settings. Equal files are independent cases.

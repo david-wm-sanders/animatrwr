@@ -16,7 +16,8 @@ from ..filesystem import Entry, linked, scan
 
 # An experiment can keep many equal frames. The relative path identifies the
 # case (including backend, pass and repetition), never the content hash.
-CAPTURE_SUFFIXES = {
+# Only raw diagnostics are candidates for compression or duplicate removal.
+RAW_CAPTURES = {
     ".rgba",
     ".rgb",
     ".ids",
@@ -24,9 +25,8 @@ CAPTURE_SUFFIXES = {
     ".bits",
     ".coverage",
     ".candidates",
-    ".png",
-    ".webp",
 }
+CAPTURE_SUFFIXES = RAW_CAPTURES | {".png", ".webp"}
 CAPTURE_SCHEMA = "animatrwr/capture-sha256/v1"
 PROVENANCE = {"revision", "patches", "command"}
 CAPTURE_FIELDS = {

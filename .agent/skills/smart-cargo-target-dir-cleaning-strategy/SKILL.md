@@ -1,6 +1,6 @@
 ---
 name: smart-cargo-target-dir-cleaning-strategy
-description: Compare experiment captures by SHA-256, archive and restore approved runs, and safely review stale Cargo executables, symbols, builds and caches. Use for target/ disk usage, duplicate captures and keeping cargo dev fast.
+description: Compare experiment captures by SHA-256, compress raw outputs on NTFS, archive and restore approved runs, and safely review stale Cargo executables, symbols, builds and caches. Use for target/ disk usage, duplicate captures and keeping cargo dev fast.
 ---
 
 # Smart Cargo target cleaning
@@ -12,6 +12,7 @@ $tool='.agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py'
 ```
 
 - **Results** — [Compare hashes](#compare-experiment-captures) before rebuilding. [Archive or restore independent runs](references/captures.md#archive-and-restore-captures) when you need the original bytes. [Review duplicate raw captures](#duplicate-raw-captures) only when cleanup is requested.
+- **Space without deletion** — On Windows, prefer [verified NTFS compression](references/captures.md#transparent-ntfs-compression) for raw captures that need to stay available. Use a dedicated compressed `target/captures/` for new runs when the producer allows it. Keep Cargo outputs separate.
 - **Builds** — [Check stale PDBs and executables](#retired-debug-outputs) or [inspect archived experiments](#review-historical-experiments).
 - **Size enquiry** — Run `python "$tool" probe --limit 12` and stop. For incremental caches use the [selective cleanup guide](references/incremental-caches.md).
 

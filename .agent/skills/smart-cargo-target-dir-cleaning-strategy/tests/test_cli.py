@@ -23,6 +23,7 @@ OPTIONS = {
     "apply-experiments": "confirm",
     "record-captures": "context input save",
     "compare-captures": "retained replay context input save",
+    "compress-captures": "inherit apply save",
     "archive-captures": "set",
     "verify-archive": "manifest",
     "restore-captures": "manifest",

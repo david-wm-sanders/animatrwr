@@ -9,6 +9,7 @@ from . import digest, require, review
 from .cargo.refresh import DebugRefresh
 from .experiments.archive import CaptureArchive
 from .experiments.captures import PROVENANCE, CaptureManifest, capture_json
+from .experiments.compression import compress_captures
 from .reporting import AgeWindow, size
 from .workspace import Workspace
 
@@ -277,6 +278,26 @@ def build_parser():
             required=action == "record-captures",
             help="New JSON outside target",
         )
+    compress = actions.add_parser(
+        "compress-captures", help="Preview or verify in-place NTFS compression"
+    )
+    compress.set_defaults(handler=compress_captures)
+    compress.add_argument(
+        "folders", nargs="+", type=Path, help="Experiment folders under target"
+    )
+    compress.add_argument(
+        "--inherit",
+        action="store_true",
+        help="Only mark empty capture directories for future writes",
+    )
+    compress.add_argument(
+        "--apply", action="store_true", help="Apply the previewed operation"
+    )
+    compress.add_argument(
+        "--save",
+        type=Path,
+        help="New JSONL audit outside target, required with --apply",
+    )
     create = actions.add_parser(
         "archive-captures", help="Create a verified ZIP from approved capture sets"
     )

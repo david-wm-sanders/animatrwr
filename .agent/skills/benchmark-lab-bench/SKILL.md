@@ -45,6 +45,8 @@ For catalogue or cache changes, first run `cargo test --locked -p animatrwr --li
 
 Use this workflow when an experiment also needs evidence of rendering correctness. `Compare-LabBench.ps1` hashes executables to identify builds. Capture hashes answer a separate question about the rendered bytes. Neither measures performance.
 
+On Windows, prefer [a compressed capture root](../smart-cargo-target-dir-cleaning-strategy/references/captures.md#transparent-ntfs-compression) at `target/captures/<study>/<run>/` for new raw outputs when paths are configurable. Keep existing replay paths intact. Keep compression, hashing and capture writes outside timed runs.
+
 1. Look in the owning plan for an approved manifest. If none exists, [record a reviewed baseline](../smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before replacing build A. Keep GPU readbacks, screenshots and hashing outside timed runs.
 2. Capture B with the same case paths and inputs. Record the actual backend, camera, resolution, MSAA and other settings for each run. Prefer raw RGBA when available. Keep runs from different backends independent even if their pixels match.
 3. Compare B with the manifest. On a match, skip rebuilding A for image checks. On a difference, check the inventory and settings first. Use the [viewer regression checks](../photographrwr/SKILL.md#viewer-regression-checks) for pixels and the [visibility comparator](../../../tools/voxel-visibility/compare.py) for counters and slot mappings.

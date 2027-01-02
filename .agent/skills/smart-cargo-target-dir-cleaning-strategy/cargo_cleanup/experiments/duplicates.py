@@ -11,12 +11,9 @@ from .. import digest, require
 from ..cargo import COMPILED_SUFFIXES
 from ..filesystem import Entry
 from . import RESERVED, SOURCE_DIRS
-from .captures import CAPTURE_SUFFIXES, CaptureManifest, capture_files, capture_hash
+from .captures import RAW_CAPTURES, CaptureManifest, capture_files, capture_hash
 from .plans import PlanIndex
 
-# Only raw diagnostics are eligible. Encoded media are checked in the approved
-# baseline but remain outside this selection, even when byte-identical.
-RAW_CAPTURES = CAPTURE_SUFFIXES - {".png", ".webp"}
 PROTECTED_CAPTURE = re.compile(
     r"(?:^|[/_.-])(?:baseline|approved|final|verified|reference|signoff|golden)(?:$|[/_.-])",
     re.IGNORECASE,
