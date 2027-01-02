@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint D approved · 5A audit complete · 5B design in progress
+**Status** — Checkpoint D approved · 5B contract drafted · Review before 5C
 
-**Handover** — [4E](#4e--qualify-transparency) passed on Vulkan and DX12 at `8ce631c`. Continue [5B](#5b--design-the-public-interface) with the approved API direction. Specify the asset and pose lifetimes, registration errors and feature-off transparency behaviour before moving code. Target a private `bevy_animated_pointclouds` crate and a separate `bevy_rwr_anim` integration. Keep Matrix32 experimental, mesh participation explicit and Auto unchanged.
+**Handover** — Review the [5B contract](#5b-interface-contract-for-review) at `2a282dd` plus the CPU trial. Decide whether to retain the OIT dependency during the [5C extraction](#5c--create-the-private-workspace-crate). No renderer code has moved. Keep Matrix32 experimental, mesh participation explicit and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -35,7 +35,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 4E | [Transparency](#4e--qualify-transparency) | Complete |
 | 5 | [Extract a private renderer crate](#stage-5--extract-a-private-renderer-crate) | In progress · Checkpoint E |
 | 5A | [Audit renderer coupling](#5a--audit-renderer-coupling) | Complete |
-| 5B | [Design the public interface](#5b--design-the-public-interface) | In progress |
+| 5B | [Design the public interface](#5b--design-the-public-interface) | Design ready for review |
 | 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Pending |
 | 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Pending |
 | 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Pending |
@@ -1295,11 +1295,11 @@ Audited [Cargo.toml](../../crates/bevy_voxel_anim/Cargo.toml), Rust and WESL sou
 
 **OIT dependency check.** The [current fade provider](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) imports `OitScene`, `ProviderView` and `Standalone` even for cloud-only overlap. Skipping mesh buffer allocation and removing a Cargo dependency are separate tests. Preserve independent surface ordering in default builds. Before making the dependency optional, establish the smallest feature-off path and how it reports unsupported overlap. Avoid silently substituting ordinary blending.
 
-**Basic usage target.** The standalone example should need only a registered layout, generated points and standard Bevy setup. This sketch leaves constructor error handling and exact names for the interface review.
+**Basic usage target.** The standalone example should need only a registered layout, generated points and standard Bevy setup. API names remain provisional.
 
 ```rust
 fn setup(mut commands: Commands, mut clouds: ResMut<Assets<PointCloud<StaticCloud>>>) {
-    let torus = clouds.add(PointCloud::new(generate_torus()));
+    let torus = clouds.add(PointCloud::try_new(generate_torus()).expect("valid torus"));
     commands.spawn((
         PointCloud3d(torus),
         Transform::default(),
@@ -1313,14 +1313,45 @@ fn setup(mut commands: Commands, mut clouds: ResMut<Assets<PointCloud<StaticClou
 }
 ```
 
-#### Interface and validation checklist
+#### 5B interface contract for review
 
-- [ ] Specify ownership and lifetime for validated point ranges, optional poses, transforms, bounds, appearance and frozen captures. Upload immutable points once. Keep GPU slots, page offsets, indirect arguments, tile lists and winner storage private.
-- [ ] Supply `PositionColour` (16 bytes), `VoxelPoint8` (8 bytes), `NoPose` and generic `MatrixPose<const N: usize>` in the renderer. Keep conversion from RWR source data in the adapter. Separate row capacity from active rig length and validate both against the points and device limits.
-- [ ] Let the RWR adapter select `MatrixPose<17>` (1,088 bytes per row). Prove `MatrixPose<32>` (2,048 bytes) independently before promoting it beyond the experimental path. The five-bit bone index in `VoxelPoint8` addresses 32 matrices. A 64-matrix rig needs a wider index to use all its bones.
-- [ ] Design one plugin and typed layout registration. Exercise built-ins through the same decoder and deformation hooks intended for custom layouts. Prove the extension mechanism internally before exposing arbitrary external shaders. Review the minimal API and any breaking changes before migration.
+The [approved direction](#approved-api-direction) determines the public responsibilities. The signatures below are proposals for 5C. The Rust trial covers type identity and validation only.
 
-**Approved layout design (B + C).** The renderer implements `CloudLayout` for `(VoxelPoint8, MatrixPose<N>)` generically and for `(PositionColour, NoPose)` explicitly. The adapter selects its row capacity with an alias. Consumers needing custom decoding or deformation can implement `CloudLayout` on a local marker struct. Prove this with a downstream marker before opening external shader registration.
+##### Geometry and instance ownership
+
+- [x] Define a fallible asset boundary. `PointCloud::<L>::try_new(points)` takes owned records, validates them once and retains immutable shared storage. Reject empty or oversized ranges, invalid coordinates, malformed records and impossible matrix indices. Derive a conservative local AABB, opacity before quantisation and the highest required matrix count. Custom decoders must supply equivalent CPU metadata. The adapter converts RWR points once when building the asset.
+- [x] Bind `PointCloud3d<L>(Handle<PointCloud<L>>)` to the draw entity. Instances sharing the asset reuse a single upload per revision and device. The asset owns the CPU data, the pool owns GPU pages, and extracted draws retain leases. Key content by asset identity and revision. Use a strong reference to the same records for recovery rather than another full CPU copy.
+- [x] Define replacement and removal. Prepare a new range before publishing a replacement. A pending or failed revision reports its state and cannot pair new bounds with old points. Removed assets stop future draws. Release old ranges only after extraction, frozen references and queued GPU use are safe. On device recreation invalidate device handles, then repopulate from retained data.
+- [x] Use the draw entity as owner by default. The adapter may supply a separate stable root for selection, manual fade and diagnostics. Apply local appearance, optional effects and camera settings before packing private GPU rows. Recompute static bounds on revision or footprint changes. For animated draws accept conservative clip bounds or current posed bounds after evaluation. Without either, disable unsafe frustum rejection.
+- [x] Freeze a point lease, an independent copy of the active pose, transform and resolved effects for each capture. Acknowledge only the matching camera request, entity, route and style. Submission and readback are separate. Live despawn, slot recycling or a subsequent capture must not change the frozen draw.
+
+##### Pose submission
+
+Both routes use one renderer-owned table per compatible pose format. The host controls animation time. A static layout requires no pose component, row or dummy matrix.
+
+| | Simple ECS consumer | Bulk adapter |
+| --- | --- | --- |
+| Input | Attach `CloudPose<N>` containing the active matrix count and a fixed-capacity row. | Mark the draw for external poses. Submit changed rows by draw identity through a short-lived typed writer during pose preparation. |
+| Updates | Change detection stages new or edited components. | Resolve the current lease, validate the batch, then write directly into the staging destination. Preserve dirty masks and contiguous uploads without an intermediate component copy. |
+| Unchanged frames | Retain the last valid row. | Omitted rows retain their last valid content. Reinitialise new, recycled or recreated destinations even if the source pose was unchanged. |
+| Errors | Missing pose on a skinned layout, conflicting writers and poses on static layouts are invalid. | Reject duplicate writes, stale generations and incompatible layouts before publishing. Never expose a raw slot or an uninitialised row. |
+
+- [x] Specify one writer per instance and an explicit ownership change. Changing source invalidates the old binding and requires a full first row. Refresh leases before staging, stage after animation and publish before extraction. The adapter schedules against the renderer's preparation sets. Renderer systems never import `SkeletonData` or playback sets.
+- [x] Separate capacity, active count and page length. Require `required <= active <= N`, nonzero active count, complete rows, valid local slot and device binding limits. `MatrixPose<N>` describes storage. `CloudPose<N>` carries the simple consumer's values. The 17- and 32-matrix strides are 1,088 and 2,048 bytes. `VoxelPoint8` can address at most 32 matrices. Keep the 17-matrix choice in the RWR adapter.
+
+Proposed usage for the two input paths, shown separately. The renderer owns the destination in both cases.
+
+```rust
+// Simple path. Update the component only when the pose changes.
+commands.spawn((PointCloud3d(robot), CloudPose::<32>::try_new(matrices, active)?));
+
+// Bulk path. The adapter opts the child into external submission at spawn.
+commands.spawn((PointCloud3d(model), ExternalPose::<17>));
+// In the preparation system, submit borrowed rows for changed or newly leased draws.
+writer.write_batch(changed_draws)?; // (draw entity, active count, &[Mat4; 17])
+```
+
+##### Typed registration and admission
 
 ```rust
 // bevy_animated_pointclouds
@@ -1330,25 +1361,43 @@ pub type StaticCloud = (PositionColour, NoPose);
 // bevy_rwr_anim
 pub type RwrLayout = SkinnedVoxels<17>;
 
-// Standalone example
-type TerrainLayout = StaticCloud;
-type RobotLayout = SkinnedVoxels<32>;
-
-app.add_plugins(AnimatedPointCloudPlugin)
-    .register_cloud_layout::<TerrainLayout>()
-    .register_cloud_layout::<RobotLayout>();
+// Standalone application, during setup
+app.add_plugins(AnimatedPointCloudPlugin);
+app.try_register_cloud_layout::<StaticCloud>()?;
+app.try_register_cloud_layout::<SkinnedVoxels<32>>()?;
 ```
 
-- [ ] Test that an alias and its underlying tuple share one registration identity. Reject invalid capacities and report unsupported shader variants per route. A generic Rust type alone cannot guarantee a compatible GPU pipeline. Preserve the requested row stride on fallback and reject the draw if no compatible path exists.
-- [ ] Exercise a consumer-owned marker without requiring the consumer to implement a renderer trait for a foreign tuple. Keep registration, lifetime and device checks common to both approaches.
+- [x] Install one renderer per app. Register layouts before renderer initialisation finishes. Validate descriptors before assigning registry-local IDs. Repeating the same type and descriptor should reuse the registration at the plugin boundary. A conflicting descriptor, late registration or missing decoder returns a typed error. Preserve the existing lower-level duplicate check. Keep numeric IDs and pipeline keys private.
+- [x] Use a renderer-owned generic implementation for `(VoxelPoint8, MatrixPose<N>)` and an explicit static pair. Consumer-defined marker structs select their point and pose types. Validate all providers through the same contract. Prove a custom decoder against an existing deformation before exposing external deformation shaders. Defer blanket tuple implementations.
+- [x] Separate type validity from route availability. Check the source decoder, pose stride, effects, bindings and compiled shader variants for every visible layout. A 24-matrix type can be legal Rust without a working pipeline. A registered 32-matrix raster variant cannot use a 17-matrix vertex fallback. Report unsupported routes and transient pipeline preparation separately.
+- [x] A camera override takes precedence over the global request. Apply device and aggregate resource limits after resolving the request. Strict mode rejects the whole unsupported view. Permissive mode may select a compatible whole-view fallback and must report why. Reject when no compatible path exists. Preserve existing High remap limits, Ultra budgets and capture rules. Keep host graphics names and Auto policy outside the renderer.
 
-- [ ] Sketch the component and bulk pose paths side by side. Check that the RWR adapter can retain dirty-row staging and that simple consumers need no allocation or upload code.
-- [ ] Trace the feature-off dependency graph and document the supported transparency routes. Confirm with isolated Cargo builds and GPU checks in 5F.
-- [ ] Map the existing high-level entry points, including `VoxelAnimPlugin`, `VoxelPlaybackPlugin`, `spawn_voxel_character`, `SkeletonData`, `AnimationPlayer` and `PoseSampler`, to their post-migration owners.
+##### Composition and compatibility
 
-**Deferred option D.** Revisit a blanket implementation for `(P, S)` if independent consumers repeatedly need the same boilerplate. It would overlap the built-in tuple implementations, so assess compatibility and migration before replacing them.
+- [x] Trace the feature-off path. At `2a282dd`, `cargo tree --offline --locked -p bevy_voxel_anim --no-default-features -e normal -i bevy_msaa_oit` still includes the direct OIT dependency. Even the [cloud-only resolver](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) uses `ProviderView`, `OitScene`, `Standalone` and `ResolveShader::mixed_source`. A feature switch requires isolating the provider integration.
+
+| View | Default build with OIT available | Proposed minimal build without OIT |
+| --- | --- | --- |
+| Opaque | Existing eligible path | Same |
+| Solo fade without glass | Existing private surface or supported dither | Same, with no mesh buffers |
+| Several fading clouds | Independent winners on eligible High and Ultra cameras with OIT enabled | Until an independent resolver is proven, report unsupported overlap. Allow only an explicitly permitted, reported whole-view fallback |
+| Participating glass | Explicit camera and mesh opt-in within 4E limits | No mixed ordering claim. Reject a strict mixed request |
+
+**Recommendation for 5C.** Preserve the existing dependency during the initial move. Isolate provider calls behind one internal boundary, then test the default-enabled optional feature without duplicating the resolver. Keep the dependency if removing it breaks default parity. A feature-off build must never silently claim correct overlap.
+
+- [x] Map compatibility. Keep `VoxelAnimPlugin`, `VoxelPlaybackPlugin`, spawning, animation components, `PoseSampler`, completion messages and schedule sets in the RWR integration. Keep snapshot preparation there and delegate submission status to the renderer. Re-export settings and report types needed by existing hosts during migration. Keep errors typed and let the host choose presentation.
+- [x] Audit low-level consumers. Four of the five names in the compatibility row occur in six host Rust files, in test contexts. No direct `PointAllocation` reference appeared under `src/`. Preserve access for those tests until equivalent public checks exist. Prefer lease identity and resource statistics to exposing `BillboardBuffers` or `VoxelBindGroups`. Review downstream breakage before removing any public export.
+
+##### Design verification at `2a282dd`
+
+A local Rust 2024 trial in `experiments/cloud-boundary-27/5b-2a282dd/` compiled `layout.rs` as an rlib and `consumer.rs` as a separate test crate using `rustc --test --extern layout=...`. All three tests passed. An alias and raw tuple shared one identity, a local marker with a custom point type registered, and the simulated route table rejected capacities 0 and 33 and unsupported 24/32 paths. Compiling `foreign.rs` separately produced the expected E0117. The trial used a strict duplicate check and simulated decoder names and capabilities. It did not compile a custom WESL shader or prove GPU availability.
+
+Existing controls passed with `cargo test --offline --locked -p bevy_voxel_anim --lib --features static-cloud,bevy/statically-linked-dxc` (318 passed, 161 ignored). Adding `parallel-playback` and filtering to `poses::` gave 8 passed and 3 ignored. These suites cover existing code. The proposed public types and feature-off path still require implementation and integration tests.
 
 ### 5C — Create the private workspace crate
+
+- [ ] Implement the [5B contract](#5b-interface-contract-for-review). Test aliases, duplicate and conflicting providers, invalid capacities, missing decoders, incompatible fallbacks and multiple provider installation. Verify one upload per revision, asset replacement during capture, pose source changes and recycled rows.
+- [ ] Keep the built-in static and packed formats on the same registration path as a downstream marker. Exercise an actual WESL decoder before exposing a general extension API.
 
 - [ ] Add `crates/bevy_animated_pointclouds` and migrate renderer internals behind the 5B interface. Keep the existing adapter buildable. Register systems and shared resources once across multiple layout providers.
 - [ ] Move shader assets with their owners and verify embedded imports, specialisation and missing-layout errors. Preserve the shared projected candidates and per-view strategy checks. Keep unsupported combinations explicit.
@@ -1373,6 +1422,8 @@ Build these procedural examples under `crates/bevy_animated_pointclouds/examples
 - [ ] Once the independent consumer works, rename `bevy_voxel_anim` to `bevy_rwr_anim` in a separate mechanical commit. Update workspace manifests, lockfile, imports, embedded paths, examples, scripts, guides, skills and active links. Preserve historical evidence.
 
 ### 5F — Verify isolation and parity
+
+- [ ] Check the 5B composition matrix in isolated builds with and without the proposed OIT feature. Inspect normal dependencies and verify diagnostics for unsupported combinations. Record any remaining dependency before claiming optionality.
 
 - [ ] Check `cargo tree` including normal, build and development dependencies. Test minimal and default features and the combined workspace. Exclude RWR loading, animation clocks, viewer settings and CLI packages from the renderer.
 - [ ] Repeat the [4C admission checks](#4c--verify-admission-and-fallback), [4D workload comparisons](#4d--compare-workloads-and-memory) and [4E transparency controls](#4e--qualify-transparency) on Vulkan and DX12. Compare approved hashes first. Include all four profiles, mixed layouts, fallback recovery, F12 and Photographrwr.
@@ -1416,4 +1467,5 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 5A · Coupling audit | [Source and Cargo review](#5a--audit-renderer-coupling) at `837d4ff` | Recommend 5B. Resolve pool ownership, pose specialisation, entity mapping and shader paths before moving code. |
 | 5B · Layout design | [Built-ins and custom markers](#5b--design-the-public-interface) | Approved B + C, including `SkinnedVoxels<N>`, `StaticCloud` and `RwrLayout = SkinnedVoxels<17>`. Defer D. |
 | 5B · API direction | [Approved choices](#approved-api-direction) | Asset-first geometry, component and bulk poses, optional effects, automatic static bounds and camera overrides. Prove decoding first, investigate optional OIT and preserve high-level APIs. |
+| 5B · Interface contract | [Design and CPU trial](#5b-interface-contract-for-review) at `2a282dd` | Review before 5C. Recommend keeping the existing resolver through extraction, then testing feature isolation separately. |
 | E · Crate boundary | | |
