@@ -1,8 +1,8 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Stage 4A captured · Scale review pending
+**Status** — Stage 4A.1 motion approved · Walking lasso next
 
-**Handover** — Review the [4A unmounted pair](#stage-4--horse-and-cowboy-in-one-view) at native scale before 4B. Keep the pink cowboy for the lasso scene. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
+**Handover** — Use [`weaponless_walking`](#4a1--unarmed-locomotion) as the unmounted baseline. Try the walking lasso separately in 4A.2 before 4B. Keep the pink cowboy for the mounted lasso scene. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
 
 ## Progress
 
@@ -11,7 +11,7 @@
 | 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
 | 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Walk reviewed |
 | 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | Complete · B approved · 3C gait with 3E tail lag |
-| 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | 4A in review · 4B–4C pending |
+| 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | 4A.1 motion approved · 4A.2 next |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
 | 6 | [Gait synchronisation and lasso](#stage-6--gait-synchronisation-and-lasso) | Pending |
 | 7 | [Visibility, group effects and captures](#stage-7--visibility-group-effects-and-captures) | Pending · Checkpoint D |
@@ -296,6 +296,8 @@ Across 961 phases, the ear cue changed only ear transforms and tail revision cha
 ## Stage 4 — Horse and cowboy in one view
 
 - [x] **4A · Scale.** Put the unmodified vanilla `soldier_cowboy_yellow` beside the horse for the first unmounted comparison. Use the installed XML and capture a matching solo control. Keep `soldier_cowboy_pink` for the later lasso scene. Use the adapter plugin and register the extended layout once. Verify the requested Ultra camera actually composes both draws. [Registration alone](../../crates/bevy_animated_pointclouds/src/registry.rs) cannot guarantee delivery.
+- [x] **4A.1 · Unarmed locomotion.** Compare the yellow cowboy's vanilla `running, no weapon?` with `running, no weapon, 60` and `weaponless_walking`. Preserve the horse, scale, framing and native clip speeds. Verify the original walking control and isolated views.
+- [ ] **4A.2 · Walking lasso.** Try the walking lower body with the original invisible lasso upper-body motion in a separate experiment. Keep both sources intact.
 - [ ] **4B · Independent playback.** Pause, seek and move each independently. Compare to single-actor controls. Cross the silhouettes in both depth orders and inspect contours. Exercise overlapping local slot IDs and confirm no cross-table writes.
 - [ ] **4C · Lifecycle.** Exercise shared horse geometry with independent poses, despawn, respawn, asset replacement and two cameras. Check for stale frames. Compare Vulkan and DX12 where available.
 
@@ -325,6 +327,45 @@ Sequence SHA-256 over concatenated lowercase hex hashes of ordered raw paired RG
 side   631903f04a8dc3dbaf6c1c18d8ec8add9c91046452c69adccbbcd2bb684c285d
 front  d762cd5b9f1ec4e4c8ce2566b8965253a18a52ced9ac7e4b1d0bfb42a807ca35
 angle  d318805bfdc67e06fdc4b45d809b8fe7d8958e3bfb4246806810b566d4e01cc9
+```
+
+### 4A.1 — Unarmed locomotion
+
+At `9751281` with the [4A.1 patch](ref/plan_00020_stage4a1.patch), the yellow cowboy uses three existing clips from vanilla `soldier_animations.xml` (SHA-256 `781B5499250074A1C36BAEC32046AEE3DFE16E56EB4E15AB9E0B885AFB77D06C`). Both runs take 0.5625 s per stride at the nominal 1.6× speed. At 40 FPS two strides occupy exactly 45 frames. The 48-frame horse and 32-frame walks share an 18 s loop with the runs.
+
+**Review** — Open `target/captures/extended-rigs/9751281/4a1/review.html` locally. Switch clips, camera or playback speed and drag to pause. The page repeats verified, disjoint image regions. Only the first 96 frames per view were rendered together. This comparison cannot test occlusion. The first run brings the hands together in front of the chest. Run 60 has a clearer alternating swing. The user chose `weaponless_walking` beside the horse. It relaxes the arms and preserves the original walking cadence.
+
+**Verification** — All three 4A hashes matched before capture. On Vulkan all 864 paired frames used Ultra and retained the original horse pixels. All 27 spot checks matched their solo controls. All three supervisor runs reached both boundaries, exited 0 and recovered. Sampled peak growth was 697, 615 and 636 MiB respectively. Thirteen fixture tests passed with none skipped, including the yellow model. Formatting, strict Clippy and clean patch replay passed. Checked the default comparison in headless Edge. DX12 remains for 4C.
+
+**Replay** — Use the 4A environment, example build and retained walking frames. Apply the incremental patch before rebuilding. Set a fresh output root for repeats.
+
+```powershell
+$root = 'target/captures/extended-rigs/9751281/4a1'
+foreach ($variant in 'run','run60','walk-free') {
+    $d = "$root/$variant"
+    New-Item -ItemType Directory -Path $d -ErrorAction Stop
+    python -B tools/gpu-benchmark/supervise.py --case "horse-$variant" --backend vulkan --peak-mib 3072 --resize-mib 512 --reserve-mib 2048 --deadline 240 --output "$d/guard" -- target/debug/examples/standing.exe $d ultra pair $variant
+    if ($LASTEXITCODE) { throw 'Review supervisor evidence' }
+    $opts = @('--verify-only')
+    if ($variant -ne 'walk-free') { $opts += '--run' }
+    python -B experiments/extended-rigs-20/Pair.py $d @opts
+    if ($LASTEXITCODE) { throw 'Check paired renders' }
+}
+python -B experiments/extended-rigs-20/Locomotion.py target/extended-rigs/dc445e2/4a $root
+```
+
+Sequence SHA-256 as in 4A, in side, front and three-quarter order.
+
+```text
+run        06c6fae169ee853f61a80cb8153b977f398d8e387e3f8a94cd638ad73cb0c7a9
+           ae95509d6a245b6582c524937dedaa6c301013479fab8638fed127b35208b09f
+           fd532e7bcc0915517cf9250701cc5494f9d8c068d388369f394a34e416dbdaf3
+run60      195f1ae091b7219e19fcbda187e004b37b546948d09213381589dfb6f4328e8a
+           4d56dde582a34ec1693e9fe9525d24a2c6acd9dc2cdfc5d48d3e24c96d1a2f2c
+           02cfb9f4af0973e781c677a020bb4dd1e79920bf67c06d86ffb682b3d7312bd6
+walk-free  c4190771d4ba808cf8602bb8edb853eefac4808d22576b5cb38ac97c470af2a4
+           5a430342fa82cfeea4802a101fa806f6429f18c7aa5c3176f0285bcac4982051
+           c0c149cf430ab2e1aea542933b74fada3e35334a9f44a46e7d349a2b5920af39
 ```
 
 ## Stage 5 — Sockets and a seated rider

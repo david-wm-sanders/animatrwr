@@ -1,0 +1,194 @@
+diff --git a/experiments/extended-rigs-20/examples/common/pair.rs b/experiments/extended-rigs-20/examples/common/pair.rs
+--- a/experiments/extended-rigs-20/examples/common/pair.rs
++++ b/experiments/extended-rigs-20/examples/common/pair.rs
+@@ -17,9 +17,20 @@
+     let path = PathBuf::from(std::env::var_os("COWBOY_XML").unwrap())
+         .with_file_name("soldier_animations.xml");
+     let clips = parse_animation_asset(&std::fs::read_to_string(path)?)?;
+-    let clip = &clips.clips[clips.name_to_index["walking"]];
+-    assert!(clip.looped && clip.end_time == 0.8 && clip.speed == 1.);
+-    println!("Cowboy {} points", model.points.len());
++    let (name, running) = match std::env::args().nth(4).as_deref() {
++        None => ("walking", false),
++        Some("run") => ("running, no weapon?", true),
++        Some("run60") => ("running, no weapon, 60", true),
++        Some("walk-free") => ("weaponless_walking", false),
++        Some(other) => return Err(format!("Unknown cowboy study: {other}").into()),
++    };
++    let clip = &clips.clips[clips.name_to_index[name]];
++    let timing = if running { (0.9, 1.6) } else { (0.8, 1.) };
++    assert!(clip.looped && (clip.end_time, clip.speed) == timing);
++    println!(
++        "Cowboy {} points, {name}, timing {timing:?}",
++        model.points.len()
++    );
+     let world = app.world_mut();
+     let model = world.resource_mut::<Assets<_>>().add(model);
+     let clips = world.resource_mut::<Assets<_>>().add(clips);
+@@ -29,7 +40,7 @@
+         clips,
+         Transform::IDENTITY,
+         AnimationPlayer {
+-            clip_name: "walking".into(),
++            clip_name: name.into(),
+             time: 0.,
+             playing: false,
+             speed: 1.,
+@@ -45,7 +56,7 @@
+         assert!(start.elapsed() < Duration::from_secs(15));
+     }
+     let pilot = std::env::args().nth(3).as_deref() == Some("pilot");
+-    guard::admit_timing(app, "mixed walk")?;
++    guard::admit_timing(app, "mixed locomotion")?;
+     guard::boundary(app, "before")?;
+     let mut bounds = (f32::MAX, f32::MIN);
+     for (view, dir, separation) in [
+@@ -68,7 +79,13 @@
+             world
+                 .entity_mut(actor)
+                 .insert(horse.walk((i % 48) as f32 / 48.).skin);
+-            world.get_mut::<AnimationPlayer>(cowboy).unwrap().time = (i % 32) as f32 / 40.;
++            // Paused seeks use clip seconds. At 40 FPS the 1.6× run advances
++            // four centiseconds per sample and repeats after two strides.
++            world.get_mut::<AnimationPlayer>(cowboy).unwrap().time = if running {
++                (i * 4 % 90) as f32 / 100.
++            } else {
++                (i % 32) as f32 / 40.
++            };
+             for (name, show_h, show_c) in [
+                 ("pair", true, true),
+                 ("horse", true, false),
+diff --git a/experiments/extended-rigs-20/Pair.py b/experiments/extended-rigs-20/Pair.py
+--- a/experiments/extended-rigs-20/Pair.py
++++ b/experiments/extended-rigs-20/Pair.py
+@@ -4,6 +4,7 @@
+ import sys
+
+ root = Path(sys.argv[1])
++running = '--run' in sys.argv
+ views = ['side', 'front', 'angle']
+ for view in views:
+     files = [root / f'{view}-pair-{i:02}.rgba' for i in range(96)]
+@@ -34,12 +35,12 @@
+             assert cowboy[start:mid] == ground * split, (view, i, 'cowboy', start)
+             assert horse[mid:end] == ground * (1600-split), (view, i, 'horse', start)
+             assert raw[start:end] == horse[start:mid] + cowboy[mid:end], (view, i, start)
+-    for lane, period in zip(cycles, [48, 32]):
++    for lane, period in zip(cycles, [48, 45 if running else 32]):
+         assert len(set(lane)) == period and lane[period:] == lane[:-period]
+     assert len(set(hashes)) == 96
+     print(view, 'matched three pairs, sequence SHA-256 over hex hashes',
+           hashlib.sha256(''.join(hashes).encode()).hexdigest())
+-    if "--verify-only" in sys.argv:
++    if "--verify-only" in sys.argv or running:
+         continue
+     dest = root / f'{view}.webp'
+     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-pixel_format', 'rgba',
+diff --git a/experiments/extended-rigs-20/Locomotion.py b/experiments/extended-rigs-20/Locomotion.py
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/Locomotion.py
+@@ -0,0 +1,103 @@
++"""Compare vanilla cowboy clips at their original speeds beside the 4A horse."""
++import base64
++import json
++from pathlib import Path
++import subprocess
++import sys
++
++baseline, root = map(Path, sys.argv[1:])
++actors = {'run': 45, 'run60': 45, 'walk-free': 32, 'walking': 32}
++splits = {'angle': 946, 'side': 1000, 'front': 800}
++sprites = {}
++
++
++def encode(folder, view, frames, filters, dest=None):
++    cmd = ['ffmpeg', '-v', 'error', '-f', 'image2', '-pixel_format', 'rgba',
++           '-video_size', '1600x840', '-framerate', '40', '-vcodec', 'rawvideo',
++           '-i', str(folder / f'{view}-pair-%02d.rgba'), '-vf', filters,
++           '-frames:v', str(frames)]
++    if dest:
++        subprocess.run(cmd + ['-c:v', 'libwebp_anim', '-lossless', '1', '-loop', '0',
++                              '-y', str(dest)], check=True)
++        assert dest.read_bytes().count(b'ANMF') == frames
++        return
++    png = subprocess.check_output(cmd + ['-c:v', 'png', '-f', 'image2pipe', '-'])
++    assert png.startswith(b'\x89PNG')
++    return base64.b64encode(png).decode()
++
++
++for view, split in splits.items():
++    # One shared horse lane. Verify that it is identical in every paired render.
++    for i in range(96):
++        filename = f'{view}-pair-{i:02}.rgba'
++        control = (baseline / filename).read_bytes()
++        for name in ('run', 'run60', 'walk-free'):
++            raw = (root / name / filename).read_bytes()
++            assert all(raw[j:j+4*split] == control[j:j+4*split]
++                       for j in range(0, len(raw), 6400)), (name, view, i)
++    sprites[view] = {}
++    for name, period in {'horse': 48, **actors}.items():
++        folder = baseline if name in ('horse', 'walking') else root / name
++        x, w = (0, split) if name == 'horse' else (split, 1600 - split)
++        # Downsample each lane once. Keep the combined width at 960 px.
++        width = round(w * 0.6)
++        vf = f'crop={w}:840:{x}:0,scale={width}:504:flags=lanczos'
++        sprites[view][name] = encode(folder, view, 1, vf + f',tile=8x{(period+7)//8}')
++        if name == 'walk-free':
++            encode(folder, view, 96, 'scale=960:504:flags=lanczos', folder / f'{view}.webp')
++        elif name == 'run' and view == 'angle':
++            encode(folder, view, period, vf, folder / 'cowboy.webp')
++    print(view, 'matched all 288 horse lanes', flush=True)
++
++page = """<!doctype html><html lang="en"><meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>Horse and cowboy · Locomotion</title>
++<style>
++body{background:#0e1723;color:#eef5ff;font:16px system-ui;margin:4vh auto;width:min(960px,94vw)}
++header,footer,nav{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
++header{justify-content:space-between}h1{font-size:1.4rem}p,output{color:#adc1d4}
++button,select{font:inherit;background:#213448;color:inherit;border:1px solid #42607b;padding:.5rem .8rem;border-radius:.5rem}
++button[aria-pressed=true]{background:#ffcc77;color:#101921}button,select{cursor:pointer}
++canvas{background:#131d2c;width:100%;margin:1rem 0;border-radius:12px}input{accent-color:#ffcc77;flex:1}
++output{font-variant-numeric:tabular-nums}p{font-size:.9rem}
++</style>
++<header><h1>Unarmed locomotion</h1><select id="view" aria-label="Camera">
++<option value="angle">Three-quarter</option><option value="side">Side</option><option value="front">Front</option></select></header>
++<nav><button data-key="run">Running, no weapon?</button><button data-key="run60">Run 60</button>
++<button data-key="walk-free">Weaponless walk</button><button data-key="walking">Original walk</button></nav>
++<canvas width="960" height="504"></canvas>
++<footer><button id="play">Pause</button><select id="rate" aria-label="Playback speed">
++<option value="1">1×</option><option value="0.5">½×</option><option value="0.25">¼×</option></select>
++<input type="range" min="0" max="719" value="0" aria-label="Frame"><output></output></footer>
++<p>40 FPS · Native clip speeds · Switch clips at the same horse phase. Drag to pause and scrub.</p>
++<script>
++const sprites=SPRITES, periods={horse:48,run:45,run60:45,'walk-free':32,walking:32};
++const $=s=>document.querySelector(s), ctx=$('canvas').getContext('2d'), bar=$('input');
++let key='run', frame=0, playing=true, last=performance.now(), previous='';
++for(const group of Object.values(sprites)) for(const [k,data] of Object.entries(group)){
++  const im=new Image(); im.src='data:image/png;base64,'+data; group[k]=im;
++}
++function choose(k){key=k; for(const b of document.querySelectorAll('button[data-key]'))
++  b.setAttribute('aria-pressed',String(b.dataset.key===k));}
++for(const b of document.querySelectorAll('button[data-key]')) b.onclick=()=>choose(b.dataset.key);
++function play(v){playing=v; $('#play').textContent=v?'Pause':'Play';}
++$('#play').onclick=()=>play(!playing);
++bar.oninput=()=>{play(false); frame=+bar.value;};
++function tick(now){
++  requestAnimationFrame(tick);
++  const view=$('#view').value, group=sprites[view];
++  if(!group.horse.naturalWidth || !group[key].naturalWidth){last=now;return;}
++  if(playing) frame=(frame+(now-last)/25*Number($('#rate').value))%720;
++  last=now;
++  const i=Math.floor(frame), id=view+key+i;
++  if(previous===id)return;
++  previous=id; bar.value=i; $('output').textContent=(i/40).toFixed(3)+' s';
++  let x=0;
++  for(const k of ['horse',key]){
++    const im=group[k], w=im.naturalWidth/8, f=i%periods[k];
++    ctx.drawImage(im,f%8*w,Math.floor(f/8)*504,w,504,x,0,w,504); x+=w;
++  }
++}
++choose(key);requestAnimationFrame(tick);
++</script></html>"""
++(root / 'review.html').write_text(page.replace('SPRITES', json.dumps(sprites)), encoding='utf-8')
