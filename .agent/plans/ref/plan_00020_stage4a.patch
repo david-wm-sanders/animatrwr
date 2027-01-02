@@ -1,0 +1,261 @@
+diff --git a/experiments/extended-rigs-20/examples/common/pair.rs b/experiments/extended-rigs-20/examples/common/pair.rs
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/examples/common/pair.rs
+@@ -0,0 +1,147 @@
++use super::*;
++use bevy_rwr_anim::{
++    components::{AnimationPlayer, SkeletonData, VoxelSpawnFailed},
++    spawn_voxel_character_with_playback,
++};
++use bevy_rwr_assets::{VoxelModelAsset, parse_animation_asset};
++
++pub fn run(
++    app: &mut App,
++    output: &std::path::Path,
++    horse: &Horse,
++    model: VoxelModelAsset,
++    actor: Entity,
++    camera: Entity,
++    image: &Handle<Image>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    let path = PathBuf::from(std::env::var_os("COWBOY_XML").unwrap())
++        .with_file_name("soldier_animations.xml");
++    let clips = parse_animation_asset(&std::fs::read_to_string(path)?)?;
++    let clip = &clips.clips[clips.name_to_index["walking"]];
++    assert!(clip.looped && clip.end_time == 0.8 && clip.speed == 1.);
++    println!("Cowboy {} points", model.points.len());
++    let world = app.world_mut();
++    let model = world.resource_mut::<Assets<_>>().add(model);
++    let clips = world.resource_mut::<Assets<_>>().add(clips);
++    let cowboy = spawn_voxel_character_with_playback(
++        &mut world.commands(),
++        model.clone(),
++        clips,
++        Transform::IDENTITY,
++        AnimationPlayer {
++            clip_name: "walking".into(),
++            time: 0.,
++            playing: false,
++            speed: 1.,
++        },
++    );
++    world.flush();
++    let start = Instant::now();
++    while app.world().get::<SkeletonData>(cowboy).is_none() {
++        app.update();
++        if let Some(err) = app.world().get::<VoxelSpawnFailed>(cowboy) {
++            return Err(err.reason.to_string().into());
++        }
++        assert!(start.elapsed() < Duration::from_secs(15));
++    }
++    let pilot = std::env::args().nth(3).as_deref() == Some("pilot");
++    guard::admit_timing(app, "mixed walk")?;
++    guard::boundary(app, "before")?;
++    let mut bounds = (f32::MAX, f32::MIN);
++    for (view, dir, separation) in [
++        ("side", Vec3::X, 72.),
++        ("front", Vec3::Z, 44.),
++        ("angle", Vec3::new(1., 0.16, 1.), 62.),
++    ] {
++        let eye = dir.normalize();
++        let right = Vec3::Y.cross(eye).normalize();
++        let centre = Vec3::Y * 35.;
++        app.world_mut()
++            .entity_mut(camera)
++            .insert(Transform::from_translation(centre + eye * 365.).looking_at(centre, Vec3::Y));
++        let left = if view == "front" { -20. } else { -25. };
++        for i in 0..96 {
++            if pilot && i != 0 {
++                continue;
++            }
++            let world = app.world_mut();
++            world
++                .entity_mut(actor)
++                .insert(horse.walk((i % 48) as f32 / 48.).skin);
++            world.get_mut::<AnimationPlayer>(cowboy).unwrap().time = (i % 32) as f32 / 40.;
++            for (name, show_h, show_c) in [
++                ("pair", true, true),
++                ("horse", true, false),
++                ("cowboy", false, true),
++            ] {
++                if name != "pair" && !matches!(i, 0 | 17 | 47) {
++                    continue;
++                }
++                let world = app.world_mut();
++                for (entity, visible, x) in
++                    [(actor, show_h, left), (cowboy, show_c, left + separation)]
++                {
++                    world.entity_mut(entity).insert((
++                        Transform::from_translation(right * x),
++                        if visible {
++                            Visibility::Inherited
++                        } else {
++                            Visibility::Hidden
++                        },
++                    ));
++                }
++                let expected = if show_h && show_c { 2 } else { 1 };
++                let ready = |app: &App| {
++                    app.world()
++                        .resource::<VoxelRenderStatus>()
++                        .raster(camera)
++                        .is_some_and(|r| {
++                            r.matches_request()
++                                && r.expected == expected
++                                && r.partial == 0
++                                && r.hidden == 0
++                        })
++                };
++                let start = Instant::now();
++                for _ in 0..4 {
++                    app.update();
++                }
++                while !ready(app) {
++                    app.update();
++                    assert!(
++                        start.elapsed() < Duration::from_secs(10),
++                        "{view} {name} {:?}",
++                        app.world().resource::<VoxelRenderStatus>().raster(camera)
++                    );
++                }
++                let data = capture(app, image);
++                assert!(ready(app));
++                if i == 0 {
++                    println!(
++                        "{view} {name} {:?}",
++                        app.world().resource::<VoxelRenderStatus>().raster(camera)
++                    );
++                }
++                if view == "side" && name == "pair" {
++                    let pose = app.world().get::<SkeletonData>(cowboy).unwrap();
++                    for v in &app
++                        .world()
++                        .resource::<Assets<VoxelModelAsset>>()
++                        .get(&model)
++                        .unwrap()
++                        .points
++                    {
++                        let y = pose.skin_matrices[v.bone_index as usize]
++                            .transform_point3(v.position.as_ivec3().as_vec3())
++                            .y;
++                        bounds = (bounds.0.min(y), bounds.1.max(y));
++                    }
++                }
++                std::fs::write(output.join(format!("{view}-{name}-{i:02}.rgba")), data)?;
++            }
++        }
++    }
++    println!("Cowboy local Y {bounds:?}");
++    guard::boundary(app, "after")?;
++    Ok(())
++}
+diff --git a/experiments/extended-rigs-20/examples/standing.rs b/experiments/extended-rigs-20/examples/standing.rs
+--- a/experiments/extended-rigs-20/examples/standing.rs
++++ b/experiments/extended-rigs-20/examples/standing.rs
+@@ -1,5 +1,7 @@
+ #[path = "common/horse.rs"]
+ mod horse;
++#[path = "common/pair.rs"]
++mod pair;
+ #[path = "common/study.rs"]
+ mod study;
+ use bevy::{
+@@ -125,10 +127,15 @@
+         }));
+     app.add_systems(Update, draw_gizmos.run_if(resource_exists::<Drawing>));
+     let ultra = std::env::args().nth(2).as_deref() == Some("ultra");
++    let pair = matches!(std::env::args().nth(3).as_deref(), Some("pair" | "pilot"));
+     if ultra {
+         app.insert_resource(ClearColor(Color::srgb_u8(19, 29, 44)))
+             .insert_resource(VoxelRasterBudget(256 << 20))
+             .add_plugins(AnimatedPointCloudPlugin);
++        if pair {
++            app.add_plugins(bevy_rwr_anim::VoxelAnimPlugin);
++            assert_eq!(app.get_added_plugins::<AnimatedPointCloudPlugin>().len(), 1);
++        }
+         app.try_register_cloud_layout::<SkinnedVoxels<32>>()?;
+     }
+     gpu_benchmark::install(&mut app, false);
+@@ -139,7 +146,7 @@
+     app.cleanup();
+     guard::admit(&mut app, "horse study")?;
+     if ultra {
+-        return showcase(&mut app, &output, &horse);
++        return showcase(&mut app, &output, &horse, pair.then_some(model));
+     }
+     let world = app.world_mut();
+     let mat = world
+@@ -277,6 +284,7 @@
+     app: &mut App,
+     output: &std::path::Path,
+     horse: &Horse,
++    cowboy: Option<bevy_rwr_assets::VoxelModelAsset>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     let world = app.world_mut();
+     let mode = std::env::args().nth(3);
+@@ -329,6 +337,9 @@
+         ))
+         .id();
+     app.update();
++    if let Some(model) = cowboy {
++        return pair::run(app, output, horse, model, actor, camera, &image);
++    }
+     guard::admit_timing(app, "horse Ultra readback")?;
+     guard::boundary(app, "before")?;
+     let mut log = if study {
+diff --git a/experiments/extended-rigs-20/Pair.py b/experiments/extended-rigs-20/Pair.py
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/Pair.py
+@@ -0,0 +1,50 @@
++from pathlib import Path
++import hashlib
++import subprocess
++import sys
++
++root = Path(sys.argv[1])
++views = ['side', 'front', 'angle']
++for view in views:
++    files = [root / f'{view}-pair-{i:02}.rgba' for i in range(96)]
++    cycles = [[], []]
++    split = {'side': 1000, 'front': 800, 'angle': 946}[view]
++    hashes = []
++    for i, path in enumerate(files):
++        raw = path.read_bytes()
++        assert len(raw) == 1600 * 840 * 4
++        hashes.append(hashlib.sha256(raw).hexdigest())
++        # Actors occupy separate lanes throughout this scale study.
++        for j, (lo, hi) in enumerate([(0, split * 4), (split * 4, 6400)]):
++            digest = hashlib.sha256()
++            for start in range(0, len(raw), 6400):
++                digest.update(raw[start + lo:start + hi])
++            cycles[j].append(digest.digest())
++        if i not in (0, 17, 47):
++            continue
++        # A clear vertical lane between actors lets us compare both complete
++        # silhouettes against independent renders, including antialiased edges.
++        horse, cowboy = [(root / f'{view}-{actor}-{i:02}.rgba').read_bytes()
++                         for actor in ('horse', 'cowboy')]
++        ground = raw[:4]
++        assert horse != cowboy and ground == bytes((19, 29, 44, 255))
++        for start in range(0, len(raw), 6400):
++            mid = start + split * 4
++            end = start + 6400
++            assert cowboy[start:mid] == ground * split, (view, i, 'cowboy', start)
++            assert horse[mid:end] == ground * (1600-split), (view, i, 'horse', start)
++            assert raw[start:end] == horse[start:mid] + cowboy[mid:end], (view, i, start)
++    for lane, period in zip(cycles, [48, 32]):
++        assert len(set(lane)) == period and lane[period:] == lane[:-period]
++    assert len(set(hashes)) == 96
++    print(view, 'matched three pairs, sequence SHA-256 over hex hashes',
++          hashlib.sha256(''.join(hashes).encode()).hexdigest())
++    if "--verify-only" in sys.argv:
++        continue
++    dest = root / f'{view}.webp'
++    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-pixel_format', 'rgba',
++                    '-video_size', '1600x840', '-framerate', '40', '-f', 'image2',
++                    '-vcodec', 'rawvideo', '-i', str(root / f'{view}-pair-%02d.rgba'),
++                    '-vf', 'scale=960:504:flags=lanczos', '-c:v', 'libwebp_anim',
++                    '-lossless', '1', '-loop', '0', str(dest)], check=True)
++    assert dest.read_bytes().count(b'ANMF') == 96

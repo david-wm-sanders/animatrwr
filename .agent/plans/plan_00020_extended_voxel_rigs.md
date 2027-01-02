@@ -1,8 +1,8 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Stage 3 complete · Stage 4 next
+**Status** — Stage 4A captured · Scale review pending
 
-**Handover** — Bring the vanilla pink cowboy and horse into [one Ultra view](#stage-4--horse-and-cowboy-in-one-view). Use the 3C gait with revised tail lag, flat planted hooves and optional ear cues. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
+**Handover** — Review the [4A unmounted pair](#stage-4--horse-and-cowboy-in-one-view) at native scale before 4B. Keep the pink cowboy for the lasso scene. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
 
 ## Progress
 
@@ -11,7 +11,7 @@
 | 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
 | 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Walk reviewed |
 | 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | Complete · B approved · 3C gait with 3E tail lag |
-| 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | Pending |
+| 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | 4A in review · 4B–4C pending |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
 | 6 | [Gait synchronisation and lasso](#stage-6--gait-synchronisation-and-lasso) | Pending |
 | 7 | [Visibility, group effects and captures](#stage-7--visibility-group-effects-and-captures) | Pending · Checkpoint D |
@@ -295,8 +295,37 @@ Across 961 phases, the ear cue changed only ear transforms and tail revision cha
 
 ## Stage 4 — Horse and cowboy in one view
 
-- [ ] Put an unmounted vanilla cowboy beside the horse. Use the adapter plugin and register the extended layout once. Verify the requested Ultra camera actually composes both draws. [Registration alone](../../crates/bevy_animated_pointclouds/src/registry.rs) cannot guarantee delivery.
-- [ ] Pause, seek and move each independently. Compare to single-actor controls. Exercise overlapping local slot IDs, shared horse geometry with independent poses, despawn, respawn, asset replacement and two cameras. Confirm no cross-table writes or stale frames. Compare Vulkan and DX12 where available.
+- [x] **4A · Scale.** Put the unmodified vanilla `soldier_cowboy_yellow` beside the horse for the first unmounted comparison. Use the installed XML and capture a matching solo control. Keep `soldier_cowboy_pink` for the later lasso scene. Use the adapter plugin and register the extended layout once. Verify the requested Ultra camera actually composes both draws. [Registration alone](../../crates/bevy_animated_pointclouds/src/registry.rs) cannot guarantee delivery.
+- [ ] **4B · Independent playback.** Pause, seek and move each independently. Compare to single-actor controls. Cross the silhouettes in both depth orders and inspect contours. Exercise overlapping local slot IDs and confirm no cross-table writes.
+- [ ] **4C · Lifecycle.** Exercise shared horse geometry with independent poses, despawn, respawn, asset replacement and two cameras. Check for stale frames. Compare Vulkan and DX12 where available.
+
+**4A results** — At `dc445e2` plus the [4A patch](ref/plan_00020_stage4a.patch) the adapter and extended provider shared one renderer and one Ultra camera. The installed yellow cowboy (1,923 points, 17 matrices) and bay horse (20,979 points, 29 active joints in a 32-matrix row) both use unit scale. The camera faces each lineup from 365 units away at 0.24 rad vertical FOV. Each angle restages the pair across the image at equal camera depth for scale review. Both walk in place. The vanilla `walking` clip holds the arms forward without a weapon. The horse uses the approved 3E tail without ear cues.
+
+Vulkan on the RTX 5070 Ti composed both actors with zero billboard fallback in all 288 paired frames. At indices 0, 17 and 47 in each view the combined images matched the two isolated renders pixel for pixel. Across the 96 frames per view the horse repeated every 48 frames and cowboy every 32, exactly two and three cycles in 2.4 s. The supervisor recovered after pilot and full runs. Thirteen tests passed including the yellow model, none skipped. Strict Clippy and formatting passed. DX12 remains for 4C.
+
+**Scale review** — Keep native scale provisionally. The saddle socket at about 49 units sits below the hat (peak centre height 55.52). Check seated reach and stirrup clearance in Stage 5. Local `side.webp`, `front.webp` and `angle.webp` are 960 × 504 at 40 FPS.
+
+**Replay** — Apply through 3E then 4A. Use the Stage 3 environment and a fresh output directory. The yellow XML SHA-256 is `1F7B3448E800D82B82ACCD353027B52DB227F26C3B53F53EDD77B6AD7403B656`.
+
+```powershell
+$env:COWBOY_XML = Join-Path $env:RWR_DIR 'media/packages/vanilla/models/soldier_cowboy_yellow.xml'
+$m = 'experiments/extended-rigs-20/Cargo.toml'
+cargo build --offline --locked --manifest-path $m --example standing
+if ($LASTEXITCODE) { throw 'Build failed' }
+$d = 'target/extended-rigs/dc445e2/4a'
+New-Item -ItemType Directory $d -ErrorAction Stop
+python -B tools/gpu-benchmark/supervise.py --case horse-pair --backend vulkan --peak-mib 3072 --resize-mib 512 --reserve-mib 2048 --deadline 240 --output "$d/guard" -- target/debug/examples/standing.exe $d ultra pair
+if ($LASTEXITCODE) { throw 'Review supervisor evidence' }
+python -B experiments/extended-rigs-20/Pair.py $d
+```
+
+Sequence SHA-256 over concatenated lowercase hex hashes of ordered raw paired RGBA frames, 1600 × 840. Run `Pair.py $d --verify-only` to check without encoding.
+
+```text
+side   631903f04a8dc3dbaf6c1c18d8ec8add9c91046452c69adccbbcd2bb684c285d
+front  d762cd5b9f1ec4e4c8ce2566b8965253a18a52ced9ac7e4b1d0bfb42a807ca35
+angle  d318805bfdc67e06fdc4b45d809b8fe7d8958e3bfb4246806810b566d4e01cc9
+```
 
 ## Stage 5 — Sockets and a seated rider
 
@@ -325,7 +354,7 @@ Read-only inspection at `be9454d` found the following in vanilla `soldier_cowboy
 - [ ] Reuse the original `invisible_lasso` clip under `experiments/animation-authoring/pink-cowboy/` as an upper-body reference. Rebase its motion around the seated torso. Keep the standing clip and cowboy model intact. Follow the [authoring workflow](../skills/hand-author-rwr-animations/SKILL.md) for any new RWR clip. Review the hand orbit from above and clearance from hat, ears and reins. No rope geometry.
 - [ ] Reserve **C · Procedural secondary motion** for later. Compare damped lean, inertia and foot or hand constraints only if phase synchronisation leaves visible problems.
 
-The original local clip XML has SHA-256 `0EEE3D4FD002EBAC50211A49694CD7048FBEBADCE7B612C67769A296D66F8F06`. The vanilla cowboy model has SHA-256 `FA18D6F432ACAF5DD2C67B44461D52CB710C64E61C770C047479F69D628BE21D`. Recover the ignored clip before claiming an exact reuse.
+The original local clip XML has SHA-256 `0EEE3D4FD002EBAC50211A49694CD7048FBEBADCE7B612C67769A296D66F8F06`. The vanilla `soldier_cowboy_pink` model has SHA-256 `FA18D6F432ACAF5DD2C67B44461D52CB710C64E61C770C047479F69D628BE21D`. Recover the ignored clip before claiming an exact reuse.
 
 ## Stage 7 — Visibility, group effects and captures
 
