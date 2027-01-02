@@ -1,8 +1,8 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Checkpoint B approved · Pre-3B approved · 3B approved
+**Status** — Checkpoint B approved · Pre-3B approved · 3B approved · 3C approved · 3D closed · 3C retained
 
-**Handover** — Use Combined + Timing with the original haunch and approved pelvic motion as the control for [3C shoulder glide](#3b3e--refine-the-walk-in-order). [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
+**Handover** — Start [3E secondary motion](#3b3e--refine-the-walk-in-order) with the approved shoulder glide walk. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
 
 ## Progress
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
 | 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Walk reviewed |
-| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | B approved · Pre-3B approved · 3B approved · 3C–3E pending |
+| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | B approved · Pre-3B approved · 3B approved · 3C approved · 3D closed · 3C retained · 3E pending |
 | 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | Pending |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
 | 6 | [Gait synchronisation and lasso](#stage-6--gait-synchronisation-and-lasso) | Pending |
@@ -261,8 +261,24 @@ The trial advances the landing hip and lowers the swing side. The back carries 4
 
 **3B approved** — Retain pelvic rotation in the default walk and keep the upright variant as a comparison and test control. Check lateral saddle motion again with a rider in Stage 5.
 
-- [ ] **3C · Shoulder.** Test scapular glide along the ribcage through reach and support. Distinguish the sliding shoulder attachment from rigid limb lengths. Inspect chest gaps, foreleg reach and saddle clearance.
-- [ ] **3D · Fetlocks.** Test compression under load and recovery at toe-off. Lock the contact point, check hoof penetration and preserve the revised hind swing speed.
+- [x] **3C · Shoulder.** Test scapular glide along the ribcage through reach and support. Distinguish the sliding shoulder attachment from rigid limb lengths. Inspect chest gaps, foreleg reach and saddle clearance.
+
+**3C comparison** — At `2f09df9` apply the [shoulder patch](ref/plan_00020_stage3c.patch) after 3B. Repeat the Stage 3 build and supervised 3A capture with a fresh directory, `--case horse-shoulder` and `ultra shoulder`. Run `python -B experiments/extended-rigs-20/Shoulder.py $d`. Local `target/extended-rigs/2f09df9/3c/review.webp` pairs the approved control above the trial in side, front and three-quarter views at 40 FPS.
+
+Each shoulder follows a chest-local ellipse, ±1.5 units along the body and ±0.30 vertically, reaching furthest forward 75 ms after contact. Only the attachment slides. The leg solve uses the displaced origin and keeps rigid segments. Across 961 phases the elbow shifted by up to 1.42 units. The front hoof transforms matched within 0.0001, maximum stance drift was below 0.00002 and saddle transforms matched exactly. Minimum shoulder joint to saddle socket distance was 22.23 units. This is a centre distance, not a rider collision test.
+
+Vulkan exited 0 and recovered. All 48 side controls matched 3B byte for byte. Neither walk exposed background in the side chest crop (raw x 630–759, y 320–419) across the cycle. Inspected front and oblique frames showed no obvious separation or blanket interference. Eleven tests passed with none skipped. Formatting and strict Clippy passed.
+
+**3C approved** — Retain shoulder glide as the default and keep the fixed attachment as a control.
+
+- [x] **3D · Fetlocks.** Test compression under load and recovery at toe-off. Lock the contact point, check hoof penetration and preserve the revised hind swing speed.
+
+**3D comparison** — At `2f09df9` apply the approved 3C patch then the [fetlock patch](ref/plan_00020_stage3d.patch). Repeat the Stage 3 build and supervised 3A capture with a fresh output directory, `--case horse-fetlock` and `ultra load`. Encode with `python -B experiments/extended-rigs-20/Fetlock.py $d`. Local `target/extended-rigs/2f09df9/3d/review.webp` shows 48 phases at 16 FPS, shoulder glide above the compression trial.
+
+A squared sine over stance rotates the lower foot up to 0.12 rad around the planted toe and eases back to zero at toe-off. Across 961 samples per limb the joint dropped 0.395 units, planted drift stayed below 0.000016 units and the lowest hoof voxel centre stayed 0.634 units above ground. Centre height does not guarantee billboard edge clearance. The saddle was identical. Left hind peak forward speeds for stifle, hock, fetlock and toe stayed at 56.55, 52.94, 68.15 and 58.34 units/s. All 144 control frames matched 3C byte for byte. Vulkan exited 0 and recovered. Twelve tests passed, none skipped. Formatting and strict Clippy passed.
+
+**3D decision** — Keep 3C for now. At peak load (indices 15 and 27) the shared binding tilts the whole hoof about 6.9° and lifts the front of the sole. The subtle joint movement is less convincing than a flat planted hoof. Revisit independent hoof orientation if the binding budget changes. Four additional hoof joints would take this rig from 29 to 33.
+
 - [ ] **3E · Secondary motion.** Try ear flicks, then tail lag, then optional mane motion. Keep phase sampling deterministic. Check the 29-of-32 joint budget before adding bindings.
 
 **Checkpoint B approved** — Keep the first Ultra horse and revised walk as the baseline for the paired scene. Follow up on hind-leg placement and gait in 3A–3E. Recheck planted feet and saddle travel after each change. Rider clearance remains a Stage 5 check. Keep trot and gallop for Stage 6.
