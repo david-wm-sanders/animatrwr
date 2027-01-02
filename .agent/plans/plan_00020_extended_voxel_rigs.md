@@ -1,8 +1,8 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Checkpoint B approved · Stage 3A reference comparison next
+**Status** — Checkpoint B approved · Stage 3A reviewed · Pre-3B next
 
-**Handover** — Start with [3A · Reference comparison](#3a--reference-comparison) using the revised walk and the supplied mounted-horse photo. Review the hind-leg geometry before changing the gait. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
+**Handover** — Approved the [pre-3B comparison](#pre-3b--combined-walk). The original walk remains the control. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
 
 ## Progress
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
 | 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Walk reviewed |
-| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | B approved · [3A–3E refinements](#3a--reference-comparison) pending |
+| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | B approved · [Pre-3B](#pre-3b--combined-walk) next · 3B–3E pending |
 | 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | Pending |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
 | 6 | [Gait synchronisation and lasso](#stage-6--gait-synchronisation-and-lasso) | Pending |
@@ -191,15 +191,51 @@ Worst world-space planted marker drift remained below 0.000018 units. Nine tests
 
 ### 3A — Reference comparison
 
-- [ ] Use the [revised gait](#hind-leg-review) as the control. The supplied photo shows a mounted horse facing right with one foreleg reaching forward. Mirror the camera direction, identify the near and far limbs and match the visible contacts. Align once to the ground and a visible body landmark. The crop, rider and unknown camera angle limit precision. One still can suggest a pose discrepancy but cannot establish swing timing or locate the hidden hip joint.
-- [ ] First test whether the hind leg **sits too high** or the **stifle reaches too far forward**. Mark the hip, stifle (forward-facing knee), hock (rearward bend), fetlock and hoof on side and three-quarter views. Compare stifle height above ground, forward reach relative to the hip, hock angle and hoof clearance in units of withers height. Mark uncertain landmarks. Check against [walking hindlimb kinematics](https://pubmed.ncbi.nlm.nih.gov/11191608/) and [pelvic limb anatomy](https://pmc.ncbi.nlm.nih.gov/articles/PMC2408980/).
-- [ ] Compare the skeleton, joint-colour map and clean silhouette at matching phases. Test a lower hip, less forward stifle excursion and a reshaped haunch separately against the unchanged control. Keep the 30-unit stride, 1.2 s period and contact schedule fixed. Check both sides and full extension for unreachable targets. Review the comparison before choosing a change. If the apparent bend comes from the silhouette, keep the joint motion.
-- [ ] For timing, use published measurements or cleared footage over one full stride. Compare peak flexion and hoof paths at equal phase. Keep frame 43 as the [contour regression case](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) even if another pose matches the photo better.
+- [x] Use the [revised gait](#hind-leg-review) as the control. The supplied photo shows a mounted horse facing right with one foreleg reaching forward. Mirror the camera direction, estimate near and far limbs and find the closest visible contacts. Align once to the ground and a visible body landmark. The crop, rider and unknown camera angle limit precision. One still can suggest a pose discrepancy but cannot establish swing timing or locate the hidden hip joint.
+- [x] First test whether the hind leg **sits too high** or the **stifle reaches too far forward**. Mark the hip, stifle (forward-facing knee), hock (rearward bend), fetlock and hoof on side and three-quarter views. Compare stifle height above ground, forward reach relative to the hip, hock angle and hoof clearance in units of withers height. Mark uncertain landmarks. Check against [walking hindlimb kinematics](https://pubmed.ncbi.nlm.nih.gov/11191608/) and [pelvic limb anatomy](https://pmc.ncbi.nlm.nih.gov/articles/PMC2408980/).
+- [x] Compare the skeleton, joint-colour map and clean silhouette at matching phases. Test a lower hip, less forward stifle excursion and a reshaped haunch separately against the unchanged control. Keep the 30-unit stride, 1.2 s period and contact schedule fixed. Check both sides and full extension for unreachable targets. Review the comparison before choosing a change. If the apparent bend comes from the silhouette, keep the joint motion.
+- [x] For timing, use published measurements or cleared footage over one full stride. Compare peak flexion and hoof paths at equal phase. Keep frame 43 as the [contour regression case](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) even if another pose matches the photo better.
 
 **Reference permissions** — Keep the supplied photo for visual review only. No dataset or external artwork is bundled. Continue with independently authored motion. Before downloading, fitting, retargeting or redistributing third-party material, record the source, version, licence, intended use and any attribution, commercial-use or share-alike obligations for the proposed outputs. Review unclear permissions together first.
 
 - [Vienna Horse Data Collection](https://horse.informatik.uni-bonn.de/vhdc-home.html) lists CC BY-SA 3.0. Review the specific sequence and implications for any adapted motion before use.
 - [PFERD paper](https://www.nature.com/articles/s41597-024-03312-1) and [project licences](https://github.com/jeremy431/pferd#license) distinguish the dataset, hSMAL model and tools. The [dataset terms](https://dataverse.harvard.edu/dataset.xhtml?persistentId=doi:10.7910/DVN/2EXONE&selectTab=termsTab&version=1.0) remain unverified. Keep the dataset on hold.
+
+### 3A results
+
+At `5a0ef86` plus the [3A patch](ref/plan_00020_stage3a.patch), five separate Ultra runs within one supervised capture used the same 30-unit stride, 1.2 s period, contact schedule and cameras. No change was adopted. The side and three-quarter sheets face right. Rows show the coat, projected joint centres (near turquoise, far blue), then regions (near thigh orange, lower leg turquoise, pelvis purple). Read the joint markers from hip through stifle, hock and fetlock to toe.
+
+**Photo alignment.** Estimate ground at y 575, croup at (205, 24) and hoof x positions 104, 299, 616, 862 in the supplied still. Use the same 551 px per 48.5 model units and croup z −16 throughout. The advanced hind foot appears nearer but limb depth and loaded contacts are uncertain. Match by sorting each pair along the ground. The closest control sample was index 10/48 (0.25 s), effectively tied with the opposite side half a cycle later. The near hind and far fore are planted in the chosen view. The other toes are 1.65 and 0.61 units above ground. Projected x positions 102, 218, 587, 746 leave a large 73 px RMS discrepancy. The photo shows a wider spread, especially at the leading forefoot. Treat this as a pose comparison only. The hidden hip, exact stifle position, speed, perspective and effect of the rider remain unknown.
+
+| Isolated change | Stifle height / forward reach at index 10 (% withers) | Hock angle | Peak reach (units) | Peak height (units) | Peak hock / stifle flexion (% swing) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 59.8 / 20.1 | 142.2° | 12.84 | 33.51 | 27.8 / 50.3 |
+| Hip 2 units lower | 60.1 / 19.7 | 143.1° | 12.15 | 34.02 | 24.2 / 50.3 |
+| Stifle 2 units rearward | 59.2 / 16.4 | 147.2° | 11.40 | 33.00 | 31.7 / 50.3 |
+| Reshaped haunch | 59.8 / 20.1 | 142.2° | 12.84 | 33.51 | 27.8 / 50.3 |
+| Half hind lift | 59.8 / 20.1 | 142.2° | 12.21 | 32.48 | 21.7 / 50.6 |
+
+Hip and stifle edits change bind proportions and their attached artwork. The shape trial changes only the fixed croup and moving haunch. It softens the detached patch at frame 43 but gives the thigh a rounder edge. **Recommendation** — Keep hip height. Review the rearward stifle first. It reduces peak reach by 11% and brings the two flexion peaks closer. Test a smaller toe lift with that change only after review. Recheck the haunch independently. The control bends the stifle through early stance then extends towards release. [Hodson et al.](https://pubmed.ncbi.nlm.nih.gov/11191608/) describe flexion beginning beyond midstance and coordination with the hock in swing. Investigate that phase difference before treating any variant as anatomical.
+
+[Jobst et al., Table 6](https://pub.epsilon.slu.se/id/document/20434245#page=6) report a forward-walk median hind hoof elevation of 3.75% of withers height at 54.6% of swing. The control toe reaches 8% at 50%, the half-lift trial 4% at 50%. Halving lift increases the gap between hock and stifle peaks. A model contact point and a measured hoof marker differ. No motion dataset was used. This is a full-cycle comparison against published summaries, without a measured frame-by-frame trajectory.
+
+**Replay.** Restore the earlier patches in order, apply `git apply .agent/plans/ref/plan_00020_stage3a.patch` and repeat the Stage 3 build and test commands. Use a fresh directory. The initial supervisor stopped on a telemetry stall and recovered. The replacement retained all 48 side frames and sampled angle and region views at indices 10, 34, 39 and 42. Vulkan exited 0 and recovered. Ten tests passed including both sides at 961 samples per variant, reachability, ground clearance and stance drift below 0.0001 units. Formatting, strict Clippy and clean patch replay passed.
+
+```powershell
+$d = 'target/extended-rigs/5a0ef86/3a-review'
+New-Item -ItemType Directory -Force $d
+python -B tools/gpu-benchmark/supervise.py --case horse-reference --backend vulkan --peak-mib 3072 --resize-mib 512 --reserve-mib 2048 --deadline 240 --output "$d/guard" -- target/debug/examples/standing.exe $d ultra study
+if ($LASTEXITCODE) { throw 'Review supervisor evidence before continuing' }
+python -B experiments/extended-rigs-20/Compare.py $d
+if ($LASTEXITCODE) { throw 'Comparison failed' }
+& ./scripts/Convert-Sequence.ps1 -InputDir "$d/frames" -Output "$d/review.webp" -Fps 16
+```
+
+### Pre-3B — Combined walk
+
+- [ ] Combine the approved rearward stifle (−2 units) with 2.5 units of hind-hoof lift. Preserve hip height, stride and contacts.
+- [ ] Compare both haunch shapes on the combined gait. Investigate closer hock and stifle coordination, checking swing speed and ground contact.
+- [ ] Review matched captures before choosing the baseline for pelvic rotation.
 
 ### 3B–3E — Refine the walk in order
 

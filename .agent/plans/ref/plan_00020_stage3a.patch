@@ -1,0 +1,471 @@
+diff --git a/experiments/extended-rigs-20/examples/common/horse.rs b/experiments/extended-rigs-20/examples/common/horse.rs
+--- a/experiments/extended-rigs-20/examples/common/horse.rs
++++ b/experiments/extended-rigs-20/examples/common/horse.rs
+@@ -6,7 +6,9 @@
+         self.points[self.index(name)].2
+     }
+ }
++use super::study::Study;
+ pub struct Horse {
++    pub study: Study,
+     pub rig: Rig,
+     points: Vec<(String, Option<usize>, Vec3)>,
+     markers: Vec<(String, usize)>,
+@@ -37,6 +39,9 @@
+
+ impl Horse {
+     pub fn new() -> Self {
++        Self::variant(Study::Control)
++    }
++    pub fn variant(study: Study) -> Self {
+         let mut points: Vec<(String, Option<usize>, Vec3)> = vec![];
+         let mut markers = Vec::new();
+         let mut anchors = Vec::new();
+@@ -63,8 +68,20 @@
+             let carpus = joint(&format!("{side}_carpus"), Some(elbow), x, 16., 17.);
+             let fore = joint(&format!("{side}_front_fetlock"), Some(carpus), x, 5., 16.);
+             markers.push((format!("{side}_front_hoof"), fore, Vec3::new(x, 0., 19.)));
+-            let hip = joint(&format!("{side}_hip"), Some(pelvis), x, 41., -18.);
+-            let stifle = joint(&format!("{side}_stifle"), Some(hip), x, 29., -10.);
++            let hip = joint(
++                &format!("{side}_hip"),
++                Some(pelvis),
++                x,
++                if study == Study::Hip { 39. } else { 41. },
++                -18.,
++            );
++            let stifle = joint(
++                &format!("{side}_stifle"),
++                Some(hip),
++                x,
++                29.,
++                if study == Study::Reach { -12. } else { -10. },
++            );
+             let hock = joint(&format!("{side}_hock"), Some(stifle), x, 17., -21.);
+             let hind = joint(&format!("{side}_hind_fetlock"), Some(hock), x, 5., -21.);
+             markers.push((format!("{side}_hind_hoof"), hind, Vec3::new(x, 0., -18.)));
+@@ -112,6 +129,7 @@
+             links.push((name, i));
+         }
+         Self {
++            study,
+             rig: Rig::new(joints, anchors).unwrap(),
+             points,
+             markers: links,
+@@ -282,7 +300,13 @@
+             };
+             let toe = Vec3::new(
+                 root.x,
+-                if fore { 5.2 } else { 4.0 } * swing,
++                if fore {
++                    5.2
++                } else if self.study == Study::Lift {
++                    2.0
++                } else {
++                    4.0
++                } * swing,
+                 if fore { 22. } else { -18. } + travel,
+             );
+             let toe_offset = Vec3::new(0., -5., 3.);
+diff --git a/experiments/extended-rigs-20/examples/common/coat.rs b/experiments/extended-rigs-20/examples/common/coat.rs
+--- a/experiments/extended-rigs-20/examples/common/coat.rs
++++ b/experiments/extended-rigs-20/examples/common/coat.rs
+@@ -63,7 +63,11 @@
+         if !front {
+             // Broaden the thigh into the haunch rather than leaving a rod
+             // sliding across a separate sphere. Leave clearance for the cloth.
+-            self.dab(upper, [x, 37., -16.], [4.8, 7.5, 6.2], BAY);
++            if self.rig.study == super::study::Study::Shape {
++                self.dab(upper, [x, 36., -17.], [4.8, 8.4, 7.], BAY);
++            } else {
++                self.dab(upper, [x, 37., -16.], [4.8, 7.5, 6.2], BAY);
++            }
+             self.stroke(upper, [x, 37., -18.], b, [4.6, 3.9], BAY);
+             // The broad back of the thigh rolls into the hindquarters.
+             self.stroke(upper, [x, 39., -21.], [x, 32., -15.], [3.6, 3.6], BAY);
+@@ -96,7 +100,12 @@
+     };
+     // Barrel and croup.
+     m.dab("back", [0., 38., 0.], [8.6, 10.3, 21.], BAY);
+-    m.dab("pelvis", [0., 39., -16.], [8.0, 10.5, 10.2], BAY);
++    if rig.study == super::study::Study::Shape {
++        // Tuck the bottom of the fixed croup up behind the moving thigh.
++        m.dab("pelvis", [0., 40.5, -16.], [7.6, 9., 10.2], BAY);
++    } else {
++        m.dab("pelvis", [0., 39., -16.], [8.0, 10.5, 10.2], BAY);
++    }
+     m.dab("chest", [0., 39., 14.], [8.6, 10.6, 10.8], BAY);
+     for (side, x) in [("left", 5.), ("right", -5.)] {
+         m.leg(side, x, false);
+diff --git a/experiments/extended-rigs-20/examples/common/study.rs b/experiments/extended-rigs-20/examples/common/study.rs
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/examples/common/study.rs
+@@ -0,0 +1,70 @@
++use super::horse::Horse;
++use bevy::prelude::*;
++use std::io::Write;
++
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub enum Study {
++    Control,
++    Hip,
++    Reach,
++    Shape,
++    Lift,
++}
++pub const CASES: [Study; 5] = [
++    Study::Control,
++    Study::Hip,
++    Study::Reach,
++    Study::Shape,
++    Study::Lift,
++];
++
++pub fn trace(h: &Horse, out: &mut impl Write) -> std::io::Result<()> {
++    for k in 0..=960 {
++        let t = k as f32 / 960.;
++        let s = h.walk(t);
++        for (side, offset) in [("left", 0.), ("right", 0.5)] {
++            let p = (t - offset).rem_euclid(1.);
++            let joint = |name| {
++                s.model[h.index(&format!("{side}_{name}"))]
++                    .w_axis
++                    .truncate()
++            };
++            let toe = |part| {
++                h.rig
++                    .anchor(&s, &format!("{side}_{part}_hoof"))
++                    .unwrap()
++                    .w_axis
++                    .truncate()
++            };
++            let hip = joint("hip");
++            let knee = joint("stifle");
++            let hock = joint("hock");
++            let fet = joint("hind_fetlock");
++            let hoof = toe("hind");
++            let angle = |a: Vec3, b: Vec3| a.angle_between(b).to_degrees();
++            let ka = angle(hip - knee, hock - knee);
++            let ha = angle(knee - hock, fet - hock);
++            assert!(ka.is_finite() && ha.is_finite() && hoof.y >= -0.0001);
++            if p <= 0.625 {
++                let plant = Vec3::new(
++                    if side == "left" { 5. } else { -5. },
++                    0.,
++                    -18. + 0.3125 * 30.,
++                );
++                assert!((hoof + Vec3::Z * p * 30.).distance(plant) < 0.0001);
++            }
++            write!(out, "{:?},{k},{side},{ka},{ha}", h.study)?;
++            for point in [hip, knee, hock, fet, hoof, toe("front")] {
++                write!(out, ",{},{},{}", point.x, point.y, point.z)?;
++            }
++            writeln!(out)?;
++        }
++    }
++    Ok(())
++}
++#[test]
++fn all_strides() {
++    for case in CASES {
++        trace(&Horse::variant(case), &mut std::io::sink()).unwrap();
++    }
++}
+diff --git a/experiments/extended-rigs-20/examples/standing.rs b/experiments/extended-rigs-20/examples/standing.rs
+--- a/experiments/extended-rigs-20/examples/standing.rs
++++ b/experiments/extended-rigs-20/examples/standing.rs
+@@ -1,5 +1,7 @@
+ #[path = "common/horse.rs"]
+ mod horse;
++#[path = "common/study.rs"]
++mod study;
+ use bevy::{
+     app::PluginsState,
+     camera::{RenderTarget, ScalingMode},
+@@ -277,26 +279,10 @@
+     horse: &Horse,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     let world = app.world_mut();
+-    let mut points = coat::build(horse);
+-    let regions = std::env::args().nth(3).as_deref() == Some("regions");
+-    if regions {
+-        use bevy_animated_pointclouds::PointFormat;
+-        for point in &mut points {
+-            let joint = point.metadata().2 as usize - 1;
+-            let rgb = if joint == horse.index("left_hip") {
+-                [255, 93, 5]
+-            } else if joint == horse.index("left_stifle") {
+-                [2, 230, 170]
+-            } else if joint == horse.index("pelvis") {
+-                [66, 53, 220]
+-            } else {
+-                [68, 68, 68]
+-            };
+-            point.packed_color = u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 255]);
+-        }
+-    }
+-    println!("{} points", points.len());
+-    let cloud = PointCloud::<SkinnedVoxels<32>>::try_new(points.into_boxed_slice())?;
++    let mode = std::env::args().nth(3);
++    let regions = mode.as_deref() == Some("regions");
++    let study = mode.as_deref() == Some("study");
++    let cloud = geometry_for(horse, regions)?;
+     let handle = world.resource_mut::<Assets<_>>().add(cloud);
+     let actor = world
+         .spawn((
+@@ -340,49 +326,120 @@
+     app.update();
+     guard::admit_timing(app, "horse Ultra readback")?;
+     guard::boundary(app, "before")?;
+-    for (prefix, dir) in [
+-        ("horse", Vec3::X),
+-        ("angle", Vec3::new(1., 0.23, 0.8)),
+-        ("idle", Vec3::new(1., 0.15, 0.42)),
+-    ] {
+-        app.world_mut().entity_mut(camera).insert(
+-            Transform::from_translation(centre + dir.normalize() * 350.)
+-                .looking_at(centre, Vec3::Y),
+-        );
+-        for i in 0..48 {
+-            if regions && (prefix == "idle" || !matches!(i, 0 | 6 | 12 | 18 | 24 | 30 | 36 | 42)) {
++    let mut log = if study {
++        Some(std::io::BufWriter::new(std::fs::File::create(
++            output.join("trace.csv"),
++        )?))
++    } else {
++        None
++    };
++    for &case in &study::CASES {
++        if !study && case != study::Study::Control {
++            continue;
++        }
++        let horse = Horse::variant(case);
++        if let Some(file) = &mut log {
++            study::trace(&horse, file)?;
++        }
++        for ink in [false, true] {
++            if !study && ink != regions {
+                 continue;
+             }
+-            let t = i as f32 / 48.;
+-            let pose = if prefix == "idle" {
+-                horse.idle(t)
++            let regions = ink;
++            let output = if study {
++                output
++                    .join(format!("{case:?}"))
++                    .join(if ink { "regions" } else { "clean" })
+             } else {
+-                horse.walk(t)
++                output.to_owned()
+             };
+-            app.world_mut().entity_mut(actor).insert(pose.skin);
+-            let start = Instant::now();
+-            loop {
+-                app.update();
+-                let raster = app.world().resource::<VoxelRenderStatus>().raster(camera);
+-                if raster.is_some_and(|r| r.matches_request() && r.expected == 1 && r.partial == 0)
+-                {
+-                    break;
++            std::fs::create_dir_all(&output)?;
++            let cloud = geometry_for(&horse, ink)?;
++            let handle = app.world_mut().resource_mut::<Assets<_>>().add(cloud);
++            app.world_mut()
++                .entity_mut(actor)
++                .insert((PointCloud3d(handle), horse.standing().skin));
++            for (prefix, dir) in [
++                ("horse", Vec3::X),
++                ("angle", Vec3::new(1., 0.23, 0.8)),
++                ("idle", Vec3::new(1., 0.15, 0.42)),
++            ] {
++                app.world_mut().entity_mut(camera).insert(
++                    Transform::from_translation(centre + dir.normalize() * 350.)
++                        .looking_at(centre, Vec3::Y),
++                );
++                for i in 0..48 {
++                    if study {
++                        if prefix == "idle"
++                            || ((regions || prefix == "angle") && !matches!(i, 10 | 34 | 39 | 42))
++                        {
++                            continue;
++                        }
++                    } else if regions
++                        && (prefix == "idle" || !matches!(i, 0 | 6 | 12 | 18 | 24 | 30 | 36 | 42))
++                    {
++                        continue;
++                    }
++                    let t = i as f32 / 48.;
++                    let pose = if prefix == "idle" {
++                        horse.idle(t)
++                    } else {
++                        horse.walk(t)
++                    };
++                    app.world_mut().entity_mut(actor).insert(pose.skin);
++                    let start = Instant::now();
++                    loop {
++                        app.update();
++                        let raster = app.world().resource::<VoxelRenderStatus>().raster(camera);
++                        if raster.is_some_and(|r| {
++                            r.matches_request() && r.expected == 1 && r.partial == 0
++                        }) {
++                            break;
++                        }
++                        assert!(
++                            start.elapsed() < Duration::from_secs(20),
++                            "Ultra unavailable {raster:?}"
++                        );
++                    }
++                    let data = capture(app, &image);
++                    assert!(
++                        app.world()
++                            .resource::<VoxelRenderStatus>()
++                            .raster(camera)
++                            .is_some_and(|r| r.matches_request() && r.expected == 1)
++                    );
++                    std::fs::write(output.join(format!("{prefix}-{i:02}.rgba")), data)?;
+                 }
+-                assert!(
+-                    start.elapsed() < Duration::from_secs(20),
+-                    "Ultra unavailable {raster:?}"
+-                );
+             }
+-            let data = capture(app, &image);
+-            assert!(
+-                app.world()
+-                    .resource::<VoxelRenderStatus>()
+-                    .raster(camera)
+-                    .is_some_and(|r| r.matches_request() && r.expected == 1)
+-            );
+-            std::fs::write(output.join(format!("{prefix}-{i:02}.rgba")), data)?;
+         }
+     }
+     guard::boundary(app, "after")?;
+     Ok(())
+ }
++
++fn geometry_for(
++    horse: &Horse,
++    regions: bool,
++) -> Result<PointCloud<SkinnedVoxels<32>>, Box<dyn std::error::Error>> {
++    let mut points = coat::build(horse);
++
++    if regions {
++        use bevy_animated_pointclouds::PointFormat;
++        for point in &mut points {
++            let joint = point.metadata().2 as usize - 1;
++            let rgb = if joint == horse.index("left_hip") {
++                [255, 93, 5]
++            } else if joint == horse.index("left_stifle") {
++                [2, 230, 170]
++            } else if joint == horse.index("pelvis") {
++                [66, 53, 220]
++            } else {
++                [68, 68, 68]
++            };
++            point.packed_color = u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 255]);
++        }
++    }
++    println!("{} points", points.len());
++    let cloud = PointCloud::<SkinnedVoxels<32>>::try_new(points.into_boxed_slice())?;
++    Ok(cloud)
++}
+diff --git a/experiments/extended-rigs-20/Compare.py b/experiments/extended-rigs-20/Compare.py
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/Compare.py
+@@ -0,0 +1,94 @@
++"""Run from the workspace root with the supervised study directory."""
++import csv
++import json
++import math
++from pathlib import Path
++import subprocess
++import sys
++
++root = Path(sys.argv[1])
++status = json.loads((root / 'guard/result.json').read_text())
++assert status['recovered'] and status['exit_code'] == 0 and not status['stop_reason']
++data = {}
++with (root / 'trace.csv').open() as file:
++    for case, k, side, *values in csv.reader(file):
++        track = data.setdefault(case, {}).setdefault(side, [])
++        assert len(track) == int(k)
++        track.append(list(map(float, values)))
++
++# Scale once from estimated croup and ground. Compare hoof order within
++# each pair, since the still does not uniquely establish laterality.
++def score(k):
++    pair = [data['Control'][s][k] for s in ('left', 'right')]
++    xs = [x for j in [16,19] for x in sorted(205+(r[j]+16)*551/48.5 for r in pair)]
++    cost = sum((a-b)**2 for a,b in zip(xs,[104,299,616,862]))
++    cost += sum((r[j]*551/48.5)**2 for r in pair for j in (15,18))
++    return round(math.sqrt(cost/4),1), k//20, list(map(round,xs))
++
++print('RMS pixels, zero-based phase, projected hoof x', sorted(score(i*20) for i in range(24))[:3])
++for case, tracks in data.items():
++    p = tracks['left']
++    assert len(p) == len(tracks['right']) == 961
++    print(case,'phase 10: hip y, stifle y, reach, hock angle, clearance',
++          [round(n,2) for n in [p[200][3],p[200][6],p[200][7]-p[200][4],p[200][1],p[200][15]]],
++          'maximum reach, height, toe lift', [round(n,2) for n in
++          [max(r[7]-r[4] for r in p),max(r[6] for r in p),max(r[15] for r in p)]],
++          'peak flexion times (% swing)', [round((min(range(600,961),key=lambda k:p[k][j])-600)/3.6,1)
++          for j in [0,1]])
++
++def project(point, angle):
++    x,y,z = point
++    y -= 35
++    z -= 5
++    a,b = (0.23,0.8) if angle else (0,0)
++    h = math.hypot(1,b)
++    d = math.hypot(h,a)
++    scale = 420 / math.tan(.12) / (350-(x+a*y+b*z)/d)
++    return (round(800+scale*(b*x-z)/h),round(420-scale*(h*h*y-a*(x+b*z))/(d*h)))
++
++def frame(case,i,angle=False,regions=False,lines=False):
++    f = root/case/('regions' if regions else 'clean')/f'{"angle" if angle else "horse"}-{i:02}.rgba'
++    buf = bytearray(f.read_bytes())
++    if lines:
++        for side,colour in [('right','83acff'),('left','17ffdf')]:
++            row = data[case][side][20*i]
++            points = [project(row[j:j+3],angle) for j in range(2,17,3)]
++            def dot(x,y,r,c):
++                for dy in range(-r,r+1):
++                    dx = math.isqrt(r*r-dy*dy)
++                    start = ((y+dy)*1600+x-dx)*4
++                    buf[start:start+4*(2*dx+1)] = bytes.fromhex(c+'ff')*(2*dx+1)
++            for (x,y),(u,v) in zip(points,points[1:]):
++                for k in range(201):
++                    dot(round(x+(u-x)*k/200),round(y+(v-y)*k/200),3,colour)
++            for x,y in points:
++                dot(x,y,10,'101729')
++                dot(x,y,7,colour)
++    return buf
++
++def encode(path,rows):
++    filters = []
++    for j,label in enumerate(['Control','Hip -2','Stifle -2','Haunch','Lift -50%']):
++        filters.append(f"drawtext=fontfile='C\\:/Windows/Fonts/segoeuib.ttf':text='{label}':expansion=none:x={j*280+16}:y=10:fontsize=21:fontcolor=white")
++    vf = 'hflip,scale=1400:'+str(360*rows)+':flags=lanczos,pad=1400:ih+48:0:48:color=0x223049,'+','.join(filters)
++    return subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pixel_format','rgba','-video_size',
++        f'2800x{720*rows}','-i','pipe:0','-vf',vf,str(path)],stdin=subprocess.PIPE)
++
++def strip(i,angle=False,regions=False,lines=False):
++    frames = [frame(case,i,angle,regions,lines) for case in reversed(data)]
++    return b''.join(buf[k:k+2240] for k in range((100*1600+740)*4,(820*1600+740)*4,6400) for buf in frames)
++
++frames = root/'frames'
++frames.mkdir(exist_ok=True)
++with encode(frames/'%04d.png',1) as proc:
++    for i in range(48):
++        proc.stdin.write(strip(i))
++    proc.stdin.close()
++    assert proc.wait()==0
++for i in [10,34,39,42]:
++    for angle in (False,True):
++        with encode(root/f'{"angle" if angle else "side"}-{i}.png',3) as proc:
++            for region,lines in [(False,False),(False,True),(True,False)]:
++                proc.stdin.write(strip(i,angle,region,lines))
++            proc.stdin.close()
++            assert proc.wait()==0
