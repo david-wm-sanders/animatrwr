@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Stage 3 complete · Checkpoint C approved · Stage 4 next
+**Status** — Checkpoint C approved · 4A complete · Review the first billboard integration
 
-**Handover** — [3I](#3i--qualify-the-boundary) passed on Vulkan and DX12 after correcting frozen glow on a private surface. Begin [Stage 4](#stage-4--qualify-generalised-rendering-strategies) by mapping supported layouts, actual rendering paths and fallback gaps across all four profiles. Keep Matrix32 experimental, registration private and Auto unchanged.
+**Handover** — [4A](#4a--audit-layout-support) found that the static Low reference builds CPU quads. It cannot serve as the plugin fallback for a mixed Ultra view. Review a shared layout descriptor and a real static Low draw before extending Medium and High. Keep Matrix32 experimental, registration private and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -27,7 +27,10 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3G | [Mixed layouts](#3g--render-mixed-layouts) | Approved |
 | 3H | [Appearance](#3h--separate-appearance-from-geometry) | Approved |
 | 3I | [Qualification](#3i--qualify-the-boundary) | Approved |
-| 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Next · D |
+| 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | In progress · D pending |
+| 4A | [Layout audit](#4a--audit-layout-support) | Complete |
+| 4B | [Billboard integration](#4b--extend-the-billboard-path) | Proposed · Review next |
+| 4C–E | [Admission](#4c--verify-admission-and-fallback) · [Workloads](#4d--compare-workloads-and-memory) · [Transparency](#4e--qualify-transparency) | Pending |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
 Pause at each checkpoint. The original Stage 1 and 2 decisions and dated trials below document their respective revisions. Use this baseline for new work.
@@ -1017,11 +1020,51 @@ Ultra already ships. Qualify each additional layout against the [current baselin
 
 **Approved design goal — declare each point format once.** For a new point format that uses an existing deformation model, the author should normally supply one typed layout declaration and one WESL decoder. Medium and High should consume the same registered layouts as Ultra. Reuse decoding, deformation and compatible projection maths in Low’s vertex path too. Each strategy retains control of execution, intermediate storage and rasterisation. Static layouts should need no pose page or skinning dispatch.
 
-- [ ] Publish a support table for each layout and mixed scene across Low, Medium, High and Ultra. Distinguish vertex skinning, compute skinning, submission choices, hardware visibility and compute rasterisation. Include static paths without deformation. Record requested and actual paths, limits and reasons for fallback.
-- [ ] Trace `PositionColour + NoPose` from registration to each strategy. List every format-specific Rust match, binding declaration and WESL import that must change to add another format. Distinguish shared shader entry-point wiring from duplicated decoding or deformation. Verify the same input on each supported path and explain any remaining per-strategy changes at Checkpoint D.
+### 4A — Audit layout support
+
+- [x] Map requests to verified routes and identify unsupported combinations and fallback limits.
+- [x] Trace `PositionColour + NoPose` through registration, upload, shader bindings and submission. Separate a reference image from a supported renderer path.
+
+**Baseline at `9ce9dd2`.** The [3I controls](#3i--qualify-the-boundary) cover Vulkan and DX12. “Unavailable” means no complete plugin path exists today. The experimental columns describe fixtures, not CLI choices for those formats.
+
+| Requested profile | Packed + Matrix17 | Packed + Matrix32 | PositionColour + NoPose | All three together |
+| --- | --- | --- | --- | --- |
+| Low | Vertex skinning, direct indexed Classic | Unavailable | CPU-built mesh reference only | Unavailable |
+| Medium | Compute skinning, direct Classic by default, indirect optional | Unavailable | Unavailable | Unavailable |
+| High | Compute skinning, compacted indirect hardware coverage and Standard contours. Direct Standard for supported captures | Unavailable | Unavailable | Unavailable |
+| Ultra | Staged compute skinning and compute rasterisation | Test-only separate pose page | Feature-gated static projector, no skinning | Test-only grouped projection, shared opaque winners and independent fading surfaces |
+
+**Where the paths diverge**
+
+1. [Registration](../../crates/bevy_voxel_anim/src/render/raster/registry.rs) declares the point decoder, pose contract and entry shader, installs the built-in pair and checks its module paths and stride against a closed match. [Asset registration](../../crates/bevy_voxel_anim/src/render.rs) embeds the decoder and projector. Another format currently needs edits in both places.
+2. [Static extraction](../../crates/bevy_voxel_anim/src/render/raster/static_cloud.rs) retains a typed lease, validates finite positions and opaque packed colour for Ultra, uploads pages and supplies an instance row without a pose. [Ultra groups](../../crates/bevy_voxel_anim/src/render/raster/groups.rs) skip skin jobs for these pages. The [projector](../../crates/bevy_voxel_anim/src/shaders/raster/project_static.wesl) imports the position decoder and shared footprint functions. Its [bindings](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) use draws, points, records, ranges and sources at 0, 2, 3, 19 and 20. Animated projection additionally reads centres at 1. Reuse this wiring for another compatible layout.
+3. The [Low example](../../crates/bevy_voxel_anim/examples/static_cloud.rs) expands points to a mesh for a fixed camera. The [billboard path](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) imports the packed decoder and skinning library. Group 3 always reads packed points at 0 and either poses at 1 or centres and offsets at 1 and 2. [Binding preparation](../../crates/bevy_voxel_anim/src/render/bindings.rs) and [drawing](../../crates/bevy_voxel_anim/src/render/draw.rs) require a point and pose pair. Missing buffers can skip a draw. Ultra rejection therefore cannot guarantee a complete mixed billboard image.
+4. [Compute dispatch](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) validates Matrix17 strides and binds packed points, poses, jobs and centres. [Skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl) already shares the packed decoder and deformation maths with Low. Extend selection of the layout and binding shape here. Keep hardware clip-space expansion and Ultra sample rectangles separate.
+5. [High compaction](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) consumes shared centre ranges, requires one view and pipeline across runs and admits at most 512 jobs. [Standard](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) separately requires slot < 65,535 and at most 65,536 points per draw. The [quad index](../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) changes width above 16,384 points. Neither a wider index nor ordinary indirect submission proves High coverage.
+
+**Fallback.** Ultra requires a supported perspective Core3d camera, sampleable depth, RGBA16F, 4× MSAA, subgroups, 64-bit atomics, adequate storage and ready pipelines. Missing capability, pending uploads or insufficient budget can return the view to ordinary drawing. For Matrix17, allow compatible direct paths where policy permits. For mixed inputs, require complete camera admission or an explicit unsupported result before claiming success. Check High compaction and Standard status separately. Per-point height effects currently have Ultra evidence only.
+
+**Verification correction.** A shared Cargo target reused the 3I timing executable for the final debug checks. That copy deliberately omitted reversed registry order. Rebuilt the workspace binary after refreshing the timestamp on `mixed.rs`, checked its SHA-256 changed from `67056417…` to `D461446E…` and confirmed no timing markers remained. Use distinct target directories for future source copies.
+
+- `cargo test --locked -p bevy_voxel_anim --lib --features static-cloud,bevy/statically-linked-dxc` passed 317 tests, 156 ignored by default. All 13 focused input, registry, binding, index and admission tests passed separately.
+- Repeated the ten 3I device checks per backend and 14 supervised jobs across both APIs using the 3G commands. Mixed layouts with reversed registration, point effects, frozen glow, both arms, page switching and recovery passed. All 12 arm hashes matched and all guards recovered. Logs under `target/typed-point-and-pose/9ce9dd2/4a/`. Retain the 3I selector timing comparison separately. No fresh release exports or interactive checks in 4A.
+
+### 4B — Extend the billboard path
+
+- [ ] Review moving the private layout contract above the strategy modules. Reuse the existing IDs and typed leases. Keep shader and binding specialisation local to each strategy.
+- [ ] Start with a static Low draw using the existing shared index buffer, instance table and point page. Omit pose resources and skin jobs. Compare against the independent mesh at the fixed camera, then move the camera and test an animated neighbour.
+- [ ] Reuse the static draw alongside compute-skinned Medium draws. For High, compare reading static centres directly from source pages with caching them once per allocation. Preserve shared depth and owner ordering across compatible runs. Verify the same input on each supported path and explain remaining format-specific wiring at Checkpoint D.
+
+### 4C — Verify admission and fallback
+
 - [ ] Preserve Classic’s two footprints and depth bias. Standard and Enhanced use body coverage followed by contours. Verify High’s retention rule and the shared filter, selection ownership, moving fade windows, F12 and Photographrwr. Check High’s 16-bit point and owner fields independently of quad index width. Test a cloud too large for High without silently truncating it.
 - [ ] Admit each camera as a unit. Check device limits, pipeline readiness, sampleable depth, 4× MSAA, styles, supported material inputs and pending uploads. Require a complete compatible fallback or an explicit failure. Keep strict timings and exports honest about the selected path.
+
+### 4D — Compare workloads and memory
+
 - [ ] Compare single clouds, full and partial grids, overlapping fades, mixed layouts, high occlusion and simultaneous captures. Include [resolution-aware storage](archive/plan_00035_surface_storage.md#stage-6--resolution-aware-winner-budgets), compact winners, per-view scratch, shared pages and replacement peaks. Preserve [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) through recovery. Keep stress tiers separate from gameplay decisions.
+
+### 4E — Qualify transparency
 
 **Capability boundary.** [Unified transparency](archive/plan_00037_unified_transparency.md) is required to promise correct intersections with participating transparent meshes. It does not block Stage 3, opaque compute, cloud-only fades or evaluating extraction. A reusable pipeline can expose these independently. Keep the renderer’s internal winner stride and mesh capture strategy out of the host’s point and pose types.
 
