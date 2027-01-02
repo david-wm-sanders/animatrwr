@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint D approved · 5C.1–5C.8 complete · 5C exit review approved · 5D and 5E complete · 5F next
+**Status** — Checkpoint D approved · 5C.1–5C.8 complete · 5C exit review approved · 5D–5F complete · 5G next
 
-**Handover** — [5E](#5e--migrate-and-rename-the-rwr-integration) retained the RWR API and renamed the package. Begin [5F](#5f--verify-isolation-and-parity) with the OIT dependency audit. The three 5D translucent frames still differ by at most one RGB level across backends. For historical commands use the package name at the cited revision.
+**Handover** — [5F](#5f--verify-isolation-and-parity) verified the extracted renderer at `638c48f`. Keep OIT as a required dependency. Begin [5G](#5g--document-and-review) with the renderer guide and consumer API review. Checkpoint E is open. Preserve the three 5D one-level RGB differences and the 5F stress observations. Use historical package names at the cited revisions.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -47,8 +47,8 @@ Can the same animated character run on a device with vertex storage, take advant
 | 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Complete |
 | 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Complete |
 | 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Complete |
-| 5F | [Verify isolation and parity](#5f--verify-isolation-and-parity) | Next |
-| 5G | [Document and review](#5g--document-and-review) | Pending |
+| 5F | [Verify isolation and parity](#5f--verify-isolation-and-parity) | Complete |
+| 5G | [Document and review](#5g--document-and-review) | Next |
 
 Pause at each checkpoint. The original Stage 1 and 2 decisions and dated trials below document their respective revisions. Use this baseline for new work.
 
@@ -1665,11 +1665,42 @@ All passed. Libraries and integration tests passed 348 with 165 ignored. All fiv
 
 ### 5F — Verify isolation and parity
 
-- [ ] Check the 5B composition matrix in isolated builds with and without the proposed OIT feature. Inspect normal dependencies and verify diagnostics for unsupported combinations. Record any remaining dependency before claiming optionality.
+- [x] Check the 5B composition matrix in isolated builds with and without the proposed OIT feature. Inspect normal dependencies and verify diagnostics for unsupported combinations. Record any remaining dependency before claiming optionality.
+- [x] Check `cargo tree` including normal, build and development dependencies. Test minimal and default features and the combined workspace. Exclude RWR loading, animation clocks, viewer settings and CLI packages from the renderer.
+- [x] Repeat the [4C admission checks](#4c--verify-admission-and-fallback), [4D workload comparisons](#4d--compare-workloads-and-memory) and [4E transparency controls](#4e--qualify-transparency) on Vulkan and DX12. Compare approved hashes first. Include all four profiles, mixed layouts, fallback recovery, F12 and Photographrwr.
+- [x] Compare performance and memory against matched pre-extraction builds, including shared allocations, per-view scratch, pose uploads and replacement peaks. Record regressions and unsupported cases separately. Keep Auto unchanged.
 
-- [ ] Check `cargo tree` including normal, build and development dependencies. Test minimal and default features and the combined workspace. Exclude RWR loading, animation clocks, viewer settings and CLI packages from the renderer.
-- [ ] Repeat the [4C admission checks](#4c--verify-admission-and-fallback), [4D workload comparisons](#4d--compare-workloads-and-memory) and [4E transparency controls](#4e--qualify-transparency) on Vulkan and DX12. Compare approved hashes first. Include all four profiles, mixed layouts, fallback recovery, F12 and Photographrwr.
-- [ ] Compare performance and memory against matched pre-extraction builds, including shared allocations, per-view scratch, pose uploads and replacement peaks. Record regressions and unsupported cases separately. Keep Auto unchanged.
+#### 5F results · `638c48f`
+
+**Isolation.** Ran `cargo tree --locked -p bevy_animated_pointclouds -e normal,build,dev` with default, `--no-default-features` and `--all-features`. All three exclude RWR loading, playback, viewer settings and the CLI. `gpu_benchmark` is development-only. Default and minimal `cargo test --locked -p bevy_animated_pointclouds` each passed 13 unit and three integration tests with none ignored. `cargo test --locked --workspace --lib` passed 604 with 195 ignored. `cargo check --locked --workspace --all-features --all-targets` passed.
+
+**Keep OIT required.** In a standalone copy of the unchanged library, declare `bevy_msaa_oit` optional and enable `oit = ["dep:bevy_msaa_oit"]` by default. `cargo check --offline --lib` passed. With `--no-default-features` the dependency disappeared from the tree and compilation failed at [the provider import](../../crates/bevy_animated_pointclouds/src/render/raster/fades.rs#L26) with E0433. This blocks all four [5B cases](#5b--design-the-public-interface) before camera admission. No feature-off runtime or diagnostic is available. Ordinary views and solo fades can omit the scene plugin. Overlap still needs the shared resolver even without glass. Revisit a dependency switch only with explicit unsupported-view handling and a tested provider boundary.
+
+**Reproduction.** Used the RTX 5070 Ti, driver 617.42 and 274 vanilla models. Built the release viewer and host tests with `static-dxc` and the adapter release tests with `bevy/statically-linked-dxc`, both with and without `static-cloud` for the adapter. The static adapter suite passed 314 with 162 ignored by default. Replayed the named [4C](#4c--verify-admission-and-fallback), [4D](#4d--compare-workloads-and-memory) and [4E](#4e--qualify-transparency) fixtures separately under `tools/gpu-benchmark/supervise.py` on both APIs, serially with a 3,072 MiB peak, 512 MiB resize, 2,048 MiB reserve and 240 s deadline. Local logs under `target/typed-point-and-pose/638c48f/5f/`.
+
+- All 112 final offscreen processes passed and recovered. Two earlier Vulkan fallback setups failed and recovered. The first lacked the width and the second used SDR. Use `RWR_VIEW_WIDTH=320`, `RWR_VIEW_HDR=1` and `RWR_STRATEGY_DISABLE=all` for the disabled-device test. It reported device rejection and matched Low. The live OIT controls report completed frames without benchmark timing boundaries.
+- All 60 decoded PNG and 28 raw RGBA hashes matched `1cfb64e` on their respective APIs. Coverage includes Classic Low and Medium, High and Ultra Standard and glow F12, Photographrwr shots, catalogues and sequences, plus seven moving selection/fade frames per API and advanced profile. Admission, owner limits, missing pages, visibility, recovery, split dispatch and frozen appearance passed.
+- All 48 intersection rows matched `27838f3` across High, Ultra and both APIs. Three layouts reproduced the homogeneous control, with glass between winners at 31,268 and 35,134 samples. The nine-cloud stack replayed 25,619 samples with glass between clouds at 4,260. Unsupported meshes, overflow and restoration passed. Retain the existing 4E material limits and the [5D](#5d--prove-standalone-consumers) one-level cross-API differences.
+
+**Storage and paired views.** Compared with `988e984`. All 46 capacity records matched, including the Ultra resize charge of 9.66 MiB settling at 7.06 MiB then 2.13 MiB. Centre and private capacities matched in all 30 paired-view observations. Adding a second camera kept the 63,536-byte centre buffer and doubled Ultra private scratch from 10.41 to 20.83 MiB. High still falls back for its second view. Total paired allocations differed by at most 1,488 bytes. [Pose staging](../../crates/bevy_rwr_anim/src/poses/staging.rs) changed field access to methods. Slot reuse, unchanged rows, late edits and buffer replacement passed. These checks cover upload behaviour without measuring transfer bandwidth.
+
+| 1080p median with 0 / 2 / 9 fades (ms) | Vulkan | DX12 |
+| --- | --- | --- |
+| High | 4.05 / 3.89 / 4.14 | 4.66 / 4.41 / 4.87 |
+| Ultra | 3.30 / 4.05 / 5.53 | 3.88 / 4.54 / 7.14 |
+
+One 121-frame series each. DX12 Ultra nine-fade stress rose from 6.91 to 7.14 ms and peak allocation rose by 2.50 MiB. High Vulkan two-fade median rose from 3.71 to 3.89 ms, with entry at 5.53 ms versus the previous 40.45 ms outlier. These historical comparisons need paired repeats before attribution. Across the four selection/fade controls, the largest peak increase was 64 KiB.
+
+**Matched production grids.** Used `scripts/Compare-LabBench.ps1 -Supervised -Pairs 2 -Preset quick -PeakMiB 3072 -ResizeMiB 512`, full and partial grids, `compact-indirect` and `compute-raster` on each backend. Compared the retained 4C release `EB01628E93F6` with `0719AC3A488F` (SHA-256 prefixes) at 800 × 600, 4× MSAA, running. Each cell is the median paired change / largest absolute same-build change in ms. Positive values mean slower after extraction.
+
+| Grid | Vulkan playing | Vulkan paused | DX12 playing | DX12 paused |
+| --- | ---: | ---: | ---: | ---: |
+| High full | +0.011 / 0.063 | −0.042 / 0.136 | −0.133 / 0.232 | −0.058 / 0.207 |
+| High partial | +0.343 / 0.277 | +0.407 / 0.289 | +0.106 / 0.168 | +0.033 / 0.197 |
+| Ultra full | +0.035 / 0.073 | +0.103 / 0.150 | +0.028 / 0.186 | +0.077 / 0.482 |
+| Ultra partial | +0.098 / 0.366 | +0.076 / 0.270 | −0.064 / 0.205 | −0.140 / 0.085 |
+
+The initial High partial Vulkan slowdown did not reproduce above noise with `-Pairs 4`. Playing measured +0.055 / 0.204 ms and paused +0.076 / 0.221 ms. Treat the DX12 Ultra partial paused improvement as exploratory too. All 80 processes reported 577,013 cached points and 4,812,712 bytes including one 196,608-byte shared index buffer. Keep Auto and the private split unchanged pending Checkpoint E. No interactive or windowed performance claim.
 
 ### 5G — Document and review
 
