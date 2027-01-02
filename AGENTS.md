@@ -7,7 +7,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 | Area | Where to resume |
 | --- | --- |
 | Conditional · Voxel visibility | [00034 · Stage 3H](.agent/plans/plan_00034_voxel_visibility_optimisation.md#3h--compare-tile-local-sample-planes) · Revisit sample storage only if profiling warrants it. |
-| Next · Reusable renderer | [00027 · Stage 5A](.agent/plans/plan_00027_point_cloud_render_strategies.md#5a--audit-renderer-coupling) · Audit RWR dependencies before extracting `bevy_animated_pointclouds`. |
+| Next · Reusable renderer | [00027 · Stage 5B](.agent/plans/plan_00027_point_cloud_render_strategies.md#5b--design-the-public-interface) · Design the minimal typed API for `bevy_animated_pointclouds` using the 5A audit. |
 
 Follow the user's current request. Check the handover and review log against the working tree.
 
