@@ -1,0 +1,395 @@
+diff --git a/experiments/extended-rigs-20/examples/common/horse.rs b/experiments/extended-rigs-20/examples/common/horse.rs
+--- a/experiments/extended-rigs-20/examples/common/horse.rs
++++ b/experiments/extended-rigs-20/examples/common/horse.rs
+@@ -140,7 +140,7 @@
+         }
+     }
+     pub fn standing(&self) -> Sample {
+-        self.pose(None, 0.)
++        self.pose(None, 0., 0., false)
+     }
+     pub fn drawing(&self, s: &Sample, guides: bool) -> Drawing {
+         let mut d = Drawing::default();
+@@ -234,12 +234,20 @@
+         self.points.iter().position(|p| p.0 == name).unwrap()
+     }
+     pub fn walk(&self, t: f32) -> Sample {
+-        self.pose(Some(t.rem_euclid(1.)), 0.)
++        self.detailed_walk(t, 0., true)
++    }
++    pub fn detailed_walk(&self, t: f32, cue_age: f32, lag: bool) -> Sample {
++        self.pose(Some(t.rem_euclid(1.)), 0., cue_age, lag)
+     }
+     pub fn idle(&self, t: f32) -> Sample {
+-        self.pose(None, (std::f32::consts::TAU * t.rem_euclid(1.)).sin())
+-    }
+-    fn pose(&self, phase: Option<f32>, breath: f32) -> Sample {
++        self.pose(
++            None,
++            (std::f32::consts::TAU * t.rem_euclid(1.)).sin(),
++            0.,
++            false,
++        )
++    }
++    fn pose(&self, phase: Option<f32>, breath: f32, cue_age: f32, lag: bool) -> Sample {
+         use std::f32::consts::TAU;
+         let mut slides = [Vec3::ZERO; 32];
+         let mut rotations = [Quat::IDENTITY; 32];
+@@ -263,10 +271,31 @@
+             ] {
+                 rotations[self.index(name)] = Quat::from_rotation_x(a);
+             }
++            // Cue time in seconds is independent of the walk loop. Each ear
++            // turns out and back with zero velocity at both endpoints.
++            for (ear, start, duration, side, strength) in [
++                ("left_ear", 0., 0.27, 1., 1.),
++                ("right_ear", 0.11, 0.32, -1., 0.56),
++            ] {
++                let u = (cue_age - start) / duration;
++                if (0.0..1.0).contains(&u) && u > 0. {
++                    let flick = strength * (0.5 * TAU * u).sin().powi(2);
++                    rotations[self.index(ear)] = Quat::from_rotation_z(-side * 0.32 * flick)
++                        * Quat::from_rotation_x(-0.55 * flick);
++                }
++            }
+             for i in 0..4 {
++                let j = i as f32;
++                // Existing wave as control. Soften the dock, delay distal
++                // joints and keep the twice-per-stride vertical response.
++                let (bend, delay, lift_delay) = if lag {
++                    (0.05 + 0.022 * j, 0.18 + 0.73 * j, 0.24 + 0.79 * j)
++                } else {
++                    (0.08, 0.48 * j, 0.55 * j)
++                };
+                 rotations[self.index(&format!("tail{i}"))] =
+-                    Quat::from_rotation_z(0.08 * (wave - i as f32 * 0.48).sin())
+-                        * Quat::from_rotation_x(0.045 * (2. * wave - i as f32 * 0.55).cos());
++                    Quat::from_rotation_z(bend * (wave - delay).sin())
++                        * Quat::from_rotation_x(0.045 * (2. * wave - lift_delay).cos());
+             }
+         }
+         // Advance the landing hip, dropping the unsupported side in swing.
+@@ -679,3 +708,64 @@
+         assert!(toe_error < 0.0001 && min_y >= -0.0001 && (0.38..0.41).contains(&drop));
+     }
+ }
++
++#[test]
++fn secondary_motion() {
++    use super::study::Detail;
++    let h = Horse::new();
++    assert_eq!(h.points.len(), 29);
++    let mut peaks = [0f32; 3];
++    let mut ranges = [(f32::MAX, f32::MIN); 2];
++    for k in 0..=960 {
++        let t = k as f32 / 960.;
++        let a = Detail::Base.pose(&h, t);
++        let default_walk = h.walk(t);
++        let b = Detail::Ears.pose(&h, t);
++        let c = Detail::Lag.pose(&h, t);
++        let tip = |s: &Sample, name| h.rig.anchor(s, name).unwrap().w_axis;
++        for (i, (name, _, _)) in h.points.iter().enumerate() {
++            if name.ends_with("_ear") {
++                assert_eq!(default_walk.model[i], a.model[i]);
++            } else {
++                assert_eq!(default_walk.model[i], c.model[i]);
++                assert_eq!(a.model[i], b.model[i]);
++            }
++            if !name.starts_with("tail") {
++                assert_eq!(b.model[i], c.model[i]);
++            }
++        }
++        for (i, name) in ["left_tip", "right_tip", "tail_tip"]
++            .into_iter()
++            .enumerate()
++        {
++            peaks[i] = peaks[i].max(tip(&a, name).distance(tip(&c, name)));
++        }
++        for (r, s) in ranges.iter_mut().zip([&a, &c]) {
++            let p = tip(s, "tail_tip");
++            r.0 = r.0.min(p.x);
++            r.1 = r.1.max(p.x);
++        }
++        assert_eq!(tip(&a, "saddle"), tip(&c, "saddle"));
++        if !(0.24..0.67).contains(&(1.2 * t)) {
++            assert_eq!(a.model, b.model);
++        }
++    }
++    println!("Detail peaks {peaks:?}, lateral ranges {ranges:?}");
++    assert!(peaks.iter().all(|&v| v > 1.));
++    assert_eq!(
++        Detail::Lag.pose(&h, 0.).model,
++        Detail::Lag.pose(&h, 1.).model
++    );
++    assert_eq!(
++        h.detailed_walk(-0.75, 0.14, true).model,
++        h.detailed_walk(0.25, 0.14, true).model
++    );
++    let step = 1. / 2048.;
++    let tail = |t| {
++        h.rig
++            .anchor(&Detail::Lag.pose(&h, t), "tail_tip")
++            .unwrap()
++            .w_axis
++    };
++    assert!((tail(step) - 2. * tail(0.) + tail(-step)).length() < 0.001);
++}
+diff --git a/experiments/extended-rigs-20/examples/common/study.rs b/experiments/extended-rigs-20/examples/common/study.rs
+--- a/experiments/extended-rigs-20/examples/common/study.rs
++++ b/experiments/extended-rigs-20/examples/common/study.rs
+@@ -105,3 +105,21 @@
+         trace(&Horse::variant(case), &mut std::io::sink()).unwrap();
+     }
+ }
++
++#[derive(Clone, Copy, Debug)]
++pub enum Detail {
++    Base,
++    Ears,
++    Lag,
++}
++
++impl Detail {
++    pub fn pose(self, h: &Horse, phase: f32) -> extended_rigs::Sample {
++        match self {
++            Self::Base => h.detailed_walk(phase, 0., false),
++            // A single cue 0.24 s into this review, independent of wrapped gait time.
++            Self::Ears => h.detailed_walk(phase, phase * 1.2 - 0.24, false),
++            Self::Lag => h.detailed_walk(phase, phase * 1.2 - 0.24, true),
++        }
++    }
++}
+diff --git a/experiments/extended-rigs-20/examples/standing.rs b/experiments/extended-rigs-20/examples/standing.rs
+--- a/experiments/extended-rigs-20/examples/standing.rs
++++ b/experiments/extended-rigs-20/examples/standing.rs
+@@ -282,9 +282,10 @@
+     let mode = std::env::args().nth(3);
+     let regions = mode.as_deref() == Some("regions");
+     let combined = mode.as_deref() == Some("combined");
++    let details = mode.as_deref() == Some("details");
+     let load = mode.as_deref() == Some("load");
+     let shoulder = load || mode.as_deref() == Some("shoulder");
+-    let pelvis = shoulder || mode.as_deref() == Some("pelvis");
++    let pelvis = details || shoulder || mode.as_deref() == Some("pelvis");
+     let study = pelvis || combined || mode.as_deref() == Some("study");
+     let cloud = geometry_for(horse, regions)?;
+     let handle = world.resource_mut::<Assets<_>>().add(cloud);
+@@ -337,7 +338,9 @@
+     } else {
+         None
+     };
+-    let cases: &[study::Study] = if load {
++    let cases: &[study::Study] = if details {
++        &[study::Study::Glide]
++    } else if load {
+         &[study::Study::Glide, study::Study::Load]
+     } else if shoulder {
+         &[study::Study::Pelvis, study::Study::Glide]
+@@ -359,87 +362,104 @@
+             if (pelvis && ink) || (!study && ink != regions) {
+                 continue;
+             }
+-            let regions = ink;
+-            let output = if study {
+-                output
+-                    .join(format!("{case:?}"))
+-                    .join(if ink { "regions" } else { "clean" })
++            use study::Detail;
++            let variants: &[Detail] = if details {
++                &[Detail::Base, Detail::Ears, Detail::Lag]
+             } else {
+-                output.to_owned()
++                &[Detail::Base]
+             };
+-            std::fs::create_dir_all(&output)?;
+-            let cloud = geometry_for(&horse, ink)?;
+-            let handle = app.world_mut().resource_mut::<Assets<_>>().add(cloud);
+-            app.world_mut()
+-                .entity_mut(actor)
+-                .insert((PointCloud3d(handle), horse.standing().skin));
+-            let views = if shoulder {
+-                [
+-                    ("horse", Vec3::X),
+-                    ("front", Vec3::Z),
+-                    ("angle", Vec3::new(1., 0.23, 0.8)),
+-                ]
+-            } else if pelvis {
+-                [("horse", Vec3::X), ("rear", -Vec3::Z), ("top", Vec3::Y)]
+-            } else {
+-                [
+-                    ("horse", Vec3::X),
+-                    ("angle", Vec3::new(1., 0.23, 0.8)),
+-                    ("idle", Vec3::new(1., 0.15, 0.42)),
+-                ]
+-            };
+-            for (prefix, dir) in views {
+-                let (target, distance, up) = if prefix == "top" {
+-                    (Vec3::Y * 35., 235., Vec3::X)
++            for &detail in variants {
++                let regions = ink;
++                let output = if study {
++                    output
++                        .join(if details {
++                            format!("{detail:?}")
++                        } else {
++                            format!("{case:?}")
++                        })
++                        .join(if ink { "regions" } else { "clean" })
+                 } else {
+-                    (centre, 350., Vec3::Y)
++                    output.to_owned()
+                 };
+-                app.world_mut().entity_mut(camera).insert(
+-                    Transform::from_translation(target + dir.normalize() * distance)
+-                        .looking_at(target, up),
+-                );
+-                for i in 0..48 {
+-                    if study {
+-                        if prefix == "idle"
+-                            || ((regions || (!shoulder && prefix == "angle"))
+-                                && !matches!(i, 10 | 34 | 39 | 42))
++                std::fs::create_dir_all(&output)?;
++                let cloud = geometry_for(&horse, ink)?;
++                let handle = app.world_mut().resource_mut::<Assets<_>>().add(cloud);
++                app.world_mut()
++                    .entity_mut(actor)
++                    .insert((PointCloud3d(handle), horse.standing().skin));
++                let views = if details {
++                    [("horse", Vec3::X), ("front", Vec3::Z), ("rear", -Vec3::Z)]
++                } else if shoulder {
++                    [
++                        ("horse", Vec3::X),
++                        ("front", Vec3::Z),
++                        ("angle", Vec3::new(1., 0.23, 0.8)),
++                    ]
++                } else if pelvis {
++                    [("horse", Vec3::X), ("rear", -Vec3::Z), ("top", Vec3::Y)]
++                } else {
++                    [
++                        ("horse", Vec3::X),
++                        ("angle", Vec3::new(1., 0.23, 0.8)),
++                        ("idle", Vec3::new(1., 0.15, 0.42)),
++                    ]
++                };
++                for (prefix, dir) in views {
++                    let (target, distance, up) = if prefix == "top" {
++                        (Vec3::Y * 35., 235., Vec3::X)
++                    } else {
++                        (centre, 350., Vec3::Y)
++                    };
++                    app.world_mut().entity_mut(camera).insert(
++                        Transform::from_translation(target + dir.normalize() * distance)
++                            .looking_at(target, up),
++                    );
++                    for i in 0..48 {
++                        if study {
++                            if prefix == "idle"
++                                || ((regions || (!shoulder && prefix == "angle"))
++                                    && !matches!(i, 10 | 34 | 39 | 42))
++                            {
++                                continue;
++                            }
++                        } else if regions
++                            && (prefix == "idle"
++                                || !matches!(i, 0 | 6 | 12 | 18 | 24 | 30 | 36 | 42))
+                         {
+                             continue;
+                         }
+-                    } else if regions
+-                        && (prefix == "idle" || !matches!(i, 0 | 6 | 12 | 18 | 24 | 30 | 36 | 42))
+-                    {
+-                        continue;
++                        let t = i as f32 / 48.;
++                        let pose = if prefix == "idle" {
++                            horse.idle(t)
++                        } else if study {
++                            detail.pose(&horse, t)
++                        } else {
++                            horse.walk(t)
++                        };
++                        app.world_mut().entity_mut(actor).insert(pose.skin);
++                        let start = Instant::now();
++                        loop {
++                            app.update();
++                            let raster = app.world().resource::<VoxelRenderStatus>().raster(camera);
++                            if raster.is_some_and(|r| {
++                                r.matches_request() && r.expected == 1 && r.partial == 0
++                            }) {
++                                break;
++                            }
++                            assert!(
++                                start.elapsed() < Duration::from_secs(20),
++                                "Ultra unavailable {raster:?}"
++                            );
++                        }
++                        let data = capture(app, &image);
++                        assert!(
++                            app.world()
++                                .resource::<VoxelRenderStatus>()
++                                .raster(camera)
++                                .is_some_and(|r| r.matches_request() && r.expected == 1)
++                        );
++                        std::fs::write(output.join(format!("{prefix}-{i:02}.rgba")), data)?;
+                     }
+-                    let t = i as f32 / 48.;
+-                    let pose = if prefix == "idle" {
+-                        horse.idle(t)
+-                    } else {
+-                        horse.walk(t)
+-                    };
+-                    app.world_mut().entity_mut(actor).insert(pose.skin);
+-                    let start = Instant::now();
+-                    loop {
+-                        app.update();
+-                        let raster = app.world().resource::<VoxelRenderStatus>().raster(camera);
+-                        if raster.is_some_and(|r| {
+-                            r.matches_request() && r.expected == 1 && r.partial == 0
+-                        }) {
+-                            break;
+-                        }
+-                        assert!(
+-                            start.elapsed() < Duration::from_secs(20),
+-                            "Ultra unavailable {raster:?}"
+-                        );
+-                    }
+-                    let data = capture(app, &image);
+-                    assert!(
+-                        app.world()
+-                            .resource::<VoxelRenderStatus>()
+-                            .raster(camera)
+-                            .is_some_and(|r| r.matches_request() && r.expected == 1)
+-                    );
+-                    std::fs::write(output.join(format!("{prefix}-{i:02}.rgba")), data)?;
+                 }
+             }
+         }
+diff --git a/experiments/extended-rigs-20/Details.py b/experiments/extended-rigs-20/Details.py
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/Details.py
+@@ -0,0 +1,25 @@
++from pathlib import Path
++import subprocess
++import sys
++
++root = Path(sys.argv[1])
++inputs, filters = [], []
++for i, (case, label) in enumerate([('Base', '3C'), ('Ears', '+ Ears'), ('Lag', '+ Tail lag')]):
++    for view in ['horse', 'front', 'rear']:
++        inputs.extend(['-pixel_format', 'rgba', '-video_size', '1600x840', '-framerate', '40',
++                       '-f', 'image2', '-vcodec', 'rawvideo', '-i',
++                       str(root/case/'clean'/f'{view}-%02d.rgba')])
++    filters.extend([
++        f'[{3*i}:v]hflip,split[a{i}][b{i}]',
++        f'[a{i}]crop=1200:840,scale=480:336:flags=lanczos[body{i}]',
++        f'[b{i}]crop=336:336:936:0[head{i}]',
++        f'[{3*i+1}:v]crop=260:336:670:0[front{i}]',
++        f'[{3*i+2}:v]crop=600:840,scale=240:336:flags=lanczos[rear{i}]',
++        f"[body{i}][head{i}][front{i}][rear{i}]hstack=inputs=4,drawtext=fontfile='C\\:/Windows/Fonts/segoeuib.ttf':"
++        f"text={label}:x=12:y=8:fontsize=18:fontcolor=white[row{i}]",
++    ])
++filters.append('[row0][row1][row2]vstack=inputs=3')
++subprocess.run(['ffmpeg', '-v', 'error', '-y', *inputs, '-filter_complex', ';'.join(filters),
++                '-c:v', 'libwebp_anim', '-lossless', '1', '-loop', '0', str(root/'review.webp')],
++               check=True)
++assert (root/'review.webp').read_bytes().count(b'ANMF') == 48

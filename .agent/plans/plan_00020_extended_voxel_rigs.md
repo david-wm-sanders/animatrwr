@@ -1,8 +1,8 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Checkpoint B approved · Pre-3B approved · 3B approved · 3C approved · 3D closed · 3C retained
+**Status** — Stage 3 complete · Stage 4 next
 
-**Handover** — Start [3E secondary motion](#3b3e--refine-the-walk-in-order) with the approved shoulder glide walk. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
+**Handover** — Bring the vanilla pink cowboy and horse into [one Ultra view](#stage-4--horse-and-cowboy-in-one-view). Use the 3C gait with revised tail lag, flat planted hooves and optional ear cues. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
 
 ## Progress
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
 | 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Walk reviewed |
-| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | B approved · Pre-3B approved · 3B approved · 3C approved · 3D closed · 3C retained · 3E pending |
+| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | Complete · B approved · 3C gait with 3E tail lag |
 | 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | Pending |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
 | 6 | [Gait synchronisation and lasso](#stage-6--gait-synchronisation-and-lasso) | Pending |
@@ -279,7 +279,17 @@ A squared sine over stance rotates the lower foot up to 0.12 rad around the plan
 
 **3D decision** — Keep 3C for now. At peak load (indices 15 and 27) the shared binding tilts the whole hoof about 6.9° and lifts the front of the sole. The subtle joint movement is less convincing than a flat planted hoof. Revisit independent hoof orientation if the binding budget changes. Four additional hoof joints would take this rig from 29 to 33.
 
-- [ ] **3E · Secondary motion.** Try ear flicks, then tail lag, then optional mane motion. Keep phase sampling deterministic. Check the 29-of-32 joint budget before adding bindings.
+- [x] **3E · Secondary motion.** Try ear flicks, then tail lag, then optional mane motion. Keep phase sampling deterministic. Check the 29-of-32 joint budget before adding bindings.
+
+**3E comparison** — At `f2d51f4` apply the [secondary motion patch](ref/plan_00020_stage3e.patch) after 3D. Repeat the Stage 3 build and supervised 3A capture with a fresh directory, `--case horse-details` and `ultra details`. Encode with `python -B experiments/extended-rigs-20/Details.py $d`. Local `target/extended-rigs/f2d51f4/3e/review.webp` shows the 3C walk, then ear flicks, then both ear flicks and revised tail lag. All three use 29 joints.
+
+- The review cues one flick at 0.24 s. The second ear follows 0.11 s later with 56% amplitude. Peak tip displacements were 3.83 and 2.16 units. The cue uses elapsed seconds independently of wrapped gait time. Only the demonstration repeats it every 1.2 s.
+- The control already has a travelling tail wave. The trial softens the base, delays the outer joints and reduces lateral tip travel from 17.23 to 13.26 units. Peak displacement relative to the control was 4.45 units.
+- Defer optional independent mane movement. The three existing sections already follow chest, neck and crest. Driving each separately would consume all three spare bindings.
+
+Across 961 phases, the ear cue changed only ear transforms and tail revision changed only tail transforms. Saddle and feet remained identical. Loop and direct sampling checks passed. All 96 front and side controls matched 3C byte for byte. There was no 3C rear capture. The older 3B rear view predates shoulder glide and differed in rows 421–703. Vulkan exited 0 and recovered. All 13 tests passed, none skipped. Formatting and strict Clippy passed.
+
+**3E approved** — The default walk uses revised tail lag. Ear flicks require an explicit cue. Keep the mane as authored. The comparison retains the original 3C control. Next compare the unmounted cowboy beside the horse.
 
 **Checkpoint B approved** — Keep the first Ultra horse and revised walk as the baseline for the paired scene. Follow up on hind-leg placement and gait in 3A–3E. Recheck planted feet and saddle travel after each change. Rider clearance remains a Stage 5 check. Keep trot and gallop for Stage 6.
 
