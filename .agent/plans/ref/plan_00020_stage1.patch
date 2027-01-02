@@ -1,0 +1,384 @@
+diff --git a/experiments/extended-rigs-20/Cargo.toml b/experiments/extended-rigs-20/Cargo.toml
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/Cargo.toml
+@@ -0,0 +1,22 @@
++[package]
++name = "extended_rigs"
++version = "0.1.0"
++edition = "2024"
++publish = false
++
++[workspace]
++
++[dependencies]
++bevy = { version = "0.20.1", default-features = false }
++bevy_animated_pointclouds = { path = "../../crates/bevy_animated_pointclouds" }
++thiserror = "2"
++
++[dev-dependencies]
++bevy_rwr_anim = { path = "../../crates/bevy_rwr_anim" }
++bevy_rwr_assets = { path = "../../crates/bevy_rwr_assets" }
++
++[profile.dev]
++opt-level = 1
++
++[profile.dev.package."*"]
++opt-level = 3
+diff --git a/experiments/extended-rigs-20/src/lib.rs b/experiments/extended-rigs-20/src/lib.rs
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/src/lib.rs
+@@ -0,0 +1,151 @@
++//! Plan 20 CPU fixture. The renderer consumes only the resulting skin row.
++use bevy::prelude::*;
++use bevy_animated_pointclouds::{CloudPose, PointFormat, VoxelPoint8};
++use std::collections::HashSet;
++
++#[derive(Debug, PartialEq, thiserror::Error)]
++pub enum RigError {
++    #[error("Expected 1 through 32 joints")]
++    Count,
++    #[error("Joint {0} must follow its parent, with only joint zero unparented")]
++    Parent(usize),
++    #[error("Missing or duplicate name {0}")]
++    Name(String),
++    #[error("Invalid rigid transform")]
++    Transform,
++    #[error("Unknown attachment joint")]
++    Attachment,
++    #[error("Point references an inactive joint")]
++    Binding,
++    #[error("Invalid sample or clip duration")]
++    Sample,
++}
++
++#[derive(Clone, Copy, Default)]
++pub struct Local {
++    pub offset: Vec3,
++    pub rotation: Quat,
++}
++impl Local {
++    fn matrix(self) -> Result<Mat4, RigError> {
++        if !self.offset.is_finite() || !self.rotation.is_normalized() {
++            return Err(RigError::Transform);
++        }
++        Ok(Mat4::from_rotation_translation(self.rotation, self.offset))
++    }
++}
++pub struct Joint {
++    pub name: String,
++    pub parent: Option<usize>,
++    pub rest: Local,
++}
++pub enum AnchorKind {
++    Marker,
++    Socket,
++}
++pub struct Anchor {
++    pub name: String,
++    pub kind: AnchorKind,
++    pub joint: usize,
++    pub local: Local,
++}
++pub struct Rig {
++    joints: Vec<Joint>,
++    anchors: Vec<Anchor>,
++    inverse: [Mat4; 32],
++}
++
++pub struct Sample {
++    pub model: [Mat4; 32],
++    pub skin: CloudPose<32>,
++}
++
++impl Rig {
++    pub fn new(joints: Vec<Joint>, anchors: Vec<Anchor>) -> Result<Self, RigError> {
++        if !(1..=32).contains(&joints.len()) {
++            return Err(RigError::Count);
++        }
++        let mut names = HashSet::new();
++        for name in joints
++            .iter()
++            .map(|j| &j.name)
++            .chain(anchors.iter().map(|a| &a.name))
++        {
++            if name.trim().is_empty() || !names.insert(name) {
++                return Err(RigError::Name(name.clone()));
++            }
++        }
++        for (i, j) in joints.iter().enumerate() {
++            if !matches!((i, j.parent), (0, None)) && !j.parent.is_some_and(|p| p < i) {
++                return Err(RigError::Parent(i));
++            }
++        }
++        for a in &anchors {
++            if a.joint >= joints.len() {
++                return Err(RigError::Attachment);
++            }
++            a.local.matrix()?;
++        }
++        let mut rig = Self {
++            joints,
++            anchors,
++            inverse: [Mat4::IDENTITY; 32],
++        };
++        rig.inverse = rig.compose(|_, j| j.rest)?.map(|m| m.inverse());
++        if !rig.inverse.iter().all(Mat4::is_finite) {
++            return Err(RigError::Transform);
++        }
++        Ok(rig)
++    }
++
++    fn compose(&self, local: impl Fn(usize, &Joint) -> Local) -> Result<[Mat4; 32], RigError> {
++        let mut model = [Mat4::IDENTITY; 32];
++        for (i, j) in self.joints.iter().enumerate() {
++            let parent = j.parent.map_or(Mat4::IDENTITY, |p| model[p]);
++            model[i] = parent * local(i, j).matrix()?;
++            if !model[i].is_finite() {
++                return Err(RigError::Transform);
++            }
++        }
++        Ok(model)
++    }
++
++    pub fn validate_points(&self, points: &[VoxelPoint8]) -> Result<(), RigError> {
++        if points
++            .iter()
++            .any(|p| p.metadata().2 as usize > self.joints.len())
++        {
++            return Err(RigError::Binding);
++        }
++        Ok(())
++    }
++
++    /// Caller owns time. Clips return absolute parent-relative transforms.
++    pub fn sample(
++        &self,
++        seconds: f32,
++        duration: f32,
++        clip: impl Fn(usize, &Joint, f32) -> Local,
++    ) -> Result<Sample, RigError> {
++        if !seconds.is_finite() || !duration.is_finite() || duration <= 0. {
++            return Err(RigError::Sample);
++        }
++        let phase = seconds.rem_euclid(duration) / duration;
++        let model = self.compose(|i, j| clip(i, j, phase))?;
++        let matrices = std::array::from_fn(|i| model[i] * self.inverse[i]);
++        let skin =
++            CloudPose::try_new(matrices, self.joints.len()).map_err(|_| RigError::Transform)?;
++        Ok(Sample { model, skin })
++    }
++
++    pub fn anchor(&self, pose: &Sample, name: &str) -> Result<Mat4, RigError> {
++        let a = self
++            .anchors
++            .iter()
++            .find(|a| a.name == name)
++            .ok_or(RigError::Attachment)?;
++        Ok(pose.model[a.joint] * a.local.matrix()?)
++    }
++}
++#[cfg(test)]
++mod tests;
+diff --git a/experiments/extended-rigs-20/src/tests.rs b/experiments/extended-rigs-20/src/tests.rs
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/src/tests.rs
+@@ -0,0 +1,196 @@
++use super::*;
++use bevy_animated_pointclouds::{
++    AnimatedPointCloudPlugin, CloudAppExt, LayoutError, PointCloud, Registry, Route, SkinnedVoxels,
++    pack_color,
++};
++use bevy_rwr_anim::{RwrLayout, VoxelAnimPlugin};
++
++fn joints(n: usize) -> Vec<Joint> {
++    (0..n)
++        .map(|i| Joint {
++            name: format!("j{i}"),
++            parent: i.checked_sub(1),
++            rest: Local {
++                offset: Vec3::Y,
++                ..default()
++            },
++        })
++        .collect()
++}
++fn anchor(name: &str, kind: AnchorKind, joint: usize) -> Anchor {
++    Anchor {
++        name: name.into(),
++        kind,
++        joint,
++        local: Local {
++            offset: Vec3::X,
++            ..default()
++        },
++    }
++}
++
++#[test]
++fn providers_share_one_renderer() {
++    for renderer_first in [true, false] {
++        let mut app = App::new();
++        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
++        if renderer_first {
++            app.add_plugins(AnimatedPointCloudPlugin);
++        }
++        app.add_plugins(VoxelAnimPlugin);
++        app.try_register_cloud_layout::<SkinnedVoxels<32>>()
++            .unwrap();
++        app.finish();
++        assert_eq!(app.get_added_plugins::<AnimatedPointCloudPlugin>().len(), 1);
++        let registry = app.world().resource::<Registry>();
++        for route in [Route::Raster, Route::Vertex, Route::Compute] {
++            assert!(registry.for_route::<RwrLayout>(route).is_ok());
++            let extended = registry.for_route::<SkinnedVoxels<32>>(route);
++            if route == Route::Raster {
++                assert!(extended.is_ok())
++            } else {
++                assert!(matches!(extended, Err(LayoutError::UnsupportedRoute)))
++            }
++        }
++    }
++}
++
++#[test]
++fn packed_boundaries_and_independent_joint_motions() {
++    for n in [17, 18, 31, 32] {
++        let rig = Rig::new(joints(n), vec![]).unwrap();
++        let bind = rig.sample(0., 1., |_, j, _| j.rest).unwrap();
++        assert_eq!(bind.skin.active(), n);
++        assert!(bind.skin.matrices().iter().all(|m| *m == Mat4::IDENTITY));
++        for i in [0, 16, 17, 30, 31] {
++            let p = VoxelPoint8::try_new([-256, 255, 0], i, [255; 4]).unwrap();
++            assert_eq!(
++                p.metadata(),
++                (Vec3::new(-256., 255., 0.), true, u32::from(i) + 1)
++            );
++            if usize::from(i) >= n {
++                assert_eq!(rig.validate_points(&[p]), Err(RigError::Binding));
++                continue;
++            }
++            rig.validate_points(&[p]).unwrap();
++            let cloud = PointCloud::<SkinnedVoxels<32>>::try_new(Box::new([p])).unwrap();
++            assert_eq!(cloud.required_matrices(), u32::from(i) + 1);
++            let delta = Vec3::X * (f32::from(i) + 1.);
++            let pose = rig
++                .sample(0., 1., |index, j, _| {
++                    let mut local = j.rest;
++                    if index == usize::from(i) {
++                        local.offset += delta
++                    }
++                    local
++                })
++                .unwrap();
++            for (k, m) in pose.skin.matrices()[..n].iter().enumerate() {
++                assert_eq!(
++                    m.transform_point3(Vec3::ZERO),
++                    if k < usize::from(i) {
++                        Vec3::ZERO
++                    } else {
++                        delta
++                    }
++                );
++            }
++        }
++    }
++    assert!(VoxelPoint8::try_new([0; 3], 32, [255; 4]).is_none());
++    for x in [-257, 256] {
++        assert!(VoxelPoint8::try_new([x; 3], 0, [255; 4]).is_none())
++    }
++}
++
++#[test]
++fn sockets_follow_rotated_parents_across_independent_samples() {
++    let rig = Rig::new(
++        joints(32),
++        vec![
++            anchor("seat", AnchorKind::Socket, 1),
++            anchor("hoof", AnchorKind::Marker, 31),
++        ],
++    )
++    .unwrap();
++    let turn = |i: usize, j: &Joint, t: f32| Local {
++        rotation: if i == 0 {
++            Quat::from_rotation_z(t * std::f32::consts::TAU)
++        } else {
++            Quat::IDENTITY
++        },
++        ..j.rest
++    };
++    let a = rig.sample(0.5, 2., turn).unwrap();
++    let b = rig.sample(0.5, 1., |_, j, _| j.rest).unwrap();
++    assert_eq!(
++        rig.anchor(&b, "seat").unwrap().transform_point3(Vec3::ZERO),
++        Vec3::new(1., 2., 0.)
++    );
++    let seat = rig.anchor(&a, "seat").unwrap().transform_point3(Vec3::ZERO);
++    assert!(seat.abs_diff_eq(Vec3::new(-1., 2., 0.), 1e-5));
++    assert!(
++        rig.anchor(&a, "hoof")
++            .unwrap()
++            .transform_point3(Vec3::ZERO)
++            .abs_diff_eq(Vec3::new(-31., 2., 0.), 1e-4)
++    );
++    assert_eq!(a.model, rig.sample(-1.5, 2., turn).unwrap().model);
++    assert!(rig.anchor(&a, "missing").is_err());
++    assert!(rig.sample(f32::NAN, 1., turn).is_err());
++    assert!(rig.sample(0., 0., turn).is_err());
++}
++
++#[test]
++fn invalid_hierarchy() {
++    for n in [0, 33] {
++        assert!(matches!(Rig::new(joints(n), vec![]), Err(RigError::Count)))
++    }
++    for parent in [None, Some(1), Some(2), Some(99)] {
++        let mut chain = joints(3);
++        chain[1].parent = parent;
++        assert!(matches!(Rig::new(chain, vec![]), Err(RigError::Parent(1))));
++    }
++    let mut bad = joints(3);
++    bad[2].name = "j0".into();
++    assert!(matches!(Rig::new(bad, vec![]), Err(RigError::Name(_))));
++    let mut bad = joints(3);
++    bad[0].rest.offset.x = f32::NAN;
++    assert!(matches!(Rig::new(bad, vec![]), Err(RigError::Transform)));
++    assert!(matches!(
++        Rig::new(joints(3), vec![anchor("x", AnchorKind::Socket, 3)]),
++        Err(RigError::Attachment)
++    ));
++}
++
++#[test]
++#[ignore = "requires COWBOY_XML"]
++fn vanilla_bytes() {
++    let xml = std::fs::read_to_string(std::env::var("COWBOY_XML").unwrap()).unwrap();
++    let model = bevy_rwr_assets::parse_voxel_model(&xml).unwrap();
++    assert_eq!(model.points.len(), 1923);
++    let mut records = Vec::new();
++    for v in model.points {
++        let coords = v.position.as_ivec3();
++        let rgba = pack_color(v.color.to_f32_array());
++        let p = VoxelPoint8::try_new(
++            coords.to_array().map(|x| i16::try_from(x).unwrap()),
++            u8::try_from(v.bone_index).unwrap(),
++            rgba.to_le_bytes(),
++        )
++        .unwrap();
++        let [x, y, z] = (coords + IVec3::splat(256)).as_uvec3().to_array();
++        assert_eq!(
++            p.position_and_bone,
++            x | (y << 9) | (z << 18) | (v.bone_index << 27)
++        );
++        assert_eq!(p.packed_color, rgba);
++        records.push(p);
++    }
++    assert_eq!(
++        PointCloud::<RwrLayout>::try_new(records.into_boxed_slice())
++            .unwrap()
++            .required_matrices(),
++        17
++    );
++}

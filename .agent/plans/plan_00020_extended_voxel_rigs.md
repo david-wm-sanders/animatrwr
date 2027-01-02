@@ -1,17 +1,17 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Direction approved · Stage 1 next · Prototype on Ultra
+**Status** — Direction approved · Stage 1 complete · Checkpoint A approved · Stage 2 next · Prototype on Ultra
 
-**The shot we want** — The pink cowboy gallops past the camera on an original voxel horse, swinging his invisible lasso. His hips follow the saddle, his shoulders turn and his hat stays on. Start with a moving skeleton so we can judge the gait before building the horse.
+**Handover** — Checkpoint A approved the [Stage 1 controls](#stage-1-results--0f8f54b) and prototype direction. Begin Stage 2 with a standing horse skeleton beside the pink cowboy at scale one. Review side, front and three-quarter views before posing the walk. Keep installed files read-only.
 
-**Handover** — At `be9454d`, [Plan 27](archive/plan_00027_point_cloud_render_strategies.md#5g--document-and-review) has delivered the renderer split. Start with the compatibility checks below. The first visual review is a side-on skeleton walk, followed by the voxel silhouette. No prototype horse, mounted clip or attachment system has been implemented yet. Keep installed files read-only.
+**Handover** — At `be9454d`, [Plan 27](archive/plan_00027_point_cloud_render_strategies.md#5g--document-and-review) has delivered the renderer split. Review the [Stage 1 results](#stage-1-results--0f8f54b) before starting Stage 2. The first visual review is a side-on skeleton walk, followed by the voxel silhouette. No prototype horse, mounted clip or attachment system has been implemented yet. Keep installed files read-only.
 
 ## Progress
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Next · Checkpoint A |
-| 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Pending |
+| 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
+| 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Next |
 | 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | Pending · Checkpoint B |
 | 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | Pending |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
@@ -55,11 +55,44 @@ flowchart LR
 
 ## Stage 1 — Compatibility and fixture boundaries
 
-- [ ] Establish controls with the [standalone robot](../../crates/bevy_animated_pointclouds/examples/animated_cloud.rs) and vanilla `soldier_cowboy_pink`. Check the [5D hashes](archive/plan_00027_point_cloud_render_strategies.md#5d--prove-standalone-consumers) first. Record revision, features, adapter, camera and commands. Confirm one renderer plugin per app and explicit failure on unsupported routes.
-- [ ] Define a parent-first hierarchy with named joints, local rest transforms, inverse binds, socket offsets and independently sampled clips. Reject cycles, missing parents, invalid transforms and duplicate names. Distinguish render joints from markers and sockets.
-- [ ] Test active counts 17, 18, 31 and 32. Exercise joints 0, 16, 17 and 31 where valid, both coordinate extremes and invalid bindings. Reject 33 joints and index 32 explicitly. Preserve vanilla point bytes and the existing missing-stick and prefix tests.
+- [x] Establish controls with the [standalone robot](../../crates/bevy_animated_pointclouds/examples/animated_cloud.rs) and vanilla `soldier_cowboy_pink`. Check the [5D hashes](archive/plan_00027_point_cloud_render_strategies.md#5d--prove-standalone-consumers) first. Record revision, features, adapter, camera and commands. Confirm one renderer plugin per app and explicit failure on unsupported routes.
+- [x] Define a parent-first hierarchy with named joints, local rest transforms, inverse binds, socket offsets and independently sampled clips. Reject cycles, missing parents, invalid transforms and duplicate names. Distinguish render joints from markers and sockets.
+- [x] Test active counts 17, 18, 31 and 32. Exercise joints 0, 16, 17 and 31 where valid, both coordinate extremes and invalid bindings. Reject 33 joints and index 32 explicitly. Preserve vanilla point bytes and the existing missing-stick and prefix tests.
 
-**Checkpoint A** — Agree on axes, scale, test host and the skeleton drawing approach. No loader or public crate changes required to begin.
+### Stage 1 results · `0f8f54b`
+
+**Controls.** On the local RTX 5070 Ti, checked saved 5D robot and 5F cowboy hashes before launching fresh supervised Vulkan and DX12 runs. All four processes completed both boundaries and recovered. All eight new images matched. These are retained static-DXC release executables, not fresh builds. Their SHA-256 prefixes are `2fdf47fa35e9` (robot) and `0719ac3a488f` (viewer). From 5F revision `638c48f` to this branch the crate source diff is documentation only. The robot and cowboy ran separately. Mixed GPU delivery remains Stage 4.
+
+| Ultra control | Camera and command arguments | SHA-256 on both APIs |
+| --- | --- | --- |
+| `animated_cloud` with `static-cloud,bevy/statically-linked-dxc` | `ultra <output>`, 320 × 256, eye (0, 0, 8), 90° vertical FOV, HDR, 4× MSAA | [5D raw RGBA](archive/plan_00027_point_cloud_render_strategies.md#5d--prove-standalone-consumers) down and restored `64cbf3b0a0e7…`, raised `169c68c88497…` |
+| `animatrwr` with `static-dxc` | `render shot soldier_cowboy_pink -t 0.2 -a running --size 320x240 --target 0,28,0 --distance 100 --graphics ultra --glow -o <shot.png>`, default angles | Decoded RGBA `8aa76fe74c7199392b03d2c916c36077311297bf3d043b15d86cc8f4da216180` |
+
+Use `tools/gpu-benchmark/supervise.py` with cases `animated_cloud` and `shot`, peak 3,072 MiB, resize 512 MiB, reserve 2,048 MiB and deadline 240 s. Local guards, images and `controls.py` live under `target/extended-rigs/0f8f54b/stage1/`. Use a fresh output directory for repeats.
+
+**CPU proof.** The isolated `experiments/extended-rigs-20` Rust package uses the renderer and Bevy directly. The adapter and RWR assets are test dependencies. Its fixture requires one root, unique names and earlier parents, so missing parents, cycles and forward references fail. A clip samples parent-relative translation and quaternion rotation from explicit seconds and period. Model-space transforms drive markers and sockets. Multiplying by inverse rest transforms produces a separate `CloudPose<32>`. A 32-joint chain with a socket and marker still uses only 32 matrices.
+
+- Five fixture tests passed including the installed cowboy. Checked both plugin orders with one renderer, both raster layouts, explicit rejection of vertex and compute billboard routes for 32, active limits 17/18/31/32, distinct joint translations, bind identity, negative-time wrapping, rotated socket and marker positions, and malformed inputs. The 1,923 vanilla packed records agreed with the adapter’s packing formula using the same colour conversion. No change to the loader.
+- Focused workspace tests passed 11 validation, six model, three registry and two adapter point-buffer tests. No ignored tests in the selected runs. Fixture formatting and strict Clippy passed. No horse art, gait, editor or game compatibility claim.
+
+**Replay.** The [fixture patch](ref/plan_00020_stage1.patch) restores the ignored Rust sources into an empty experiment directory. Skip the first two commands on an existing checkout with the fixture and lockfile. Set `COWBOY_XML` to the installed vanilla model before including the machine-local test.
+
+```powershell
+git apply .agent/plans/ref/plan_00020_stage1.patch
+Copy-Item Cargo.lock experiments/extended-rigs-20/Cargo.lock
+$m = 'experiments/extended-rigs-20/Cargo.toml'
+$env:CARGO_TARGET_DIR = (Resolve-Path target).Path
+$env:COWBOY_XML = Join-Path $env:RWR_DIR 'media/packages/vanilla/models/soldier_cowboy_pink.xml'
+cargo test --manifest-path $m --lib -- --include-ignored
+cargo fmt --manifest-path $m --check
+cargo clippy --locked --manifest-path $m --all-targets -- -D warnings
+cargo test --locked -p rwr_data --test validation
+cargo test --locked -p bevy_rwr_assets --lib model::
+cargo test --locked -p bevy_animated_pointclouds --test registration
+cargo test --locked -p bevy_rwr_anim --lib point_buffer::
+```
+
+**Checkpoint A approved.** Match the [humanoid axes](../skills/hand-author-rwr-animations/references/vanilla-humanoid.md) with +Y up, +Z forward and +X to the animal’s left. Use one unit per voxel and the cowboy at scale one as a reference. Start around 50 units at the withers and tune the side silhouette together. Extend the isolated host with Bevy gizmos for live review and transparent mesh sticks for deterministic captures, both using one list of segments and markers. Review a standing skeleton from three angles before posing the walk.
 
 ## Stage 2 — Horse skeleton and transparent reference frames
 
@@ -146,8 +179,8 @@ The original local clip XML has SHA-256 `0EEE3D4FD002EBAC50211A49694CD7048FBEBAD
 
 | Review | Evidence and decision |
 | --- | --- |
-| Direction · `be9454d` | User approved the standalone prototype, skeleton-first review, hierarchical rotations, mounting and group effects. Retain the [Plan 27](archive/plan_00027_point_cloud_render_strategies.md) renderer. Stages remain unstarted. |
-| A · Contracts | Pending |
+| Direction · `be9454d` | User approved the standalone prototype, skeleton-first review, hierarchical rotations, mounting and group effects. Retain the [Plan 27](archive/plan_00027_point_cloud_render_strategies.md) renderer. Initial scope approved. |
+| A · Contracts | Approved RWR axes, one unit per voxel, initial 50-unit withers height, standalone Bevy host, live gizmos and transparent mesh captures. |
 | B · Motion and art | Pending |
 | C · Mounting | Pending |
 | D · Effects | Pending |
