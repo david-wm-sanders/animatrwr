@@ -7,7 +7,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 | Area | Where to resume |
 | --- | --- |
 | Conditional · Voxel visibility | [00034 · Stage 3H](.agent/plans/plan_00034_voxel_visibility_optimisation.md#3h--compare-tile-local-sample-planes) · Revisit sample storage only if profiling warrants it. |
-| Next · Reusable renderer | [00027 · Stage 5C.8](.agent/plans/plan_00027_point_cloud_render_strategies.md#5c8--verify-the-handoff-to-standalone-examples) · Check capture parity and review the standalone API. |
+| Next · Reusable renderer | [00027 · Stage 5D](.agent/plans/plan_00027_point_cloud_render_strategies.md#5d--prove-standalone-consumers) · Connect typed submission and verify the standalone examples. |
 
 Follow the user's current request. Check the handover and review log against the working tree.
 

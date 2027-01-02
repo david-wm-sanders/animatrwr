@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint D approved · 5C.1–5C.7 complete · 5C.8 next
+**Status** — Checkpoint D approved · 5C.1–5C.8 complete · 5C exit review approved · 5D next
 
-**Handover** — [5C.7](#5c7--exercise-the-extension-and-fallback-paths) verified the isolated decoder, camera fallback, transparency and F12. Next run the [standalone handoff checks](#5c8--verify-the-handoff-to-standalone-examples) and review the public surface. The custom decoder remains an offline proof, with no live camera support.
+**Handover** — [5C.8](#5c8--verify-the-handoff-to-standalone-examples) matched all 40 representative outputs at `210c379`. Start the approved typed submission bridge in [5D](#5d--prove-standalone-consumers). Static and 32-matrix assets still need a live path from handles to draws. Custom decoding remains offline only.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -36,7 +36,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 5 | [Extract a private renderer crate](#stage-5--extract-a-private-renderer-crate) | In progress · Checkpoint E |
 | 5A | [Audit renderer coupling](#5a--audit-renderer-coupling) | Complete |
 | 5B | [Design the public interface](#5b--design-the-public-interface) | Design recorded |
-| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Through 5C.7 |
+| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Complete |
 | 5C.1 | [Establish the crate and dependency direction](#5c1--establish-the-crate-and-dependency-direction) | Complete |
 | 5C.2 | [Move layout contracts and validation](#5c2--move-layout-contracts-and-validation) | Complete |
 | 5C.3 | [Transfer geometry ownership](#5c3--transfer-geometry-ownership) | Complete |
@@ -44,8 +44,8 @@ Can the same animated character run on a device with vertex storage, take advant
 | 5C.5 | [Remove renderer dependencies on RWR](#5c5--remove-renderer-dependencies-on-rwr) | Complete |
 | 5C.6 | [Move render systems and shaders together](#5c6--move-render-systems-and-shaders-together) | Complete |
 | 5C.7 | [Exercise the extension and fallback paths](#5c7--exercise-the-extension-and-fallback-paths) | Complete |
-| 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Next |
-| 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Pending |
+| 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Complete |
+| 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Next |
 | 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Pending |
 | 5F | [Verify isolation and parity](#5f--verify-isolation-and-parity) | Pending |
 | 5G | [Document and review](#5g--document-and-review) | Pending |
@@ -1526,11 +1526,55 @@ On the RTX 5070 Ti, 48 supervised runs passed across both APIs. All 51 attempts 
 
 #### 5C.8 — Verify the handoff to standalone examples
 
-- [ ] Run focused tests after each ownership change. At handoff run formatting, strict Clippy, both library suites, playback integration and host checks. Inspect default, minimal and relevant feature combinations separately. Record commands, revisions, ignored checks and remaining compatibility exports.
-- [ ] Use the GPU supervisor and hash-first workflow for representative Low, Medium, High and Ultra captures. Compare with the [4C controls](#4c--verify-admission-and-fallback) and record unresolved differences. Reserve the full workload and memory comparison for 5F.
-- [ ] Review the public API from a consumer's perspective. Confirm no RWR dependencies or duplicated renderer systems and identify any blockers to the three procedural examples. Keep the RWR rename and any public export removals for 5E review.
+- [x] Run focused tests after each ownership change. At handoff run formatting, strict Clippy, both library suites, playback integration and host checks. Inspect default, minimal and relevant feature combinations separately. Record commands, revisions, ignored checks and remaining compatibility exports.
+- [x] Use the GPU supervisor and hash-first workflow for representative Low, Medium, High and Ultra captures. Compare with the [4C controls](#4c--verify-admission-and-fallback) and record unresolved differences. Reserve the full workload and memory comparison for 5F.
+- [x] Review the public API from a consumer's perspective. Confirm no RWR dependencies or duplicated renderer systems and identify any blockers to the three procedural examples. Keep the RWR rename and any public export removals for 5E review.
 
-**Exit review.** Agree whether the extracted renderer is ready for [5D](#5d--prove-standalone-consumers). Checkpoint E remains the final decision on retaining the split.
+##### Handoff checks · `210c379`
+
+Formatting, strict Clippy and the builds below passed. The combined run passed 346 tests including 16 playback checks. It ignored 165 adapter library tests. The separate minimal run repeated all 14 renderer tests without the adapter. No interactive viewer check or performance claim. Leave the full workload and memory comparison for 5F.
+
+```powershell
+cargo fmt --all --check
+cargo tree --locked -p bevy_animated_pointclouds --all-features -e normal,build,dev
+cargo check --locked -p bevy_animated_pointclouds
+cargo check --locked -p bevy_animated_pointclouds --all-features --all-targets
+cargo check --locked -p bevy_voxel_anim --no-default-features --tests
+cargo check --locked -p bevy_voxel_anim --no-default-features
+cargo check --locked -p bevy_voxel_anim --all-features --all-targets
+cargo check --locked -p animatrwr --all-targets
+cargo check --locked -p animatrwr --no-default-features
+cargo clippy --locked -p bevy_animated_pointclouds -p bevy_voxel_anim --all-features --all-targets -- -D warnings
+cargo clippy --locked -p bevy_voxel_anim -p bevy_animated_pointclouds --lib --tests --features static-cloud,parallel-playback,bevy/statically-linked-dxc -- -D warnings
+cargo test --locked -p bevy_voxel_anim -p bevy_animated_pointclouds --lib --tests --features static-cloud,parallel-playback,bevy/statically-linked-dxc
+cargo test --locked -p bevy_animated_pointclouds --no-default-features --tests --lib
+cargo build --release --locked --bin animatrwr --features static-dxc
+cargo test --release --locked -p animatrwr --lib --features static-dxc --no-run
+```
+
+All 40 SHA-256 comparisons matched the saved `1cfb64e/4c/jobs` outputs on the RTX 5070 Ti. Compared decoded RGBA for PNGs and exact bytes for raw frames. No reference images were regenerated.
+
+| Profiles on Vulkan and DX12 | Control | Matches |
+| --- | --- | ---: |
+| Low and Medium | Classic `render shot soldier_cowboy_pink -a running -t 0.2 --size 320x240 --target 0,28,0 --distance 100 --graphics <profile> -o shot.png` | 4 PNG |
+| High and Ultra | `f12_standard_reference` and `f12_glow_reference` | 8 PNG |
+| High and Ultra | `raster_selection_fade`, seven frames per combination | 28 raw |
+
+Local `target/typed-point-and-pose/210c379/5c8/run.py` used `host` and `cli` with the 4C supervisor settings (3,072 MiB peak, 512 MiB resize, 2,048 MiB reserve, 240 s deadline). One DX12 Ultra Standard attempt stopped before capture when telemetry stalled during compilation. The supervisor loop exceeded its 1 s sampling limit before the first frame. Board use peaked 181 MiB above idle and recovered. The logs do not identify the delayed operation. Kept its logs, waited for builds to finish and ran `retry cli` with unchanged guards. All 16 accepted jobs passed both boundaries and recovery.
+
+##### Standalone API review · `210c379`
+
+The isolated all-feature Cargo tree contains only the renderer and `bevy_msaa_oit` from this workspace, including development and build edges. The adapter [installation test](../../crates/bevy_voxel_anim/tests/playback.rs) counts one renderer with or without prior host installation. CPU playback alone installs none. Private adapter tests still compile renderer sources for fixture access. Production has one implementation. Keep `BillboardBuffers`, `BillboardDraw`, `VoxelBindGroups`, `PointAllocation`, cache, snapshot and spawning exports through the 5E review.
+
+| Consumer | Available now | Missing from the ordinary app path |
+| --- | --- | --- |
+| Torus | [Typed assets and leases](../../crates/bevy_animated_pointclouds/src/geometry.rs), optional [static rendering](../../crates/bevy_animated_pointclouds/src/render/static_cloud.rs) | Connect `PointCloud3d<StaticCloud>` to drawing without manually maintaining the separate static geometry pool. |
+| Robot | Layout registration, [pose staging](../../crates/bevy_animated_pointclouds/src/staging.rs) and a 32-matrix shader variant | [Page upload](../../crates/bevy_animated_pointclouds/src/render/upload.rs) reads `SkinnedVoxels<17>`. [Draw deformation](../../crates/bevy_animated_pointclouds/src/draw.rs) accepts only static or 17 matrices. Prove a live draw driven by matrix 31. |
+| Mixed | One registry, shared render paths and per-view status | Submit both typed sources together with independent poses and stable owners. Verify complete-camera fallback for unsupported combinations. |
+
+**Recommendation for 5D.** First connect prepared handles and poses to the existing renderer once per registered layout. Exercise this through the examples without importing hidden modules or creating a second renderer. The [render registry](../../crates/bevy_animated_pointclouds/src/render/registry.rs) takes a snapshot at plugin finish. Reject new layouts after that boundary with a typed error and test that rejection leaves both registries unchanged. The existing [registration test](../../crates/bevy_animated_pointclouds/tests/registration.rs) covers providers added before finish only.
+
+**Exit review approved.** Start with typed submission in [5D](#5d--prove-standalone-consumers). Checkpoint E remains the final decision on retaining the split.
 
 ### 5D — Prove standalone consumers
 
