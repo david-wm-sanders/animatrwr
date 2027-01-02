@@ -136,6 +136,14 @@ pub(in crate::render) fn kernel(
     feature: Option<&str>,
 ) -> ComputePipeline {
     let source = compile(entry, feature, Some(DECODER)).unwrap();
+    compiled_kernel(gpu, name, source)
+}
+
+pub(in crate::render) fn compiled_kernel(
+    gpu: &RenderResources,
+    name: &str,
+    source: String,
+) -> ComputePipeline {
     let shader = gpu
         .0
         .create_and_validate_shader_module(ShaderModuleDescriptor {

@@ -32,6 +32,8 @@ impl<L: CloudLayout> CloudHandle<L> {
 
 #[derive(Clone, Copy)]
 pub struct Descriptor {
+    #[cfg(feature = "decoder-probe")]
+    pub probe_source: Option<&'static str>,
     pub decoder: &'static str,
     pub deformation: Option<&'static str>,
     pub project: &'static str,
@@ -40,12 +42,18 @@ pub struct Descriptor {
 
 impl Descriptor {
     pub fn supports(self, route: Route) -> bool {
+        #[cfg(feature = "decoder-probe")]
+        if self.probe_source.is_some() {
+            return false;
+        }
         // The larger matrix page has only been qualified for raster experiments.
         self.skin
             .is_none_or(|(_, flags)| !flags.contains(&"MATRIX32") || route == Route::Raster)
     }
 
     pub const PACKED17: Self = Self {
+        #[cfg(feature = "decoder-probe")]
+        probe_source: None,
         decoder: PACKED,
         deformation: Some(DEFORM),
         project: PROJECT,
@@ -90,6 +98,29 @@ impl Registry {
         let decoder = L::Point::DECODE_MODULE;
         let deformation = L::Pose::SKIN_MODULE;
 
+        #[cfg(feature = "decoder-probe")]
+        if let Some(source) = L::Point::PROBE_SOURCE {
+            if decoder.is_empty() || source.trim().is_empty() {
+                return Err(Error::MissingShader(decoder));
+            }
+            // Keep the two-word ABI and the existing 17-matrix deformation.
+            // This is a private skinning dispatch, not a camera pipeline.
+            if matches!(decoder, PACKED | POSITION | DEFORM | SKIN | STATIC)
+                || (
+                    size_of::<L::Point>(),
+                    deformation,
+                    L::Pose::MATRICES,
+                    shader,
+                ) != (8, Some(DEFORM), 17, SKIN)
+            {
+                return Err(Error::Pair);
+            }
+            return self.insert::<L>(Descriptor {
+                decoder,
+                probe_source: Some(source),
+                ..Descriptor::PACKED17
+            });
+        }
         for path in [Some(decoder), deformation, Some(shader)]
             .into_iter()
             .flatten()
@@ -112,6 +143,8 @@ impl Registry {
                 ..Descriptor::PACKED17
             },
             (POSITION, 16, None, 0, STATIC) => Descriptor {
+                #[cfg(feature = "decoder-probe")]
+                probe_source: None,
                 decoder,
                 deformation,
                 project: STATIC,
@@ -119,6 +152,9 @@ impl Registry {
             },
             _ => return Err(Error::Pair),
         };
+        self.insert::<L>(descriptor)
+    }
+    fn insert<L: CloudLayout>(&mut self, descriptor: Descriptor) -> Result<(), Error> {
         u16::try_from(self.entries.len()).map_err(|_| Error::Full)?;
         self.entries.push((TypeId::of::<L>(), descriptor));
         Ok(())

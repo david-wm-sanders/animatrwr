@@ -29,6 +29,7 @@ impl Registry {
         let server = app.world().resource::<AssetServer>();
         let libraries = layouts
             .entries()
+            .filter(|e| e.supports(bevy_animated_pointclouds::Route::Raster))
             .flat_map(|e| [Some(e.project), Some(e.decoder), e.deformation])
             .flatten()
             .map(|path| server.load(shader_path(path)))

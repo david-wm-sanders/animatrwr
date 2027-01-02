@@ -8,6 +8,8 @@ publish = false
 workspace = true
 
 [features]
+# Standalone decoder trials only. No live camera consumes third-party WESL.
+decoder-probe = []
 static-cloud = ["bevy/bevy_window"]
 visibility-probe = []
 

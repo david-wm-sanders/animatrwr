@@ -39,6 +39,8 @@ pub fn scratch_bytes(app: &App, camera: Entity) -> Vec<u64> {
 pub struct Allocation {
     pub pages: [BufferId; 2],
     pub output: BufferId,
+    /// Adaptive pass zero retains these allocations on a same-capacity resize.
+    pub reusable_ids: u64,
     pub scratch: u64,
     pub attachments: u64,
 }
@@ -100,9 +102,14 @@ pub fn inspect(app: &App, label: &str) -> Inventory {
             };
             cameras
                 .entry(id)
-                .or_insert(Allocation {
+                .or_insert_with(|| Allocation {
                     pages,
                     output,
+                    reusable_ids: if pass.feedback.is_some() {
+                        pass.buffers[&Slot::Ids].size() + super::capacity::FEEDBACK_BYTES
+                    } else {
+                        0
+                    },
                     scratch: 0,
                     attachments: target,
                 })

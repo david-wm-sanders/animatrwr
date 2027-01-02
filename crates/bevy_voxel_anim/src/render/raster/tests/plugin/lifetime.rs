@@ -178,7 +178,10 @@ fn exercise(app: &mut App) {
     assert_eq!(left.pages, right.pages);
     assert_ne!(left.pages[0], original.pages[0]);
     assert_ne!(left.pages[1], original.pages[1]);
-    assert_ne!(left.output, original.output);
+    // Geometry and pose pages grew, but A's viewport did not. Pass zero
+    // retains its output plane across page replacement at the same size.
+    assert_eq!(left.output, original.output);
+    assert_ne!(left.output, right.output);
     assert_eq!(
         pair.estimate,
         left.scratch + left.attachments + right.scratch + right.attachments + pair.shared
@@ -257,7 +260,13 @@ fn resize_pair(app: &mut App, a: Entity, b: Entity, baseline: &[u8], other: &[u8
     resize(app, a, SMALL);
     same(app, a, baseline);
     expire(app);
-    let allowance = pair.estimate + 2 * (large.scratch + large.attachments) - 1;
+    // Both cameras show one copy of the same arm. The adaptive reference
+    // table and feedback stay live across the resize and are charged once.
+    for camera in pair.cameras.values() {
+        assert_eq!(camera.reusable_ids, large.reusable_ids);
+    }
+    let replacement = large.scratch + large.attachments - large.reusable_ids;
+    let allowance = pair.estimate + 2 * replacement - 1;
     app.insert_resource(VoxelRasterBudget(allowance));
     resize(app, a, HD);
     resize(app, b, HD);

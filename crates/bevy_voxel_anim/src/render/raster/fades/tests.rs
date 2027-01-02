@@ -365,6 +365,12 @@ fn trial(app: &mut App) {
             .transform = transform;
     }
     let pair = compare(app, cam, 2, None);
+    // Only the tiled mesh route creates Work and retains its output.
+    // A cloud-only view must stay on the standalone provider.
+    assert_eq!(
+        bevy_msaa_oit::experimental::retained_outputs(app.sub_app(RenderApp).world()).count(),
+        0
+    );
     transitions(app, cam, b, &pair);
     repeated_instances(app, cam, [a, b], [left, right], &pair);
     reverse_order(app, cam, [a, b], [left, right]);
@@ -410,6 +416,10 @@ fn transitions(app: &mut App, cam: Entity, b: Entity, pair: &[u8]) {
     );
     app.world_mut().entity_mut(pane).insert(MsaaOitParticipant);
     compare(app, cam, 2, Some(0.37));
+    assert_eq!(
+        bevy_msaa_oit::experimental::retained_outputs(app.sub_app(RenderApp).world()).count(),
+        1
+    );
     app.world_mut().entity_mut(b).insert(Visibility::Hidden);
     compare(app, cam, 1, Some(0.37));
     app.world_mut().despawn(pane);

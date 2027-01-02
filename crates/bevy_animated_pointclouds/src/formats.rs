@@ -28,6 +28,10 @@ const _: () = assert!(size_of::<PositionColour>() == 16);
 
 pub trait PointFormat: bytemuck::Pod + Send + Sync {
     const DECODE_MODULE: &'static str;
+    /// Offline replacement for the packed decoder import. The probe compiles
+    /// this in isolation, never in the live renderer's shared module namespace.
+    #[cfg(feature = "decoder-probe")]
+    const PROBE_SOURCE: Option<&'static str> = None;
     /// Local centre, opaque flag and minimum active pose length.
     fn metadata(&self) -> (bevy::math::Vec3, bool, u32);
 }

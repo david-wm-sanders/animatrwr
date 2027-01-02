@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::render::test_support::shader::{DECODER_MODULE, compile, kernel, validate};
-use bevy::render::render_resource::BindGroupLayout;
+use bevy::render::render_resource::{BindGroupLayout, ComputePipeline};
+mod consumer;
 
 #[test]
 fn missing_decoder_names_the_module() {
@@ -74,6 +75,29 @@ fn dispatch(gpu: &RenderResources, masked: bool) {
         "skin_centres",
         masked.then_some("MASKED_SKINNING"),
     );
+    let mut voxel = point(0);
+    voxel.position = VoxelPosition::new(-256, 255, -1).unwrap();
+    voxel.bone_index = 16;
+    let mut pose = [Mat4::IDENTITY; MAX_BONES];
+    pose[16] = Mat4::from_translation(Vec3::new(3., -4., 5.));
+    check_kernel(
+        gpu,
+        &kernel,
+        masked,
+        bytemuck::cast_slice(&pack_points(&[voxel])),
+        &pose,
+        Vec4::new(-253., 251., 4., 1.),
+    );
+}
+
+fn check_kernel(
+    gpu: &RenderResources,
+    kernel: &ComputePipeline,
+    masked: bool,
+    records: &[u8],
+    pose: &[Mat4; MAX_BONES],
+    expected: Vec4,
+) {
     let device = &gpu.0;
     let storage = |contents: &[u8]| {
         device.create_buffer_with_data(&BufferInitDescriptor {
@@ -82,13 +106,8 @@ fn dispatch(gpu: &RenderResources, masked: bool) {
             contents,
         })
     };
-    let mut voxel = point(0);
-    voxel.position = VoxelPosition::new(-256, 255, -1).unwrap();
-    voxel.bone_index = 16;
-    let mut pose = [Mat4::IDENTITY; MAX_BONES];
-    pose[16] = Mat4::from_translation(Vec3::new(3., -4., 5.));
-    let points = storage(bytemuck::cast_slice(&pack_points(&[voxel])));
-    let poses = storage(bytemuck::bytes_of(&pose));
+    let points = storage(records);
+    let poses = storage(bytemuck::bytes_of(pose));
     // Pose zero must not select bit zero. Only character 33 is visible.
     let jobs: &[u32] = if masked {
         &[0, 0, 1, 0, 32, 0, 1, 1, 0, 33]
@@ -116,11 +135,11 @@ fn dispatch(gpu: &RenderResources, masked: bool) {
     let mut encoder = device.create_command_encoder(&default());
     {
         let mut pass = encoder.begin_compute_pass(&default());
-        pass.set_pipeline(&kernel);
+        pass.set_pipeline(kernel);
         pass.set_bind_group(0, &*bindings, &[]);
         pass.dispatch_workgroups(if masked { 2 } else { 1 }, 1, 1);
     }
     gpu.1.submit([encoder.finish()]);
     let result: [Vec4; 2] = bytemuck::pod_read_unaligned(&read_buffer(gpu, &centres));
-    assert_eq!(result, [Vec4::ZERO, Vec4::new(-253., 251., 4., 1.)]);
+    assert_eq!(result, [Vec4::ZERO, expected]);
 }

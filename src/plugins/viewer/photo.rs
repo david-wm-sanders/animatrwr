@@ -424,7 +424,7 @@ mod tests {
     }
 
     // Match render shot soldier_cowboy_pink -a running -t 0.2 --size 320x240
-    // --target 0,28,0 --distance 100. Hold the live camera still while saving.
+    // --target 0,28,0 --distance 100. The glow case moves the live camera after the shutter.
     #[test]
     #[ignore = "supervised F12 and Photographrwr comparison with vanilla assets"]
     fn f12_standard_reference() {
@@ -474,8 +474,10 @@ mod tests {
         setup_capture(&mut app, &output, size);
         app.add_systems(
             PostUpdate,
-            (|mut camera: Single<&mut Transform, With<ViewerCamera>>| {
-                **camera = Transform::from_xyz(0., 28., 100.);
+            (move |mut camera: Single<&mut Transform, With<ViewerCamera>>,
+                   snapshot: Option<Res<Snapshot>>| {
+                let x = if glow && snapshot.is_some() { 12. } else { 0. };
+                **camera = Transform::from_xyz(x, 28., 100.);
             })
             .before(TransformSystems::Propagate),
         );
@@ -483,6 +485,7 @@ mod tests {
         let mut sent = false;
         let mut composed = false;
         let mut changed = false;
+        let mut moved = false;
         app.add_systems(PostUpdate, move |world: &mut World| {
             assert!(start.elapsed() < Duration::from_secs(45));
             let live = world
@@ -501,6 +504,7 @@ mod tests {
             };
             if sent {
                 assert!(ready(live), "photograph interrupted live composition");
+                moved |= world.get::<GlobalTransform>(live).unwrap().translation().x > 10.;
                 composed |= world
                     .get_resource::<CaptureView>()
                     .is_some_and(|view| ready(view.camera));
@@ -517,6 +521,7 @@ mod tests {
                     assert!(notice.result.is_ok(), "{:?}", notice.result);
                     assert!(composed);
                     assert_eq!(changed, glow);
+                    assert_eq!(moved, glow);
                     world.write_message(AppExit::Success);
                 }
             } else if ready(live) {

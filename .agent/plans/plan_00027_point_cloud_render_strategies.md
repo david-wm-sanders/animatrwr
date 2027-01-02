@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint D approved · 5C.1–5C.6 complete · 5C.7 next
+**Status** — Checkpoint D approved · 5C.1–5C.7 complete · 5C.8 next
 
-**Handover** — [5C.6](#5c6--move-render-systems-and-shaders-together) moved the render systems and shaders. Builds and device-free tests passed. Continue with [5C.7](#5c7--exercise-the-extension-and-fallback-paths) to prove a custom decoder and check GPU parity, fallback and recovery.
+**Handover** — [5C.7](#5c7--exercise-the-extension-and-fallback-paths) verified the isolated decoder, camera fallback, transparency and F12. Next run the [standalone handoff checks](#5c8--verify-the-handoff-to-standalone-examples) and review the public surface. The custom decoder remains an offline proof, with no live camera support.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -36,15 +36,15 @@ Can the same animated character run on a device with vertex storage, take advant
 | 5 | [Extract a private renderer crate](#stage-5--extract-a-private-renderer-crate) | In progress · Checkpoint E |
 | 5A | [Audit renderer coupling](#5a--audit-renderer-coupling) | Complete |
 | 5B | [Design the public interface](#5b--design-the-public-interface) | Design recorded |
-| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Through 5C.6 |
+| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Through 5C.7 |
 | 5C.1 | [Establish the crate and dependency direction](#5c1--establish-the-crate-and-dependency-direction) | Complete |
 | 5C.2 | [Move layout contracts and validation](#5c2--move-layout-contracts-and-validation) | Complete |
 | 5C.3 | [Transfer geometry ownership](#5c3--transfer-geometry-ownership) | Complete |
 | 5C.4 | [Transfer pose storage and staging](#5c4--transfer-pose-storage-and-staging) | Complete |
 | 5C.5 | [Remove renderer dependencies on RWR](#5c5--remove-renderer-dependencies-on-rwr) | Complete |
 | 5C.6 | [Move render systems and shaders together](#5c6--move-render-systems-and-shaders-together) | Complete |
-| 5C.7 | [Exercise the extension and fallback paths](#5c7--exercise-the-extension-and-fallback-paths) | Next |
-| 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Pending |
+| 5C.7 | [Exercise the extension and fallback paths](#5c7--exercise-the-extension-and-fallback-paths) | Complete |
+| 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Next |
 | 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Pending |
 | 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Pending |
 | 5F | [Verify isolation and parity](#5f--verify-isolation-and-parity) | Pending |
@@ -1500,9 +1500,29 @@ All passed. The combined run passed 345 tests and ignored 164. Both additional p
 
 #### 5C.7 — Exercise the extension and fallback paths
 
-- [ ] Run a consumer-defined marker through a real WESL decoder with existing deformation. Use the same registration path as the built-ins. Test missing modules, mismatched layouts and unsupported camera combinations. Keep arbitrary external shaders experimental.
-- [ ] Compare opaque, fading and overlapping clouds with [4E](#4e--qualify-transparency) on supported routes. Include a participating pane, whole-view rejection and recovery. Verify a cloud-only view allocates no mesh fragment buffers and a mesh-only build has no point-cloud dependency.
-- [ ] Confirm global defaults, camera overrides, the single live High remap and independent Ultra views. Check the requested route and frozen style through readback, including F12 while the live camera changes.
+- [x] Run a consumer-defined marker through a real WESL decoder with existing deformation. Use the same registration path as the built-ins. Test missing modules, mismatched layouts and unsupported camera combinations. Keep arbitrary external shaders experimental.
+- [x] Compare opaque, fading and overlapping clouds with [4E](#4e--qualify-transparency) on supported routes. Include a participating pane, whole-view rejection and recovery. Verify a cloud-only view allocates no mesh fragment buffers and a mesh-only build has no point-cloud dependency.
+- [x] Confirm global defaults, camera overrides, the single live High remap and independent Ultra views. Check the requested route and frozen style through readback, including F12 while the live camera changes.
+
+##### 5C.7 verification
+
+Working tree based on `f8e9d44`. The [consumer marker](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/consumer.rs) registers through `try_register_cloud_layout`. Its [two-word decoder](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/quarter.wesl) reads three signed byte coordinates in quarter units and a bone byte. The ordinary 17-matrix deformation moved point `(-31.75, 16.75, -0.25)` by `(3, -4, 5)` on bone 16. Both masked and unmasked GPU readbacks returned `(-28.75, 12.75, 4.75, 1)` on Vulkan and DX12.
+
+Keep `decoder-probe` opt-in and enabled only by the adapter's development dependency here. The isolated WESL resolver substitutes the registered source at the existing decoder import. The new format cannot claim a live vertex, compute or raster camera. This proves custom decoding with the current ABI. Arbitrary record strides, live external modules and custom deformation still need a design. The first trial's direct queue submission produced no completed Bevy frame between supervisor boundaries. Moving both dispatches inside Update fixed the accounting.
+
+| Control | Evidence on both APIs |
+| --- | --- |
+| 4E hardware and compute intersections | All 12 RGBA probes per path and backend matched `27838f3`, including both eye directions and transparent and opaque controls. |
+| Overlap and rejection | All 19 stack rows per profile and backend and seven mixed-layout rows per backend matched 4E. Nine fading actors plus glass caused 25,619 replays and 4,260 samples with glass between winners. Rejection and recovery restored the reference. |
+| [OIT ownership](../../crates/bevy_voxel_anim/src/render/raster/fades/tests.rs) | No retained mesh output for the cloud-only pair. Adding a participating pane produced one. [Mesh admission](../../crates/bevy_msaa_oit/src/render.rs) returns before fragment allocation when there are no mesh IDs. The standalone OIT dependency tree contains neither cloud crate. |
+| [Paired live cameras](../../crates/bevy_voxel_anim/src/render/raster/mixed/workloads.rs) | High fell back together for two cameras and restored compacted Standard on return to one. Ultra composed both independently and matched the single-view pixels. |
+| [F12](../../src/plugins/viewer/photo.rs) | Vanilla pink cowboy running at 0.2 s, 320 × 240. Moving the live camera 12 units and changing its glow during capture preserved the original High and Ultra glow pixels on both APIs. Decoded RGBA SHA-256 `8aa76fe74c7199392b03d2c916c36077311297bf3d043b15d86cc8f4da216180`. Standard control `787e28e80f277468784e08a9591251cb2f6b2e35926e73ae147bba9728789636`. |
+
+The [lifetime regression](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/lifetime.rs) initially expected a new output after point and pose page replacement. [Pass installation](../../crates/bevy_animated_pointclouds/src/render/raster.rs) preserves same-size planes. The revised assertion requires reuse for A and a distinct output for B. The next run found that the one-byte resize test also double-counted adaptive IDs and feedback. Deduct those retained bytes from each replacement using the [allocation audit](../../crates/bevy_voxel_anim/src/render/raster/audit.rs). The corrected budget rejected one view for one frame, recovered both and released the resources after teardown. No production budget change.
+
+**Reproduction.** Build with `cargo test --locked --release -p bevy_voxel_anim --lib --features static-cloud,bevy/statically-linked-dxc --no-run` and `cargo test --release --locked -p animatrwr --lib --features static-dxc --no-run`. Follow the [4E controls](#4e--qualify-transparency) with `tools/gpu-benchmark/supervise.py`, one ignored test per process, `--peak-mib 3072 --resize-mib 512 --reserve-mib 2048 --deadline 240`. Use `RWR_VIEW_PROFILE` for each camera and `RWR_CAMERA_HDR=1` for the legacy controls. Add `consumer_decoder_readback`, `frozen_appearance`, `low_neighbours`, `medium_neighbours`, `high_neighbours`, `paired_views` and `verify_bevy_plugin_lifetimes`. Run `f12_standard_reference` and `f12_glow_reference` in the host with separate `RWR_CAMERA_OUTPUT` directories and the installed vanilla package. Hash decoded RGBA with FFmpeg. Local evidence in `target/typed-point-and-pose/f8e9d44/5c7/`. These are correctness checks only.
+
+On the RTX 5070 Ti, 48 supervised runs passed across both APIs. All 51 attempts recovered, including the three rejected trials described above. Maximum observed board growth over idle among accepted runs was 991 MiB. Formatting, strict renderer and adapter Clippy, standalone and host checks passed. The combined renderer and adapter test run passed 346 with 165 ignored by default. All 25 mesh OIT tests passed. No interactive viewer review.
 
 #### 5C.8 — Verify the handoff to standalone examples
 
