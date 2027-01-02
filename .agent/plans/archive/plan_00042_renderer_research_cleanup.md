@@ -6,9 +6,9 @@
 
 > **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
 
-Make [the renderer](../../../crates/bevy_voxel_anim/src/render) easier to navigate and maintain. Preserve the experiments in a reproducible source snapshot **(A)** and keep a smaller, permanent regression suite beside the code it protects **(C)**. Defer a [separate research crate (B)](#future-research) until a new experiment needs it.
+Make [the renderer](../../../crates/bevy_animated_pointclouds/src/render) easier to navigate and maintain. Preserve the experiments in a reproducible source snapshot **(A)** and keep a smaller, permanent regression suite beside the code it protects **(C)**. Defer a [separate research crate (B)](#future-research) until a new experiment needs it.
 
-Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bevy_voxel_anim/src`. Preserve the camera, fallback and lifetime checks used to qualify [Ultra](../plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release). Report any shortfall with the live dependencies that justify it.
+Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bevy_voxel_anim/src`. Preserve the camera, fallback and lifetime checks used to qualify [Ultra](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release). Report any shortfall with the live dependencies that justify it.
 
 ## Progress
 
@@ -41,7 +41,7 @@ The trees also contain 75 shader files. Two nested branches, `standalone/raster`
 
 - [x] Record the clean revision, toolchain, feature sets, Tokei counts and compiler dependency files. List regular and ignored tests by fully qualified name for ordinary and `visibility-probe` builds. Save local evidence under `target/renderer-cleanup/<revision>/`.
 - [x] Map each test or related family to the behaviour it checks, owning plan, fixtures, shaders and consumers. Mark **keep**, **move**, **replace**, **archive** or **unresolved**. Give every replacement a named successor. Keep unresolved cases in place.
-- [x] Trace `use super::*`, private access, relative shader includes and test-only hooks. The raster trials borrow screenshot, fade and memory admission helpers from surface tests. Check the [MSAA OIT integration](plan_00037_unified_transparency.md), GPU supervisor case names and active work in Plans [18](plan_00018_voxel_rendering.md), [25](plan_00025_compute_rasterisation.md), [27](../plan_00027_point_cloud_render_strategies.md) and [41](../plan_00041_smooth_gpu_indirect_and_model_fades.md).
+- [x] Trace `use super::*`, private access, relative shader includes and test-only hooks. The raster trials borrow screenshot, fade and memory admission helpers from surface tests. Check the [MSAA OIT integration](plan_00037_unified_transparency.md), GPU supervisor case names and active work in Plans [18](plan_00018_voxel_rendering.md), [25](plan_00025_compute_rasterisation.md), [27](plan_00027_point_cloud_render_strategies.md) and [41](../plan_00041_smooth_gpu_indirect_and_model_fades.md).
 
 ### Inventory at `9e86b55`
 
@@ -123,7 +123,7 @@ Move one family at a time while the old controls still work. Prefer tests beside
 
 ### Stage 3A — Plugin regressions
 
-- [x] Move the [three activation and fallback tests](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin.rs) and [two lifetime tests](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/lifetime.rs) out of the experimental resolution harness. Share [offscreen test support](../../../crates/bevy_voxel_anim/src/render/test_support.rs) with the older fixtures. Keep experimental camera routing in the research modules.
+- [x] Move the [three activation and fallback tests](../../../crates/bevy_rwr_anim/src/render/raster/tests/plugin.rs) and [two lifetime tests](../../../crates/bevy_rwr_anim/src/render/raster/tests/plugin/lifetime.rs) out of the experimental resolution harness. Share [offscreen test support](../../../crates/bevy_rwr_anim/src/render/test_support.rs) with the older fixtures. Keep experimental camera routing in the research modules.
 - [x] Compare ordinary and diagnostic inventories with `9e86b55`. Permit only the five module path changes.
 - [x] Run the moved tests and the four fade modes under supervision on Vulkan and DX12. Compare each backend against its own Plan 27 results.
 
@@ -147,32 +147,32 @@ The move adds 91 Rust lines for standalone test support, imports and compatibili
 
 ### Stage 3B — Shared admission
 
-- [x] Extract the [shared test budget](../../../crates/bevy_voxel_anim/src/render/test_support/admission.rs), allocation leases, resolution tiers and mixed-view limits. Import the account directly in the stored and on-demand raster fixtures. Remove the five surface re-exports.
-- [x] Move the attachment, overflow and physical-area checks into [independent CPU tests](../../../crates/bevy_voxel_anim/src/render/test_support/admission/tests.rs). Cover reuse after completion, account identity, size mismatch and per-view refusal without allocating GPU memory.
+- [x] Extract the [shared test budget](../../../crates/bevy_rwr_anim/src/render/test_support/admission.rs), allocation leases, resolution tiers and mixed-view limits. Import the account directly in the stored and on-demand raster fixtures. Remove the five surface re-exports.
+- [x] Move the attachment, overflow and physical-area checks into [independent CPU tests](../../../crates/bevy_rwr_anim/src/render/test_support/admission/tests.rs). Cover reuse after completion, account identity, size mismatch and per-view refusal without allocating GPU memory.
 - [x] Compare both plugin test inventories and run all ordinary and diagnostic CPU checks.
 
 **Results based on `139e9cb` with 3A applied.** Ran `cargo test --locked -p bevy_voxel_anim --lib --no-run` with and without `--features visibility-probe`, then listed and ran both binaries. All 301 ordinary and 304 diagnostic tests passed, including 13 focused accounting and layout checks. Against 3A, three test paths moved and two tests were added. Both ignored lists remained at 227 with identical names. See `target/renderer-cleanup/139e9cb-3b/`.
 
 `cargo fmt --all --check` and strict plugin library Clippy passed. Test Clippy retained 41 warnings. This step changes CPU-side test accounting only. No additional GPU captures were needed.
 
-The [sparse trial adapter](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/shared.rs) prices layouts and passes a previous lease only for tiled storage. [3V](#stage-3v--motion-admission-and-retry-limits) moved the adapter and its tests together. Driver reporting stays in the GPU harness. Its five layout-dependent tests retain coverage of retries, reuse, shrink and regrowth, device limits and 4K readback. The stored-versus-hardware comparison still needs `mixed.rs` for `hardware_pair`. Keep that fixture until its comparison has a successor.
+The [sparse trial adapter](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/shared.rs) prices layouts and passes a previous lease only for tiled storage. [3V](#stage-3v--motion-admission-and-retry-limits) moved the adapter and its tests together. Driver reporting stays in the GPU harness. Its five layout-dependent tests retain coverage of retries, reuse, shrink and regrowth, device limits and 4K readback. The stored-versus-hardware comparison still needs `mixed.rs` for `hardware_pair`. Keep that fixture until its comparison has a successor.
 
 ### Stage 3C — Contour and effect interfaces
 
-- [x] Move WESL compilation, Naga validation and entry-point binding inspection to [test support](../../../crates/bevy_voxel_anim/src/render/test_support/shader.rs). Preserve the missing-decoder test and the paged trial’s import of `Hit`.
-- [x] Group the [viewer checks](../../../crates/bevy_voxel_anim/src/render/raster/tests/effects.rs) under `render::raster::tests::effects`. Keep the dense reference checks under its `trial` module. Check the 20-byte paint record, 8-byte winner and optional opacity uniform.
+- [x] Move WESL compilation, Naga validation and entry-point binding inspection to [test support](../../../crates/bevy_rwr_anim/src/render/test_support/shader.rs). Preserve the missing-decoder test and the paged trial’s import of `Hit`.
+- [x] Group the [viewer checks](../../../crates/bevy_rwr_anim/src/render/raster/tests/effects.rs) under `render::raster::tests::effects`. Keep the dense reference checks under its `trial` module. Check the 20-byte paint record, 8-byte winner and optional opacity uniform.
 - [x] Compare the ordinary and diagnostic inventories with 3B. Verify both producers, camera presentation and trial variants with the CPU shader tests.
 
 **Results based on `5f6de1a`.** All four checks passed with `cargo test --locked -p bevy_voxel_anim --lib render::raster::tests::effects` and with `--features visibility-probe`. The complete binaries passed 302 and 305 tests respectively. Three tests moved and one was added. Both lists of 227 ignored tests matched 3B. Workspace formatting and strict plugin library Clippy passed. Test Clippy retained 41 warnings. These checks validate shader interfaces on the CPU. No new image or timing claims. Local inventories and logs are in `target/renderer-cleanup/5f6de1a/`.
 
-**Retirement review.** Both High and Ultra use [contours.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) and [camera.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl). [High](../../../crates/bevy_voxel_anim/src/render/indirect/standard/filter.rs) reads multisampled hardware attachments. [Ultra](../../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) reads compute buffers and rejects empty blocks. Keep both variants and the [opaque and fading presentation layouts](../../../crates/bevy_voxel_anim/src/render/standard.rs).
+**Retirement review.** Both High and Ultra use [contours.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl) and [camera.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/camera.wesl). [High](../../../crates/bevy_animated_pointclouds/src/render/indirect/standard/filter.rs) reads multisampled hardware attachments. [Ultra](../../../crates/bevy_animated_pointclouds/src/render/raster/pipelines.rs) reads compute buffers and rejects empty blocks. Keep both variants and the [opaque and fading presentation layouts](../../../crates/bevy_animated_pointclouds/src/render/standard.rs).
 
 The dense contour adapter still serves `profile_surface_review`. The original effects shader still serves projection, parity, depth and paged comparisons. The atlas tests still compile glow, compact and wave-list variants. Review these with their consumers at Checkpoint B. All shader sources remain unchanged.
 
 ### Stage 3D — Raster coverage and depth priority
 
-- [x] Move centre projection, page addressing and reverse-depth checks to [coverage](../../../crates/bevy_voxel_anim/src/render/raster/tests/coverage.rs). Group native sample comparisons under [billboards](../../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/billboards.rs) and Standard contour coverage under [standard](../../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/standard.rs).
-- [x] Share the [reference rasteriser](../../../crates/bevy_voxel_anim/src/render/test_support/raster.rs) and [hardware comparison](../../../crates/bevy_voxel_anim/src/render/test_support/raster/hardware.rs) with the remaining research. Keep the tile, profile and subgroup module paths intact.
+- [x] Move centre projection, page addressing and reverse-depth checks to [coverage](../../../crates/bevy_rwr_anim/src/render/raster/tests/coverage.rs). Group native sample comparisons under [billboards](../../../crates/bevy_rwr_anim/src/render/raster/tests/coverage/billboards.rs) and Standard contour coverage under [standard](../../../crates/bevy_rwr_anim/src/render/raster/tests/coverage/standard.rs).
+- [x] Share the [reference rasteriser](../../../crates/bevy_rwr_anim/src/render/test_support/raster.rs) and [hardware comparison](../../../crates/bevy_rwr_anim/src/render/test_support/raster/hardware.rs) with the remaining research. Keep the tile, profile and subgroup module paths intact.
 - [x] Check both test inventories against `2d8d023` and verify that both reference shaders are unchanged.
 - [x] Run the eight ignored checks on Vulkan and DX12 under supervision. Compare the near-agent hashes with [Plan 25](plan_00025_compute_rasterisation.md) and check per-sample ownership at 1× and 4×.
 
@@ -194,7 +194,7 @@ The shared fixture still supports the legacy profiling and tile comparisons.
 
 ### Stage 3E — Subgroup compatibility
 
-- [x] Move the [shader translation and two GPU checks](../../../crates/bevy_voxel_anim/src/render/raster/tests/subgroups.rs) together with their [WESL probe](../../../crates/bevy_voxel_anim/src/render/raster/tests/subgroups.wesl). Use the shared supervisor setup directly and preserve the portable device feature mask.
+- [x] Move the [shader translation and two GPU checks](../../../crates/bevy_rwr_anim/src/render/raster/tests/subgroups.rs) together with their [WESL probe](../../../crates/bevy_rwr_anim/src/render/raster/tests/subgroups.wesl). Use the shared supervisor setup directly and preserve the portable device feature mask.
 - [x] Compare ordinary, diagnostic and release inventories against `9c17be7`. Verify the shader is byte-identical and the portable translation contains no wave or 64-bit instructions.
 - [x] Check native and portable execution separately on Vulkan and DX12. Record the observed wave widths, optional capabilities and supervisor results.
 
@@ -215,10 +215,10 @@ The [inventory’s raster row](../ref/plan_00042_renderer_inventory.md#skinning-
 
 | Historical check under `strategy::view` | Successor under `render::raster::tests` | Difference to review at Checkpoint B |
 | --- | --- | --- |
-| `limits_before_allocation` | [`admission::limits_before_allocation`](../../../crates/bevy_voxel_anim/src/render/raster/tests/admission.rs) | Same 640 × 480 limits, empty viewport and overflowing origin. The standalone page offset helper belongs to the old adapter. |
+| `limits_before_allocation` | [`admission::limits_before_allocation`](../../../crates/bevy_rwr_anim/src/render/raster/tests/admission.rs) | Same 640 × 480 limits, empty viewport and overflowing origin. The standalone page offset helper belongs to the old adapter. |
 | `fixture_limits_are_separate_from_device_limits` | `admission::page_binding_and_view_budget_are_independent` | Test the bound pool page and the separate aggregate byte allowance at 1080p. The million-point fixture ceiling has no production equivalent. |
 | `resolution_ladder` | `admission::resolution_ladder` | Charge real HDR attachments and shared inputs across simultaneous padded views and successive replacements. Check the exact peak and one byte below it. Keep the adapter’s sRGB estimates as historical evidence. |
-| `verify_bevy_view` | [`plugin::view::verify_camera_routes`](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/view.rs) | The plugin requires HDR and sampleable depth. Check explicit billboard fallback for sRGB, missing depth sampling and 1× MSAA. Only the adapter compares early and late composition. |
+| `verify_bevy_view` | [`plugin::view::verify_camera_routes`](../../../crates/bevy_rwr_anim/src/render/raster/tests/plugin/view.rs) | The plugin requires HDR and sampleable depth. Check explicit billboard fallback for sRGB, missing depth sampling and 1× MSAA. Only the adapter compares early and late composition. |
 
 **Results based on `5bf759b`.** All three original admission checks and their successors passed. The ordinary and static DXC release suites each passed 305 tests, and `visibility-probe` passed 308. Each listed 228 ignored. The only additions were these four successors. Workspace formatting and strict library Clippy passed. Test Clippy retained 41 existing warnings.
 
@@ -242,11 +242,11 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 
 | Historical check | Retained coverage |
 | --- | --- |
-| `strict_requires_one_complete_replacement` | [`strict_report_requires_every_member_and_no_fallback`](../../../crates/bevy_voxel_anim/src/render/raster.rs) rejects incomplete, duplicate and fallback submissions using the actual plugin report. |
+| `strict_requires_one_complete_replacement` | [`strict_report_requires_every_member_and_no_fallback`](../../../crates/bevy_animated_pointclouds/src/render/raster.rs) rejects incomplete, duplicate and fallback submissions using the actual plugin report. |
 | `packed_and_subgroup_requirements_are_independent` | The same name under `render::raster::tests` now tests the production device check with each required feature removed in turn. |
-| `verify_bevy_resident` | [`resident::verify_resident_inputs`](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/resident.rs) compares bound page identities, the first GPU skinning job and nine images across the cowboy, panda, pose, palette, frozen copy and recovery. |
-| `verify_bevy_resident_failures` | [Plugin](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin.rs) budget and missing-feature tests, [3A lifetime and recovery](#stage-3a--plugin-regressions) and [3F attachment checks](#stage-3f--view-admission-and-routing). Refusal on a feature-limited device leaves no raster pipeline or camera state. The adapter alone promises retention of the old buffer ID after a refused resize. |
-| `verify_bevy_resolution` | `verify_bevy_plugin_camera` uses the [shared sample checker](../../../crates/bevy_voxel_anim/src/render/test_support/camera/samples.rs) on the plugin’s raw and outlined winners. Only test builds enable copies from these buffers and the job list. The adapter retains its early-pass comparison and sRGB diagnostic. |
+| `verify_bevy_resident` | [`resident::verify_resident_inputs`](../../../crates/bevy_rwr_anim/src/render/raster/tests/plugin/resident.rs) compares bound page identities, the first GPU skinning job and nine images across the cowboy, panda, pose, palette, frozen copy and recovery. |
+| `verify_bevy_resident_failures` | [Plugin](../../../crates/bevy_rwr_anim/src/render/raster/tests/plugin.rs) budget and missing-feature tests, [3A lifetime and recovery](#stage-3a--plugin-regressions) and [3F attachment checks](#stage-3f--view-admission-and-routing). Refusal on a feature-limited device leaves no raster pipeline or camera state. The adapter alone promises retention of the old buffer ID after a refused resize. |
+| `verify_bevy_resolution` | `verify_bevy_plugin_camera` uses the [shared sample checker](../../../crates/bevy_rwr_anim/src/render/test_support/camera/samples.rs) on the plugin’s raw and outlined winners. Only test builds enable copies from these buffers and the job list. The adapter retains its early-pass comparison and sRGB diagnostic. |
 
 **Results based on `f41ba57`.** All 42 supervised processes recovered on the RTX 5070 Ti. Peak growth over idle reached 1,765 MiB on Vulkan and 1,724 MiB on DX12. Ordinary and release each passed 306 tests and `visibility-probe` passed 309. All listed 229 ignored. One CPU and one ignored GPU test were added. Formatting and strict library Clippy passed. Test Clippy retained 41 warnings. Local evidence is under `target/renderer-cleanup/f41ba57/`.
 
@@ -264,14 +264,14 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 - [x] Exercise foreground occlusion and reveal through the installed plugin. Check individual samples before presentation so hardware depth testing cannot hide a broken compute pass.
 - [x] Compare the inventories and results, then classify the depth hierarchy controls for Checkpoint B.
 
-**Coverage decision · based on `c4cac3b`.** The [installed pipelines](../../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) snapshot Bevy’s opaque depth at four samples per pixel. [The atlas](../../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) tests candidate depths against those samples. Only the research adapter builds a hierarchy to skip work before skinning.
+**Coverage decision · based on `c4cac3b`.** The [installed pipelines](../../../crates/bevy_animated_pointclouds/src/render/raster/pipelines.rs) snapshot Bevy’s opaque depth at four samples per pixel. [The atlas](../../../crates/bevy_animated_pointclouds/src/shaders/raster/atlas.wesl) tests candidate depths against those samples. Only the research adapter builds a hierarchy to skip work before skinning.
 
 | Historical check | What to retain |
 | --- | --- |
 | `occlusion_variants_gate_before_pose_access` | Archive candidate. It checks bindings for staged and fused early gates. Neither gate runs in the plugin. |
-| `depth_cell_bindings` | Keep the [production snapshot binding check](../../../crates/bevy_voxel_anim/src/render/raster/tests/effects.rs). The 1× and 4× reduction kernels belong with the experiment. |
+| `depth_cell_bindings` | Keep the [production snapshot binding check](../../../crates/bevy_rwr_anim/src/render/raster/tests/effects.rs). The 1× and 4× reduction kernels belong with the experiment. |
 | `coarse_level_uses_exclusive_padded_extents` | Preserve the 64 px cutoff with the research source. Restore this test if the conditional 32 px reduction returns. |
-| `verify_bevy_occlusion` | Retain [foreground depth and reveal](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/occlusion.rs) alongside 3G’s rear panel. Leave early rejection counts, shared skinning masks and grid timings with Plan 25. |
+| `verify_bevy_occlusion` | Retain [foreground depth and reveal](../../../crates/bevy_rwr_anim/src/render/raster/tests/plugin/occlusion.rs) alongside 3G’s rear panel. Leave early rejection counts, shared skinning masks and grid timings with Plan 25. |
 
 **Historical control.** Before changing the tests, the conditional pyramid matched exact rendering on both APIs within the same run. Compared with the [original](../ref/plan_00025_95_parity.csv) and [distant](../ref/plan_00025_95_pyramid_distant.csv) records, all 112 cases per API matched actor and point counts. Only 20 matched all fields. The other 92 differed in visible samples, colour and depth. Eight sliver cases also differed in opaque depth and rejected samples. The sliver wall follows the measured contour. Keep the archived hashes separate and leave all four checks in place until Checkpoint B.
 
@@ -291,8 +291,8 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 
 | Historical case | Production coverage | Research dependency |
 | --- | --- | --- |
-| [9.2](plan_00025_compute_rasterisation.md#92-results) · `verify_bevy_scene` | 3G checks colours, 3H checks wall coverage and [3I](../../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/composition.rs) checks depth after presentation. Share the skybox, panels and paused cowboy. | Preserve the single-sample control, early versus late rejection, exact and one-step depth ties and isolated replay in the snapshot. |
-| [9.3](plan_00025_compute_rasterisation.md#93-results) · `verify_bevy_fade` | 3I checks that a private surface leaves depth untouched. Keep [camera fade recovery](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery.rs) for endpoints, linear blending, two cameras, overlap fallback and return to one partial actor. Medium also checks manual opacity and the height sweep. | Keep the sorted glass reference, per-point alpha and bounded sweep with the adapter. The live compute path excludes manual effects. |
+| [9.2](plan_00025_compute_rasterisation.md#92-results) · `verify_bevy_scene` | 3G checks colours, 3H checks wall coverage and [3I](../../../crates/bevy_rwr_anim/src/render/raster/tests/plugin/composition.rs) checks depth after presentation. Share the skybox, panels and paused cowboy. | Preserve the single-sample control, early versus late rejection, exact and one-step depth ties and isolated replay in the snapshot. |
+| [9.3](plan_00025_compute_rasterisation.md#93-results) · `verify_bevy_fade` | 3I checks that a private surface leaves depth untouched. Keep [camera fade recovery](../../../crates/bevy_rwr_anim/src/render/surface/tests/proximity/recovery.rs) for endpoints, linear blending, two cameras, overlap fallback and return to one partial actor. Medium also checks manual opacity and the height sweep. | Keep the sorted glass reference, per-point alpha and bounded sweep with the adapter. The live compute path excludes manual effects. |
 | [9.4](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) · `verify_bevy_ghosts` | Two partial actors trigger whole-view fallback on Ultra. Both must contribute and removing either must restore the remaining actor. | Retain the independent CPU colour reference, moving pane, depth ties, camera reversal and intersecting tilted geometry. The control also exercises bounded scheduling and on-demand replay. Review those consumers before separating the fixture. |
 
 **Results.** Both backends passed the new 384 × 224 HDR test. Each of six frames compared 344,064 scene depth samples with the initial snapshot and shaded winners. At 0 s the plugin wrote 18,251 body and 2,142 exterior samples when opaque. Fading preserved the rear depth at both 0 and 0.2 s. Returning the blue pane and restoring the opaque pose reproduced the corresponding images exactly.
@@ -392,11 +392,11 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - [x] Isolate reusable fixtures and CPU layout checks. Preserve partial edges, rank boundaries and rejection checks.
 - [x] Compare inventories and repeat the GPU checks. Review the three profiling cases separately before Checkpoint B.
 
-**Ownership · based on `dafbbb7`.** The [dense mask](../../../crates/bevy_voxel_anim/src/render/test_support/tiling.rs) assigns one bit per rank. The [compact path](../../../crates/bevy_voxel_anim/src/render/test_support/tiling/compact.rs) allocates IDs for actual references. The [two-level path](../../../crates/bevy_voxel_anim/src/render/test_support/tiling/compact/regions.rs) first bins into 64 px regions, then refines to 8 px tiles. These are research fixtures. The scale, surface and mixed-scene trials still use their scans, allocation checks and readbacks. The dense [shader](../../../crates/bevy_voxel_anim/src/render/test_support/tiles.wesl) moved unchanged. The production compact shader stayed in place.
+**Ownership · based on `dafbbb7`.** The [dense mask](../../../crates/bevy_rwr_anim/src/render/test_support/tiling.rs) assigns one bit per rank. The [compact path](../../../crates/bevy_rwr_anim/src/render/test_support/tiling/compact.rs) allocates IDs for actual references. The [two-level path](../../../crates/bevy_rwr_anim/src/render/test_support/tiling/compact/regions.rs) first bins into 64 px regions, then refines to 8 px tiles. These are research fixtures. The scale, surface and mixed-scene trials still use their scans, allocation checks and readbacks. The dense [shader](../../../crates/bevy_rwr_anim/src/render/test_support/tiles.wesl) moved unchanged. The production compact shader stayed in place.
 
 | Original tests under `standalone::raster::tiles` | Decision for Checkpoint B |
 | --- | --- |
-| `mask_budget_includes_the_last_partial_word`, `tile_layout_matches_the_budget`, `compact::compact_layout_and_limits` | Move to [coverage::tiles](../../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/tiles.rs). Check record stride, workgroup sizes, partial mask words, scan blocks and binding limits without a GPU. |
+| `mask_budget_includes_the_last_partial_word`, `tile_layout_matches_the_budget`, `compact::compact_layout_and_limits` | Move to [coverage::tiles](../../../crates/bevy_rwr_anim/src/render/raster/tests/coverage/tiles.rs). Check record stride, workgroup sizes, partial mask words, scan blocks and binding limits without a GPU. |
 | `tile_edges_and_rank_boundaries` | Move alongside the CPU checks. Compare direct, dense and flat results for 97 ranks on a 35 × 19 view at 1× and 4×. |
 | `compact::compact_empty_stack_and_rejections` | Move. Exercise 257 tiles, 257 coincident points, empty coverage and both within-block and between-block scan overflow. Verify rejected writes leave the poisoned buffers intact. |
 | `compact::regions::region_corners_stacks_and_capacity` | Move. Compare full sample output and sorted tile membership on a 139 × 131 view at 1× and 4×. Reject one fewer reference at either level. |
@@ -406,7 +406,7 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 
 **Verification.** Ordinary and release each passed 311 tests and `visibility-probe` passed 314. All three inventories differed only by the six moved names and the new CPU test. Each retained 231 ignored checks. All 21 MSAA OIT tests, workspace formatting and strict renderer library Clippy passed. Test Clippy retained 41 warnings. The shared GPU helper also reproduced both Plan 25 near-agent hashes at 2 ULP maximum depth difference and matched 36 hardware views at each of 1× and 4× per API.
 
-**Reproduction.** Use the [3D release setup and limits](#stage-3d--raster-coverage-and-depth-priority), `RWR_DIR` pointing to the game root, `RWR_RASTER_PILOT=1` and no `RWR_GRID_FRAMES`. For the control, first wire the original GPU tests to [the shared device helper](../../../crates/bevy_voxel_anim/src/render/test_support/raster.rs) so the supervisor sees both boundaries. Run the three edge and three profile filters above on each backend before and after moving them. Compare `lists`, `occupied` and `tile_check` under `target/renderer-cleanup/dafbbb7/`. Repeat `billboard_sample_owners_match_hardware` and `raster_near_agent` after the move. Peak whole-board growth was 315 MiB against the 2,048 MiB estimate, with 512 MiB resize allowance and 2,048 MiB reserve. The 128 × 128 pilots establish correctness only. No full-grid or timing comparison was made.
+**Reproduction.** Use the [3D release setup and limits](#stage-3d--raster-coverage-and-depth-priority), `RWR_DIR` pointing to the game root, `RWR_RASTER_PILOT=1` and no `RWR_GRID_FRAMES`. For the control, first wire the original GPU tests to [the shared device helper](../../../crates/bevy_rwr_anim/src/render/test_support/raster.rs) so the supervisor sees both boundaries. Run the three edge and three profile filters above on each backend before and after moving them. Compare `lists`, `occupied` and `tile_check` under `target/renderer-cleanup/dafbbb7/`. Repeat `billboard_sample_owners_match_hardware` and `raster_near_agent` after the move. Peak whole-board growth was 315 MiB against the 2,048 MiB estimate, with 512 MiB resize allowance and 2,048 MiB reserve. The 128 × 128 pilots establish correctness only. No full-grid or timing comparison was made.
 
 **3M review approved.** Keep the three profiling controls and review the surface projection, effects and motion fixtures next.
 
@@ -416,11 +416,11 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - [x] Move the independent surface checks and their shared inputs out of the nested timing and capture modules.
 - [x] Verify test discovery and capture parity on both backends. Classify the remaining controls before review.
 
-**Ownership · based on `388a83d`.** The [surface reference](../../../crates/bevy_voxel_anim/src/render/test_support/surface.rs) shares the original linear-light composition, height sweep and compact winner decoding with the GPU controls. Its historical per-hit distance ramp stays separate from the viewer’s whole-character fade. The [slot decoder](../../../crates/bevy_voxel_anim/src/render/test_support/surface/slots.wesl) moved unchanged.
+**Ownership · based on `388a83d`.** The [surface reference](../../../crates/bevy_rwr_anim/src/render/test_support/surface.rs) shares the original linear-light composition, height sweep and compact winner decoding with the GPU controls. Its historical per-hit distance ramp stays separate from the viewer’s whole-character fade. The [slot decoder](../../../crates/bevy_rwr_anim/src/render/test_support/surface/slots.wesl) moved unchanged.
 
 | Original tests under `standalone::raster::tiles::compact::surface::review` | Decision for Checkpoint B |
 | --- | --- |
-| `motion::height_and_distance_are_independent`, `parity::compact_rank_keeps_zero_depth_and_layer_order` | Move to [effects::trial](../../../crates/bevy_voxel_anim/src/render/raster/tests/effects.rs). Retain the zero-depth winner, empty sentinel and interleaved owner mapping. Add a two-surface case where half opacity over two of four samples contributes one quarter of the final colour, regardless of submission order. |
+| `motion::height_and_distance_are_independent`, `parity::compact_rank_keeps_zero_depth_and_layer_order` | Move to [effects::trial](../../../crates/bevy_rwr_anim/src/render/raster/tests/effects.rs). Retain the zero-depth winner, empty sentinel and interleaved owner mapping. Add a two-surface case where half opacity over two of four samples contributes one quarter of the final colour, regardless of submission order. |
 | `timing::slots::direct_storage_bindings` | Move alongside those checks. Validate matching 8-byte and 16-byte sample strides in the writer and decoder as well as the entry point bindings. |
 | `profile_surface_review`, `capsule::profile_capsule_flight` | Keep. The hardware comparison, four-sample stills, moving clips and capsule flight provide image references. |
 | `budget::profile_staged_budget`, `budget::profile_fused_budget`, `budget::profile_projected_effects`, `budget::profile_surface_parity` | Keep. The controls check allocation sizes, projection rounding, depth, owners and decoded surfaces. |
@@ -440,7 +440,7 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - [x] Extract shared view masks, conservative depth queries and coverage checks. Keep the rejected alternatives beside their experiments.
 - [x] Verify the inventories, CPU workloads, guarded results and paged captures. Record the remaining dependencies for review.
 
-**Scope · based on `388a83d` with 3N applied.** Eight CPU checks moved to [raster::tests::culling](../../../crates/bevy_voxel_anim/src/render/raster/tests/culling.rs). The [shared camera, masks and depth queries](../../../crates/bevy_voxel_anim/src/render/test_support/culling.rs) preserve the original view slots and the separate reverse-Z near plane. The [coverage fixture](../../../crates/bevy_voxel_anim/src/render/test_support/culling/coverage.rs) tracks self-overlap separately from intersections between actors. The depth and paged shaders moved unchanged.
+**Scope · based on `388a83d` with 3N applied.** Eight CPU checks moved to [raster::tests::culling](../../../crates/bevy_rwr_anim/src/render/raster/tests/culling.rs). The [shared camera, masks and depth queries](../../../crates/bevy_rwr_anim/src/render/test_support/culling.rs) preserve the original view slots and the separate reverse-Z near plane. The [coverage fixture](../../../crates/bevy_rwr_anim/src/render/test_support/culling/coverage.rs) tracks self-overlap separately from intersections between actors. The depth and paged shaders moved unchanged.
 
 | Original coverage under `surface::review::timing::culling` | Decision for Checkpoint B |
 | --- | --- |
@@ -467,15 +467,15 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - [x] Separate scale and atlas arithmetic from device allocation. Move reusable layout and shader checks beside the raster tests.
 - [x] Verify the test inventories, actor pages, sample work and limits. Record remaining trial dependencies before review.
 
-**Scope · based on `f2611f2`.** Move the [scale forecasts](../../../crates/bevy_voxel_anim/src/render/test_support/scale.rs), [synthetic actors](../../../crates/bevy_voxel_anim/src/render/test_support/scale/fixture.rs) and [atlas admission](../../../crates/bevy_voxel_anim/src/render/test_support/scale/atlas.rs) into test support. The historical device replays use these same calculations. No production renderer changes.
+**Scope · based on `f2611f2`.** Move the [scale forecasts](../../../crates/bevy_rwr_anim/src/render/test_support/scale.rs), [synthetic actors](../../../crates/bevy_rwr_anim/src/render/test_support/scale/fixture.rs) and [atlas admission](../../../crates/bevy_rwr_anim/src/render/test_support/scale/atlas.rs) into test support. The historical device replays use these same calculations. No production renderer changes.
 
-**Baseline correction.** The first Vulkan `verify_actor_tiles` stopped at the rear sample in `check_depth`. Since `51d549b`, [interior lines](../../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) use black. Only the exterior uses the selected blue ink. Correct that one expected colour, keep the depth and blue exterior assertions, and establish a fresh baseline before extracting the fixtures. The failed process recovered and its logs remain under `vulkan-control-verify_actor_tiles`.
+**Baseline correction.** The first Vulkan `verify_actor_tiles` stopped at the rear sample in `check_depth`. Since `51d549b`, [interior lines](../../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl) use black. Only the exterior uses the selected blue ink. Correct that one expected colour, keep the depth and blue exterior assertions, and establish a fresh baseline before extracting the fixtures. The failed process recovered and its logs remain under `vulkan-control-verify_actor_tiles`.
 
 | Original coverage | Decision for Checkpoint B |
 | --- | --- |
-| Scale descriptors, device limits and source identity | Move three CPU checks and `profile_scale_limits` to [raster::tests::scale](../../../crates/bevy_voxel_anim/src/render/raster/tests/scale.rs). The device query estimates up to 100 million points without allocating those workloads. |
+| Scale descriptors, device limits and source identity | Move three CPU checks and `profile_scale_limits` to [raster::tests::scale](../../../crates/bevy_rwr_anim/src/render/raster/tests/scale.rs). The device query estimates up to 100 million points without allocating those workloads. |
 | Actor page layout, compact dispatch and full-view bins | Move three CPU checks there along with 3O’s `measured_page_rejects_insufficient_budget`. Check overflow and the 32 MiB transfer allowance independently of the whole-page ceiling. |
-| ATLAS, scatter, scan, winner addressing and contour stores | Move 12 interface tests to [scale::bindings](../../../crates/bevy_voxel_anim/src/render/raster/tests/scale/bindings.rs). Share shader flags with the historical replays. The [resolve shader](../../../crates/bevy_voxel_anim/src/render/test_support/scale/resolve.wesl) moved unchanged. |
+| ATLAS, scatter, scan, winner addressing and contour stores | Move 12 interface tests to [scale::bindings](../../../crates/bevy_rwr_anim/src/render/raster/tests/scale/bindings.rs). Share shader flags with the historical replays. The [resolve shader](../../../crates/bevy_rwr_anim/src/render/test_support/scale/resolve.wesl) moved unchanged. |
 | Remaining 13 ordinary scale tests | Keep two block checks, two ordering checks, fused projection and eight sample-work checks beside their experimental implementations until review. |
 | `verify_actor_tiles` and `verify_sample_work` | Keep the original filters. These controls exercise the device replays, including depth ties, clipping, stale winners and counts for overlapping points. |
 
@@ -498,9 +498,9 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 
 | Original controls | Decision for Checkpoint B |
 | --- | --- |
-| Three chunk checks | Move the [CPU job builder and its tests](../../../crates/bevy_voxel_anim/src/render/test_support/scale/chunks.rs) together. Check remapped poses, shared source offsets, complete writes and scratch reuse. |
-| Two projection checks | Share [dispatch sizing and range reuse](../../../crates/bevy_voxel_anim/src/render/test_support/scale/projection.rs) with the replay. The [projection tests](../../../crates/bevy_voxel_anim/src/render/raster/tests/scale/projection.rs) now check exact capacity as well as a one-byte shortfall. |
-| Three ignored pose controls | Move [the CPU comparisons](../../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) out of the GPU timing hierarchy. Keep four identical clip phases, serial and split sampling, adaptation and posed bounds. |
+| Three chunk checks | Move the [CPU job builder and its tests](../../../crates/bevy_rwr_anim/src/render/test_support/scale/chunks.rs) together. Check remapped poses, shared source offsets, complete writes and scratch reuse. |
+| Two projection checks | Share [dispatch sizing and range reuse](../../../crates/bevy_rwr_anim/src/render/test_support/scale/projection.rs) with the replay. The [projection tests](../../../crates/bevy_rwr_anim/src/render/raster/tests/scale/projection.rs) now check exact capacity as well as a one-byte shortfall. |
+| Three ignored pose controls | Move [the CPU comparisons](../../../crates/bevy_rwr_anim/src/render/raster/tests/scale/poses.rs) out of the GPU timing hierarchy. Keep four identical clip phases, serial and split sampling, adaptation and posed bounds. |
 | Nine ordinary trial checks | Keep persistent slot uploads, two fusion checks, grid defaults, four selector checks and the width signal with their experiments. These checks cover alternative strategies and their configuration. |
 | Sixteen ignored controls | Keep the projection replay, tier preflight and 14 profiling entry points until review. The [strategy subtree](../ref/plan_00042_renderer_inventory.md) has its own 15 controls. |
 
@@ -528,7 +528,7 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 | `profile_depth_order`, `profile_quadrant_rejection`, `profile_shading_waves`, `profile_base_reads` | Comparison paths for ordering, depth rejection, wave cooperation and list addressing. Keep the [8D decision](plan_00025_compute_rasterisation.md#8d-review-setup) and the source snapshot. |
 | `profile_retained_scale`, `profile_pose_scale` | Preserve the [8D baseline](plan_00025_compute_rasterisation.md#8d-review-results) and [pose comparison](../ref/plan_00018_pose_scale.csv). Keep these filters available for supervised replay. |
 
-**Permanent coverage.** The [new ordinary test](../../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) uses the same [worker range code](../../../crates/bevy_voxel_anim/src/render/test_support/scale/fixture.rs) as `profile_pose_scale`. Bend the bundled arm near reversal to exercise local transport. Across four phases, compare 500 independent clocks in batches of 16 against serial sampling, including the final four rows. Check the processed row count, exact matrix bytes and that live sharing builds and retains one guide. No installed assets or GPU required.
+**Permanent coverage.** The [new ordinary test](../../../crates/bevy_rwr_anim/src/render/raster/tests/scale/poses.rs) uses the same [worker range code](../../../crates/bevy_rwr_anim/src/render/test_support/scale/fixture.rs) as `profile_pose_scale`. Bend the bundled arm near reversal to exercise local transport. Across four phases, compare 500 independent clocks in batches of 16 against serial sampling, including the final four rows. Check the processed row count, exact matrix bytes and that live sharing builds and retains one guide. No installed assets or GPU required.
 
 **Verification · based on `9470031`.** Use the [3P release and supervisor settings](#stage-3p--scale-and-atlas-admission) with [8D’s pilot variables](plan_00025_compute_rasterisation.md#8d-review-results), `RWR_PAGES=1`, `RWR_SCALE=Dense` or `Many`, `RWR_POSE_WORKERS=1` and `RWR_POSE_BATCH=16`. Run each filter separately, with `RWR_FUSION_PILOT=1` throughout. Set `RWR_TILE_PAIR` only for the paired preflights. Repeat the Many pose pilot with `--features visibility-probe,bevy/statically-linked-dxc,bevy/multi_threaded` and 12 workers. Logs are under `target/renderer-cleanup/9470031/`.
 
@@ -546,7 +546,7 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - [x] Separate reusable CPU references and layout checks from the GPU harnesses. Retain original draw order and device limits.
 - [x] Compare ordinary and diagnostic inventories, repeat the GPU controls and map remaining dependencies for review.
 
-**Scope · based on `bc6d2fd`.** All 15 ordinary checks moved to [visibility](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility.rs) and its [helpers](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility). The eight device controls retain their exact filters under `render::surface::tests::overlap`. The new `compact_records_change_bytes_without_moving_samples` check packs the same overlapping rectangles into 960 and 480 bytes and rejects a 479-byte budget. Both formats preserve page order and sample offsets.
+**Scope · based on `bc6d2fd`.** All 15 ordinary checks moved to [visibility](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility.rs) and its [helpers](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility). The eight device controls retain their exact filters under `render::surface::tests::overlap`. The new `compact_records_change_bytes_without_moving_samples` check packs the same overlapping rectangles into 960 and 480 bytes and rejects a 479-byte budget. Both formats preserve page order and sample offsets.
 
 | Original checks | Current home under `surface::tests::visibility` |
 | --- | --- |
@@ -583,9 +583,9 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 
 | Check | Shared implementation under `render/surface/tests` |
 | --- | --- |
-| `output_layout_checks_four_samples_and_device_limits` | [visibility/output.rs](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/output.rs) checks all four strides, buffer limits and a view where two vectors per sample overflow the shader’s 32-bit index. The new `packed_channels_allow_only_bracketing_halves` checks both neighbouring halves and exact endpoints. |
-| `tiles_preserve_independent_layers_and_clipped_edges` | [visibility/tiles.rs](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/tiles.rs) counts each instance separately, including a zero-depth winner in sample four. The dense and sparse controls still call the same function. |
-| `surface_spans_exclude_gathers_and_count_each_source_frame_once` | [profile.rs](../../../crates/bevy_voxel_anim/src/render/surface/tests/profile.rs) accounts for delayed timestamps once and separates gather time from the per-frame sum. |
+| `output_layout_checks_four_samples_and_device_limits` | [visibility/output.rs](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/output.rs) checks all four strides, buffer limits and a view where two vectors per sample overflow the shader’s 32-bit index. The new `packed_channels_allow_only_bracketing_halves` checks both neighbouring halves and exact endpoints. |
+| `tiles_preserve_independent_layers_and_clipped_edges` | [visibility/tiles.rs](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/tiles.rs) counts each instance separately, including a zero-depth winner in sample four. The dense and sparse controls still call the same function. |
+| `surface_spans_exclude_gathers_and_count_each_source_frame_once` | [profile.rs](../../../crates/bevy_rwr_anim/src/render/surface/tests/profile.rs) accounts for delayed timestamps once and separates gather time from the per-frame sum. |
 
 **Reproduction.** Use [3S’s supervised release setup](#stage-3s--surface-overlap-and-visibility) on all 11 filters under `overlap::visible::review` outside `sparse_trial`. Set `RWR_CAMERA_HDR=1` for the linear grid and profile controls. The camera diagnostics choose their own formats. Use `RWR_SURFACE_PATH=trial`, `RWR_SURFACE_OUTPUT=packed` and `RWR_SURFACE_GPU=1` for the single-character and camera profiling checks. These are smoke tests, with no performance comparison. Use `RWR_OCCUPANCY_PILOT=1` to stop after 256² and 512² in all four scenes. The full occupancy sweep through 4K remains available without that variable.
 
@@ -606,7 +606,7 @@ On both APIs the trial differed in 95 and 227 bytes for the single character, 29
 
 All 44 processes recovered. Peak sampled board growth was 541 MiB. All 40 before/after capture hashes matched, keeping Compact and Packed separate for each backend. The 80 occupancy rows, 40 precision rows and profile labels and counts matched. All four failing diagnostics repeated their original mismatch reports. The full 4K occupancy sweep was outside this check.
 
-**3T review.** Keep the 11 controls until Checkpoint B. The [review harness](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review.rs) still supplies fixed scenes, scheduling and readback to the sparse trials. Keep the strict sRGB diagnostics separate from the floating-point camera results. Next review the eight ordinary checks and eight ignored controls directly under `sparse_trial` before its motion, integration and outline branches.
+**3T review.** Keep the 11 controls until Checkpoint B. The [review harness](../../../crates/bevy_rwr_anim/src/render/surface/tests/overlap/visible/review.rs) still supplies fixed scenes, scheduling and readback to the sparse trials. Keep the strict sRGB diagnostics separate from the floating-point camera results. Next review the eight ordinary checks and eight ignored controls directly under `sparse_trial` before its motion, integration and outline branches.
 
 **3T review approved.** Keep the controls and strict diagnostics until Checkpoint B.
 
@@ -621,9 +621,9 @@ All 44 processes recovered. Peak sampled board growth was 541 MiB. All 40 before
 
 | New home under `render/surface/tests` | What the checks protect |
 | --- | --- |
-| [visibility/cases.rs](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/cases.rs) | Five checks for bounded parity, timing inputs, opt-in compaction and 4K adapter limits. The historical GPU pilot remains a separate explicit command. |
-| [readback/chunks.rs](../../../crates/bevy_voxel_anim/src/render/surface/tests/readback/chunks.rs) | Two checks for aligned transfers, exact tails and failed maps. Sparse and moving captures share the same 64 MiB reader. |
-| [visibility/coverage.rs](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/coverage.rs) | The original independent sample check plus a new comparison of dense winners with streamed masks across 4 × 4 blocks. Both 4 and 8 px tiles cover a clipped edge, a shared sample and disjoint lanes. |
+| [visibility/cases.rs](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/cases.rs) | Five checks for bounded parity, timing inputs, opt-in compaction and 4K adapter limits. The historical GPU pilot remains a separate explicit command. |
+| [readback/chunks.rs](../../../crates/bevy_rwr_anim/src/render/surface/tests/readback/chunks.rs) | Two checks for aligned transfers, exact tails and failed maps. Sparse and moving captures share the same 64 MiB reader. |
+| [visibility/coverage.rs](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/coverage.rs) | The original independent sample check plus a new comparison of dense winners with streamed masks across 4 × 4 blocks. Both 4 and 8 px tiles cover a clipped edge, a shared sample and disjoint lanes. |
 
 **Reproduction.** Use [3S’s supervised release setup](#stage-3s--surface-overlap-and-visibility) with `RWR_CAMERA_HDR=1` throughout. Run each exact filter under `render::surface::tests::overlap::visible::review::sparse_trial` in its own process. Set `RWR_SURFACE_GPU=1` only for the cost check.
 
@@ -656,16 +656,16 @@ The dedicated Vulkan `dense_4k_gpu_pilot` and fixed-grid comparisons still requi
 
 **Scope · based on `d74a0ed`.** Of the original 45 ordinary motion checks, [3B](#stage-3b--shared-admission) moved three and 3V moved 32. Ten remain under `motion::continuous`. All 12 ignored motion filters stay with their GPU fixtures until Checkpoint B.
 
-| Home under [visibility/admission](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission.rs) | Original checks | What they protect |
+| Home under [visibility/admission](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission.rs) | Original checks | What they protect |
 | --- | ---: | --- |
-| Module root and [limits](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/limits.rs), including phases | 16 | Directory charges, sample offsets, dense fallback, device limits and resize peaks |
-| [Policy](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/policy.rs) | 6 | Independent view histories, delayed shrinking and regrowth |
-| [Shared charges](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/shared.rs) | 5 | Concurrent cameras, lease lifetime, reuse and readback |
-| [Recovery](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/recovery.rs) | 5 | One replay at the same pose, invalid counts, refused growth and dense recovery |
+| Module root and [limits](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/limits.rs), including phases | 16 | Directory charges, sample offsets, dense fallback, device limits and resize peaks |
+| [Policy](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/policy.rs) | 6 | Independent view histories, delayed shrinking and regrowth |
+| [Shared charges](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/shared.rs) | 5 | Concurrent cameras, lease lifetime, reuse and readback |
+| [Recovery](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/recovery.rs) | 5 | One replay at the same pose, invalid counts, refused growth and dense recovery |
 
 The new rejection test also checks that a deliberately rejected overflow restores the previous request and leaves the retry count unchanged. The GPU harness still owns allocation, submission and driver reporting. Both paths use the same planning code.
 
-**Reproduction.** Run `cargo test --locked -p bevy_voxel_anim --lib visibility::admission -- --nocapture`. The [phase estimates](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/limits/phases.rs) retain the original calculation. At 4K the moving comparison estimates 4,926 MiB. At equal coverage, six layers require an estimated 4,891 MiB with 16-byte records or 3,372 MiB with 8-byte records. These are CPU estimates. No 4K GPU allocation is needed.
+**Reproduction.** Run `cargo test --locked -p bevy_voxel_anim --lib visibility::admission -- --nocapture`. The [phase estimates](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/limits/phases.rs) retain the original calculation. At 4K the moving comparison estimates 4,926 MiB. At equal coverage, six layers require an estimated 4,891 MiB with 16-byte records or 3,372 MiB with 8-byte records. These are CPU estimates. No 4K GPU allocation is needed.
 
 Use the [3A release build](#stage-3a--plugin-regressions) with [local ATL](plan_00025_compute_rasterisation.md#35a-results) and the [3S supervisor settings](#stage-3s--surface-overlap-and-visibility). Run the following filters under `render::surface::tests::overlap::visible::review::sparse_trial::motion` on Vulkan and DX12 with `RWR_CAMERA_HDR=1`.
 
@@ -676,7 +676,7 @@ Use the [3A release build](#stage-3a--plugin-regressions) with [local ATL](plan_
 
 All 12 valid supervised runs passed and recovered. Peak board growth was 477 MiB. Both APIs repeated the same 15 demand counts per size and matched dense images, with two retries and three allocations per moving run. Stacked recovery used 7,808 tiles. Its BLAKE3 was `abb21f88258defc8011b8c16a3c162e3f2cd9f2350c7f1a8bf9b717821a6de84` before and after on both APIs. Logs and inventories are under `target/renderer-cleanup/d74a0ed/`. The older two-character discrepancy remains open.
 
-**3V review.** Keep the motion controls and mixed hardware fixture until Checkpoint B. Review the [three streaming checks](../../../crates/bevy_voxel_anim/src/render/surface/tests/readback/stream/tests.rs) next, then the seven budget, handover, ordering and resize checks.
+**3V review.** Keep the motion controls and mixed hardware fixture until Checkpoint B. Review the [three streaming checks](../../../crates/bevy_rwr_anim/src/render/surface/tests/readback/stream/tests.rs) next, then the seven budget, handover, ordering and resize checks.
 
 **3V review approved.** Retain the shared admission rules and the supervised motion fixtures.
 
@@ -687,7 +687,7 @@ All 12 valid supervised runs passed and recovered. Peak board growth was 477 MiB
 - [x] Move streaming comparisons alongside the bounded reader. Keep the sparse pool and GPU trial setup in the harness.
 - [x] Compare test inventories, owner and overlay hashes, replay counts and memory recovery. Record remaining dependencies for Checkpoint B.
 
-**Scope · based on `ea1c26e`.** The [streaming comparison](../../../crates/bevy_voxel_anim/src/render/surface/tests/readback/stream.rs) uses the same bounded reader, winner layout and occupancy reference as the other surface checks. The GPU harness reads its directory and checks the pool capacity before passing slots to the comparison. The [three original tests](../../../crates/bevy_voxel_anim/src/render/surface/tests/readback/stream/tests.rs) cover split transfers, empty sample payloads, reversed and duplicate slots, and clipped 4- and 8-pixel tiles. A fourth compares streamed overlay hashes with a complete 35 × 19 image across mask and region edges, including a short final transfer.
+**Scope · based on `ea1c26e`.** The [streaming comparison](../../../crates/bevy_rwr_anim/src/render/surface/tests/readback/stream.rs) uses the same bounded reader, winner layout and occupancy reference as the other surface checks. The GPU harness reads its directory and checks the pool capacity before passing slots to the comparison. The [three original tests](../../../crates/bevy_rwr_anim/src/render/surface/tests/readback/stream/tests.rs) cover split transfers, empty sample payloads, reversed and duplicate slots, and clipped 4- and 8-pixel tiles. A fourth compares streamed overlay hashes with a complete 35 × 19 image across mask and region edges, including a short final transfer.
 
 **Reproduction.** Run `cargo test --locked -p bevy_voxel_anim --lib readback::stream`. Use the [3V release setup](#stage-3v--motion-admission-and-retry-limits) with one supervised process per case and backend. Set the peak to 3,072 MiB, reserve 2,048 MiB and allow 256 MiB for resize, increased to 2,048 MiB for 1080p. Prefix these filters with `render::surface::tests::overlap::visible::review::sparse_trial::motion::continuous::`.
 
@@ -712,7 +712,7 @@ All 12 valid supervised runs passed and recovered. Peak board growth was 477 MiB
 - [x] Extract the CPU workload rules and handover estimates. Preserve the supervised cases and their exact filters.
 - [x] Compare inventories, byte estimates, hash outputs, allocation counts and recovery. Reconcile the original 45 motion checks.
 
-**Scope · based on `0c13f24`.** [Workload selection](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/workloads.rs) now covers the four original checks for budgets, ordering, tile capacity and resize. A new test rejects unsupported resize combinations before GPU setup. [Handover](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/handover.rs) owns the three CPU checks for sharing output with the mesh compositor. Device creation, driver readings and timing stay with the supervised fixtures.
+**Scope · based on `0c13f24`.** [Workload selection](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/workloads.rs) now covers the four original checks for budgets, ordering, tile capacity and resize. A new test rejects unsupported resize combinations before GPU setup. [Handover](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/handover.rs) owns the three CPU checks for sharing output with the mesh compositor. Device creation, driver readings and timing stay with the supervised fixtures.
 
 **Reproduction.** Run `cargo test --locked -p bevy_voxel_anim --lib -- visibility::admission::workloads visibility::admission::handover --nocapture`. Use the [3W setup](#stage-3w--streaming-surface-readback) and filter prefix, allowing 2,048 MiB for both resize cases and 256 MiB otherwise. Use timing windows as smoke checks only.
 
@@ -736,7 +736,7 @@ Default and static-DXC release passed 322 tests each, `visibility-probe` passed 
 - [x] Extract the CPU reference and check per-cloud winner decoding without a GPU.
 - [x] Compare inventories, sample ordering, overlay hashes and memory recovery. Preserve the known blended wall and broadcast limitations.
 
-**Scope · based on `a34402d`.** [Transparency](../../../crates/bevy_voxel_anim/src/render/surface/tests/transparency.rs) now owns the linear reverse-Z reference, nominal 4× sample offsets, cloud decoding and the two original tests for crossing panes and stable depth ties. An additional test reads overlapping rectangles at different offsets, skips empty lanes and preserves both a fully transparent winner and a valid zero-depth winner. The [wall and character fixtures](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/reference.rs) still own camera geometry and interpretation of GPU readbacks.
+**Scope · based on `a34402d`.** [Transparency](../../../crates/bevy_rwr_anim/src/render/surface/tests/transparency.rs) now owns the linear reverse-Z reference, nominal 4× sample offsets, cloud decoding and the two original tests for crossing panes and stable depth ties. An additional test reads overlapping rectangles at different offsets, skips empty lanes and preserves both a fully transparent winner and a valid zero-depth winner. The [wall and character fixtures](../../../crates/bevy_rwr_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/reference.rs) still own camera geometry and interpretation of GPU readbacks.
 
 **Reproduction.** Run `cargo test --locked -p bevy_voxel_anim --lib surface::tests::transparency`. Use the [3V release setup](#stage-3v--motion-admission-and-retry-limits) with `RWR_DIR` and `RWR_CAMERA_HDR=1`. Run each case separately on Vulkan and DX12 through `tools/gpu-benchmark/supervise.py` with `--peak-mib 3072 --resize-mib 1024 --reserve-mib 2048 --deadline 300`. Prefix the exact filters below with `render::surface::tests::overlap::visible::review::sparse_trial::integration::`. Results and executable hashes are under `target/renderer-cleanup/a34402d/`.
 
@@ -758,7 +758,7 @@ Default and static-DXC release passed 322 tests each, `visibility-probe` passed 
 - [x] Share the moving cloud layout with the shallow directory and job checks. Verify the compact winner storage limit without a device.
 - [x] Compare test inventories, sample and image results, routing, rejection and recovery. Keep active plugin integration covered.
 
-**Scope · based on `9eb4f87`.** [OIT checks](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit.rs) and the [supervised adapter](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit.rs) now share the compact layout for moving clouds. At 256 × 256, one cloud fills 1,024 tiles. Check every directory offset with 31, 32 and 33 overlapping clouds, including the former mesh flag boundary. The 32-cloud fixture needs 2,048 bytes of jobs and 64 MiB of winners at 4× MSAA. Both checks reject a binding or buffer one byte too small. No production or shader changes.
+**Scope · based on `9eb4f87`.** [OIT checks](../../../crates/bevy_rwr_anim/src/render/surface/tests/oit.rs) and the [supervised adapter](../../../crates/bevy_rwr_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit.rs) now share the compact layout for moving clouds. At 256 × 256, one cloud fills 1,024 tiles. Check every directory offset with 31, 32 and 33 overlapping clouds, including the former mesh flag boundary. The 32-cloud fixture needs 2,048 bytes of jobs and 64 MiB of winners at 4× MSAA. Both checks reject a binding or buffer one byte too small. No production or shader changes.
 
 **CPU verification.** Run `cargo test --locked -p bevy_voxel_anim --lib surface::tests::oit`. Default and static-DXC release passed 324 tests each, `visibility-probe` passed 327 and MSAA OIT passed 21. All three inventories showed two moves, one addition and identical names for all 231 ignored filters. Workspace formatting and strict renderer library Clippy passed. Test Clippy retained 21 warnings.
 
@@ -788,7 +788,7 @@ The 40 CPU supervisor and series tests passed with `python -B -m unittest discov
 - [x] Extract capture decoding and corruption checks.
 - [x] Compare both capture controls on Vulkan and DX12.
 
-[Capture](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/capture.rs) owns the pane and node layouts, depth peels and linked sample chains. The corruption test moved with the decoder. A new eight-layer comparison checks equal hit order, an extra peel and a ninth link. Keep the two historical shader validators beside the shared WGSL sources.
+[Capture](../../../crates/bevy_rwr_anim/src/render/surface/tests/oit/capture.rs) owns the pane and node layouts, depth peels and linked sample chains. The corruption test moved with the decoder. A new eight-layer comparison checks equal hit order, an extra peel and a ninth link. Keep the two historical shader validators beside the shared WGSL sources.
 
 ### Stage 3AB — Tiled resolve and export
 
@@ -796,7 +796,7 @@ The 40 CPU supervisor and series tests passed with `python -B -m unittest discov
 - [x] Extract the CPU references and export contract.
 - [x] Compare all 14 tile controls and the PNG round trip on Vulkan and DX12.
 
-[Tiles](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/tiles.rs) owns the grid, sweep, stack and timestamp checks. [Capacity](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/capacity.rs) uses the same [admission and lease logic](../../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/admission/mixed.rs) as the live controls. All 14 capacity, resize and concurrency records matched the saved 3Z executable. [Export](../../../crates/bevy_voxel_anim/src/render/surface/tests/oit/export.rs) checks the four-lane mean and hands the transparent result to Photographrwr. Keep the ignored entry point with the existing scene renderer so both supervisor commands stay valid.
+[Tiles](../../../crates/bevy_rwr_anim/src/render/surface/tests/oit/tiles.rs) owns the grid, sweep, stack and timestamp checks. [Capacity](../../../crates/bevy_rwr_anim/src/render/surface/tests/oit/capacity.rs) uses the same [admission and lease logic](../../../crates/bevy_rwr_anim/src/render/surface/tests/visibility/admission/mixed.rs) as the live controls. All 14 capacity, resize and concurrency records matched the saved 3Z executable. [Export](../../../crates/bevy_rwr_anim/src/render/surface/tests/oit/export.rs) checks the four-lane mean and hands the transparent result to Photographrwr. Keep the ignored entry point with the existing scene renderer so both supervisor commands stay valid.
 
 ### Stage 3AC — Live mesh batching
 
@@ -812,7 +812,7 @@ The 40 CPU supervisor and series tests passed with `python -B -m unittest discov
 - [x] Extract the CPU references for contour and effect behaviour.
 - [x] Compare the paired outline audit on Vulkan and DX12.
 
-[Outline references](../../../crates/bevy_voxel_anim/src/render/surface/tests/outlines.rs) cover spacing, disk and square distance, projected width and fractional masks. [Jump checks](../../../crates/bevy_voxel_anim/src/render/surface/tests/outlines/jumps.rs) cover reach, seed encoding and partial tiles. [Reuse checks](../../../crates/bevy_voxel_anim/src/render/surface/tests/outlines/reuse.rs) separate field invalidation from paint changes. The classifier’s WGSL validation now runs separately from its CPU test. Keep the 13 shader-only checks with the experimental variants pending review.
+[Outline references](../../../crates/bevy_rwr_anim/src/render/surface/tests/outlines.rs) cover spacing, disk and square distance, projected width and fractional masks. [Jump checks](../../../crates/bevy_rwr_anim/src/render/surface/tests/outlines/jumps.rs) cover reach, seed encoding and partial tiles. [Reuse checks](../../../crates/bevy_rwr_anim/src/render/surface/tests/outlines/reuse.rs) separate field invalidation from paint changes. The classifier’s WGSL validation now runs separately from its CPU test. Keep the 13 shader-only checks with the experimental variants pending review.
 
 ### Checkpoint B evidence · 3AA–3AD
 
@@ -896,7 +896,7 @@ Work across both families without intermediate checkpoints. Pause if a required 
 
 **Scope.** The approved removals cover the standalone raster tree, its private controls, 15 trial camera checks, the `TrialSurface` draw hook and obsolete sparse outline, capture, batching and overdraw variants. The [family inventory](../ref/plan_00042_renderer_inventory.md#stage-4b-retirements) records the historical implementations and surviving checks. Restore the [4A snapshot](#stage-4a-recovery-snapshot) for retired experiments. The 190 affected links point to that revision. Active scripts and the serial benchmark example still use retained paths.
 
-**Replacement.** The [ghost fixture](../../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts.rs) compiled alongside the trial before retirement. It runs two independent Standard camera passes through the same [rasterisation step](../../../crates/bevy_voxel_anim/src/render/raster/pass.rs) as the viewer and feeds their sample winners to the mixed MSAA provider. The production pass still presents each layer immediately after rasterisation. Keep the CPU comparison, both camera directions, equal-depth ties, crossing and sloped panes and bounded versus full output. All development dependencies still have consumers. No public API, manifest or lockfile changes.
+**Replacement.** The [ghost fixture](../../../crates/bevy_rwr_anim/src/render/raster/tests/ghosts.rs) compiled alongside the trial before retirement. It runs two independent Standard camera passes through the same [rasterisation step](../../../crates/bevy_animated_pointclouds/src/render/raster/pass.rs) as the viewer and feeds their sample winners to the mixed MSAA provider. The production pass still presents each layer immediately after rasterisation. Keep the CPU comparison, both camera directions, equal-depth ties, crossing and sloped panes and bounded versus full output. All development dependencies still have consumers. No public API, manifest or lockfile changes.
 
 **Combined verification.** The 4A commands used the same locked workspace. Logs and exact inventories are under `target/renderer-cleanup/8a0f4b2/`. Comparing full names and ignored status gave identical changes in both builds. Retired 56 regular and 93 ignored tests, moved four effect references and one ghost test, and added one regular WGSL validation.
 
@@ -917,7 +917,7 @@ Start from `2123fd6` and the [4B results](#4b-results). Of 44,168 Rust code line
 
 #### 4C.1 — Retire isolated fixtures
 
-The candidates below contain **1,612 Rust code lines** before extracting shared helpers or retaining assertions. Paths are relative to [render/](../../../crates/bevy_voxel_anim/src/render). The last three rows live under `surface/tests/overlap/visible/review/`.
+The candidates below contain **1,612 Rust code lines** before extracting shared helpers or retaining assertions. Paths are relative to [render/](../../../crates/bevy_animated_pointclouds/src/render). The last three rows live under `surface/tests/overlap/visible/review/`.
 
 | Candidate | Rust lines | Proposed action |
 | --- | ---: | --- |
@@ -949,15 +949,15 @@ Removed 527 physical lines from 12 private test shaders (168 WESL and 359 WGSL).
 
 #### 4C.2 — Simplify WESL variants
 
-- [x] Trace selections from [production pipelines](../../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs), diagnostics, imports and test helpers. Check dynamically constructed flags such as `ROUNDS_{rounds}` before classifying a variant as unused.
-- [x] In [distribute.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/distribute.wesl), investigate `LOCKSTEP`, `COMBINE`, `AUDIT_WRITES`, `WAVE_DEPTH`, `VOTE_TAIL`, `LATER`, `CENTRE_ONLY` and `EARLY_SCENE`. Check `COUNT_ONLY` across [atlas.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) and [footprint.wesl](../../../crates/bevy_voxel_anim/src/shaders/raster/footprint.wesl). None of these nine flags has a remaining selector.
+- [x] Trace selections from [production pipelines](../../../crates/bevy_animated_pointclouds/src/render/raster/pipelines.rs), diagnostics, imports and test helpers. Check dynamically constructed flags such as `ROUNDS_{rounds}` before classifying a variant as unused.
+- [x] In [distribute.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/distribute.wesl), investigate `LOCKSTEP`, `COMBINE`, `AUDIT_WRITES`, `WAVE_DEPTH`, `VOTE_TAIL`, `LATER`, `CENTRE_ONLY` and `EARLY_SCENE`. Check `COUNT_ONLY` across [atlas.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/atlas.wesl) and [footprint.wesl](../../../crates/bevy_animated_pointclouds/src/shaders/raster/footprint.wesl). None of these nine flags has a remaining selector.
 - [x] Remove only confirmed unused branches, private bindings and matching obsolete test cases. Validate the retained WESL combinations, entry points, binding layouts and workgroup storage. Preserve the viewer's packed shading, wave scan, camera depth and Standard contours. Rebuild the embedded shaders for Stage 5.
 
 #### 4C.2 results
 
-Against `e67b5c2`, the three modules shed **174 physical WESL lines**. Removed the unused lockstep writer, wave depth reduction, tail vote, alternate prefix, centre-only sampling, early scene test and fused count-only projection. The active depth audit and width comparison still need binding 18 in their respective variants. [Grouped counting](../../../crates/bevy_voxel_anim/src/render/test_support/scale/shaders.rs) constructs all four round caps at runtime. No Rust tests selected the retired variants.
+Against `e67b5c2`, the three modules shed **174 physical WESL lines**. Removed the unused lockstep writer, wave depth reduction, tail vote, alternate prefix, centre-only sampling, early scene test and fused count-only projection. The active depth audit and width comparison still need binding 18 in their respective variants. [Grouped counting](../../../crates/bevy_rwr_anim/src/render/test_support/scale/shaders.rs) constructs all four round caps at runtime. No Rust tests selected the retired variants.
 
-- Compiled and Naga-validated 34 combinations of projection, scan, binning, shading and Standard contours with the [test resolver](../../../crates/bevy_voxel_anim/src/render/test_support/shader.rs) before and after cleanup. All 1,127 top-level WGSL declarations matched, including duplicate counts. Comparing raw file hashes gave 31 differences. A second compilation of the unchanged sources also reordered declarations, so the comparison ignored declaration order and preserved each declaration's full text.
+- Compiled and Naga-validated 34 combinations of projection, scan, binning, shading and Standard contours with the [test resolver](../../../crates/bevy_rwr_anim/src/render/test_support/shader.rs) before and after cleanup. All 1,127 top-level WGSL declarations matched, including duplicate counts. Comparing raw file hashes gave 31 differences. A second compilation of the unchanged sources also reordered declarations, so the comparison ignored declaration order and preserved each declaration's full text.
 - Reflected the viewer's exact flag sets for `project`, `wave_scan`, `wave_totals`, `count_actor_tiles`, `fill_actor_tiles`, `shade_candidates` and `contours`. All seven matched their Rust binding tables. Packed shading still uses 2,048 bytes of workgroup storage.
 - `cargo test --locked -p bevy_voxel_anim --lib` passed 251 tests by default, 254 with `--features visibility-probe` and 251 with `--release --features bevy/statically-linked-dxc`. Each left 116 ignored. The release link required [Plan 25’s process-local ATL setup](plan_00025_compute_rasterisation.md#35a-results) after `LNK1104`. Formatting, the locked workspace check across all targets and strict plugin library Clippy passed.
 - Local comparison helpers, generated WGSL and build logs are under `target/renderer-cleanup/e67b5c2/`. Stage 5 retains the supervised image checks.
@@ -971,7 +971,7 @@ Against `e67b5c2`, the three modules shed **174 physical WESL lines**. Removed t
 
 #### 4C.3 results
 
-Based on `7cef307`. Only test code changed. Removed the old retain, trim, cooldown and prediction comparisons and the padded D.6 output. [Plan 35](plan_00035_surface_storage.md) points historical commands to `2123fd6`. The [hybrid zoom test](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/returns.rs) now checks the final timed overlay against an independent replay after measurement. The precision comparisons share scene and capture setup.
+Based on `7cef307`. Only test code changed. Removed the old retain, trim, cooldown and prediction comparisons and the padded D.6 output. [Plan 35](plan_00035_surface_storage.md) points historical commands to `2123fd6`. The [hybrid zoom test](../../../crates/bevy_rwr_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/returns.rs) now checks the final timed overlay against an independent replay after measurement. The precision comparisons share scene and capture setup.
 
 **Size.** This step removed 235 net Rust code lines and changed no shaders. Across 4C, Tokei reports 44,168 → 42,470 Rust code lines in `bevy_voxel_anim/src` and 2,741 → 2,831 in `bevy_msaa_oit/src`. The combined reduction is **1,608 Rust code lines** plus **701 physical shader lines**. This falls below the 2,000–4,000 Rust estimate. Keeping both dense and sparse compositors preserves independent checks of tile addressing and overflow recovery.
 
@@ -1011,7 +1011,7 @@ Compared the original archive at `9e86b55` with `c4c7e11`. **The plugin lost 34,
 | Default test compile and link | 58.9 s | 36.1 s |
 | `visibility-probe` test compile and link | 53.5 s | 36.2 s |
 
-**Restore and measurement.** Rechecked the [archive and evidence manifest](#restoration-results), including all 14 evidence files. Extracted both revisions to fresh short paths and verified all 887 and 736 files respectively against Git, allowing for CRLF conversion. The deepest retained shader is [crossing.wgsl](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/resolve/tiles/crossing.wgsl). MSAA OIT kept nine Rust files (2,741 → 2,831 code lines) and five shaders (534 physical lines).
+**Restore and measurement.** Rechecked the [archive and evidence manifest](#restoration-results), including all 14 evidence files. Extracted both revisions to fresh short paths and verified all 887 and 736 files respectively against Git, allowing for CRLF conversion. The deepest retained shader is [crossing.wgsl](../../../crates/bevy_rwr_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/resolve/tiles/crossing.wgsl). MSAA OIT kept nine Rust files (2,741 → 2,831 code lines) and five shaders (534 physical lines).
 
 Built each plugin test executable once with Rust 1.100.1, `rustc --test --edition=2024 -Copt-level=1 -Cdebuginfo=2 -Ccodegen-units=256 --emit=link`, pre-read sources, the same warm dependency artefacts per configuration and no incremental reuse. Ran default old first and probe new first. All four test lists and ignored lists matched their respective inventories. These single observations isolate plugin compilation and linking. They exclude dependency builds and give no estimate for an incremental `cargo dev` run.
 

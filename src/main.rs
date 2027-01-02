@@ -17,7 +17,7 @@ use animatrwr::{
 };
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, WindowMode, WindowResolution};
-use bevy_voxel_anim::{RotationSettings, VoxelAnimPlugin};
+use bevy_rwr_anim::{RotationSettings, VoxelAnimPlugin};
 use cli::Request;
 use rwr_catalog::{SelectionError, integration::PackageRequest};
 
@@ -27,7 +27,7 @@ const BENCHMARK_SIZE: UVec2 = UVec2::new(800, 600);
 struct ViewerRequest {
     settings: Option<Box<ViewerSettings>>,
     ultra: bool,
-    preferences: bevy_voxel_anim::VoxelRenderPreferences,
+    preferences: bevy_rwr_anim::VoxelRenderPreferences,
     requested: (&'static str, &'static str),
     startup: Option<ViewerStartup>,
     package: PackageRequest,
@@ -307,7 +307,7 @@ fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), Selectio
             PostStartup,
             move |mut commands: Commands, camera: Single<Entity, With<IsDefaultUiCamera>>| {
                 let mut camera = commands.entity(*camera);
-                camera.insert(bevy_voxel_anim::VoxelCameraFade);
+                camera.insert(bevy_rwr_anim::VoxelCameraFade);
                 if let Some(range) = range {
                     camera.insert(range);
                 }
@@ -658,12 +658,12 @@ mod tests {
             move |_: Res<RenderDevice>,
                   windows: Query<&Window>,
                   cameras: Query<(&Camera, &RenderTarget, &Msaa, &Projection, &RenderLayers), With<Camera3d>>,
-                  draws: Query<&RenderLayers, With<bevy_voxel_anim::BillboardDraw>>,
+                  draws: Query<&RenderLayers, With<bevy_rwr_anim::BillboardDraw>>,
                   images: Res<Assets<Image>>,
                   captured: Option<Res<CapturedPhoto>>,
                   prepared: Option<Res<PreparedPhoto>>,
                   selection: Option<Res<Selection>>,
-                  players: Query<(&bevy_voxel_anim::components::AnimationPlayer, &Children)>| {
+                  players: Query<(&bevy_rwr_anim::components::AnimationPlayer, &Children)>| {
                 assert!(windows.is_empty());
                 assert!(start.elapsed() < Duration::from_secs(30));
                 if let Some(PreparedPhoto::Character(entity)) = prepared.as_deref() {
@@ -705,7 +705,7 @@ mod tests {
     }
 
     // Expose the red surface to the transparent background at the silhouette.
-    fn expose_edges(mut draws: Query<&mut bevy_voxel_anim::SkinnedUniforms>) {
+    fn expose_edges(mut draws: Query<&mut bevy_rwr_anim::SkinnedUniforms>) {
         for mut draw in &mut draws {
             draw.outline_offset = 0.0;
         }

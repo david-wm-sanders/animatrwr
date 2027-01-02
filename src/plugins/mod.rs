@@ -27,8 +27,8 @@ pub fn synchronous_render_plugins() -> bevy::app::PluginGroupBuilder {
 }
 
 /// Aggregate Ultra allowance for live views, frozen photographs and overlapping resizes.
-pub const ULTRA_RASTER_BUDGET: bevy_voxel_anim::VoxelRasterBudget =
-    bevy_voxel_anim::VoxelRasterBudget(3 << 30);
+pub const ULTRA_RASTER_BUDGET: bevy_rwr_anim::VoxelRasterBudget =
+    bevy_rwr_anim::VoxelRasterBudget(3 << 30);
 
 fn supports_linear_colour(features: TextureFormatFeatures) -> bool {
     features

@@ -154,4 +154,4 @@ Inspect `hud-en-GB.png` and `hud-en-XA.png` at 800 × 600. Use `--compare` with 
 - **Encoder unavailable** — Use an [FFmpeg build](https://ffmpeg.org/download.html) containing the required encoder. Check which executable resolves first with `Get-Command ffmpeg`. Preserve the requested format and alpha requirements.
 - **Destination locked** — Close any player holding the output or choose a different destination. Preserve the last good export.
 
-See [catalogue loading](../../../crates/rwr_catalog/src/integration.rs), [pose evaluation](../../../crates/bevy_voxel_anim/src/animation.rs), the [renderer](../../../src/plugins/photographrwr/) and the [conversion script](../../../scripts/Convert-Sequence.ps1) for implementation details.
+See [catalogue loading](../../../crates/rwr_catalog/src/integration.rs), [pose evaluation](../../../crates/bevy_rwr_anim/src/animation.rs), the [renderer](../../../src/plugins/photographrwr/) and the [conversion script](../../../scripts/Convert-Sequence.ps1) for implementation details.

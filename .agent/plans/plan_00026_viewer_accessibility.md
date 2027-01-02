@@ -27,7 +27,7 @@ Pause at each lettered checkpoint. The stages can be delivered separately. In pa
 | [Search results](../../src/plugins/viewer/ui/search.rs) | The focused row background has about 1.70:1 contrast against a normal row and 1.23:1 against a hovered row, calculated from the configured sRGB colours. | Can someone tell which result Enter will activate when the pointer rests elsewhere? |
 | [Feathers controls](../../src/plugins/viewer/ui/tools.rs) | Panels use 60% opacity. Toolbar controls already have translated accessible labels and keyboard focus. | Are text, focus and toggle states legible over bright and moving models? |
 | [Popup help](../../src/plugins/viewer/ui/tools/popup.rs) | Help lasts 3 seconds and notices last 1.5 seconds. | Can someone recover a screenshot path or error after it disappears? |
-| [Bone colours](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) and [skeletons](../../src/plugins/viewer/debug.rs) | The shader has 17 bone colours. Live sticks use one green. [Photographrwr sticks](../../src/plugins/photographrwr/sticks.rs) follow the bone palette. | Can someone identify the same forearm in all three views without naming its colour? |
+| [Bone colours](../../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl) and [skeletons](../../src/plugins/viewer/debug.rs) | The shader has 17 bone colours. Live sticks use one green. [Photographrwr sticks](../../src/plugins/photographrwr/sticks.rs) follow the bone palette. | Can someone identify the same forearm in all three views without naming its colour? |
 
 These observations come from source inspection. Screen reader behaviour, rendered contrast and usefulness to people with different colour vision still need direct evaluation.
 

@@ -3,7 +3,7 @@
 mod workload;
 
 use super::*;
-use bevy_voxel_anim::{SkinnedUniforms, components::VoxelModelRef};
+use bevy_rwr_anim::{SkinnedUniforms, components::VoxelModelRef};
 use rwr_catalog::integration::LoadedCatalog;
 
 const TARGET: Vec3 = Vec3::new(0., 27.5, 0.);
@@ -206,7 +206,7 @@ fn hardware_outlines() {
             app.sub_app_mut(RenderApp)
                 .world_mut()
                 .entity_mut(view)
-                .insert(bevy_voxel_anim::diagnostics::MainOnlyBillboards);
+                .insert(bevy_rwr_anim::diagnostics::MainOnlyBillboards);
         }
         _ => panic!("use reference or main"),
     }

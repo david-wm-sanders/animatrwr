@@ -1,0 +1,43 @@
+[package]
+name = "bevy_rwr_anim"
+version = "0.5.7"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# Hosts still select the playback executor explicitly at startup.
+parallel-playback = ["bevy/multi_threaded"]
+# Private render targets, ownership replay and instrumented camera sweeps.
+# Live compaction and asynchronous HUD counts are available without this feature.
+visibility-probe = ["bevy_animated_pointclouds/visibility-probe"]
+# Keep the legacy adapter fixture alongside the standalone renderer examples.
+static-cloud = ["bevy_animated_pointclouds/static-cloud"]
+
+[[example]]
+name = "static_cloud"
+required-features = ["static-cloud"]
+
+[dependencies]
+bevy_animated_pointclouds = { path = "../bevy_animated_pointclouds" }
+bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
+bevy_rwr_assets = { path = "../bevy_rwr_assets" }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+half = "2.7.1"
+thiserror.workspace = true
+
+[dev-dependencies]
+bevy_animated_pointclouds = { path = "../bevy_animated_pointclouds", features = ["decoder-probe"] }
+bevy_msaa_oit = { path = "../bevy_msaa_oit" }
+blake3 = "1.8"
+# Compile the same WESL modules as Bevy for standalone compute trials.
+wesl = { version = "0.6", features = ["naga-ext"] }
+# Validate the trial WGSL without opening a device. Match wgpu's Naga.
+naga = { version = "30", features = ["wgsl-in"] }
+# Query sets for offscreen command encoders outside Bevy's diagnostic scope.
+wgpu = { version = "30", default-features = false }
+gpu_benchmark = { path = "../../tools/gpu-benchmark" }
+# The workspace enables LightPlugin's gizmo systems even in a headless test.
+bevy = { workspace = true, features = ["bevy_gizmos"] }

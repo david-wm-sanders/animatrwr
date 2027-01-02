@@ -39,7 +39,7 @@ For each attempt, record the intended change, the affected particles and times, 
 | Existing capability | Implication for the experiment |
 | --- | --- |
 | [Source XML types](../../crates/rwr_data/src/xml.rs) and [animation validation](../../crates/rwr_data/src/animation.rs) | Each animation has a comment, loop flag, end time, speed and timed frames. Each frame holds ordered XYZ positions. Read back every generated file and compare it with the intended data. |
-| [Playback and skinning](../../crates/bevy_voxel_anim/src/animation.rs) | Playback interpolates particle positions, then derives rigid bone transforms. Reference sticks can affect rotation. Inspect intermediate poses and twist even when both key poses look correct. |
+| [Playback and skinning](../../crates/bevy_rwr_anim/src/animation.rs) | Playback interpolates particle positions, then derives rigid bone transforms. Reference sticks can affect rotation. Inspect intermediate poses and twist even when both key poses look correct. |
 | [Skeleton geometry](../../src/plugins/skeleton.rs) and [Photographrwr sticks](../../src/plugins/photographrwr/sticks.rs) | Inspect the evaluated particle positions with coloured sticks and shaded joint markers. Use the same camera for skeleton, overlay and final model. |
 | [Custom package roots and animation pairing](../../README.md#packages-and-workshop) | Try a generated animation-only package paired with an installed model first. No changes to the game, Workshop, bundled fixtures or normal viewer defaults. |
 | [Sequence conversion](../../scripts/Convert-Sequence.ps1) | Turn fixed-rate PNGs into an animated WebP or MP4 for human review. Keep the individual PNGs for frame-level comparisons. |

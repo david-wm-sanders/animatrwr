@@ -9,7 +9,7 @@ The workspace uses Bevy 0.20.1. The libraries are local path dependencies. For e
 ```toml
 [dependencies]
 bevy = "0.20.1"
-bevy_voxel_anim = { path = "../animatrwr/crates/bevy_voxel_anim" }
+bevy_rwr_anim = { path = "../animatrwr/crates/bevy_rwr_anim" }
 ```
 
 Adjust paths relative to your manifest. Add each crate you import directly. Use the same Bevy version across the host and plugins so components and resources share type identities.
@@ -19,9 +19,24 @@ Adjust paths relative to your manifest. Add each crate you import directly. Use 
 | Inspect or validate XML | `rwr_data` | No Bevy dependency |
 | Discover installed files or resolve model stems | `rwr_catalog` | Default features, independent of Bevy |
 | Load typed Bevy assets without rendering | `bevy_rwr_assets` | Bevy asset support and `RwrAssetPlugin` |
-| Spawn and animate characters | `bevy_voxel_anim` | The plugin supplies rendering dependencies. The host chooses windowing and camera setup. |
+| Spawn and animate characters | `bevy_rwr_anim` | The plugin supplies rendering dependencies. The host chooses windowing and camera setup. |
 | Register the installed catalogue with Bevy | `rwr_catalog` | Add `features = ["bevy"]` to this dependency |
 | Use the interactive viewer or PNG exporter | `animatrwr` | Use the root package and the [viewer setup](../README.md#plugin-setup) |
+
+## RWR playback and point cloud rendering
+
+The former `bevy_voxel_anim` package is now `bevy_rwr_anim`. Update the dependency key and path, Rust imports, Cargo package selectors and feature forwarding. The crate version remains 0.5.7. To migrate the manifest first and keep existing Rust imports temporarily, use this dependency **instead of** the entry above.
+
+```toml
+bevy_voxel_anim = { package = "bevy_rwr_anim", path = "../animatrwr/crates/bevy_rwr_anim" }
+```
+
+
+Keep `VoxelPlaybackPlugin` for CPU tools. For a rendered character install `VoxelAnimPlugin` once. It includes playback and reuses an existing `AnimatedPointCloudPlugin`. Hosts can keep the same spawn helpers, `VoxelSpawnSet`, `VoxelAnimSet` and buffered completion messages. The RWR adapter selects `RwrLayout` (17 matrices).
+
+- Use `VoxelGeometryCache`, `BoneBounds` and `BoneColorOverride` for RWR data. The adapter stages poses and updates bone colours before rendering. Read the resulting `SkinnedUniforms` after `VoxelAnimSet::UploadMaterials`.
+- Use `VoxelDraws::snapshot` for frozen captures and `BillboardCapture` for camera-specific completion. Existing low-level consumers can still import `PointAllocation`, `BillboardBuffers`, `BillboardDraw` and `VoxelBindGroups` through the adapter. These names share the renderer's types.
+- For procedural inputs use [bevy_animated_pointclouds](../crates/bevy_animated_pointclouds/examples/) directly. Register layouts before app finish. Shader imports use `bevy_animated_pointclouds::` regardless of which plugin installed the renderer.
 
 ## Replace imports
 
@@ -34,14 +49,14 @@ The old `animatrwr::systems`, `components` and `parsing` modules have been remov
 | `assets`, `components::{VoxelPoint, MAX_BONES}` | `bevy_rwr_assets` |
 | `discovery` | `rwr_catalog::discovery` |
 | `catalog`, viewer source configuration, `systems::DiscoveredRwrFiles`, Photographrwr's `PendingSelection` | `rwr_catalog::integration` with the `bevy` feature |
-| `plugins::voxel_anim`, runtime plugin, system sets and spawn helpers from the root or `systems` | `bevy_voxel_anim` |
-| Player, transition, skeleton, model and animation handles, spawn failure and completion message | `bevy_voxel_anim::components` |
-| Root and viewer render settings and cache | `bevy_voxel_anim::{VoxelRenderSettings, VoxelGeometryCache}` |
-| `systems::{SkinnedBillboardMaterial, SkinnedUniforms}` | `bevy_voxel_anim::{BillboardBuffers, SkinnedUniforms}` on render children. See [custom voxel bind groups](#custom-voxel-bind-groups). |
+| `plugins::voxel_anim`, runtime plugin, system sets and spawn helpers from the root or `systems` | `bevy_rwr_anim` |
+| Player, transition, skeleton, model and animation handles, spawn failure and completion message | `bevy_rwr_anim::components` |
+| Root and viewer render settings and cache | `bevy_rwr_anim::{VoxelRenderSettings, VoxelGeometryCache}` |
+| `systems::{SkinnedBillboardMaterial, SkinnedUniforms}` | `bevy_rwr_anim::{BillboardBuffers, SkinnedUniforms}` on render children. See [custom voxel bind groups](#custom-voxel-bind-groups). |
 | `components::AnimationViewer`, `systems::{DemoCharacter, setup_scene}` | `animatrwr::plugins::viewer` |
 | `ViewerPlugin`, `plugins::photographrwr` | Remain in `animatrwr` |
 
-For common playback imports use `bevy_voxel_anim::prelude`. Qualify `bevy_voxel_anim::components::AnimationPlayer` when Bevy's own animation features are enabled. The runtime `AnimationSet` component holds a Bevy asset handle. The separate `rwr_data::AnimationSet` owns validated clips and frames.
+For common playback imports use `bevy_rwr_anim::prelude`. Qualify `bevy_rwr_anim::components::AnimationPlayer` when Bevy's own animation features are enabled. The runtime `AnimationSet` component holds a Bevy asset handle. The separate `rwr_data::AnimationSet` owns validated clips and frames.
 
 ## Choose how to read files
 
@@ -103,9 +118,9 @@ Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or stora
 
 `SkinnedUniforms::outline_color` remains a linear RGBA `Vec4`. The GPU receives the same RGBA8 encoding as voxel colours. Each channel is clamped to 0 through 1 and rounded to the nearest multiple of 1/255. Default opaque black stays exact. Use byte-aligned values for predictable custom colours, including alpha.
 
-### Character storage table
+### Cloud instance storage table
 
-Group 2 binds one read-only [character table](../crates/bevy_voxel_anim/src/render/characters.rs) with a 64-byte stride. Each live or frozen render child has a slot shared across views. Slots survive temporary culling. The renderer uploads the populated span when it creates or replaces the GPU buffer. With the same buffer, it writes adjacent changed rows together and skips character writes when the packed records are unchanged. Bone matrices update independently. The vertex stage requires three storage bindings for characters, points and poses, plus one when Bevy stores visibility ranges in a storage buffer.
+Group 2 binds one read-only [cloud instance table](../crates/bevy_animated_pointclouds/src/render/instances.rs) with a 64-byte stride. Each live or frozen render child has a slot shared across views. Slots survive temporary culling. The renderer uploads the populated span when it creates or replaces the GPU buffer. With the same buffer, it writes adjacent changed rows together and skips instance writes when the packed records are unchanged. Bone matrices update independently. The vertex stage requires three storage bindings for instances, points and poses, plus one when Bevy stores visibility ranges in a storage buffer.
 
 Three full-precision affine rows include translation and retain non-uniform scale, reflection and shear. The remaining four words hold the following data.
 
@@ -126,7 +141,7 @@ Positive widths saturate to approximately 0.0000061 through 6,550.4 world units.
 
 ```rust
 use bevy::prelude::LinearRgba;
-use bevy_voxel_anim::{VoxelPoint, VoxelPosition, VoxelPositionError};
+use bevy_rwr_anim::{VoxelPoint, VoxelPosition, VoxelPositionError};
 
 fn point(x: i32, y: i32, z: i32) -> Result<VoxelPoint, VoxelPositionError> {
     Ok(VoxelPoint {
@@ -210,12 +225,12 @@ For asynchronous loads, `CatalogAssets::request`, `selection_ready`, `take_anima
 
 ## Typed animation plugin errors
 
-`VoxelSpawnFailed.reason` now holds a [`VoxelSpawnError`](../crates/bevy_voxel_anim/src/error.rs). Keep observing `Added<VoxelSpawnFailed>` on the original character entity. A pending handle can still become ready later. A terminal failure removes the pending component and creates no render child. The host decides when to despawn the failed entity.
+`VoxelSpawnFailed.reason` now holds a [`VoxelSpawnError`](../crates/bevy_rwr_anim/src/error.rs). Keep observing `Added<VoxelSpawnFailed>` on the original character entity. A pending handle can still become ready later. A terminal failure removes the pending component and creates no render child. The host decides when to despawn the failed entity.
 
 Match by reference and keep a fallback arm for new variants. For example, a full pose table can accept a new request after a character releases its slot.
 
 ```rust
-use bevy_voxel_anim::{AllocationError, VoxelSpawnError, components::VoxelSpawnFailed};
+use bevy_rwr_anim::{AllocationError, VoxelSpawnError, components::VoxelSpawnFailed};
 
 fn full_pose_table(failure: &VoxelSpawnFailed) -> Option<u32> {
     match &failure.reason {
@@ -236,21 +251,21 @@ fn full_pose_table(failure: &VoxelSpawnFailed) -> Option<u32> {
 
 ## Shared index buffer
 
-The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) per render device. Remove the experimental `c3` feature from manifests and commands. Run `cargo dev` for the viewer. Standalone hosts still add `VoxelAnimPlugin` after `DefaultPlugins` and use the same character spawn helpers.
+The standard build uses one [shared index buffer](../crates/bevy_animated_pointclouds/src/render/shared_index_buffer.rs) per render device. Remove the experimental `c3` feature from manifests and commands. Run `cargo dev` for the viewer. Standalone hosts still add `VoxelAnimPlugin` after `DefaultPlugins` and use the same character spawn helpers.
 
 | Previous API | How to migrate |
 | --- | --- |
-| `build_voxel_billboard_mesh`, `Mesh3d` or the experimental `BillboardMesh` on voxel children | Let the plugin prepare the draws. Query `bevy_voxel_anim::BillboardDraw` once per character and read `point_count`. Query `bevy_voxel_anim::VoxelCount` on the root to count a character once. |
+| `build_voxel_billboard_mesh`, `Mesh3d` or the experimental `BillboardMesh` on voxel children | Let the plugin prepare the draws. Query `bevy_rwr_anim::BillboardDraw` once per character and read `point_count`. Query `bevy_rwr_anim::VoxelCount` on the root to count a character once. |
 | `components::SkinnedMeshInstance` | Use `components::SkinnedBillboard` for the live child’s skeleton and source model. The old name remains an alias. |
 | `VoxelGeometryCache::with_shared_meshes()` | Remove the explicit insertion. The plugin initialises the cache and shares the index buffer automatically. |
 | `VoxelGeometryCache::meshes_built()` or experimental `index_capacity()` | Read `shared_index_buffer_capacity()` in quads and `shared_index_buffer_bytes()` in bytes. Both are zero before allocation. `payload_bytes()` counts cached point records and the retained allocation once. |
 | `VoxelSnapshot::mesh()` or experimental `geometry()` and `BillboardGeometry` | Use `point_count()` for the draw size and `points()` for the storage page ID. Compare `allocation()` for model range identity. Its `point_offset()` counts eight-byte records. `spawn_frozen` keeps the selected pose independent of live playback. |
 
-Query `bevy_voxel_anim::BillboardBuffers` alongside `BillboardDraw` on live and frozen render children. Use `buffers.points` to compare allocations. The page ID alone can refer to multiple ranges of the same size.
+Query `bevy_rwr_anim::BillboardBuffers` alongside `BillboardDraw` on live and frozen render children. Use `buffers.points` to compare allocations. The page ID alone can refer to multiple ranges of the same size.
 
-`VoxelAnimPlugin` extracts a strong copy of the child's buffers. For character slot `s`, one indexed draw uses instances `2*s` and `2*s+1`. The shader reads the character row with `instance_index >> 1`. The low bit selects the main layer (0) or outline (1). Both layers use the same point allocation, transform and pose slot.
+`VoxelAnimPlugin` extracts a strong copy of the child's buffers. For Classic, given cloud instance slot `s`, one indexed draw uses instances `2*s` and `2*s+1`. The shader reads the cloud instance row with `instance_index >> 1`. The low bit selects the main layer (0) or outline (1). Both layers use the same point allocation, transform and pose slot.
 
-The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the character record. The low two bits still select the corner. Each instance draws exactly `point_count()` quads from that allocation. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
+The [opaque draw](../crates/bevy_animated_pointclouds/src/render/mod.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the cloud instance record. The low two bits still select the corner. Each instance draws exactly `point_count()` quads from that allocation. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
 ### Custom voxel bind groups
 
@@ -268,7 +283,7 @@ The renderer packs every bound point in model order. Single view, LAB BENCH and 
 | --- | --- |
 | `spawn_voxel_character_with_playback` with a final filter argument | Call `spawn_voxel_character_with_playback(&mut commands, model, animations, transform, playback)`. The simpler `spawn_voxel_character` call is unchanged. |
 | `VoxelHollowing`, `CharacterHollowing` and `ViewerPlugin { hollowing: ... }` | Remove filter imports, components and switching systems. Register the unit struct `ViewerPlugin` in viewer apps. |
-| `VoxelCounts::source`, `VoxelCounts::gpu` and `reduction_percent()` | Query `&bevy_voxel_anim::VoxelCount` on character roots. Sum the `usize` in `count.0` across these roots for a scene total. The renderer draws every bound point. |
+| `VoxelCounts::source`, `VoxelCounts::gpu` and `reduction_percent()` | Query `&bevy_rwr_anim::VoxelCount` on character roots. Sum the `usize` in `count.0` across these roots for a scene total. The renderer draws every bound point. |
 | `VoxelGeometryCache::counts()` | Call `cache.point_count()` for a `usize` total across cached models, counting each asset once. |
 | `surface_points` | Read the model's `points` directly. To optimise an XML copy offline, use [hollowrwr](../tools/hollowrwr/README.md) and load the result as a separate model. |
 
@@ -291,4 +306,4 @@ Use public system sets in `Update` to order custom work.
 
 Rendered characters update their bounds in `PostUpdate` after transform propagation and before visibility checks. Keep the model handle alive to reuse cached geometry.
 
-See the [bundled playback example](../crates/bevy_voxel_anim/examples/playback.rs), [XML inspector](../crates/rwr_data/examples/inspect.rs) and [workspace commands](../README.md#development).
+See the [bundled playback example](../crates/bevy_rwr_anim/examples/playback.rs), [XML inspector](../crates/rwr_data/examples/inspect.rs) and [workspace commands](../README.md#development).

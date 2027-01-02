@@ -25,11 +25,11 @@ use super::super::{
     stress_test::StressTestCharacter,
     switch::{Request, SwitchFailure},
 };
-use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelSpawnError,
     components::{AnimationPlayer, AnimationSet, ClipTransition, VoxelSpawnFailed},
 };
+use bevy_rwr_assets::VoxelAnimationAsset;
 use packages::{Inventory, Pairings};
 use rwr_catalog::{
     PackageKey, SelectionError,

@@ -16,7 +16,7 @@ Use the [retired program commands](../SKILL.md#retired-debug-outputs) for this p
 
 ## Build matrix
 
-All [billboard paths](../../../../crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) share one build since `bevy_voxel_anim` 0.5.0. For other active Cargo configurations, repeat `--features` and use commas for features enabled together. Check names against the manifests in each worktree.
+All [billboard paths](../../../../crates/bevy_rwr_anim/docs/render-architecture.md#where-skinning-runs) share one build since `bevy_voxel_anim` 0.5.0 (now `bevy_rwr_anim`). For other active Cargo configurations, repeat `--features` and use commas for features enabled together. Check names against the manifests in each worktree.
 
 The verified probe runs locked offline workspace no-run tests, examples, standalone and Bevy-enabled catalogue tests, extra builds, the default build and two dynamic viewer builds. Its **Build verification** table lists each command, total targets, rebuilt targets and elapsed time. Each JSON `builds` record includes `duration_seconds` measured with a monotonic clock. Older reports show `n/a` for missing timings. Inspect the artifact records for target kinds, features, profiles, filenames and freshness. Keep all active configurations, even if they share a top-level executable.
 

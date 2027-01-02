@@ -18,7 +18,7 @@ mod ui;
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
 use bevy_msaa_oit::MsaaOitPlugin;
-use bevy_voxel_anim::{LoopMode, VoxelAnimSet};
+use bevy_rwr_anim::{LoopMode, VoxelAnimSet};
 pub use camera::setup_scene;
 pub use catalog::{DemoCharacter, ViewerStartup};
 pub use i18n::ViewerLanguage;
@@ -66,7 +66,7 @@ enum ViewerSet {
     Shortcuts,
 }
 
-/// Installs the interactive viewer after [`bevy_voxel_anim::VoxelAnimPlugin`].
+/// Installs the interactive viewer after [`bevy_rwr_anim::VoxelAnimPlugin`].
 ///
 /// Includes the fallback character, camera controllers, model catalog, controls,
 /// picker, HUD, skeleton overlay and stress test. Call [`rwr_catalog::integration::configure_rwr_source`]
@@ -102,7 +102,7 @@ impl Plugin for ViewerPlugin {
         app.init_resource::<ViewerMode>()
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()
-            .init_resource::<bevy_voxel_anim::RotationSettings>()
+            .init_resource::<bevy_rwr_anim::RotationSettings>()
             .configure_sets(
                 Update,
                 (ViewerSet::Mode, ViewerSet::Search, ViewerSet::Shortcuts)

@@ -1,7 +1,7 @@
 //! Shared world-space skeleton geometry for viewer gizmos and photographs.
 use bevy::prelude::*;
+use bevy_rwr_anim::components::SkeletonData;
 use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::components::SkeletonData;
 
 #[derive(Default)]
 pub(super) struct WorldPose {

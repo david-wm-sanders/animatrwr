@@ -319,7 +319,7 @@ The standalone installed test reproduced the 641 XML scan with eight other roots
 
 **Checkpoint E** — Run the viewer, grid and headless checks before extracting the plugin.
 
-The [runtime](../../../crates/bevy_voxel_anim/src/lib.rs) owns character components. Existing application imports remain available. Mesh sharing is optional and independent of per-character hollowing. Both capture paths use [VoxelDraws and VoxelSnapshot](../../../crates/bevy_voxel_anim/src/snapshot.rs) to validate paired geometry. F12 freezes the evaluated uniforms and transforms while headless framing reads the billboard extent.
+The [runtime](../../../crates/bevy_rwr_anim/src/lib.rs) owns character components. Existing application imports remain available. Mesh sharing is optional and independent of per-character hollowing. Both capture paths use [VoxelDraws and VoxelSnapshot](../../../crates/bevy_rwr_anim/src/snapshot.rs) to validate paired geometry. F12 freezes the evaluated uniforms and transforms while headless framing reads the billboard extent.
 
 Workspace formatting, all-target checks, documentation and 111 tests passed. All seven ignored tests passed separately. The new tests cover same-update preparation from `Configure`, pose and world bounds, F5 during a paused blend with a fixed clock and grid-wide filter changes. The installed grid retained 45,291,456 geometry bytes for 267 models plus the single-view variant. The six Phase 1 panda running frames matched byte for byte. Logs and captures are under `target/workspace-refactor/phase5/`. Strict Clippy reported only the two Phase 1 search UI argument-count findings.
 
@@ -332,7 +332,7 @@ Workspace formatting, all-target checks, documentation and 111 tests passed. All
 
 **Checkpoint F** — Run standalone playback and inspect the plugin's dependency tree.
 
-`cargo run -p bevy_voxel_anim --example playback` printed 20 poses from the [two-bone example](../../../crates/bevy_voxel_anim/examples/playback.rs) at 100 ms intervals without a window or GPU. The tip moved from (0, 4, 0) to (2, 2, 0) and back towards the starting point. `cargo tree -p bevy_voxel_anim` showed only Bevy, `bevy_rwr_assets` and `bytemuck` as direct dependencies. The tree excludes catalogue discovery, registry access via `winreg`, Winit, UI and export dependencies.
+`cargo run -p bevy_voxel_anim --example playback` printed 20 poses from the [two-bone example](../../../crates/bevy_rwr_anim/examples/playback.rs) at 100 ms intervals without a window or GPU. The tip moved from (0, 4, 0) to (2, 2, 0) and back towards the starting point. `cargo tree -p bevy_voxel_anim` showed only Bevy, `bevy_rwr_assets` and `bytemuck` as direct dependencies. The tree excludes catalogue discovery, registry access via `winreg`, Winit, UI and export dependencies.
 
 `cargo test -p bevy_voxel_anim` passed 31 checks in isolation, including loading the embedded shader through both material stages. Workspace formatting, all-target checks, documentation and strict plugin Clippy passed. All 112 regular workspace tests and seven separately run ignored tests passed, including F12, GPU capture and the installed 267-model grid. The application retains its import bridge until Phase 7.
 

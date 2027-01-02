@@ -1,7 +1,7 @@
 use super::common::CharacterArgs;
 use crate::{ViewerMode, ViewerRequest};
 use animatrwr::plugins::viewer::{BenchmarkPreset, ViewerLanguage};
-use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
+use bevy_rwr_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
 use clap::{Args, ValueEnum};
 use rwr_catalog::discovery::DiscoveryOptions;
 

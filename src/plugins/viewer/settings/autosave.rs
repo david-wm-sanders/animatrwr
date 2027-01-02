@@ -6,7 +6,7 @@ use super::{
 };
 use crate::plugins::viewer::AnimationViewer;
 use bevy::{prelude::*, window::ExitSystems};
-use bevy_voxel_anim::VoxelRenderSettings;
+use bevy_rwr_anim::VoxelRenderSettings;
 use std::time::Duration;
 
 pub(crate) fn register(app: &mut App) {

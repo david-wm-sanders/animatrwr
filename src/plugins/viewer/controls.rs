@@ -9,10 +9,10 @@ use super::{
 };
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
-use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::prelude::{
+use bevy_rwr_anim::prelude::{
     AnimationPlayer, AnimationSet, ClipTransition, LoopMode, VoxelRenderSettings,
 };
+use bevy_rwr_assets::VoxelAnimationAsset;
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -72,9 +72,9 @@ fn initial_speed(
 
 fn visibility_shortcut(
     frame: Res<Frame>,
-    diagnostics: Option<ResMut<bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
+    diagnostics: Option<ResMut<bevy_rwr_anim::diagnostics::VisibilityDiagnostics>>,
 ) {
-    use bevy_voxel_anim::diagnostics::{VisibilityMode, VisibilityReading};
+    use bevy_rwr_anim::diagnostics::{VisibilityMode, VisibilityReading};
     if let Some(mut diagnostics) = diagnostics
         && frame.has(Control::Diagnostics)
     {
@@ -88,8 +88,8 @@ fn visibility_shortcut(
     }
 }
 
-fn rotation_shortcut(frame: Res<Frame>, mut rotation: ResMut<bevy_voxel_anim::RotationSettings>) {
-    use bevy_voxel_anim::RotationMethod;
+fn rotation_shortcut(frame: Res<Frame>, mut rotation: ResMut<bevy_rwr_anim::RotationSettings>) {
+    use bevy_rwr_anim::RotationMethod;
     if frame.has(Control::Rotation) {
         rotation.method = match rotation.method {
             RotationMethod::ShortestArc => RotationMethod::LocalTransport,

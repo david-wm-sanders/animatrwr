@@ -6,8 +6,8 @@ use super::{
     shutdown::Preparation,
 };
 use bevy::prelude::*;
+use bevy_rwr_anim::VoxelGeometryCache;
 use bevy_rwr_assets::RwrXmlAsset;
-use bevy_voxel_anim::VoxelGeometryCache;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

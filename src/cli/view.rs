@@ -79,7 +79,7 @@ impl ViewArgs {
         let (package, rotation) = self.character.into_settings(discovery);
         let requested =
             model.is_some() || self.animation.is_some() || self.time.is_some() || self.paused;
-        let preferences = graphics.resolve(bevy_voxel_anim::VoxelFallback::Allow)?;
+        let preferences = graphics.resolve(bevy_rwr_anim::VoxelFallback::Allow)?;
         if (self.oit_fades || self.no_oit_fades)
             && !(graphics.ultra() || preferences.compacts_voxels())
         {

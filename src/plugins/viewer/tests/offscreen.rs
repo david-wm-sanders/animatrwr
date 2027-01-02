@@ -17,7 +17,7 @@ use bevy::{
     time::TimeUpdateStrategy,
     winit::WinitPlugin,
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     components::SkeletonData,
     prelude::{AnimationPlayer, VoxelAnimSet},
 };

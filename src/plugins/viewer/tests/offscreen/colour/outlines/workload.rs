@@ -2,7 +2,7 @@
 //! hardware decides coverage and depth. CPU projection only measures width
 //! and separates offscreen squares from squares that miss every sample.
 use super::*;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelFallback,
     components::SkinnedBillboard,
     diagnostics::{HardwareFrame, VisibilityProbe},

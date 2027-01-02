@@ -13,7 +13,7 @@ use super::{ViewerLanguage, stress_test::Grid};
 pub(crate) use appearance::hex;
 pub use appearance::{Appearance, GlowRange, OutlineSlider, SelectionGlow};
 use bevy::prelude::Resource;
-use bevy_voxel_anim::VoxelCameraFadeRange;
+use bevy_rwr_anim::VoxelCameraFadeRange;
 pub use edit::{Edit, SettingsEdits};
 pub use feedback::{Feedback, InterfaceSlider};
 pub use movement::{CameraSpeed, CameraTuning};
@@ -87,7 +87,7 @@ impl ViewerOverrides {
     pub fn resolve(
         self,
         saved: ViewerPreferences,
-        _renderer: bevy_voxel_anim::VoxelRenderPreferences,
+        _renderer: bevy_rwr_anim::VoxelRenderPreferences,
     ) -> ViewerPreferences {
         self.resolve_session(saved)
     }
@@ -106,7 +106,7 @@ impl ViewerOverrides {
 }
 
 /// All viewer paths can fade nearby characters, using ordered coverage or smooth blending.
-pub fn supports_camera_fade(_preferences: bevy_voxel_anim::VoxelRenderPreferences) -> bool {
+pub fn supports_camera_fade(_preferences: bevy_rwr_anim::VoxelRenderPreferences) -> bool {
     true
 }
 

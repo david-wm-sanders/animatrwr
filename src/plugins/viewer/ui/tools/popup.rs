@@ -12,7 +12,7 @@ use bevy::{
     feathers::constants::fonts,
     text::{FontSourceTemplate, LineBreak},
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelPath, VoxelRasterCamera, VoxelRasterIssue, VoxelRenderIssue, VoxelRenderStatus,
 };
 use icons::Icon;
@@ -121,7 +121,7 @@ pub(super) struct SaveNotices<'w, 's> {
 }
 
 impl SaveNotices<'_, '_> {
-    fn action(&mut self, rotation: &Res<bevy_voxel_anim::RotationSettings>) -> Option<Icon> {
+    fn action(&mut self, rotation: &Res<bevy_rwr_anim::RotationSettings>) -> Option<Icon> {
         if self.saved.read().count() > 0 {
             Some(Icon::Settings)
         } else {
@@ -210,7 +210,7 @@ struct Content {
 }
 
 impl Content {
-    fn action(icon: Icon, c: &Controls, rotation: bevy_voxel_anim::RotationSettings) -> Self {
+    fn action(icon: Icon, c: &Controls, rotation: bevy_rwr_anim::RotationSettings) -> Self {
         if icon == Icon::Settings {
             Self::notice(icon, c.msg_settings_title(), c.msg_settings_saved())
         } else {
@@ -443,8 +443,8 @@ impl Fallback {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Rendering<'w, 's> {
     status: Option<Res<'w, VoxelRenderStatus>>,
-    preferences: Option<Res<'w, bevy_voxel_anim::VoxelRenderPreferences>>,
-    ultra: Option<Res<'w, bevy_voxel_anim::VoxelRasterBudget>>,
+    preferences: Option<Res<'w, bevy_rwr_anim::VoxelRenderPreferences>>,
+    ultra: Option<Res<'w, bevy_rwr_anim::VoxelRasterBudget>>,
     camera: Query<'w, 's, (Entity, Has<VoxelRasterCamera>), With<ViewerCamera>>,
     fallback: Local<'s, Fallback>,
 }
@@ -550,7 +550,7 @@ pub(super) fn update(
     (notice, messages, rotation, controls): (
         Option<Res<Notice>>,
         Res<Hud>,
-        Res<bevy_voxel_anim::RotationSettings>,
+        Res<bevy_rwr_anim::RotationSettings>,
         Res<Controls>,
     ),
     (focus, search, frame, feedback): (

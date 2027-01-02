@@ -252,7 +252,7 @@ animatrwr view costume_panda -t 0.35
 
 - [x] Allow each override independently. Preserve [preferred model and clip selection](../../../src/plugins/viewer/catalog.rs) for omitted values. Reuse [catalogue lookup](../../../crates/rwr_catalog/src/lib.rs) for model stems, exact relative XML paths, clip names and numeric aliases. Report missing, ambiguous or incompatible explicit selections without silently choosing a different character.
 - [x] Resolve once when the intended catalogue is ready. Retain the requested settings while the embedded demo is temporary. Test automatic fallback when no installation is available. Keep subsequent picker selections, package changes and grid transitions independent of the startup request.
-- [x] Use [initial playback state](../../../crates/bevy_voxel_anim/src/spawn.rs) and match [Photographrwr timing](../../../src/plugins/photographrwr/sampling.rs). Apply clip speed once, wrap loops and clamp one-shots. Check the first visible pose, pause, resume and end states. Compare a paused viewer pose against `render shot` at the same time.
+- [x] Use [initial playback state](../../../crates/bevy_rwr_anim/src/spawn.rs) and match [Photographrwr timing](../../../src/plugins/photographrwr/sampling.rs). Apply clip speed once, wrap loops and clamp one-shots. Check the first visible pose, pause, resume and end states. Compare a paused viewer pose against `render shot` at the same time.
 
 ### Stage 6 results · based on `620d487`
 

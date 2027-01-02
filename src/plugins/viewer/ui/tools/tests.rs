@@ -6,7 +6,7 @@ use crate::plugins::viewer::{
 };
 use bevy::{ecs::system::RunSystemOnce, input_focus::InputDispatchPlugin};
 use bevy_enhanced_input::prelude::{Action, Bindings};
-use bevy_voxel_anim::{VoxelRenderSettings, components::AnimationPlayer};
+use bevy_rwr_anim::{VoxelRenderSettings, components::AnimationPlayer};
 
 fn viewer() -> App {
     viewer_with_cycle(false)
@@ -297,8 +297,8 @@ fn orbit_taps_hold_and_cancel_without_a_second_nudge() {
 
 #[test]
 fn idle_labels_are_stable_and_playback_offers_replay_at_the_end() {
+    use bevy_rwr_anim::components::AnimationSet;
     use bevy_rwr_assets::VoxelAnimationAsset;
-    use bevy_voxel_anim::components::AnimationSet;
     let mut app = viewer();
     let entity = tool_entity(app.world_mut(), Control::Play);
     app.world_mut()
@@ -393,7 +393,7 @@ fn tab_traversal_reverses_and_cancelled_quit_returns_space_to_playback() {
 #[test]
 fn high_shortcut_cycles_visibility_only_in_the_interactive_context() {
     use crate::plugins::viewer::input::registered_controls;
-    use bevy_voxel_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode};
+    use bevy_rwr_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode};
     assert!(!registered_controls(viewer().world()).any(|id| id == Control::Diagnostics));
     let mut app = embedded_viewer_with(App::new(), |app| {
         app.init_resource::<VisibilityDiagnostics>();
@@ -441,7 +441,7 @@ fn high_shortcut_cycles_visibility_only_in_the_interactive_context() {
 #[test]
 fn rotation_controls_are_absent_without_opt_in() {
     use crate::plugins::viewer::input::registered_controls;
-    use bevy_voxel_anim::{RotationMethod, RotationSettings};
+    use bevy_rwr_anim::{RotationMethod, RotationSettings};
     let mut app = viewer();
     let world = app.world_mut();
     assert!(!registered_controls(world).any(|c| c == Control::Rotation));
@@ -464,7 +464,7 @@ fn rotation_controls_are_absent_without_opt_in() {
 
 #[test]
 fn rotation_cycles_while_paused_without_losing_the_startup_range() {
-    use bevy_voxel_anim::{RotationMethod, RotationSettings, TransportRange};
+    use bevy_rwr_anim::{RotationMethod, RotationSettings, TransportRange};
     let mut app = viewer_with_cycle(true);
     let range = TransportRange::new(145., 171.).unwrap();
     app.insert_resource(crate::plugins::viewer::photo::Notice {
@@ -523,10 +523,7 @@ fn loop_key_and_button_share_the_selected_state() {
             app.world().get::<ButtonVariant>(entity),
             Some(&ButtonVariant::selected(enabled))
         );
-        assert_eq!(
-            app.world().resource::<bevy_voxel_anim::LoopMode>().0,
-            enabled
-        );
+        assert_eq!(app.world().resource::<bevy_rwr_anim::LoopMode>().0, enabled);
     }
 }
 
@@ -558,7 +555,7 @@ fn session_language_switch_preserves_paused_viewer_and_refreshes_hidden_hud() {
             camera,
             *transform,
             world.resource::<Icons>().get(Icon::Bone).id(),
-            world.resource::<bevy_voxel_anim::LoopMode>().0,
+            world.resource::<bevy_rwr_anim::LoopMode>().0,
             world.resource::<VoxelRenderSettings>().bone_colors,
         )
     };
@@ -685,7 +682,7 @@ fn camera_help_matches_the_active_view_in_both_locales() {
 fn physical_and_widget_bindings_agree_across_modes() {
     use crate::plugins::viewer::{input::Frame, tests::send_world_key};
     use bevy::input::ButtonState::{Pressed, Released};
-    use bevy_voxel_anim::components::{AnimationSet, VoxelModelRef};
+    use bevy_rwr_anim::components::{AnimationSet, VoxelModelRef};
     use rwr_catalog::integration::LoadedCatalog;
     let mut app = viewer_with_cycle(true);
     let world = app.world_mut();
@@ -778,7 +775,7 @@ fn physical_and_widget_bindings_agree_across_modes() {
 
 #[test]
 fn switching_views_releases_hidden_focus_and_cancels_a_camera_hold() {
-    use bevy_voxel_anim::components::{AnimationSet, VoxelModelRef};
+    use bevy_rwr_anim::components::{AnimationSet, VoxelModelRef};
     use rwr_catalog::integration::LoadedCatalog;
     let mut app = viewer();
     let world = app.world_mut();

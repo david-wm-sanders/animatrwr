@@ -2,8 +2,8 @@
 use super::AnimationViewer;
 use crate::plugins::skeleton::WorldPose;
 use bevy::prelude::*;
+use bevy_rwr_anim::prelude::{SkeletonData, VoxelAnimSet, VoxelModelRef, VoxelRenderSettings};
 use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::prelude::{SkeletonData, VoxelAnimSet, VoxelModelRef, VoxelRenderSettings};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));

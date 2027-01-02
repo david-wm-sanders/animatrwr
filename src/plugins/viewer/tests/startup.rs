@@ -1,7 +1,7 @@
 use super::*;
 use crate::plugins::viewer::ViewerStartup;
 use crate::plugins::viewer::settings::{Playback, ViewerSettings};
-use bevy_voxel_anim::components::ClipTransition;
+use bevy_rwr_anim::components::ClipTransition;
 use rwr_catalog::integration::{CatalogLoading, PackageRequest};
 use std::{fs, time::Duration};
 
@@ -85,7 +85,7 @@ fn playback_defaults_preserve_requested_time_and_step_in_clip_seconds() {
         assert_eq!((name, player.clip_name.as_str()), ("other", "still"));
         assert!(!player.playing);
         assert_eq!(player.speed, 1.5);
-        assert!(app.world().resource::<bevy_voxel_anim::LoopMode>().0);
+        assert!(app.world().resource::<bevy_rwr_anim::LoopMode>().0);
         // Authored speed is 2. The viewer multiplier starts only on resume.
         assert!((player.time - 2.3).abs() < 1e-5);
         type_key(&mut app, KeyCode::Period, ".");

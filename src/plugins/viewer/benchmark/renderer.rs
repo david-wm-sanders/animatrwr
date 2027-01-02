@@ -5,7 +5,7 @@ use bevy::{
     prelude::*,
     render::{ExtractSchedule, MainWorld, RenderApp},
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelIndirectSupport, VoxelPath, VoxelRasterBudget, VoxelRasterIssue, VoxelRasterReport,
     VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished, VoxelViewReport,
 };
@@ -46,7 +46,7 @@ fn observe(mut main: ResMut<MainWorld>, mut previous: Local<Option<Sample>>) {
         .single(&main)
         .ok();
     if let Some(tag) = previous.take() {
-        let preferences = main.resource::<bevy_voxel_anim::VoxelRenderPreferences>();
+        let preferences = main.resource::<bevy_rwr_anim::VoxelRenderPreferences>();
         let compact = preferences.compacts_voxels();
         let ultra = main.contains_resource::<VoxelRasterBudget>();
         let status = main
@@ -179,7 +179,7 @@ impl Audit {
             && (measured
                 || transition
                 || r.available != Some(r.requested)
-                || r.issue == Some(bevy_voxel_anim::VoxelRenderIssue::Capacity))
+                || r.issue == Some(bevy_rwr_anim::VoxelRenderIssue::Capacity))
         {
             return Err(format!(
                 "requested {}, observed {:?} ({:?}, {} of {} billboards)",

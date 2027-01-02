@@ -22,7 +22,7 @@ use bevy::{
         },
     },
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     BillboardCapture, VoxelFallback, VoxelOutlineSettings, VoxelPath, VoxelRasterBudget,
     VoxelRasterCamera, VoxelRasterIssue, VoxelRenderIssue, VoxelRenderStatus, VoxelStandardCamera,
     VoxelStatusPublished,
@@ -34,7 +34,7 @@ pub(in crate::plugins) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1
 #[derive(Resource)]
 pub(in crate::plugins) struct PhotoDraws {
     pub point_count: usize,
-    pub glow: Option<bevy_voxel_anim::VoxelSelectionGlow>,
+    pub glow: Option<bevy_rwr_anim::VoxelSelectionGlow>,
     pub transform: Transform,
     pub projection: Projection,
     pub size: UVec2,
@@ -60,7 +60,7 @@ impl Route {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct CaptureRenderer<'w> {
-    preferences: Option<Res<'w, bevy_voxel_anim::VoxelRenderPreferences>>,
+    preferences: Option<Res<'w, bevy_rwr_anim::VoxelRenderPreferences>>,
     raster: Option<Res<'w, VoxelRasterBudget>>,
     adapter: Option<Res<'w, RenderAdapter>>,
     device: Option<Res<'w, RenderDevice>>,
@@ -123,7 +123,7 @@ impl CaptureRenderer<'_> {
             return Err("Standard photographs require 4× MSAA and RGBA16F blending");
         }
         if draws.glow.is_some()
-            && !bevy_voxel_anim::VoxelSelectionGlow::supports_capture(device, draws.size)
+            && !bevy_rwr_anim::VoxelSelectionGlow::supports_capture(device, draws.size)
         {
             return Err("The selection glow exceeds the GPU storage limit. Reduce the image size");
         }
@@ -383,7 +383,7 @@ pub(in crate::plugins) fn supervise(app: &mut App) {
         if std::env::var_os("RWR_ADAPTIVE_TILES").is_some()
             && app.world().contains_resource::<VoxelRasterBudget>()
         {
-            bevy_voxel_anim::diagnostics::enable_adaptive_tile_trial(
+            bevy_rwr_anim::diagnostics::enable_adaptive_tile_trial(
                 app.sub_app_mut(bevy::render::RenderApp),
             );
             eprintln!("Supervised Ultra capture with adaptive Regional 64");
@@ -616,7 +616,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Preparation>()
             .init_resource::<Assets<Image>>()
-            .insert_resource(bevy_voxel_anim::VoxelRenderPreferences::compacted())
+            .insert_resource(bevy_rwr_anim::VoxelRenderPreferences::compacted())
             .insert_resource(PhotoDraws {
                 point_count: 1,
                 glow: Some(default()),
@@ -636,7 +636,7 @@ mod tests {
 
     #[test]
     fn only_auto_can_replace_standard_when_a_subject_is_unsupported() {
-        use bevy_voxel_anim::VoxelRenderPreferences;
+        use bevy_rwr_anim::VoxelRenderPreferences;
         let mut app = App::new();
         app.init_resource::<Preparation>()
             .init_resource::<Assets<Image>>()
@@ -677,7 +677,7 @@ mod tests {
 
     #[test]
     fn capture_uses_frozen_contours_without_viewer_proximity() {
-        use bevy_voxel_anim::{
+        use bevy_rwr_anim::{
             VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterCamera, VoxelStandardCamera,
             components::PrewarmVoxelCameraFade,
         };

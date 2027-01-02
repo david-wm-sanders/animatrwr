@@ -164,7 +164,7 @@ pub(super) fn register(app: &mut App) {
         Update,
         publish_language
             .after(super::ViewerSet::Shortcuts)
-            .before(bevy_voxel_anim::VoxelAnimSet::Animate),
+            .before(bevy_rwr_anim::VoxelAnimSet::Animate),
     );
     let locale = app.world().get_resource::<ViewerLanguage>().map_or_else(
         || system_language(sys_locale::get_locales()),

@@ -4,11 +4,11 @@ use super::{
     catalog::{CatalogSelection, ViewerSelection, preferred_clip},
 };
 use bevy::prelude::*;
-use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     PoseEvaluationPolicy, VoxelAnimSet, components::AnimationPlayer,
     spawn_voxel_character_with_playback,
 };
+use bevy_rwr_assets::VoxelAnimationAsset;
 use rwr_catalog::integration::LoadedCatalog;
 
 /// Requests one transition between the single viewer and LAB BENCH.

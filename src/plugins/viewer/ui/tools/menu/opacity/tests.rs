@@ -8,7 +8,7 @@ use crate::plugins::viewer::{
     ui::tools::{Tool, tests::enable_tools},
 };
 use bevy::time::TimeUpdateStrategy;
-use bevy_voxel_anim::{SurfaceFade, VoxelPath, VoxelRenderPreferences, VoxelSurfaceOpacity};
+use bevy_rwr_anim::{SurfaceFade, VoxelPath, VoxelRenderPreferences, VoxelSurfaceOpacity};
 
 fn viewer(path: VoxelPath) -> App {
     let mut app = App::new();
@@ -219,7 +219,7 @@ fn model_and_grid_switches_clear_a_held_fade_but_pause_preserves_it() {
 fn open_opacity_panel_survives_resize_and_zero_sized_target() {
     use crate::ViewerPlugin;
     use bevy::{camera::RenderTarget, render::render_resource::TextureFormat};
-    use bevy_voxel_anim::VoxelRenderStatus;
+    use bevy_rwr_anim::VoxelRenderStatus;
 
     let initial = UVec2::new(800, 600);
     let mut sizes = [UVec2::new(960, 540), UVec2::ZERO, initial].into_iter();

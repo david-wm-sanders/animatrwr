@@ -10,8 +10,8 @@ use bevy::{
     camera::visibility::{NoFrustumCulling, RenderLayers},
     prelude::*,
 };
+use bevy_rwr_anim::components::{SkeletonData, VoxelModelRef};
 use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
-use bevy_voxel_anim::components::{SkeletonData, VoxelModelRef};
 
 pub(super) const LAYER: RenderLayers = RenderLayers::layer(2);
 pub(super) const RADIUS: f32 = 0.15;
@@ -267,8 +267,9 @@ mod tests {
 
     #[test]
     fn palette_matches_billboard_bone_indices() {
-        let palette =
-            include_str!("../../../crates/bevy_voxel_anim/src/shaders/common/colour.wesl");
+        let palette = include_str!(
+            "../../../crates/bevy_animated_pointclouds/src/shaders/common/colour.wesl"
+        );
         for (bone, [r, g, b, a]) in COLOURS.iter().enumerate() {
             let case = if bone + 1 == MAX_BONES {
                 "default".to_owned()

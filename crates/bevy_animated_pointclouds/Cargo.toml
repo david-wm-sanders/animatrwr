@@ -1,0 +1,34 @@
+[package]
+name = "bevy_animated_pointclouds"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# Standalone decoder trials only. No live camera consumes third-party WESL.
+decoder-probe = []
+static-cloud = ["bevy/bevy_window"]
+visibility-probe = []
+
+[dependencies]
+bevy_msaa_oit = { path = "../bevy_msaa_oit" }
+bevy = { workspace = true, features = ["bevy_asset", "bevy_log", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+thiserror.workspace = true
+half = "2.7.1"
+
+[dev-dependencies]
+gpu_benchmark = { path = "../../tools/gpu-benchmark" }
+bevy = { workspace = true, features = ["bevy_gizmos", "bevy_window"] }
+
+[[example]]
+name = "typed_static_cloud"
+path = "examples/static_cloud.rs"
+required-features = ["static-cloud"]
+
+[[example]]
+name = "mixed_clouds"
+required-features = ["static-cloud"]

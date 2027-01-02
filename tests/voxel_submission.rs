@@ -21,7 +21,7 @@ use bevy::{
     window::ExitCondition,
     winit::WinitPlugin,
 };
-use bevy_voxel_anim::{VoxelAnimPlugin, VoxelAnimSet, components::AnimationPlayer};
+use bevy_rwr_anim::{VoxelAnimPlugin, VoxelAnimSet, components::AnimationPlayer};
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog, try_configure_rwr_source};
 use std::time::{Duration, Instant};
 
@@ -60,7 +60,7 @@ fn probe_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
 // Diagnostic-only blocking readback. No mapping or polling in the plugin.
 fn verify_masks(
-    masks: Res<bevy_voxel_anim::VoxelVisibilityMasks>,
+    masks: Res<bevy_rwr_anim::VoxelVisibilityMasks>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     coverage: Res<Coverage>,
@@ -167,9 +167,9 @@ fn capture(
     mut commands: Commands,
     mut state: ResMut<Comparison>,
     (catalog, path): (Res<LoadedCatalog>, Res<GridPath>),
-    status: Res<bevy_voxel_anim::VoxelRenderStatus>,
+    status: Res<bevy_rwr_anim::VoxelRenderStatus>,
     players: Query<&AnimationPlayer>,
-    draws: Query<(&bevy_voxel_anim::BillboardDraw, &ViewVisibility)>,
+    draws: Query<(&bevy_rwr_anim::BillboardDraw, &ViewVisibility)>,
     camera: Single<(Entity, &mut Transform), MainCamera>,
 ) {
     let Some(wait) = state.wait else { return };
@@ -206,11 +206,11 @@ fn capture(
         if path.compact() {
             assert!(report.is_some_and(|r| r.compacted as usize == r.expected));
         }
-        if report.is_some_and(|r| r.available == Some(bevy_voxel_anim::VoxelPath::GpuIndirect)) {
+        if report.is_some_and(|r| r.available == Some(bevy_rwr_anim::VoxelPath::GpuIndirect)) {
             // The third camera points away from the entire grid. Its counted
             // draw must still be issued, even though no CPU draw could lead it.
             assert!(status.views().iter().any(|r| r.expected == 0
-                && r.available == Some(bevy_voxel_anim::VoxelPath::GpuIndirect)
+                && r.available == Some(bevy_rwr_anim::VoxelPath::GpuIndirect)
                 && r.calls > 0
                 && r.submitted() == 0));
         }
@@ -300,13 +300,13 @@ impl GridPath {
 }
 
 fn run_grid(path: GridPath) -> Vec<Vec<u8>> {
-    use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
+    use bevy_rwr_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
     let mut app = App::new();
     let (frames, images) = std::sync::mpsc::channel();
     let probe = matches!(path, GridPath::Probe | GridPath::Masked);
     app.insert_resource(path).insert_resource(Frames(frames));
     if probe {
-        app.init_resource::<bevy_voxel_anim::VoxelVisibilityProbe>();
+        app.init_resource::<bevy_rwr_anim::VoxelVisibilityProbe>();
     }
     app.insert_resource(match path {
         GridPath::Masked => VoxelRenderPreferences::gpu_indirect(VoxelFallback::Allow),

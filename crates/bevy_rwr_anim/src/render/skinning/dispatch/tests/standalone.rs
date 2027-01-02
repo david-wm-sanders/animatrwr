@@ -1,0 +1,145 @@
+//! Compile standalone WESL compute kernels without Bevy's asset server or pipeline cache.
+
+use super::*;
+use crate::render::test_support::shader::{DECODER_MODULE, compile, kernel, validate};
+use bevy::render::render_resource::{BindGroupLayout, ComputePipeline};
+mod consumer;
+
+#[test]
+fn missing_decoder_names_the_module() {
+    let error = compile(SKIN_CENTRES, None, None).unwrap_err();
+    assert!(error.contains(DECODER_MODULE), "{error}");
+}
+
+#[test]
+fn pose_slots_cannot_address_the_character_visibility_mask() {
+    let swapped = SKIN_CENTRES.replace("is_visible(job.slot)", "is_visible(job.pose_slot)");
+    assert_ne!(swapped, SKIN_CENTRES);
+    assert!(validate(&swapped, Some("MASKED_SKINNING")).is_err());
+}
+
+#[test]
+fn standalone_skinning_validates_both_binding_layouts() {
+    for masked in [false, true] {
+        let module = validate(SKIN_CENTRES, masked.then_some("MASKED_SKINNING")).unwrap();
+        for (binding, expected_stride) in [(0, 8), (2, if masked { 20 } else { 16 })] {
+            let (_, buffer) = module
+                .global_variables
+                .iter()
+                .find(|(_, var)| {
+                    var.binding
+                        .as_ref()
+                        .is_some_and(|b| b.group == 0 && b.binding == binding)
+                })
+                .unwrap();
+            let naga::TypeInner::Array { base, stride, .. } = module.types[buffer.ty].inner else {
+                panic!("expected storage array at binding {binding}");
+            };
+            assert_eq!(stride, expected_stride);
+            let naga::TypeInner::Struct { ref members, .. } = module.types[base].inner else {
+                panic!("expected structured buffer records");
+            };
+            assert!(
+                members
+                    .iter()
+                    .map(|member| member.offset)
+                    .eq((0..stride).step_by(4))
+            );
+        }
+        assert_eq!(module.entry_points[0].name, "skin_centres");
+        let bindings = module
+            .global_variables
+            .iter()
+            .filter_map(|(_, var)| var.binding.as_ref())
+            .count();
+        assert_eq!(bindings, if masked { 5 } else { 4 });
+    }
+}
+
+#[test]
+#[ignore = "requires a compute-capable graphics adapter"]
+fn standalone_skinning_decodes_a_packed_point() {
+    let gpu = new_device();
+    for masked in [false, true] {
+        dispatch(&gpu, masked);
+    }
+}
+
+fn dispatch(gpu: &RenderResources, masked: bool) {
+    use crate::point_buffer::pack_points;
+    use bevy_rwr_assets::VoxelPosition;
+
+    let kernel = kernel(
+        gpu,
+        SKIN_CENTRES,
+        "skin_centres",
+        masked.then_some("MASKED_SKINNING"),
+    );
+    let mut voxel = point(0);
+    voxel.position = VoxelPosition::new(-256, 255, -1).unwrap();
+    voxel.bone_index = 16;
+    let mut pose = [Mat4::IDENTITY; MAX_BONES];
+    pose[16] = Mat4::from_translation(Vec3::new(3., -4., 5.));
+    check_kernel(
+        gpu,
+        &kernel,
+        masked,
+        bytemuck::cast_slice(&pack_points(&[voxel])),
+        &pose,
+        Vec4::new(-253., 251., 4., 1.),
+    );
+}
+
+fn check_kernel(
+    gpu: &RenderResources,
+    kernel: &ComputePipeline,
+    masked: bool,
+    records: &[u8],
+    pose: &[Mat4; MAX_BONES],
+    expected: Vec4,
+) {
+    let device = &gpu.0;
+    let storage = |contents: &[u8]| {
+        device.create_buffer_with_data(&BufferInitDescriptor {
+            label: None,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            contents,
+        })
+    };
+    let points = storage(records);
+    let poses = storage(bytemuck::bytes_of(pose));
+    // Pose zero must not select bit zero. Only character 33 is visible.
+    let jobs: &[u32] = if masked {
+        &[0, 0, 1, 0, 32, 0, 1, 1, 0, 33]
+    } else {
+        &[0, 1, 1, 0]
+    };
+    let jobs = storage(bytemuck::cast_slice(jobs));
+    let centres = storage(bytemuck::bytes_of(&[Vec4::ZERO; 2]));
+    let mut entries = DynamicBindGroupEntries::sequential((
+        points.as_entire_binding(),
+        poses.as_entire_binding(),
+        jobs.as_entire_binding(),
+        centres.as_entire_binding(),
+    ));
+    let visible;
+    if masked {
+        visible = storage(bytemuck::bytes_of(&[0u32, 2]));
+        entries = entries.extend_sequential((visible.as_entire_binding(),));
+    }
+    let bindings = device.create_bind_group(
+        "Standalone skinning",
+        &BindGroupLayout::from(kernel.get_bind_group_layout(0)),
+        &entries,
+    );
+    let mut encoder = device.create_command_encoder(&default());
+    {
+        let mut pass = encoder.begin_compute_pass(&default());
+        pass.set_pipeline(kernel);
+        pass.set_bind_group(0, &*bindings, &[]);
+        pass.dispatch_workgroups(if masked { 2 } else { 1 }, 1, 1);
+    }
+    gpu.1.submit([encoder.finish()]);
+    let result: [Vec4; 2] = bytemuck::pod_read_unaligned(&read_buffer(gpu, &centres));
+    assert_eq!(result, [Vec4::ZERO, expected]);
+}

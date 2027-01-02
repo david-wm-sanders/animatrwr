@@ -20,7 +20,7 @@ Proceed directly from Stage 2 to Stage 7. Checkpoints B and C are skipped. The d
 
 ## Why would a camera-facing voxel need bone rotation?
 
-The [billboard shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) transforms a voxel's **centre** with its skin matrix. It then uses the camera's right and up vectors to draw a square around that centre. The square faces the camera regardless of where the arm points.
+The [billboard shader](../../../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl) transforms a voxel's **centre** with its skin matrix. It then uses the camera's right and up vectors to draw a square around that centre. The square faces the camera regardless of where the arm points.
 
 Imagine a sleeve with one coloured voxel two units off the forearm's axis. Bending the elbow moves that voxel with the forearm. Rolling the forearm by 90° moves the voxel a quarter of the way around the axis, even when the elbow and hand stay still. A voxel exactly on the axis would stay put during the roll. Both squares still face the camera.
 
@@ -135,7 +135,7 @@ The matrix handler, the individual bone mesh and the combined mesh's nested bone
 | B · Original shortest arc | Restore `Quat::from_rotation_arc(rest, direction)` from `0bdc751`, the parent of `00047c4`. Compute it directly from the bind and posed directions at each sample. |
 
 - [x] Verify the reference hashes and follow the [Photographrwr workflow](../../skills/photographrwr/SKILL.md). Render A first. Match the 12-pose contact sheet and the 40 FPS preview using their respective camera settings above. Record the revision, resolved `glam` version, commands and output paths under `target/bone-rotation/`.
-- [x] In an isolated copy under `experiments/`, change only the rotation choice in [playback and blending](../../../crates/bevy_voxel_anim/src/animation.rs) for B. Keep today's renderer, dependencies, particle interpolation, zero-length guard, bind pivots, inverse bind poses and skin matrix composition. Leave the production checkout and public API unchanged.
+- [x] In an isolated copy under `experiments/`, change only the rotation choice in [playback and blending](../../../crates/bevy_rwr_anim/src/animation.rs) for B. Keep today's renderer, dependencies, particle interpolation, zero-length guard, bind pivots, inverse bind poses and skin matrix composition. Leave the production checkout and public API unchanged.
 - [x] Render B with the same model, XML, full geometry, sample times, framing, point size and outlines. Make synchronised A/B loops and paired contact sheets. Compare the raised sleeve, elbow, hand and hat clearance at normal speed and frame by frame.
 - [x] Check that the sampled particle arrays match across A and B. Use `--sticks --joint-markers` and `--sticks-only` at matched times to distinguish joint motion from the rotation of the attached voxels. Flag any mismatched inputs before interpreting the comparison.
 
@@ -165,7 +165,7 @@ B also changes the shape of the raised hand, brings the free hand visually close
 For a rest-space point `p`, let `a₀` be the stick's bind pivot and `a` its posed pivot. The unit-scale mapping to check is **`p′ = a + R × (p − a₀)`**. The equivalent matrix has translation `a − R × a₀`. Only the rotation `R` should vary between A and B.
 
 - Compare commit `00047c4` with its parent. Determine what motivated the move from shortest-arc rotation to reference sticks and which cases the existing tests protect.
-- Trace [model loading](../../../crates/bevy_rwr_assets/src/model.rs), [frame construction](../../../crates/bevy_rwr_assets/src/skeleton.rs), [playback and blending](../../../crates/bevy_voxel_anim/src/animation.rs) and both billboard passes. Account for directed endpoints, pivot choice, inverse bind pose and rigid segment lengths.
+- Trace [model loading](../../../crates/bevy_rwr_assets/src/model.rs), [frame construction](../../../crates/bevy_rwr_assets/src/skeleton.rs), [playback and blending](../../../crates/bevy_rwr_anim/src/animation.rs) and both billboard passes. Account for directed endpoints, pivot choice, inverse bind pose and rigid segment lengths.
 - Explain `rest_frame`, `project_axis`, `bone_rotation`, `rotation_between_frames` and `stable_perpendicular`. Identify exactly when each fallback runs. Check whether the projection magnitude is tested before or after normalisation.
 - Trace one off-axis forearm voxel numerically through the stages below. Verify bind-pose identity and show what changes if only the camera moves.
 - Compare the resulting transform with OGRE's unit-scale offset transform at the same pivot. Identify where animatrwr infers the orientation that OGRE's standard track already carries. Keep differences in coordinate space separate from differences in roll.
@@ -238,7 +238,7 @@ Implement Stage 2 variant B as the single playback path for the viewer, LAB BENC
 
 ### 7.1 · Change the shared pose calculation
 
-- [x] In [`update_bones_blended`](../../../crates/bevy_voxel_anim/src/animation.rs), remove the lookup of the neighbouring stick and the call to `bevy_rwr_assets::bone_rotation`. Compute each stick's rotation directly from its bind direction and its own blended endpoints.
+- [x] In [`update_bones_blended`](../../../crates/bevy_rwr_anim/src/animation.rs), remove the lookup of the neighbouring stick and the call to `bevy_rwr_assets::bone_rotation`. Compute each stick's rotation directly from its bind direction and its own blended endpoints.
 
 ```rust
 let rest = model.bone_rest_dirs[bone];

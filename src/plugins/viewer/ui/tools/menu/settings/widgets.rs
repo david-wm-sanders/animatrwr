@@ -561,12 +561,12 @@ fn profile_label(c: &Controls, profile: GraphicsProfile) -> String {
 }
 
 fn active_profile(
-    path: Option<bevy_voxel_anim::VoxelPath>,
+    path: Option<bevy_rwr_anim::VoxelPath>,
     standard: bool,
-    raster: Option<&bevy_voxel_anim::VoxelRasterReport>,
+    raster: Option<&bevy_rwr_anim::VoxelRasterReport>,
 ) -> Option<GraphicsProfile> {
-    use bevy_voxel_anim::VoxelPath;
-    if raster.is_some_and(bevy_voxel_anim::VoxelRasterReport::matches_request) {
+    use bevy_rwr_anim::VoxelPath;
+    if raster.is_some_and(bevy_rwr_anim::VoxelRasterReport::matches_request) {
         return Some(GraphicsProfile::Ultra);
     }
     // High can mix indirect geometry with a direct private fade, or draw only the fade.
@@ -582,7 +582,7 @@ fn active_profile(
 #[test]
 fn completed_frames_distinguish_ultra_recovery_from_hardware_standard() {
     use crate::plugins::viewer::camera::raster_issue;
-    use bevy_voxel_anim::{VoxelPath, VoxelRasterIssue, VoxelRasterReport};
+    use bevy_rwr_anim::{VoxelPath, VoxelRasterIssue, VoxelRasterReport};
     let mut report = VoxelRasterReport {
         camera: Entity::PLACEHOLDER,
         generation: 1,

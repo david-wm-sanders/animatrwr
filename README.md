@@ -236,7 +236,7 @@ Press **F7** for live diagnostics. The first press keeps normal colours and show
 
 High draws fading characters separately. They keep their normal colours and are excluded from the F7 counts. If every visible character is fading, a notice replaces the counts until an opaque character comes into view.
 
-**Plugin migration to 0.5.0.** Remove `experimental-compute-skinning` and `experimental-multi-draw` from dependency features and Cargo commands. All four paths ship together. To opt into compute or indirect draws, [set `VoxelRenderPreferences`](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding `VoxelAnimPlugin`. The default remains vertex/direct.
+**Plugin migration to 0.5.0.** Remove `experimental-compute-skinning` and `experimental-multi-draw` from dependency features and Cargo commands. All four paths ship together. To opt into compute or indirect draws, [set `VoxelRenderPreferences`](crates/bevy_rwr_anim/docs/render-architecture.md#where-skinning-runs) before adding `VoxelAnimPlugin`. The default remains vertex/direct.
 
 ## LAB BENCH
 
@@ -377,12 +377,12 @@ Distribute `animatrwr.exe` together with [static-dxc.txt](docs/notices/static-dx
 
 ## Plugin setup
 
-Use [`bevy_voxel_anim`](crates/bevy_voxel_anim/) for asset loading, spawning, playback and rendering. Add `ViewerPlugin` for the demo, cameras, controls, picker, HUD and LAB BENCH. See the [workspace migration guide](docs/workspace-migration.md) for dependencies, renamed imports and loading options.
+Use [`bevy_rwr_anim`](crates/bevy_rwr_anim/) for RWR asset loading, spawning, playback and rendering. For procedural clouds, start with the [standalone renderer examples](crates/bevy_animated_pointclouds/examples/). Add `ViewerPlugin` for the demo, cameras, controls, picker, HUD and LAB BENCH. See the [workspace migration guide](docs/workspace-migration.md) for dependencies, renamed imports and loading options.
 
 ```rust
 use animatrwr::ViewerPlugin;
 use bevy::prelude::*;
-use bevy_voxel_anim::VoxelAnimPlugin;
+use bevy_rwr_anim::VoxelAnimPlugin;
 use rwr_catalog::integration::PackageRequest;
 
 fn main() {
@@ -405,7 +405,7 @@ Choose one animation plugin per app. Both use `spawn_voxel_character`. Read the 
 | Simulation or animation tool | `MinimalPlugins` and `AssetPlugin` | `VoxelPlaybackPlugin` evaluates poses without a camera, render child or GPU. |
 | Viewer or offscreen capture | `DefaultPlugins` with rendering enabled and a camera | `VoxelAnimPlugin` includes playback and prepares the billboard draws. |
 
-Run `cargo run --locked -p bevy_voxel_anim --example playback` to print one loop of the [bundled arm](crates/bevy_voxel_anim/examples/playback.rs). Choosing playback alone skips renderer setup at runtime. The crate still compiles Bevy's rendering dependencies.
+Run `cargo run --locked -p bevy_rwr_anim --example playback` to print one loop of the [bundled arm](crates/bevy_rwr_anim/examples/playback.rs). Choosing playback alone skips renderer setup at runtime. The crate still compiles Bevy's rendering dependencies.
 
 Both setups read the shared `RotationSettings` resource each update. For custom settings use `RotationMethod` and `TransportRange::new(low, high)`. Reuse `PoseSampler::new(settings)` for matching offline samples. The free `sample_paused_pose` function uses local transport at 150°–175°.
 
@@ -415,7 +415,7 @@ The plugin uses one shared index buffer per render device for every character, c
 
 ```rust
 use bevy::prelude::*;
-use bevy_voxel_anim::prelude::{VoxelAnimPlugin, VoxelAnimationAsset, VoxelModelAsset, spawn_voxel_character};
+use bevy_rwr_anim::prelude::{VoxelAnimPlugin, VoxelAnimationAsset, VoxelModelAsset, spawn_voxel_character};
 
 fn main() {
     App::new()
@@ -459,7 +459,7 @@ When migrating from the two-camera setup, remove the outline camera, restore nor
 
 Edit `SkinnedUniforms` on the character's render child to customise both layers. One indexed draw renders the coloured voxels as instance 0 and the depth-biased outline as instance 1. Apply `BoneColorOverride(true)` or `BoneColorOverride(false)` to override the global bone colour setting on a child. Remove the component to follow the global setting again.
 
-The renderer packs `outline_color` to linear RGBA8 just like voxel colours. Custom channels are clamped to 0 through 1 and rounded to the nearest byte. Each [64-byte character record](docs/workspace-migration.md#character-storage-table) stores both billboard widths and the depth bias in half precision. Default sizes stay exact.
+The renderer packs `outline_color` to linear RGBA8 just like voxel colours. Custom channels are clamped to 0 through 1 and rounded to the nearest byte. Each [64-byte cloud instance record](docs/workspace-migration.md#cloud-instance-storage-table) stores both billboard widths and the depth bias in half precision. Default sizes stay exact.
 
 In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2 world units. The separate `outline_depth_offset` moves only the outline depth 2.5 world units away from the camera. This keeps the silhouette width fixed while allowing deeper overlaps to show internal contours. Update old struct literals by replacing `_pad: 0` with `outline_depth_offset: 2.5`.
 
@@ -471,13 +471,13 @@ Models share GPU storage pages. Both instances read the same range of eight-byte
 
 ## Development
 
-See the [workspace architecture](docs/architecture.md) for crate responsibilities, the [render architecture](crates/bevy_voxel_anim/docs/render-architecture.md) for voxel drawing and the [viewer guide](docs/viewer-development.md) for controls, UI and localisation.
+See the [workspace architecture](docs/architecture.md) for crate responsibilities, the [render architecture](crates/bevy_rwr_anim/docs/render-architecture.md) for voxel drawing and the [viewer guide](docs/viewer-development.md) for controls, UI and localisation.
 
 Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 
 For asset loading alone, add `RwrAssetPlugin` after Bevy's asset support. Both animation setups install it automatically if absent. See [character scheduling](docs/workspace-migration.md#schedule-character-systems) for the update order and extension points.
 
-The application enables Bevy’s `multi_threaded` feature by default. Interactive viewing uses Bevy’s pipelined renderer. Timed benchmarks and Photographrwr keep each update paired with its render frame. Pose evaluation stays serial. Use `cargo dev --no-default-features -- view` to compare with the previous build without Bevy workers. Building `bevy_voxel_anim` on its own still leaves threading to the host.
+The application enables Bevy’s `multi_threaded` feature by default. Interactive viewing uses Bevy’s pipelined renderer. Timed benchmarks and Photographrwr keep each update paired with its render frame. Pose evaluation stays serial. Use `cargo dev --no-default-features -- view` to compare with the previous build without Bevy workers. Building `bevy_rwr_anim` on its own still leaves threading to the host.
 
 From the repository root, `cargo dev` runs the viewer with dynamic linking and `cargo rel` runs the release build. Pass application arguments after `--`. Run `cargo doc --workspace --no-deps --open` to browse the crate documentation and `cargo test --workspace` for tests and Rustdoc examples across all packages.
 
@@ -485,7 +485,7 @@ Try the bundled examples without an RWR installation or graphics adapter.
 
 ```sh
 cargo run -p rwr_data --example inspect -- src/assets/soldier_agent_female_xmas.model src/assets/soldier.animations
-cargo run -p bevy_voxel_anim --example playback
+cargo run -p bevy_rwr_anim --example playback
 ```
 
 ### Verification matrix
@@ -501,7 +501,7 @@ Test independent rules as pure functions where practical. Keep queries, change d
 | Package discovery | Run `cargo test --locked -p rwr_catalog --no-default-features` and separately `cargo test --locked -p rwr_catalog --features bevy`. | For real paths or animation pairing use the [installed catalogue checks](#rendering-checklist). |
 | Viewer UI and Fluent | `cargo test --locked -p animatrwr --lib -- i18n ui::tools ui::search` | Ask the user to [check focus, language switching and expanded text](docs/viewer-development.md#verify-changes) in a visible window. |
 | Preferences | `cargo test --locked -p animatrwr --lib settings::` | Follow the [preference checks](docs/viewer-development.md#add-a-preference-safely) for temporary settings files, malformed input, launch overrides, rollback and restart. |
-| Animation and skinning | For [fade maths](crates/bevy_voxel_anim/src/proximity.rs) use `cargo test --locked -p bevy_voxel_anim --lib proximity::tests`. For scheduling use `cargo test --locked -p bevy_voxel_anim --test playback`. | For point layout use the [packing test](crates/bevy_voxel_anim/AGENTS.md#first-checks-from-the-workspace-root). Check affected hosts and [compare poses](.agent/skills/photographrwr/SKILL.md#photograph-a-skeleton) when motion changes. |
+| Animation and skinning | For [fade maths](crates/bevy_rwr_anim/src/proximity.rs) use `cargo test --locked -p bevy_rwr_anim --lib proximity::tests`. For scheduling use `cargo test --locked -p bevy_rwr_anim --test playback`. | For point layout use the [packing test](crates/bevy_rwr_anim/AGENTS.md#first-checks-from-the-workspace-root). Check affected hosts and [compare poses](.agent/skills/photographrwr/SKILL.md#photograph-a-skeleton) when motion changes. |
 | Rendering and exports | Check [matched captures](.agent/skills/photographrwr/SKILL.md#viewer-regression-checks) on a GPU. The HUD fixture uses embedded assets. Outline scenes need vanilla content. | Check transparent PNGs separately. [Sequence conversion](.agent/skills/photographrwr/SKILL.md#convert-the-pngs) also needs PowerShell, FFmpeg and ffprobe. Use a visible window for presentation checks. |
 | Performance | [Supervised LAB BENCH](.agent/skills/benchmark-lab-bench/SKILL.md#run-matched-comparisons) needs release builds, installed content, PowerShell, Python 3.11+ and NVIDIA telemetry. Measure same-build variation first. | Hold hardware, backend, workload and pacing fixed. Report median and p95 in ms. [Headless calibration](.agent/skills/benchmark-lab-bench/SKILL.md#choose-the-measurement) covers full-grid playing and paused medians. Confirm marginal results and transitions windowed. |
 

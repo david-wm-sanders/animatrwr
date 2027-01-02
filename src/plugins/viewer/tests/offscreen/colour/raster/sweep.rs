@@ -3,8 +3,8 @@
 mod entry;
 
 use super::*;
+use bevy_rwr_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelViewReport};
 use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelViewReport};
 use std::sync::mpsc;
 
 struct Sample {

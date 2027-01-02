@@ -69,7 +69,7 @@ cargo run --release --locked -- --benchmark --standard
 | Signal | Next measurement or experiment |
 | --- | --- |
 | Request or mode change arrives later | Compare schedule ordering around [input collection](../../../src/plugins/viewer/input.rs), `ViewerSet::Mode`, deferred command application and camera switching. |
-| Entry or exit spends longer on the CPU | Separate queuing from applying spawn and despawn commands. Count entities, hierarchy changes, materials and [geometry lookups](../../../crates/bevy_voxel_anim/src/cache.rs). Inspect [character preparation](../../../crates/bevy_voxel_anim/src/spawn.rs) and the first pose update. |
+| Entry or exit spends longer on the CPU | Separate queuing from applying spawn and despawn commands. Count entities, hierarchy changes, materials and [geometry lookups](../../../crates/bevy_rwr_anim/src/cache.rs). Inspect [character preparation](../../../crates/bevy_rwr_anim/src/spawn.rs) and the first pose update. |
 | HUD or input work spikes on the toggle | Trace [HUD refresh](../../../src/plugins/viewer/ui/hud.rs), changed text, layout, focus and inactive contexts. Compare a diagnostic run with just the suspected update suppressed. Keep the grid workload identical. |
 | Main thread waits while render work grows | Correlate extraction, preparation, queue submission, GPU execution and presentation with frame IDs. Compare draw counts, uploads and wait durations. Avoid adding forced GPU synchronisation to the timed path. |
 | No individual spike accounts for the gap | Compare per-frame costs across all five intervals. Narrow the revision range with matched builds, checking equivalent behaviour at each midpoint. |

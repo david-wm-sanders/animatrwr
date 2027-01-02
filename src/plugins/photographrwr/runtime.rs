@@ -8,12 +8,12 @@ use super::{
 };
 use bevy::render::storage::ShaderBuffer;
 use bevy::{app::ScheduleRunnerPlugin, prelude::*};
-use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     BoneBounds, VoxelAnimSet, VoxelCount, VoxelDraws,
     components::{AnimationPlayer, SkeletonData, VoxelSpawnFailed},
     spawn_voxel_character_with_playback,
 };
+use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 use std::{path::PathBuf, time::Duration};
 
 /// Playback sampling requested for an export.
@@ -149,10 +149,10 @@ impl Plugin for PhotographrwrPlugin {
 fn start_loading(
     device: Res<bevy::render::renderer::RenderDevice>,
     request: Res<PhotoRequest>,
-    rotation: Res<bevy_voxel_anim::RotationSettings>,
+    rotation: Res<bevy_rwr_anim::RotationSettings>,
     (renderer, raster): (
-        Res<bevy_voxel_anim::VoxelRenderPreferences>,
-        Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
+        Res<bevy_rwr_anim::VoxelRenderPreferences>,
+        Option<Res<bevy_rwr_anim::VoxelRasterBudget>>,
     ),
     loader: SelectionLoader,
     mut commands: Commands,
@@ -173,7 +173,7 @@ fn start_loading(
     } else if raster.is_some() {
         println!("Photographrwr requested_voxel_path=compute-raster outline=Standard");
     } else if renderer.compacts_voxels()
-        && renderer.fallback() == bevy_voxel_anim::VoxelFallback::Allow
+        && renderer.fallback() == bevy_rwr_anim::VoxelFallback::Allow
     {
         println!("Photographrwr graphics=auto preferred=high");
     } else if renderer.compacts_voxels() {
@@ -265,7 +265,7 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection, ti
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct CharacterAssets<'w, 's> {
-    rotation: Res<'w, bevy_voxel_anim::RotationSettings>,
+    rotation: Res<'w, bevy_rwr_anim::RotationSettings>,
     frames: Res<'w, Frames>,
     selection: Res<'w, Selection>,
     models: Res<'w, Assets<VoxelModelAsset>>,
@@ -337,7 +337,7 @@ impl CharacterAssets<'_, '_> {
                 .get(&self.selection.animations)
                 .ok_or("Missing animation during framing")?;
             let clip = &animation.clips[animation.name_to_index[&self.selection.clip]];
-            let mut sampler = bevy_voxel_anim::PoseSampler::new(*self.rotation);
+            let mut sampler = bevy_rwr_anim::PoseSampler::new(*self.rotation);
             let mut sample = skeleton.clone();
             for &time in &self.frames.times[1..] {
                 sampler.sample_paused_pose(&mut sample, model, clip, time);
@@ -350,7 +350,7 @@ impl CharacterAssets<'_, '_> {
             glow: self
                 .request
                 .glow
-                .then(bevy_voxel_anim::VoxelSelectionGlow::default),
+                .then(bevy_rwr_anim::VoxelSelectionGlow::default),
             frozen: None,
             transform,
             projection: Projection::Perspective(projection),

@@ -1,5 +1,5 @@
 //! Compare individual sample IDs before combining both layers for voxel counts.
-use bevy_voxel_anim::diagnostics::Frame;
+use bevy_rwr_anim::diagnostics::Frame;
 use std::{
     fs,
     io::{self, Write},

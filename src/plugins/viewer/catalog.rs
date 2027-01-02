@@ -2,8 +2,8 @@
 //! Replace the demo only after the entire catalog has been checked for compatibility.
 mod startup;
 use bevy::prelude::*;
+use bevy_rwr_anim::{VoxelSpawnSet, spawn_voxel_character, spawn_voxel_character_with_playback};
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
-use bevy_voxel_anim::{VoxelSpawnSet, spawn_voxel_character, spawn_voxel_character_with_playback};
 use rwr_catalog::integration::{CatalogAssets, DiscoveredRwrFiles, load_external_catalog};
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog};
 pub use startup::ViewerStartup;

@@ -79,7 +79,7 @@ fn catalogue_preserves_order_without_requesting_any_model() {
         world.resource::<PreparedPhoto>(),
         PreparedPhoto::Catalogue
     ));
-    let mut queued = world.query::<&bevy_voxel_anim::components::PendingVoxelCharacter>();
+    let mut queued = world.query::<&bevy_rwr_anim::components::PendingVoxelCharacter>();
     assert_eq!(queued.iter(&world).count(), 0);
     let Subject::Catalogue(paths) = selection.subject else {
         panic!("expected catalogue")

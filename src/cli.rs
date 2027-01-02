@@ -9,7 +9,7 @@ mod tests;
 mod view;
 
 use animatrwr::plugins::photographrwr::PhotoRequest;
-use bevy_voxel_anim::RotationSettings;
+use bevy_rwr_anim::RotationSettings;
 use clap::{
     Args, CommandFactory, FromArgMatches, Parser, Subcommand,
     error::{ContextKind, ContextValue, ErrorKind},
@@ -28,7 +28,7 @@ pub(crate) enum Request {
         package: PackageRequest,
         photo: PhotoRequest,
         rotation: RotationSettings,
-        preferences: bevy_voxel_anim::VoxelRenderPreferences,
+        preferences: bevy_rwr_anim::VoxelRenderPreferences,
     },
 }
 

@@ -23,7 +23,7 @@ use bevy::{
     prelude::*,
     window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode, WindowPosition},
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelCameraFade, VoxelCameraFadeRange, VoxelOutlineSettings, VoxelRenderStatus,
     components::AnimationPlayer,
 };

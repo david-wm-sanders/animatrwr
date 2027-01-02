@@ -12,7 +12,7 @@ use bevy::{
     ui::InteractionDisabled,
     ui_widgets::{Activate, SliderPlugin, SliderValue, ValueChange},
 };
-use bevy_voxel_anim::{VoxelPath, VoxelRenderPreferences, VoxelRenderSettings};
+use bevy_rwr_anim::{VoxelPath, VoxelRenderPreferences, VoxelRenderSettings};
 use std::{
     fs,
     path::Path,
@@ -1058,8 +1058,8 @@ fn appearance_previews_cancel_and_save_with_pending_inspection() {
 
 #[test]
 fn playback_apply_leaves_the_finished_clip_intact_and_restores_defaults_on_launch() {
+    use bevy_rwr_anim::{LoopMode, components::AnimationSet};
     use bevy_rwr_assets::VoxelAnimationAsset;
-    use bevy_voxel_anim::{LoopMode, components::AnimationSet};
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("settings.toml");
     let mut app = viewer(load(&path), false);

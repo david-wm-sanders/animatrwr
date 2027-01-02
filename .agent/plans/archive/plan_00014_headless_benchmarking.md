@@ -24,7 +24,7 @@ Pause at each checkpoint. Record the revision, commands, evidence, limitations a
 
 | Existing path | What it proves | What to keep separate |
 | --- | --- | --- |
-| [Standalone playback](../../../crates/bevy_voxel_anim/examples/playback.rs) and catalogue tests | CPU pose evaluation, clip timing and asset selection without a GPU | Use `VoxelPlaybackPlugin` for simulation. GPU benchmarks need the full `VoxelAnimPlugin`. |
+| [Standalone playback](../../../crates/bevy_rwr_anim/examples/playback.rs) and catalogue tests | CPU pose evaluation, clip timing and asset selection without a GPU | Use `VoxelPlaybackPlugin` for simulation. GPU benchmarks need the full `VoxelAnimPlugin`. |
 | [Photographrwr](../../../src/plugins/photographrwr/runtime.rs) | Windowless GPU startup, offscreen targets and explicit shutdown | Keep the 60 Hz export runner, isolated camera, transparent output and PNG publication specific to exports. |
 | [F12 fixtures](../../../src/plugins/viewer/photo.rs) | A real viewer camera can target an image with UI and sticks enabled. Frozen captures survive model switches. | Preserve the 320 × 240 fixture and its overlay exclusion checks. |
 | [Grid submission test](../../../tests/voxel_submission.rs) | The real viewer renders to an 800 × 600 image and compares direct and indirect draws after camera motion and culling. | Its paused scene, hidden UI, 16 ms runner interval and screenshot waits suit pixel checks. |
@@ -202,7 +202,7 @@ Used a separate local copy of `cf71ec9` under `experiments/headless-review/cf71e
 | Full | 266 | 266 | 3,374,652 | 532 | 16,931 |
 | Partial | 266 | 173 | 2,195,574 | 346 | 40,599 |
 
-**Work submitted.** Counted [direct calls](../../../crates/bevy_voxel_anim/src/render/draw.rs), [indirect members](../../../crates/bevy_voxel_anim/src/render/indirect.rs) and [skinning work](../../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) at the submission sites. Each visible character used two instances. Direct paths issued one indexed call per character. Native multi-draw issued one call containing all visible draws. The partial camera saw 171–173 characters during playback as bounds moved. The original fixture's 119 belongs to a different camera.
+**Work submitted.** Counted [direct calls](../../../crates/bevy_animated_pointclouds/src/render/draw.rs), [indirect members](../../../crates/bevy_animated_pointclouds/src/render/indirect.rs) and [skinning work](../../../crates/bevy_animated_pointclouds/src/render/skinning/dispatch.rs) at the submission sites. Each visible character used two instances. Direct paths issued one indexed call per character. Native multi-draw issued one call containing all visible draws. The partial camera saw 171–173 characters during playback as bounds moved. The original fixture's 119 belongs to a different camera.
 
 The default path used vertex skinning. The experimental multi-draw build reported native support. Used `NoIndirectDrawing` on the camera to force the compute direct control in that build. Both compute paths dispatched once per playing sample for the visible characters, recomputed the pause pose once and reused it throughout paused sampling. Both took the vertex path on single-character warmup frame zero while compute preparation became ready. No measured grid sample fell back. Emulated multi-draw and the separate compute-only release build remain unverified here.
 
@@ -223,8 +223,8 @@ Keep all probes out of ordinary runs. The instrumented Standard vertex image run
 Can Bevy explain how much GPU time goes into skinning and drawing the grid? Use a local experiment under `experiments/` with the full-grid Quick workload and `bevy_voxel_anim/experimental-compute-skinning`. Keep profiling opt-in and the ordinary timing CSV unchanged.
 
 - [x] Check timestamp and pipeline statistics support on the adapter and which features the device enabled. Record unavailable metrics explicitly.
-- [x] Enable Bevy's `RenderDiagnosticsPlugin` alone first. Inventory CPU and GPU timings and counters. Label `main_opaque_pass_3d` as the whole opaque pass, which includes the [voxel draws](../../../crates/bevy_voxel_anim/src/render/draw.rs).
-- [x] Try one diagnostic span around the [compute skinning pass](../../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs). Distinguish dispatch, paused centre reuse and vertex fallback. Avoid per-character queries or splitting the opaque pass.
+- [x] Enable Bevy's `RenderDiagnosticsPlugin` alone first. Inventory CPU and GPU timings and counters. Label `main_opaque_pass_3d` as the whole opaque pass, which includes the [voxel draws](../../../crates/bevy_animated_pointclouds/src/render/draw.rs).
+- [x] Try one diagnostic span around the [compute skinning pass](../../../crates/bevy_animated_pointclouds/src/render/skinning/dispatch.rs). Distinguish dispatch, paused centre reuse and vertex fallback. Avoid per-character queries or splitting the opaque pass.
 - [x] Check whether delayed results can be matched to source frames and playback phases. Count missing samples and drain outside sampling. Compare repeated profiling-off and profiling-on runs of the same release build against A/A variation.
 
 **Checkpoint C.5** — Review sample coverage, measurement scope and overhead. Decide which metrics, if any, belong in a separate diagnostic report alongside Stage 4. Keep CPU argument construction, uploads and submission costs separate from GPU timings. If Bevy cannot provide reliable results, record the limitation and defer custom query buffers or external profiling. Stage 4 can proceed with wall-clock measurements alone.
