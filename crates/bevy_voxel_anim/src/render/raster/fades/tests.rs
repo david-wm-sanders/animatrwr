@@ -235,7 +235,9 @@ pub(in crate::render::raster) fn compare(
     assert_eq!(outputs.count(), usize::from(plane.is_some()));
     let hits = read_hits(app, pages);
     let clip = app.world().get::<Camera>(cam).unwrap().clip_from_view();
-    let glass = plane.map(|z| clip.project_point3(Vec3::NEG_Z * (100. - z)).z);
+    // The front-facing stack and mixed-layout fixtures use different eye distances.
+    let eye_z = app.world().get::<Transform>(cam).unwrap().translation.z;
+    let glass = plane.map(|z| clip.project_point3(Vec3::Z * (z - eye_z)).z);
     let mut stack = Vec::new();
     let mut replay = 0;
     let mut between = 0;
@@ -306,7 +308,7 @@ pub(in crate::render::raster) fn compare(
     );
     assert_eq!(maximum, count);
     assert_eq!(replay > 0, count + usize::from(plane.is_some()) > 8);
-    if plane.is_some() && count >= 6 {
+    if plane.is_some() && count >= 4 {
         assert!(between > 0);
     }
     if count == 2 && plane.is_none() {

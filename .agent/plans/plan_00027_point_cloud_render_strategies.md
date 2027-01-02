@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint C approved · 4D complete · Review before 4E
+**Status** — Stage 4 complete · Checkpoint D approved · Stage 5 next
 
-**Handover** — [4D](#4d--compare-workloads-and-memory) verified shared pages, two-view recovery and overlap costs. Next [qualify transparency](#4e--qualify-transparency) separately for clouds and participating meshes. Keep Matrix32 experimental, registration private and Auto unchanged.
+**Handover** — [4E](#4e--qualify-transparency) passed the crossing and recovery controls on both APIs. Next, [Stage 5](#stage-5--decide-whether-to-extract-a-crate) evaluates whether to extract a reusable renderer crate. Keep typed registration private, Matrix32 experimental, mesh participation explicit and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -27,13 +27,13 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3G | [Mixed layouts](#3g--render-mixed-layouts) | Approved |
 | 3H | [Appearance](#3h--separate-appearance-from-geometry) | Approved |
 | 3I | [Qualification](#3i--qualify-the-boundary) | Approved |
-| 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | In progress · D pending |
+| 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | Complete · D approved |
 | 4A | [Layout audit](#4a--audit-layout-support) | Complete |
 | 4B | [Billboard integration](#4b--extend-the-billboard-path) | Complete |
 | 4C | [Admission](#4c--verify-admission-and-fallback) | Complete |
 | 4D | [Workloads](#4d--compare-workloads-and-memory) | Complete |
-| 4E | [Transparency](#4e--qualify-transparency) | Next |
-| 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
+| 4E | [Transparency](#4e--qualify-transparency) | Complete |
+| 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Next · Checkpoint E |
 
 Pause at each checkpoint. The original Stage 1 and 2 decisions and dated trials below document their respective revisions. Use this baseline for new work.
 
@@ -1149,9 +1149,29 @@ One High Vulkan two-fade entry took 40.45 ms. Keep this separate from sustained 
 
 **Plan 37 · Checkpoint D approved.** [Plan 37 · 4G](archive/plan_00037_unified_transparency.md#4g-results--3f921cf-plus-trial) supports testing opt-in 4× RGBA16F views with explicitly participating, unlit constant-colour alpha triangles. Keep ordinary and cloud-only routes independent. Reject an incomplete mixed result on overflow or unsupported inputs. Ordinary blending is a degraded fallback for intersections (4/12 probes). The 4K crossing fixture took 6.37 ms Vulkan and 6.58 ms DX12 per serial frame, with a projected view charge of 1,208 MiB. Require separate evidence for textures, lighting, moving bounds or broad glass coverage before enabling a graphics preset.
 
-- [ ] Distinguish opaque, independently fading cloud and mixed mesh support per view. Require [Plan 37’s crossing checks](archive/plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration) before advertising mixed mesh ordering. Record unsupported combinations explicitly.
+- [x] Distinguish opaque, independently fading cloud and mixed mesh support per view. Require [Plan 37’s crossing checks](archive/plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration) before advertising mixed mesh ordering. Record unsupported combinations explicitly.
 
-**Checkpoint D** — Approve the verified layout and strategy combinations, fallbacks and resource limits. Decide separately whether to pursue broader mesh support or a new Auto policy. The following refinement and research notes do not gate this review.
+#### 4E results against `27838f3`
+
+| Camera route | Verified scope | Limit |
+| --- | --- | --- |
+| Low and GPU-counted indirect | Opaque draws and ordered camera dithering for animated actors | No per-sample transparency ordering guarantee |
+| Medium direct and CPU-counted indirect | Opaque draws and private surface blending for a single animated fade | No mixed mesh qualification |
+| High | Opaque static and animated neighbours. Independent animated fades with participating glass | One live indirect remap. Two live High cameras fall back together. No static fade claim |
+| Ultra | Opaque and fading animated actors. The experimental static, Matrix17 and Matrix32 fixture also crosses a participating pane | Matrix32 uses injected test pages. No general public layout registration |
+| F12 and Photographrwr | Single frozen subject and transparent background | Separate capture path. No proximity fade or mixed scene claim |
+
+**Intersection evidence.** The [hardware control](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/oit/live.rs) and [compute control](../../crates/bevy_voxel_anim/src/render/raster/tests/ghosts/check.rs) each passed 12/12 transparent and 12/12 opaque probes across Vulkan and DX12. Their RGBA bytes agreed for every matching probe. The tilted pane crosses two arms at x = 102, 128 and 154 in a 256 by 256 frame viewed from both directions. The ordinary 4/12 result above is historical.
+
+The [typed regression](../../crates/bevy_voxel_anim/src/render/raster/mixed.rs) now moves the extended cloud and pane through three other fading surfaces. The pane lay between winners at 31,268 and 35,134 samples respectively on both backends. Each mixed image matched the homogeneous control exactly. The [CPU check](../../crates/bevy_voxel_anim/src/render/raster/fades/tests.rs) now projects pane depth from each fixture's eye position. Independently sorting saved winners and the pane reproduced each final pixel within one 8-bit channel value. Removing glass restored the cloud-only image.
+
+High and Ultra also passed the viewer pair and nine-actor stack. With nine surfaces plus glass, 25,619 samples required replay and 4,260 placed glass between clouds. Overflow discarded the overlay and restoring capacity reproduced the reference. The live controls checked unsupported mesh, preparation failure and recovery. All 20 guarded processes exited successfully and recovered.
+
+**Reproduction.** Use the 4D release and supervisor commands with `RWR_CAMERA_HDR=1` for the legacy controls. Run ignored filters `oit::live::intersections` (case `oit-wall`), `oit::live::changes` (`oit-live`) and `verify_bevy_ghosts` on both APIs. The first two report serial completion and zero timeouts without timing boundaries. Compare the `intersection` rows by blend, eye and x. Run `verify_fade_stack` and the 4C host's `oit_pair_overlap` on High and Ultra, then `three_layouts` on Ultra. The rebuilt test binary repeated both stack profiles and the new crossing. Evidence under `target/typed-point-and-pose/27838f3/4e/`. Renderer release tests passed 318 with 161 ignored by default. All 25 MSAA OIT library tests, formatting and strict renderer Clippy passed. No interactive review.
+
+**Approved scope.** Keep [mesh participation](../../crates/bevy_msaa_oit/src/lib.rs) explicit on full-target 4× HDR cameras with CPU-readable triangle geometry and unlit, untextured constant-colour alpha blending. Require camera and completed render diagnostics. Preparation rejection can leave ordinary draws with degraded ordering. Overflow rejects the participant overlay. Do not promise correct intersections for unmarked meshes, lighting, textures, arbitrary viewports or other sample counts. Keep 4C fallback and 4D budgets, leave Auto unchanged and assess extraction separately.
+
+**Checkpoint D approved** — Retain the verified layout and strategy combinations, fallbacks and resource limits. Defer broader mesh support and changes to Auto. The following refinement and research notes do not gate this review.
 
 ### Standard outline refinements
 
@@ -1232,5 +1252,5 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 3B · Cloud inputs | [Verification](#3b5--verify-renderer-parity) · `5e93a20` plus regression test | Approved. Keep CloudInput and RetainedCloud private. Leave identity, bounds and visibility with the host. |
 | 3C · Static cloud | [Results](#3c--render-a-static-cloud) | Recommend keeping the per-format pools and static projector. |
 | C · Typed layouts | [3I results](#3i--qualify-the-boundary) on `bac784c` plus private capture fix | Approved. Retain private typed handles and closed built-ins. Keep Matrix32 experimental and defer public registration. Qualify strategies separately in Stage 4. |
-| D · Generalised strategies | | |
+| D · Generalised strategies | [4E results](#4e--qualify-transparency) and 4A through 4D | Approved. Keep 4C fallbacks and 4D budgets, explicit mesh participation, private registration and experimental Matrix32. Evaluate extraction in Stage 5. |
 | E · Crate boundary | | |

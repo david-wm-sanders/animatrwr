@@ -320,6 +320,33 @@ fn cross(app: &mut App, cam: Entity, fades: usize) {
     assert!(pictures[0] != pictures[1]);
 }
 
+// Cross a participating mesh while all four private surfaces are active.
+// Compare the final pixels both to the homogeneous control and to independently
+// sorted per-sample winners. A cloud-only image could otherwise pass parity.
+fn cross_glass(app: &mut App, cam: Entity) {
+    let pane = panel(
+        app,
+        Vec3::Z * 0.37,
+        Color::linear_rgba(1., 0., 0., 0.5),
+        true,
+    );
+    app.world_mut()
+        .entity_mut(pane)
+        .insert(bevy_msaa_oit::MsaaOitParticipant);
+    for (z, plane) in [(-2., -0.37), (2., 0.37)] {
+        app.world_mut()
+            .get_mut::<Transform>(pane)
+            .unwrap()
+            .translation
+            .z = plane;
+        move_blue(app, Mat4::from_translation(Vec3::Z * z));
+        let expected = super::fades::tests::compare(app, cam, NUM, Some(plane));
+        assert!(compare(app, cam, NUM) == expected);
+    }
+    app.world_mut().despawn(pane);
+    move_blue(app, Mat4::IDENTITY);
+}
+
 fn check_fades(app: &mut App, cam: Entity, actors: [Entity; NUM]) {
     for (i, actor) in actors.into_iter().enumerate() {
         app.world_mut()
@@ -329,6 +356,8 @@ fn check_fades(app: &mut App, cam: Entity, actors: [Entity; NUM]) {
     }
     cross(app, cam, NUM);
     let plain = super::fades::tests::compare(app, cam, NUM, None);
+    cross_glass(app, cam);
+    assert!(super::fades::tests::compare(app, cam, NUM, None) == plain);
     for mixed in [true, false, false, true] {
         measure(app, cam, mixed, NUM);
     }
