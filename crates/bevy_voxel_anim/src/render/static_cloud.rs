@@ -68,13 +68,17 @@ pub(super) struct Cloud {
     pub(super) row: GpuCloudInstance,
 }
 #[derive(Default, Resource)]
-pub(super) struct Clouds(pub EntityHashMap<Cloud>);
+pub(super) struct Clouds {
+    pub(super) members: bevy::ecs::entity::EntityHashSet,
+    pub(super) ready: EntityHashMap<Cloud>,
+}
 
 type StaticSource = (
     RenderEntity,
     &'static StaticDraw,
     &'static GlobalTransform,
-    &'static SkinnedUniforms,
+    Option<&'static SkinnedUniforms>,
+    &'static BillboardDraw,
     &'static ViewVisibility,
 );
 
@@ -88,12 +92,21 @@ fn extract(
     draws: Extract<Query<StaticSource>>,
 ) {
     uploads.collect(&pool.0);
-    clouds.0.clear();
+    clouds.ready.clear();
+    clouds.members.clear();
     let Some(handle) = registry.get::<super::registry::StaticCloud>() else {
         return;
     };
-    for (entity, draw, world_from_local, appearance, visible) in &draws {
+    for (entity, draw, world_from_local, appearance, billboard, visible) in &draws {
         if !visible.get() {
+            continue;
+        }
+        // Keep even rejected draws in the camera membership check.
+        clouds.members.insert(entity);
+        let Some(appearance) = appearance else {
+            continue;
+        };
+        if billboard.point_count != draw.0.point_count() {
             continue;
         }
         let input = CloudInput {
@@ -103,12 +116,12 @@ fn extract(
             appearance,
         };
         if let Ok(row) = input.gpu_row(&pages)
+            && input.points.opaque()
+            && appearance.bone_color_mode == 0
             && let Ok(layout) = handle.bind(input.points, super::registry::NoPose)
         {
-            if input.points.opaque() {
-                table.request(entity, row);
-            }
-            clouds.0.insert(
+            table.request(entity, row);
+            clouds.ready.insert(
                 entity,
                 Cloud {
                     layout,
@@ -138,7 +151,14 @@ impl Plugin for StaticCloudPlugin {
             .init_gpu_resource::<crate::render::static_draw::Bindings>()
             .add_systems(
                 Render,
-                crate::render::static_draw::prepare.in_set(RenderSystems::PrepareBindGroups),
+                (
+                    super::static_draw::prepare,
+                    super::static_draw::admit
+                        .after(super::instances::prepare)
+                        .after(super::bindings::prepare),
+                )
+                    .chain()
+                    .in_set(RenderSystems::PrepareBindGroups),
             )
             .init_gpu_resource::<Uploads>()
             .add_systems(ExtractSchedule, extract)

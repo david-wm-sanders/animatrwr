@@ -193,12 +193,14 @@ impl Draws<'_, '_> {
     fn fixed(&self) -> impl Iterator<Item = (Entity, &super::static_cloud::Cloud)> {
         self.statics
             .iter()
-            .filter(|_| self.mask.is_none() && self.bindings.as_ref().is_some_and(|g| g.active))
-            .flat_map(|s| {
-                s.0.iter()
-                    .filter(|(_, c)| c.points.opaque())
-                    .map(|(&e, c)| (e, c))
+            .filter(|_| {
+                self.mask.is_none()
+                    && self
+                        .bindings
+                        .as_ref()
+                        .is_some_and(|g| !g.cameras.is_empty())
             })
+            .flat_map(|s| s.ready.iter().map(|(&e, c)| (e, c)))
     }
 
     fn iter(&self) -> impl Iterator<Item = (Entity, &BillboardBuffers)> {

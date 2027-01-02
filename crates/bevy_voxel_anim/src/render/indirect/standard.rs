@@ -41,10 +41,27 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 #[extract_app(bevy::render::RenderApp)]
 pub struct VoxelStandardCamera;
 
+// Standard packs (slot + 1) above the local point number. Zero means
+// uncovered. The shared quad index format is independent of this encoding.
+const MAX_POINTS: u32 = u16::MAX as u32 + 1;
+fn owner_fits(slot: u32, count: usize) -> bool {
+    slot < u32::from(u16::MAX) && (1..=MAX_POINTS as usize).contains(&count)
+}
+
+#[test]
+fn standard_owner_limits_are_independent_of_index_width() {
+    for n in [1, 16_384, 16_385, 65_536] {
+        assert!(owner_fits(65_534, n));
+    }
+    assert!(!owner_fits(0, 0));
+    assert!(!owner_fits(0, 65_537));
+    assert!(!owner_fits(65_535, 1));
+}
+
 impl VoxelStandardCamera {
     /// Maximum number of points in a single direct hardware Standard capture.
     pub fn capture_limit(adapter: &RenderAdapter, device: &RenderDevice) -> usize {
-        crate::render::skinning::adapter_limit(adapter, device).min(65_536) as usize
+        crate::render::skinning::adapter_limit(adapter, device).min(MAX_POINTS) as usize
     }
 
     /// Check hardware attachment and filter limits before allocating a capture target.
@@ -188,7 +205,23 @@ struct Inputs<'w, 's> {
     keys: Res<'w, ViewKeyCache>,
     billboard: Res<'w, crate::render::BillboardPipeline>,
     skin: Res<'w, crate::render::skinning::Pipelines>,
+    #[cfg(feature = "static-cloud")]
+    statics: Option<Res<'w, crate::render::static_draw::Bindings>>,
     views: Query<'w, 's, CameraData, (With<VoxelStandardCamera>, With<MeshViewBindGroup>)>,
+}
+
+impl Inputs<'_, '_> {
+    fn blocked(&self, camera: Entity) -> bool {
+        #[cfg(feature = "static-cloud")]
+        if self
+            .statics
+            .as_ref()
+            .is_some_and(|s| s.blocked.contains_key(&camera))
+        {
+            return true;
+        }
+        self.pool.rejected.contains_key(&camera)
+    }
 }
 
 fn prepare(mut standard: ResMut<Standard>, input: Inputs, mut last: Local<Option<bool>>) {
@@ -313,8 +346,7 @@ impl Standard {
         scratch: &mut Option<filter::Scratch>,
     ) -> Option<Frame> {
         let size = view.viewport.zw();
-        if input.pool.rejected.contains_key(&camera) || !Self::supported(input, view, *msaa, depth)
-        {
+        if input.blocked(camera) || !Self::supported(input, view, *msaa, depth) {
             return None;
         }
         let draws = visible.get::<BillboardDraw>()?;
@@ -347,7 +379,7 @@ impl Standard {
             }
             let (slot, row, rows) = input.rows.ready_row(entity)?;
             let posed = input.state.posed_draw(entity)?;
-            if posed.slot != slot || slot >= 65535 || posed.point_count > 65536 {
+            if posed.slot != slot || !owner_fits(slot, posed.point_count) {
                 return None;
             }
             let (buffer, format, count) = input.indices.prefix(posed.point_count)?;

@@ -47,7 +47,7 @@ pub(super) fn queue_billboards(
 ) {
     #[cfg(feature = "static-cloud")]
     if let Some(s) = &mut pipelines.statics {
-        s.active = false;
+        s.cameras.clear();
     }
     if pipelines.pipeline.instance_limit == 0 {
         return;
@@ -89,6 +89,7 @@ pub(super) fn queue_billboards(
             .specialize(&pipelines.cache, &pipelines.pipeline, key);
         #[cfg(feature = "static-cloud")]
         if let Some(s) = &mut pipelines.statics {
+            s.cameras.insert(camera, pipeline);
             s.specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
         }
         if let Some(skinning) = &mut pipelines.skinning {

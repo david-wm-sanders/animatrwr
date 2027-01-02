@@ -345,6 +345,7 @@ type SurfaceView = (
 );
 
 fn prepare(
+    #[cfg(feature = "static-cloud")] statics: Option<Res<super::static_draw::Bindings>>,
     device: Res<RenderDevice>,
     mut requests: ResMut<Requests>,
     mut surfaces: ResMut<Surfaces>,
@@ -359,6 +360,13 @@ fn prepare(
 ) {
     surfaces.hidden.clear();
     requests.cameras.retain(|&camera, pending| {
+        #[cfg(feature = "static-cloud")]
+        if statics
+            .as_ref()
+            .is_some_and(|s| s.blocked.contains_key(&camera))
+        {
+            return false;
+        }
         let Ok((camera_data, view, msaa, target, depth, visible)) = views.get(camera) else {
             return false;
         };
@@ -428,6 +436,11 @@ pub(super) fn register(render: &mut SubApp) {
         .init_resource::<Requests>()
         .init_gpu_resource::<Surfaces>()
         .add_systems(ExtractSchedule, extract)
-        .add_systems(Render, prepare.in_set(RenderSystems::PrepareBindGroups));
+        .add_systems(Render, {
+            let system = prepare.in_set(RenderSystems::PrepareBindGroups);
+            #[cfg(feature = "static-cloud")]
+            let system = system.after(super::static_draw::admit);
+            system
+        });
     ownership::register(render);
 }

@@ -124,7 +124,7 @@ pub(super) fn prepare(
     let sizes = sizes.chain(
         statics
             .iter()
-            .flat_map(|s| s.0.values().map(|c| c.points.point_count())),
+            .flat_map(|s| s.ready.values().map(|c| c.points.point_count())),
     );
     for points in sizes {
         if points <= required as usize {

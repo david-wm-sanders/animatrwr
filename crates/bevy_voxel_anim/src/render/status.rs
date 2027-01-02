@@ -345,6 +345,7 @@ fn begin(
 }
 
 fn publish(
+    #[cfg(feature = "static-cloud")] statics: Option<Res<super::static_draw::Bindings>>,
     standard: Option<Res<super::indirect::standard::Standard>>,
     raster: Option<Res<super::raster::Views>>,
     mut main: ResMut<MainWorld>,
@@ -365,6 +366,12 @@ fn publish(
     // Reuse the vector while comparing each report with the same camera last frame.
     let reports = audit.views.iter().map(|(&camera, counts)| {
         let (hidden, private) = surfaces.as_ref().map_or((0, 0), |s| s.routes(camera));
+        #[cfg(feature = "static-cloud")]
+        let issue = statics
+            .as_ref()
+            .and_then(|s| s.blocked.get(&camera))
+            .copied()
+            .or(issue);
         (camera, counts.finish(work, issue, hidden, private))
     });
     for (index, (id, report)) in reports.enumerate() {

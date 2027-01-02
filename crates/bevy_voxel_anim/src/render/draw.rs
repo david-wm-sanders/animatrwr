@@ -37,7 +37,7 @@ pub(super) type Source<'a> = (
     CachedRenderPipelineId,
 );
 
-fn animated_source<'a>(
+pub(super) fn animated_source<'a>(
     buffers: &BillboardBuffers,
     slot: u32,
     id: CachedRenderPipelineId,
@@ -96,6 +96,14 @@ impl<'w> DrawBindings<'w> {
         fade: Option<&'w dither::CameraFade>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> bool {
+        #[cfg(feature = "static-cloud")]
+        if self
+            .statics
+            .as_ref()
+            .is_some_and(|s| s.blocked.contains_key(&view))
+        {
+            return true;
+        }
         if self.standard.as_ref().is_some_and(|s| s.owns(view)) {
             return true;
         }

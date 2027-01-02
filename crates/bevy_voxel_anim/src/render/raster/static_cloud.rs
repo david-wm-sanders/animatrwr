@@ -8,9 +8,6 @@ use bevy::{
 
 impl Inputs<'_, '_> {
     pub(super) fn static_subject(&self, cloud: &Cloud) -> Result<Subject<'_>, Issue> {
-        if !cloud.points.opaque() {
-            return Err(Issue::Subject);
-        }
         self.static_uploads
             .as_ref()
             .and_then(|u| u.ready_page(&cloud.points, &self.pages))
@@ -40,7 +37,7 @@ pub fn verified(app: &App, active: bool) -> bool {
     let render = app.sub_app(RenderApp).world();
     let views = render.resource::<super::Views>();
     let expected = usize::from(active);
-    if render.resource::<Clouds>().0.len() != expected
+    if render.resource::<Clouds>().ready.len() != expected
         || views.states.len() != expected
         || app.world().resource::<Assets<ShaderBuffer>>().len() != expected
     {

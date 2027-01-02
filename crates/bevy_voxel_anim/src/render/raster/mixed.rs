@@ -29,6 +29,8 @@ use bevy::{
 };
 use bevy_msaa_oit::{MsaaOit, MsaaOitPlugin};
 
+mod admission;
+
 const SIDE: u32 = 256;
 const N: u32 = 169;
 const NUM: usize = 4;
@@ -768,5 +770,7 @@ fn neighbours(app: &mut App) {
         .unwrap()
         .translation
         .x += 8.;
-    assert!(wait(app) != changed);
+    let moved = wait(app);
+    assert!(moved != changed);
+    admission::recover(app, cam, fixed, &moved);
 }

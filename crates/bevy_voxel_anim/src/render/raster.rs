@@ -313,8 +313,12 @@ impl Inputs<'_, '_> {
             return Ok(subject);
         }
         #[cfg(feature = "static-cloud")]
-        if let Some(cloud) = self.statics.as_ref().and_then(|c| c.0.get(&entity)) {
-            return self.static_subject(cloud);
+        if let Some(clouds) = self
+            .statics
+            .as_ref()
+            .filter(|c| c.members.contains(&entity))
+        {
+            return self.static_subject(clouds.ready.get(&entity).ok_or(Issue::Subject)?);
         }
         #[cfg(test)]
         if let Some(arms) = &self.independent {

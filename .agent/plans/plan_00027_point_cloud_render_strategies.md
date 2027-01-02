@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint C approved · 4B implemented · Review static billboards
+**Status** — Checkpoint C approved · 4C complete · Review before 4D
 
-**Handover** — [4B](#4b--extend-the-billboard-path) passed the opaque static and mixed draw checks on Vulkan and DX12. Review caching static centres for Medium and High before [4C](#4c--verify-admission-and-fallback). Keep Matrix32 experimental, registration private and Auto unchanged.
+**Handover** — [4C](#4c--verify-admission-and-fallback) verified whole-camera fallback and recovery, High owner limits and capture parity. Next compare [4D workloads and memory](#4d--compare-workloads-and-memory), including static centre caching and the observed High peak difference. Keep Matrix32 experimental, registration private and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -29,8 +29,9 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3I | [Qualification](#3i--qualify-the-boundary) | Approved |
 | 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | In progress · D pending |
 | 4A | [Layout audit](#4a--audit-layout-support) | Complete |
-| 4B | [Billboard integration](#4b--extend-the-billboard-path) | Implemented · Review next |
-| 4C–E | [Admission](#4c--verify-admission-and-fallback) · [Workloads](#4d--compare-workloads-and-memory) · [Transparency](#4e--qualify-transparency) | Pending |
+| 4B | [Billboard integration](#4b--extend-the-billboard-path) | Complete |
+| 4C | [Admission](#4c--verify-admission-and-fallback) | Complete |
+| 4D–E | [Workloads](#4d--compare-workloads-and-memory) · [Transparency](#4e--qualify-transparency) | Pending |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
 Pause at each checkpoint. The original Stage 1 and 2 decisions and dated trials below document their respective revisions. Use this baseline for new work.
@@ -1079,8 +1080,20 @@ The cache uploads from the retained CPU lease when a slot, allocation, range or 
 
 ### 4C — Verify admission and fallback
 
-- [ ] Preserve Classic’s two footprints and depth bias. Standard and Enhanced use body coverage followed by contours. Verify High’s retention rule and the shared filter, selection ownership, moving fade windows, F12 and Photographrwr. Check High’s 16-bit point and owner fields independently of quad index width. Test a cloud too large for High without silently truncating it.
-- [ ] Admit each camera as a unit. Check device limits, pipeline readiness, sampleable depth, 4× MSAA, styles, supported material inputs and pending uploads. Require a complete compatible fallback or an explicit failure. Keep strict timings and exports honest about the selected path.
+- [x] Preserve Classic’s two footprints and depth bias. Standard and Enhanced use body coverage followed by contours. Verify High’s retention rule and the shared filter, selection ownership, moving fade windows, F12 and Photographrwr. Check High’s 16-bit point and owner fields independently of quad index width. Test a cloud too large for High without silently truncating it.
+- [x] Admit each camera as a unit. Check device limits, pipeline readiness, sampleable depth, 4× MSAA, styles, supported material inputs and pending uploads. Require a complete compatible fallback or an explicit failure. Keep strict timings and exports honest about the selected path.
+
+#### 4C results against `1cfb64e`
+
+- [Camera admission](../../crates/bevy_voxel_anim/src/render/static_draw.rs) checks the complete visible billboard set on hardware cameras containing experimental static draws. It checks both vertex variants as needed, resident pages, valid instance rows and index prefixes. A pending page or pipeline reports `Pending`. Unsupported static input such as a bone palette reports `Incomplete`. With no complete draw available, the camera withholds the voxel layer, including private fades. Ordinary animated-only cameras skip the extra scan.
+- The [mixed regression](../../crates/bevy_voxel_anim/src/render/raster/mixed/admission.rs) removes a resident static page, restores it, toggles an invalid palette and restores the material. Low, Medium and High reported zero of two draws during rejection and reproduced the original frame byte for byte on recovery. The test withdraws a GPU resource deterministically. It does not depend on real upload latency.
+- A one-byte Ultra budget, disabled MSAA and depth without texture binding each returned the two-cloud view to Medium. Each fallback matched its corresponding billboard control. Restoring the camera recovered the Ultra image. With packed atomics and subgroups withheld, the separate plugin fixture reported `Device` and matched Low.
+- [Hardware Standard](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) reserves owner zero and stores `slot + 1` in the upper 16 bits. Slots 0 through 65,534 and local point numbers 0 through 65,535 fit. Index width changes after 16,384 quads. With only the final point visible, 65,536 points used compacted Standard, 65,537 used a complete unfiltered Classic indirect draw, and 65,536 restored Standard. All three showed the last green point. The owner-slot boundary was checked numerically. A successful indirect submission alone cannot certify Standard or compaction.
+- Supervised Vulkan and DX12 on the RTX 5070 Ti. From the 4B static DXC test build ran `owner_boundary`, all three `*_neighbours`, `verify_bevy_plugin_fallback` with `RWR_STRATEGY_DISABLE=all`, `frozen_appearance` and `three_layouts`. Also ran `standard_visibility` and `visibility_layers` per backend. Compaction preserved the one-sample gap, depth ties, near-plane and cutoff cases. Standard uses only body coverage, so changing Classic width and depth bias left the samples unchanged.
+- Repeated the 3B.5 release builds and the 3I `verify.py library`, `verify.py viewer`, `verify.py photos` and `compare.py` workflow in `target/typed-point-and-pose/1cfb64e/4c/`. All 60 decoded PNG and 28 raw frame hashes matched. Coverage included Classic shots, Standard and glow F12, moving selection and fade windows, sequences and catalogues. All 62 release jobs and 18 final additional supervised cases recovered. The 15 focused benchmark, F12 and CLI contract tests passed with 10 ignored. No interactive review.
+- Workspace formatting, strict plugin Clippy and the 4B test commands passed. Default ran 317 library and 15 playback tests with 152 ignored. Static-cloud with static DXC ran 318 and 15 with 160 ignored. Also linted the library with `static-cloud,visibility-probe`. The supervised cases above are separate from these counts.
+
+**4D measurement lead.** Relative to 3I, the maximum reported `peak_bytes` across the seven High selection-fade frames increased by 2.27 MiB on Vulkan and 0.19 MiB on DX12. Ultra was within 0.07 MiB on both. These release controls used animated inputs without the static feature. Repeat under matched conditions before drawing conclusions about allocation or performance.
 
 ### 4D — Compare workloads and memory
 

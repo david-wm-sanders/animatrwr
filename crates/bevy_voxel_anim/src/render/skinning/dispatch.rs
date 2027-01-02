@@ -350,10 +350,14 @@ impl Sources<'_, '_> {
         for (entity, cloud) in self.draws.fixed() {
             let (slot, row) = self.table.row(entity)?;
             let range = self.scratch.ranges.get(slot as usize)?;
-            let page = self
+            // Reject only cameras that need the missing static page.
+            let Some(page) = self
                 .static_uploads
                 .as_ref()?
-                .ready_page(&cloud.points, &self.pages)?;
+                .ready_page(&cloud.points, &self.pages)
+            else {
+                continue;
+            };
             inputs.push(Input {
                 entity,
                 slot,
@@ -387,7 +391,7 @@ impl Gpu<'_> {
         let Some(clouds) = sources.draws.statics.as_ref() else {
             return;
         };
-        if clouds.0.is_empty() {
+        if clouds.ready.is_empty() {
             return;
         }
         let previous: HashMap<_, _> = prepared
