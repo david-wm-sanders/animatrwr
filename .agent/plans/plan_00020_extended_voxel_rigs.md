@@ -1,17 +1,15 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Direction approved · Stage 1 complete · Checkpoint A approved · Stage 2 next · Prototype on Ultra
+**Status** — Stage 2 walk reviewed · Stage 3 gait refinements next
 
-**Handover** — Checkpoint A approved the [Stage 1 controls](#stage-1-results--0f8f54b) and prototype direction. Begin Stage 2 with a standing horse skeleton beside the pink cowboy at scale one. Review side, front and three-quarter views before posing the walk. Keep installed files read-only.
-
-**Handover** — At `be9454d`, [Plan 27](archive/plan_00027_point_cloud_render_strategies.md#5g--document-and-review) has delivered the renderer split. Review the [Stage 1 results](#stage-1-results--0f8f54b) before starting Stage 2. The first visual review is a side-on skeleton walk, followed by the voxel silhouette. No prototype horse, mounted clip or attachment system has been implemented yet. Keep installed files read-only.
+**Handover** — Use the [skeleton walk](#walk-review) as the baseline. Refine lateral weight transfer and shoulder movement before building the voxel silhouette. Keep the approved standing scale. Keep installed files read-only.
 
 ## Progress
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
-| 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Next |
+| 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Walk reviewed |
 | 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | Pending · Checkpoint B |
 | 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | Pending |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
@@ -96,15 +94,50 @@ cargo test --locked -p bevy_rwr_anim --lib point_buffer::
 
 ## Stage 2 — Horse skeleton and transparent reference frames
 
-- [ ] Start with 29 deforming joints. Allow three for pelvis, spine and chest, two for neck, two for head and jaw, two ears, four segments per leg and four tail segments. Mark hoof contacts, withers and saddle separately. Revise proportions after viewing the silhouette.
-- [ ] Draw a standing side view, front view and three-quarter view with colour-coded near and far legs, joint axes, hoof markers and ground line. Check leg bends, saddle orientation and deliberate roll. Preview several walk poses before making voxels.
-- [ ] Share joint positions and segment pairs between interactive [gizmos](../../src/plugins/viewer/debug.rs) and a transparent offscreen export. [Photographrwr](../../src/plugins/photographrwr/sticks.rs) uses solid mesh geometry for stills. Test alpha and depth explicitly before relying on gizmos in captures. Keep renderer-independent drawing data and a palette beyond 17 bones.
-- [ ] When suitable horse footage is available, record its source, frame rate and contact frames. Match side, framing, ground, scale and phase. Overlay transparent skeleton PNGs on reference frames and show a side-by-side loop. Use one alignment per shot so per-frame fitting cannot hide sliding. If footage is unavailable, review the grid and foot trails alone.
+- [x] Start with 29 deforming joints. Allow three for pelvis, spine and chest, two for neck, two for head and jaw, two ears, four segments per leg and four tail segments. Mark hoof contacts, withers and saddle separately.
+- [x] Draw a standing side view, front view and three-quarter view with colour-coded near and far legs, joint axes, hoof markers and ground line. Check leg bends, saddle orientation and deliberate roll.
+- [x] Review the standing proportions with the user. Keep the current size relative to the cowboy.
+- [x] Mirror the neutral leg lengths and stagger the stance through joint rotations. Test paired lengths and grounded contacts, then preview several walk poses before making voxels.
+- [x] Share joint positions and segment pairs between interactive [gizmos](../../src/plugins/viewer/debug.rs) and a transparent offscreen export. [Photographrwr](../../src/plugins/photographrwr/sticks.rs) uses solid mesh geometry for stills. Test alpha and depth explicitly before relying on gizmos in captures. Keep renderer-independent drawing data and a palette beyond 17 bones.
+- [x] Review a moving ground grid and hoof trails without external footage.
+- [ ] Optional follow-up when suitable horse footage is available, record its source, frame rate and contact frames. Match side, framing, ground, scale and phase. Overlay transparent skeleton PNGs on reference frames and show a side-by-side loop. Use one alignment per shot so per-frame fitting cannot hide sliding.
+
+### Standing review
+
+At `10f4148` plus the [Stage 2 fixture](ref/plan_00020_stage2.patch), the horse stands 50 units at the withers and 69 at the ear tips. The saddle socket sits at (0, 50, 0) above the back. Gold dots mark the four contacts, withers and saddle. Socket axes use red for left, green for up and blue for forward. The turquoise left legs and blue right legs are staggered for inspection. Recheck bilateral segment lengths before gait work. The cowboy uses the original vanilla points in rest pose, facing the camera throughout. The straight-on front view hides the hind legs behind the forelegs.
+
+**Proportions review** — The user accepted the visual scale. Use the [University of Minnesota side and front checks](https://extension.umn.edu/agriculture/animals-and-livestock/horse/conformation-of-the-horse) as drawing guides. Judge shoulder-to-buttock length against the 50-unit height once the body silhouette exists. Keep the saddle provisional until the seated rider review. The first standing fixture offset the legs in rest space, giving hip-to-stifle lengths of about 13.65 and 15.31 units. The walk fixture below corrects this.
+
+**Initial standing evidence** — Six tests passed including the installed model, grounded hooves and a deliberate 0.25 rad back roll. Formatting and strict Clippy passed. The supervised Vulkan capture exited successfully and recovered. The clean 1600 × 840 side PNG has 37,812 opaque and 4,661 partially covered pixels. Near-side turquoise won at the overlapping shoulder and elbow (600, 380 and 660, 470). The same segments fed a separate offscreen gizmo frame. The review sheet uses solid sticks. No interactive viewer change or footage comparison yet.
+
+### Walk review
+
+At `10f4148` plus the updated Stage 2 patch, paired legs share mirrored rest offsets. Joint rotations stagger the standing pose. The walk uses a 30-unit stride over 1.2 s. Left hind, left fore, right hind and right fore touch down at 0, 0.30, 0.60 and 0.90 s. Each stays down for 0.75 s. A planar two-link solve places the upper limbs given the cannon angle and hoof path. Neck nod, tail swing and vertical body movement are provisional. The user approved refining lateral weight transfer and shoulder motion next. No reference footage, idle, voxel horse or rider yet.
+
+The 961-sample test measured worst world-space stance drift of 0.000011 units or less, with saddle height 48.98–49.78. It checks lengths, ground clearance, loop position and wrapped seeking. Seven tests passed including the installed model, plus formatting and strict Clippy. The supervised Vulkan run exited 0 and recovered. Both 800 × 600 WebPs contain 48 frames, verified at 25 and 100 ms per frame. Review `walk-40.webp`, `walk-10.webp` and `contacts.png` in `target/extended-rigs/10f4148/stage2/walk/`. The four footprint rows follow touchdown order. Gold indicates stance and coloured dotted arcs show recent swing.
+
+**Replay** — After the Stage 1 restore and environment setup, apply the incremental patch once. Use a fresh output directory. Review `review.png`, the three full-size views and their transparent `-alpha.png` counterparts.
+
+```powershell
+git apply .agent/plans/ref/plan_00020_stage2.patch
+cargo test --manifest-path $m --all-targets -- --include-ignored
+cargo fmt --manifest-path $m --check
+cargo clippy --locked --manifest-path $m --all-targets -- -D warnings
+cargo build --locked --manifest-path $m --example standing
+$d = 'target/extended-rigs/10f4148/stage2/walk'
+New-Item -ItemType Directory -Force $d
+python -B tools/gpu-benchmark/supervise.py --case horse-walk --backend vulkan --peak-mib 3072 --resize-mib 512 --reserve-mib 2048 --deadline 240 --output "$d/guard" -- target/debug/examples/standing.exe $d
+if ($LASTEXITCODE -eq 0) {
+    & ./experiments/extended-rigs-20/Review.ps1 $d
+    & ./experiments/extended-rigs-20/Walk.ps1 $d
+}
+```
 
 ## Stage 3 — Gait and first voxel horse
 
 - [ ] Evaluate local quaternion rotations and translations down the hierarchy. Compose parent and local transforms, then multiply by inverse binds for skinning. Verify bind identity, lengths, last-joint motion and a deliberate twist with an off-axis marker. Avoid inferring horse roll from endpoints.
-- [ ] Start with idle breathing and a walk. Mark hoof plant and release events, measure world-space slip during stance and match forward travel to stride. Check weight transfer, head and pelvis motion, loop velocity and seeking. Compare normal speed, slow motion and a contact sheet.
+- [ ] Refine lateral weight transfer and shoulder motion against the Stage 2 walk. Recheck hoof slip and saddle travel from the side and inspect sway from the front.
+- [ ] Add idle breathing and verify the refined walk. Mark hoof plant and release events, measure world-space slip during stance and match forward travel to stride. Check weight transfer, head and pelvis motion, loop velocity and seeking. Compare normal speed, slow motion and a contact sheet.
 - [ ] After reviewing the skeleton loop, build an original RWR-inspired voxel horse with a readable mane, muzzle, hooves, tail and saddle. Use rigid single-joint bindings. Compare clean, skeleton-only and overlaid frames for gaps and intersections, especially knees and hocks.
 
 **Checkpoint B** — Review the walk and proportions before refining the artwork. Confirm the saddle stays usable throughout a full stride.

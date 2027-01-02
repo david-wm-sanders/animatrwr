@@ -1,0 +1,722 @@
+diff --git a/experiments/extended-rigs-20/Cargo.toml b/experiments/extended-rigs-20/Cargo.toml
+--- a/experiments/extended-rigs-20/Cargo.toml
++++ b/experiments/extended-rigs-20/Cargo.toml
+@@ -9,3 +9,3 @@
+ [dependencies]
+-bevy = { version = "0.20.1", default-features = false }
++bevy = { version = "0.20.1", default-features = false, features = ["bevy_window", "bevy_gizmos", "bevy_gizmos_render"] }
+ bevy_animated_pointclouds = { path = "../../crates/bevy_animated_pointclouds" }
+@@ -14,2 +14,3 @@
+ [dev-dependencies]
++gpu_benchmark = { path = "../../tools/gpu-benchmark" }
+ bevy_rwr_anim = { path = "../../crates/bevy_rwr_anim" }
+diff --git a/experiments/extended-rigs-20/examples/common/horse.rs b/experiments/extended-rigs-20/examples/common/horse.rs
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/examples/common/horse.rs
+@@ -0,0 +1,393 @@
++use bevy::prelude::*;
++use extended_rigs::{Anchor, AnchorKind, Joint, Local, Rig, Sample};
++
++pub struct Horse {
++    pub rig: Rig,
++    points: Vec<(String, Option<usize>, Vec3)>,
++    markers: Vec<(String, usize)>,
++}
++pub const BODY: u32 = 0xffebc2;
++pub const LEFT: u32 = 0x35eed7;
++pub const RIGHT: u32 = 0x6294ff;
++pub const GOLD: u32 = 0xffb435;
++pub const ROSE: u32 = 0xff5476;
++
++#[derive(Resource, Default)]
++pub struct Drawing {
++    pub rods: Vec<(Vec3, Vec3, f32, u32)>,
++    pub dots: Vec<(Vec3, f32, u32)>,
++}
++pub fn colour(c: u32) -> Color {
++    let [_, r, g, b] = c.to_be_bytes();
++    Color::srgb_u8(r, g, b)
++}
++pub fn draw_gizmos(lines: Res<Drawing>, mut gizmos: Gizmos) {
++    for &(a, b, _, c) in &lines.rods {
++        gizmos.line(a, b, colour(c));
++    }
++    for &(p, r, c) in &lines.dots {
++        gizmos.sphere(p, r, colour(c));
++    }
++}
++
++impl Horse {
++    pub fn new() -> Self {
++        let mut points: Vec<(String, Option<usize>, Vec3)> = vec![];
++        let mut markers = Vec::new();
++        let mut anchors = Vec::new();
++        let mut joint = |name: &str, parent, x, y, z| {
++            let i = points.len();
++            points.push((name.to_string(), parent, Vec3::new(x, y, z)));
++            i
++        };
++        let pelvis = joint("pelvis", None, 0., 43., -17.);
++        let back = joint("back", Some(pelvis), 0., 44., -2.);
++        let chest = joint("chest", Some(back), 0., 43., 14.);
++        let neck = joint("neck", Some(chest), 0., 50., 20.);
++        let crest = joint("crest", Some(neck), 0., 58., 26.);
++        let head = joint("poll", Some(crest), 0., 62., 32.);
++        let jaw = joint("jaw", Some(head), 0., 55., 33.);
++        for (side, s) in [("left", 1.), ("right", -1.)] {
++            let ear = joint(&format!("{side}_ear"), Some(head), s * 2., 63., 31.);
++            markers.push((format!("{side}_tip"), ear, Vec3::new(s * 3., 69., 32.)));
++        }
++        for (side, s) in [("left", 1.), ("right", -1.)] {
++            let x = s * 5.;
++            let shoulder = joint(&format!("{side}_shoulder"), Some(chest), x, 38., 20.);
++            let elbow = joint(&format!("{side}_elbow"), Some(shoulder), x, 29., 14.);
++            let carpus = joint(&format!("{side}_carpus"), Some(elbow), x, 16., 17.);
++            let fore = joint(&format!("{side}_front_fetlock"), Some(carpus), x, 5., 16.);
++            markers.push((format!("{side}_front_hoof"), fore, Vec3::new(x, 0., 19.)));
++            let hip = joint(&format!("{side}_hip"), Some(pelvis), x, 41., -18.);
++            let stifle = joint(&format!("{side}_stifle"), Some(hip), x, 29., -10.);
++            let hock = joint(&format!("{side}_hock"), Some(stifle), x, 17., -21.);
++            let hind = joint(&format!("{side}_hind_fetlock"), Some(hock), x, 5., -21.);
++            markers.push((format!("{side}_hind_hoof"), hind, Vec3::new(x, 0., -18.)));
++        }
++        let mut parent = pelvis;
++        for (i, (y, z)) in [(46., -25.), (39., -29.), (31., -31.), (22., -32.)]
++            .into_iter()
++            .enumerate()
++        {
++            parent = joint(&format!("tail{i}"), Some(parent), 0., y, z);
++        }
++        markers.extend([
++            ("tail_tip".into(), parent, Vec3::new(0., 11., -34.)),
++            ("muzzle".into(), head, Vec3::new(0., 51., 45.)),
++            ("chin".into(), jaw, Vec3::new(0., 49., 42.)),
++            ("withers".into(), chest, Vec3::new(0., 50., 12.)),
++            ("saddle".into(), back, Vec3::new(0., 50., 0.)),
++        ]);
++        let joints = points
++            .iter()
++            .map(|(name, parent, p)| Joint {
++                name: name.clone(),
++                parent: *parent,
++                rest: Local {
++                    offset: *p - parent.map_or(Vec3::ZERO, |i| points[i].2),
++                    ..default()
++                },
++            })
++            .collect();
++        let mut links = vec![];
++        for (name, i, p) in markers {
++            anchors.push(Anchor {
++                name: name.clone(),
++                joint: i,
++                kind: if name == "saddle" {
++                    AnchorKind::Socket
++                } else {
++                    AnchorKind::Marker
++                },
++                local: Local {
++                    offset: p - points[i].2,
++                    ..default()
++                },
++            });
++            links.push((name, i));
++        }
++        Self {
++            rig: Rig::new(joints, anchors).unwrap(),
++            points,
++            markers: links,
++        }
++    }
++    pub fn standing(&self) -> Sample {
++        self.pose(None)
++    }
++    pub fn drawing(&self, s: &Sample, guides: bool) -> Drawing {
++        let mut d = Drawing::default();
++        let at = |i: usize| s.model[i].transform_point3(Vec3::ZERO);
++        let tone = |name: &str| {
++            if name.starts_with("left") {
++                LEFT
++            } else if name.starts_with("right") {
++                RIGHT
++            } else {
++                BODY
++            }
++        };
++        for (i, (name, parent, _)) in self.points.iter().enumerate() {
++            let c = tone(name);
++            if let Some(j) = parent {
++                d.rods.push((at(*j), at(i), 0.57, c));
++            }
++            d.dots.push((at(i), 1.12, c));
++        }
++        for (name, i) in &self.markers {
++            let pose = self.rig.anchor(s, name).unwrap();
++            let p = pose.transform_point3(Vec3::ZERO);
++            let socket = name == "saddle";
++            let hoof = name.ends_with("hoof");
++            let guide = socket || name == "withers";
++            if guide && !guides {
++                continue;
++            }
++            d.rods.push((
++                at(*i),
++                p,
++                if guide { 0.19 } else { 0.46 },
++                if guide { GOLD } else { tone(name) },
++            ));
++            d.dots.push((
++                p,
++                if hoof || socket { 1.23 } else { 0.78 },
++                if guide || hoof { GOLD } else { tone(name) },
++            ));
++            if socket {
++                for (dir, c) in [(Vec3::X, ROSE), (Vec3::Y, 0xa7ed57), (Vec3::Z, 0x55afff)] {
++                    d.rods.push((p, pose.transform_point3(dir * 5.), 0.24, c));
++                }
++            }
++        }
++        d
++    }
++}
++
++#[test]
++fn standing_and_socket_roll() {
++    let h = Horse::new();
++    let pose = h.standing();
++    assert_eq!(pose.skin.active(), 29);
++    for (name, _) in &h.markers {
++        if name.ends_with("hoof") {
++            assert!(h.rig.anchor(&pose, name).unwrap().w_axis.y.abs() < 0.0001);
++        }
++    }
++    assert_eq!(h.rig.anchor(&pose, "withers").unwrap().w_axis.y, 50.);
++    let rolled = h
++        .rig
++        .sample(0., 1., |_, j, _| Local {
++            rotation: if j.name == "back" {
++                Quat::from_rotation_z(0.25)
++            } else {
++                Quat::IDENTITY
++            },
++            ..j.rest
++        })
++        .unwrap();
++    let seat = h.rig.anchor(&rolled, "saddle").unwrap();
++    assert!(seat.y_axis.x < -0.24);
++    assert!(seat.z_axis.abs_diff_eq(Vec4::Z, 1e-5));
++    assert_eq!(rolled.model[0], pose.model[0]);
++}
++
++// Times are cycle fractions. A moving ground tick travels one stride in 1.2 s.
++pub const STRIDE: f32 = 30.;
++const STANCE: f32 = 0.625;
++const FEET: [(&str, f32); 4] = [
++    ("left_hind_hoof", 0.),
++    ("left_front_hoof", 0.25),
++    ("right_hind_hoof", 0.5),
++    ("right_front_hoof", 0.75),
++];
++
++impl Horse {
++    fn index(&self, name: &str) -> usize {
++        self.points.iter().position(|p| p.0 == name).unwrap()
++    }
++    pub fn walk(&self, t: f32) -> Sample {
++        self.pose(Some(t.rem_euclid(1.)))
++    }
++    fn pose(&self, phase: Option<f32>) -> Sample {
++        use std::f32::consts::TAU;
++        let mut rotations = [Quat::IDENTITY; 32];
++        let t = phase.unwrap_or_default();
++        let wave = t * TAU;
++        let mut lift = 0.;
++        if phase.is_some() {
++            lift = -0.62 + 0.4 * (2. * wave - 0.7).cos();
++            for (name, a) in [
++                ("neck", 0.065 * (2. * wave).sin()),
++                ("crest", 0.035 * (2. * wave - 0.45).sin()),
++                ("poll", -0.05 * (2. * wave - 0.8).sin()),
++            ] {
++                rotations[self.index(name)] = Quat::from_rotation_x(a);
++            }
++            for i in 0..4 {
++                rotations[self.index(&format!("tail{i}"))] =
++                    Quat::from_rotation_z(0.08 * (wave - i as f32 * 0.48).sin())
++                        * Quat::from_rotation_x(0.045 * (2. * wave - i as f32 * 0.55).cos());
++            }
++        }
++        for (foot, plant) in FEET {
++            let left = foot.starts_with("left");
++            let fore = foot.contains("front");
++            let side = if left { "left" } else { "right" };
++            let names = if fore {
++                ["shoulder", "elbow", "carpus", "front_fetlock"]
++            } else {
++                ["hip", "stifle", "hock", "hind_fetlock"]
++            };
++            let [a, b, c, d] = names.map(|name| self.index(&format!("{side}_{name}")));
++            let [root, mid, knee, ankle] = [a, b, c, d].map(|i| self.points[i].2);
++            let p = (t - plant).rem_euclid(1.);
++            let u = ((p - STANCE) / (1. - STANCE)).max(0.);
++            // Ease the swing in world space so touchdown and liftoff have zero ground velocity.
++            let swing = if phase.is_some() {
++                (0.5 * TAU * u).sin().powi(2)
++            } else {
++                0.
++            };
++            let travel = if phase.is_some() {
++                STRIDE * (STANCE * 0.5 - p + u * u * (3. - 2. * u))
++            } else if left {
++                2.5
++            } else {
++                -2.5
++            };
++            let toe = Vec3::new(
++                root.x,
++                if fore { 5.2 } else { 4.4 } * swing,
++                if fore { 22. } else { -18. } + travel,
++            );
++            let toe_offset = Vec3::new(0., -5., 3.);
++            let hoof = Quat::from_rotation_x(swing * 0.65);
++            let fetlock = toe - hoof * toe_offset;
++            let origin = root + Vec3::Y * lift;
++            // Specify the cannon angle, then solve the two upper segments in the sagittal plane.
++            let axis = fetlock - origin;
++            let angle = axis.z.atan2(-axis.y) * if fore { 1. } else { 0.48 }
++                - swing * if fore { 0.67 } else { 0.25 };
++            let lower = Vec3::new(0., -angle.cos(), angle.sin()) * knee.distance(ankle);
++            let span = fetlock - lower - origin;
++            let len = span.length();
++            let l1 = root.distance(mid);
++            let l2 = mid.distance(knee);
++            assert!(
++                len < l1 + l2 && len > (l1 - l2).abs(),
++                "unreachable {foot} at {t}"
++            );
++            let along = (len * len + l1 * l1 - l2 * l2) / (2. * len);
++            let normal = Vec3::X.cross(span.normalize()) * if fore { 1. } else { -1. };
++            let upper = span.normalize() * along + normal * (l1 * l1 - along * along).sqrt();
++            let mut parent = Quat::IDENTITY;
++            for (i, bind, posed) in [
++                (a, mid - root, upper),
++                (b, knee - mid, span - upper),
++                (c, ankle - knee, lower),
++                (d, toe_offset, hoof * toe_offset),
++            ] {
++                let absolute = Quat::from_rotation_x(bind.cross(posed).x.atan2(bind.dot(posed)));
++                rotations[i] = parent.inverse() * absolute;
++                parent = absolute;
++            }
++        }
++        self.rig
++            .sample(t, 1., |i, j, _| Local {
++                offset: j.rest.offset + if i == 0 { Vec3::Y * lift } else { Vec3::ZERO },
++                rotation: rotations[i],
++            })
++            .unwrap()
++    }
++    pub fn review(&self, t: f32) -> Drawing {
++        let sample = self.walk(t);
++        let mut lines = self.drawing(&sample, true);
++        lines
++            .rods
++            .push((Vec3::Z * 55., -Vec3::Z * 55., 0.08, 0x657d96));
++        for i in -5..=5 {
++            let z = i as f32 * 10. - (t * STRIDE).rem_euclid(10.);
++            let a = Vec3::Z * z;
++            lines.rods.push((a, a - Vec3::Y * 1.25, 0.12, 0x73859d));
++        }
++        // Each lane is in the camera-following frame, including historical footprints.
++        for (lane, (foot, plant)) in FEET.into_iter().enumerate() {
++            let color = if lane < 2 { LEFT } else { RIGHT };
++            let y = -3. - 1.35 * lane as f32;
++            let p = (t - plant).rem_euclid(1.);
++            let z = if foot.contains("front") { 22. } else { -18. };
++            for i in -1..=1 {
++                let contact = z + (STANCE * 0.5 - p + i as f32) * STRIDE;
++                if contact.abs() < 52. {
++                    lines.dots.push((
++                        Vec3::new(0., y, contact),
++                        if i == 0 && p < STANCE { 0.54 } else { 0.24 },
++                        if i == 0 && p < STANCE { GOLD } else { color },
++                    ));
++                }
++            }
++            let toe = self.rig.anchor(&sample, foot).unwrap().w_axis.truncate();
++            for j in 1..=9 {
++                let dt = j as f32 / 80.;
++                let prev = self
++                    .rig
++                    .anchor(&self.walk(t - dt), foot)
++                    .unwrap()
++                    .w_axis
++                    .truncate()
++                    - Vec3::Z * dt * STRIDE;
++                if prev.y > 0.05 && prev.distance(toe) > 1. {
++                    lines.dots.push((prev, 0.24, color));
++                }
++            }
++        }
++        lines
++    }
++}
++#[test]
++fn gait_contract() {
++    let h = Horse::new();
++    let mut worst = 0f32;
++    let mut heights = (100f32, 0f32);
++    for k in 0..=960 {
++        let t = k as f32 / 960.;
++        let s = h.walk(t);
++        for (i, (_, parent, pos)) in h.points.iter().enumerate() {
++            if let Some(j) = parent {
++                let length = s.model[i].w_axis.distance(s.model[*j].w_axis);
++                assert!((length - pos.distance(h.points[*j].2)).abs() < 0.0001);
++            }
++        }
++        let y = h.rig.anchor(&s, "saddle").unwrap().w_axis.y;
++        heights = (heights.0.min(y), heights.1.max(y));
++        for (foot, plant) in FEET {
++            let p = (t - plant).rem_euclid(1.);
++            let toe = h.rig.anchor(&s, foot).unwrap().w_axis.truncate();
++            assert!(toe.y >= -0.0001);
++            if p <= STANCE {
++                let fixed = h
++                    .rig
++                    .anchor(&h.walk(plant), foot)
++                    .unwrap()
++                    .w_axis
++                    .truncate();
++                worst = worst.max((toe + Vec3::Z * p * STRIDE).distance(fixed));
++            }
++        }
++    }
++    for (name, parent, p) in &h.points {
++        if name.starts_with("left_") {
++            let r = h.index(&name.replace("left_", "right_"));
++            let l = p.distance(h.points[parent.unwrap()].2);
++            assert_eq!(
++                l,
++                h.points[r].2.distance(h.points[h.points[r].1.unwrap()].2)
++            );
++        }
++    }
++    assert_eq!(h.walk(0.).model, h.walk(1.).model);
++    assert_eq!(h.walk(0.25).model, h.walk(-0.75).model);
++    println!("Worst slip {worst}, saddle {heights:?}");
++    assert!(worst < 0.0001);
++}
+diff --git a/experiments/extended-rigs-20/examples/standing.rs b/experiments/extended-rigs-20/examples/standing.rs
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/examples/standing.rs
+@@ -0,0 +1,237 @@
++#[path = "common/horse.rs"]
++mod horse;
++use bevy::{
++    app::PluginsState,
++    camera::{RenderTarget, ScalingMode},
++    core_pipeline::tonemapping::{DebandDither, Tonemapping},
++    prelude::*,
++    render::{
++        render_resource::TextureFormat,
++        view::screenshot::{Screenshot, ScreenshotCaptured},
++    },
++    window::ExitCondition,
++};
++use gpu_benchmark::supervision as guard;
++use horse::*;
++use std::{
++    path::PathBuf,
++    time::{Duration, Instant},
++};
++#[derive(Resource)]
++struct Pixels(Vec<u8>);
++fn receive(event: On<ScreenshotCaptured>, mut commands: Commands) {
++    if let Some(data) = &event.image.data {
++        commands.insert_resource(Pixels(data.clone()));
++    }
++}
++fn append(mesh: &mut Option<Mesh>, mut part: Mesh, t: Transform, c: Color) {
++    part.transform_by(t);
++    let normals = part
++        .attribute(Mesh::ATTRIBUTE_NORMAL)
++        .unwrap()
++        .as_float3()
++        .unwrap();
++    let light = Vec3::new(0.45, 1., 0.68).normalize();
++    let mut colours = Vec::new();
++    for &n in normals {
++        let mut rgb = c.to_linear().to_f32_array();
++        let value = 0.51 + 0.49 * Vec3::from(n).dot(light).max(0.);
++        for channel in &mut rgb[..3] {
++            *channel *= value;
++        }
++        colours.push(rgb);
++    }
++    part.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
++    if let Some(m) = mesh {
++        m.merge(&part).unwrap();
++    } else {
++        *mesh = Some(part);
++    }
++}
++fn geometry(d: Drawing) -> Mesh {
++    let mut mesh = None;
++    for (a, b, r, c) in d.rods {
++        let v = b - a;
++        append(
++            &mut mesh,
++            Cylinder::new(r, v.length()).mesh().resolution(16).build(),
++            Transform::from_translation((a + b) * 0.5)
++                .with_rotation(Quat::from_rotation_arc(Vec3::Y, v.normalize())),
++            colour(c),
++        );
++    }
++    for (p, r, c) in d.dots {
++        append(
++            &mut mesh,
++            Sphere::new(r).mesh().uv(24, 16),
++            Transform::from_translation(p),
++            colour(c),
++        );
++    }
++    mesh.unwrap()
++}
++fn capture(app: &mut App, image: &Handle<Image>) -> Vec<u8> {
++    let start = Instant::now();
++    for _ in 0..16 {
++        app.update();
++    }
++    app.world_mut()
++        .spawn(Screenshot::image(image.clone()))
++        .observe(receive);
++    loop {
++        app.update();
++        if let Some(Pixels(data)) = app.world_mut().remove_resource::<Pixels>() {
++            assert_eq!(data.len(), 1600 * 840 * 4);
++            assert_eq!(data[3], 0);
++            assert!(data[3..].iter().step_by(4).filter(|&&a| a == 255).count() > 1000);
++            return data;
++        }
++        assert!(start.elapsed() < Duration::from_secs(30));
++    }
++}
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    let output = PathBuf::from(std::env::args_os().nth(1).unwrap());
++    let model = bevy_rwr_assets::parse_voxel_model(&std::fs::read_to_string(std::env::var(
++        "COWBOY_XML",
++    )?)?)?;
++    let mut cowboy = None;
++    let base = model
++        .points
++        .iter()
++        .map(|v| v.position.as_ivec3().y)
++        .min()
++        .unwrap() as f32
++        - 0.5;
++    for v in &model.points {
++        append(
++            &mut cowboy,
++            Mesh::from(Cuboid::default()),
++            Transform::from_translation(v.position.as_ivec3().as_vec3() - Vec3::Y * base),
++            v.color.into(),
++        );
++    }
++    let horse = Horse::new();
++    let pose = horse.standing();
++    let mut app = App::new();
++    app.insert_resource(ClearColor(Color::NONE))
++        .add_plugins(DefaultPlugins.set(WindowPlugin {
++            primary_window: None,
++            exit_condition: ExitCondition::DontExit,
++            ..default()
++        }));
++    app.add_systems(Update, draw_gizmos.run_if(resource_exists::<Drawing>));
++    gpu_benchmark::install(&mut app, false);
++    while app.plugins_state() == PluginsState::Adding {
++        bevy::tasks::tick_global_task_pools_on_main_thread();
++    }
++    app.finish();
++    app.cleanup();
++    guard::admit(&mut app, "standing horse")?;
++    let world = app.world_mut();
++    let mat = world
++        .resource_mut::<Assets<StandardMaterial>>()
++        .add(StandardMaterial {
++            unlit: true,
++            cull_mode: None,
++            ..default()
++        });
++    let reference = world.resource_mut::<Assets<Mesh>>().add(cowboy.unwrap());
++    let image = world
++        .resource_mut::<Assets<Image>>()
++        .add(Image::new_target_texture(
++            1600,
++            840,
++            TextureFormat::Rgba8UnormSrgb,
++            None,
++        ));
++    let camera = world
++        .spawn((
++            Camera3d::default(),
++            RenderTarget::Image(image.clone().into()),
++            Projection::Orthographic(OrthographicProjection {
++                scaling_mode: ScalingMode::FixedVertical {
++                    viewport_height: 84.,
++                },
++                ..OrthographicProjection::default_3d()
++            }),
++            Msaa::Sample4,
++            Tonemapping::None,
++            DebandDither::Disabled,
++        ))
++        .id();
++    app.update();
++    guard::admit_timing(&mut app, "standing readback")?;
++    guard::boundary(&mut app, "before")?;
++    for (name, yaw) in [("side", 90f32), ("front", 0.), ("quarter", 48.)] {
++        let rot = Quat::from_rotation_y(yaw.to_radians());
++        let right = rot * Vec3::X;
++        let dir = rot * Vec3::Z;
++        for guides in [true, false] {
++            let mut d = horse.drawing(&pose, guides);
++            let centre = Vec3::Y * 34.
++                + right
++                    * if guides {
++                        if name == "front" { 10. } else { 20. }
++                    } else {
++                        0.
++                    };
++            let world = app.world_mut();
++            world.entity_mut(camera).insert(
++                Transform::from_translation(centre + dir * 180.).looking_at(centre, Vec3::Y),
++            );
++            let actor = guides.then(|| {
++                let mid = centre - Vec3::Y * 34.;
++                d.rods
++                    .push((mid - right * 74., mid + right * 74., 0.10, 0x60748b));
++                for i in -7..=7 {
++                    let p = mid + right * (i as f32 * 10.);
++                    d.rods.push((p, p - Vec3::Y, 0.1, 0x60748b));
++                }
++                world
++                    .spawn((
++                        Mesh3d(reference.clone()),
++                        MeshMaterial3d(mat.clone()),
++                        Transform::from_translation(
++                            mid + right * if name == "front" { 32. } else { 48. },
++                        )
++                        .with_rotation(rot),
++                    ))
++                    .id()
++            });
++            let mesh = world.resource_mut::<Assets<Mesh>>().add(geometry(d));
++            let id = world
++                .spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone())))
++                .id();
++            let data = capture(&mut app, &image);
++            let suffix = if guides { "" } else { "-alpha" };
++            std::fs::write(output.join(format!("{name}{suffix}.rgba")), data)?;
++            app.world_mut().despawn(id);
++            if let Some(id) = actor {
++                app.world_mut().despawn(id);
++            }
++        }
++    }
++    app.insert_resource(horse.drawing(&pose, true));
++    std::fs::write(output.join("gizmos.rgba"), capture(&mut app, &image))?;
++    app.world_mut().remove_resource::<Drawing>();
++    let centre = Vec3::new(0., 34., 5.);
++    app.world_mut()
++        .entity_mut(camera)
++        .insert(Transform::from_translation(centre + Vec3::X * 180.).looking_at(centre, Vec3::Y));
++    for i in 0..48 {
++        let lines = horse.review(i as f32 / 48.);
++        let mesh = app
++            .world_mut()
++            .resource_mut::<Assets<Mesh>>()
++            .add(geometry(lines));
++        let id = app
++            .world_mut()
++            .spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone())))
++            .id();
++        let data = capture(&mut app, &image);
++        std::fs::write(output.join(format!("walk-{i:02}.rgba")), data)?;
++        app.world_mut().despawn(id);
++    }
++    guard::boundary(&mut app, "after")?;
++    Ok(())
++}
+diff --git a/experiments/extended-rigs-20/Review.ps1 b/experiments/extended-rigs-20/Review.ps1
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/Review.ps1
+@@ -0,0 +1,40 @@
++param([string]$Directory)
++$ErrorActionPreference='Stop'
++$d=(Resolve-Path $Directory).Path
++Add-Type -AssemblyName System.Drawing
++foreach($f in Get-ChildItem "$d/*.rgba" -Exclude "walk-*.rgba"){
++    ffmpeg -v error -y -f rawvideo -pix_fmt rgba -s 1600x840 -i $f.FullName -frames:v 1 "$d/$($f.BaseName).png"
++    if($LASTEXITCODE){throw 'PNG conversion failed'}
++}
++$b=[Drawing.Bitmap]::new(1280,1216)
++$g=[Drawing.Graphics]::FromImage($b)
++$g.Clear([Drawing.ColorTranslator]::FromHtml('#131d2c'))
++$g.InterpolationMode='HighQualityBicubic'
++$g.TextRenderingHint='AntiAliasGridFit'
++function Write-Label($s,$x,$y,$size,$c){
++    $font=[Drawing.Font]::new('Segoe UI',$size,[Drawing.FontStyle]::Bold,[Drawing.GraphicsUnit]::Pixel)
++    $brush=[Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml("#$c"))
++    $g.DrawString($s,$font,$brush,$x,$y)
++    $brush.Dispose()
++    $font.Dispose()
++}
++function Add-View($name,$x,$y,$w){
++    $im=[Drawing.Image]::FromFile("$d/$name.png")
++    $g.DrawImage($im,[Drawing.Rectangle]::new($x,$y,$w,$w*840/1600))
++    $im.Dispose()
++}
++Write-Label '01    /    Standing horse' 40 24 34 ffebc2
++Write-Label '29 joints     /     50 units at the withers     /     Scale 1:1' 42 78 19 a2b8d3
++Write-Label 'Left legs' 760 38 21 35eed7
++Write-Label 'Right legs' 886 38 21 6294ff
++Write-Label 'Hooves + saddle' 1020 38 21 ffb435
++Write-Label 'Ground ticks every 10 units' 760 78 19 a2b8d3
++Add-View side 0 108 1280
++$g.DrawLine([Drawing.Pens]::SlateGray,46,791,1234,791)
++Write-Label '02    /    Front' 42 814 23 ffebc2
++Write-Label '03    /    Three-quarter' 666 814 23 ffebc2
++Add-View front 0 858 640
++Add-View quarter 640 858 640
++$b.Save("$d/review.png",[Drawing.Imaging.ImageFormat]::Png)
++$g.Dispose()
++$b.Dispose()
+diff --git a/experiments/extended-rigs-20/Walk.ps1 b/experiments/extended-rigs-20/Walk.ps1
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/Walk.ps1
+@@ -0,0 +1,20 @@
++param([string]$Directory)
++$ErrorActionPreference='Stop'
++$d=(Resolve-Path $Directory).Path
++New-Item -ItemType Directory -Force "$d/frames" | Out-Null
++@'
++import subprocess,sys
++from pathlib import Path
++d=Path(sys.argv[1])
++with subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pix_fmt','rgba','-s','1600x840','-i','pipe:0','-vf','crop=1120:840,scale=800:600:flags=lanczos',str(d/'frames/%04d.png')],stdin=subprocess.PIPE) as proc:
++    for i in range(48):
++        proc.stdin.write((d/f'walk-{i:02}.rgba').read_bytes())
++    proc.stdin.close()
++    assert proc.wait()==0
++'@ | python -B - $d
++if($LASTEXITCODE){throw 'Walk PNG conversion failed'}
++foreach($fps in 40,10){
++    & ./scripts/Convert-Sequence.ps1 -InputDir "$d/frames" -Output "$d/walk-$fps.webp" -Fps $fps -Background '#131d2c' -Overwrite
++}
++ffmpeg -v error -y -framerate 40 -i "$d/frames/%04d.png" -filter_complex "color=c=0x131d2c:s=800x600:r=40[bg];[bg][0]overlay=shortest=1,select='not(mod(n,6))',scale=372:279,tile=4x2:padding=3:margin=3:color=0x324259" -frames:v 1 "$d/contacts.png"
++if($LASTEXITCODE){throw 'Contact sheet failed'}
