@@ -1,0 +1,250 @@
+diff --git a/experiments/extended-rigs-20/examples/common/horse.rs b/experiments/extended-rigs-20/examples/common/horse.rs
+--- a/experiments/extended-rigs-20/examples/common/horse.rs
++++ b/experiments/extended-rigs-20/examples/common/horse.rs
+@@ -39,7 +39,7 @@
+
+ impl Horse {
+     pub fn new() -> Self {
+-        Self::variant(Study::Control)
++        Self::variant(Study::Pelvis)
+     }
+     pub fn variant(study: Study) -> Self {
+         let mut points: Vec<(String, Option<usize>, Vec3)> = vec![];
+@@ -268,6 +268,26 @@
+                         * Quat::from_rotation_x(0.045 * (2. * wave - i as f32 * 0.55).cos());
+             }
+         }
++        // Advance the landing hip, dropping the unsupported side in swing.
++        // Counter-rotate through the back so the chest keeps its authored orientation.
++        let back = self.index("back");
++        let pelvis = self.index("pelvis");
++        if phase.is_some() && self.study == Study::Pelvis {
++            let support = wave - TAU * STANCE * 0.5;
++            rotations[pelvis] = Quat::from_euler(
++                EulerRot::YXZ,
++                0.047 * support.sin(),
++                0.013 * (2. * support).sin(),
++                0.036 * support.cos(),
++            );
++            rotations[back] = rotations[pelvis].slerp(Quat::IDENTITY, 0.6);
++        }
++        let shift = Vec3::new(sway, lift, 0.);
++        let pivot = self.points[pelvis].2;
++        let spine = self.points[back].2;
++        let breast = self.points[chest].2;
++        let chest_offset =
++            pivot + rotations[pelvis] * (spine - pivot) + rotations[back] * (breast - spine);
+         for (foot, plant) in FEET {
+             let left = foot.starts_with("left");
+             let fore = foot.contains("front");
+@@ -319,13 +339,17 @@
+             // Hind toe curl and cannon flex previously accelerated the hock together.
+             let hoof = Quat::from_rotation_x(swing * if fore { 0.65 } else { 0.32 });
+             let fetlock = toe - hoof * toe_offset;
+-            let chest_pivot = self.points[chest].2;
+-            let mount = if fore {
+-                rotations[chest]
++            let (mount, origin) = if fore {
++                (
++                    rotations[chest],
++                    chest_offset + rotations[chest] * (root - breast) + shift,
++                )
+             } else {
+-                Quat::IDENTITY
++                (
++                    rotations[pelvis],
++                    pivot + rotations[pelvis] * (root - pivot) + shift,
++                )
+             };
+-            let origin = chest_pivot + mount * (root - chest_pivot) + Vec3::new(sway, lift, 0.);
+             // Tilt the solve plane across the stance. Undo that tilt at the hoof.
+             let delta = fetlock - origin;
+             let plane = Quat::from_rotation_z(delta.x.atan2(-delta.y));
+@@ -362,6 +386,8 @@
+                 parent = absolute;
+             }
+         }
++        rotations[chest] = rotations[back].inverse() * rotations[chest];
++        rotations[back] = rotations[pelvis].inverse() * rotations[back];
+         self.rig
+             .sample(t, 1., |i, j, _| Local {
+                 offset: j.rest.offset
+@@ -421,7 +447,14 @@
+ }
+ #[test]
+ fn gait_contract() {
+-    let h = Horse::new();
++    check_walk(Horse::new());
++    check_walk(Horse::variant(Study::Timed));
++}
++#[cfg(test)]
++fn check_walk(h: Horse) {
++    let mut low = Vec3::splat(f32::MAX);
++    let mut high = Vec3::splat(f32::MIN);
++    let mut angles = Vec3::ZERO;
+     let mut worst = 0f32;
+     let mut heights = (100f32, 0f32);
+     for k in 0..=960 {
+@@ -434,8 +467,14 @@
+             }
+         }
+         let saddle = h.rig.anchor(&s, "saddle").unwrap();
+-        assert!(saddle.y_axis.abs_diff_eq(Vec4::Y, 1e-5));
+-        assert!(saddle.w_axis.x.abs() <= 1.151);
++        low = low.min(saddle.w_axis.truncate());
++        high = high.max(saddle.w_axis.truncate());
++        let (yaw, pitch, roll) = Quat::from_mat4(&saddle).to_euler(EulerRot::YXZ);
++        angles = angles.max(Vec3::new(yaw, pitch, roll).abs() * 180. / std::f32::consts::PI);
++        if h.study != Study::Pelvis {
++            assert!(saddle.y_axis.abs_diff_eq(Vec4::Y, 1e-5));
++            assert!(saddle.w_axis.x.abs() <= 1.151);
++        }
+         let y = saddle.w_axis.y;
+         heights = (heights.0.min(y), heights.1.max(y));
+         for (foot, plant) in FEET {
+@@ -465,6 +504,15 @@
+     }
+     assert_eq!(h.walk(0.).model, h.walk(1.).model);
+     assert_eq!(h.walk(0.25).model, h.walk(-0.75).model);
++    println!(
++        "{:?} saddle range {:?} to {:?} maximum degrees YXZ {:?}",
++        h.study, low, high, angles
++    );
++    if h.study == Study::Pelvis {
++        assert!(angles.min_element() > 0.2 && angles.max_element() < 1.2);
++        assert!((high - low).cmplt(Vec3::new(4., 1.4, 0.4)).all());
++        check_speed(&h);
++    }
+     println!("Worst slip {worst}, saddle {heights:?}");
+     assert!(worst < 0.0001);
+     let bind = h.rig.sample(0., 1., |_, j, _| j.rest).unwrap();
+diff --git a/experiments/extended-rigs-20/examples/common/study.rs b/experiments/extended-rigs-20/examples/common/study.rs
+--- a/experiments/extended-rigs-20/examples/common/study.rs
++++ b/experiments/extended-rigs-20/examples/common/study.rs
+@@ -13,6 +13,7 @@
+     Sculpted,
+     Timed,
+     TimedSculpted,
++    Pelvis,
+ }
+ pub const COMBINED: [Study; 5] = [
+     Study::Control,
+@@ -25,14 +26,14 @@
+     pub fn combined(self) -> bool {
+         matches!(
+             self,
+-            Self::Combined | Self::Sculpted | Self::Timed | Self::TimedSculpted
++            Self::Combined | Self::Sculpted | Self::Timed | Self::TimedSculpted | Self::Pelvis
+         )
+     }
+     pub fn sculpted(self) -> bool {
+         matches!(self, Self::Shape | Self::Sculpted | Self::TimedSculpted)
+     }
+     pub fn timed(self) -> bool {
+-        matches!(self, Self::Timed | Self::TimedSculpted)
++        matches!(self, Self::Timed | Self::TimedSculpted | Self::Pelvis)
+     }
+ }
+ pub const CASES: [Study; 5] = [
+diff --git a/experiments/extended-rigs-20/examples/standing.rs b/experiments/extended-rigs-20/examples/standing.rs
+--- a/experiments/extended-rigs-20/examples/standing.rs
++++ b/experiments/extended-rigs-20/examples/standing.rs
+@@ -282,7 +282,8 @@
+     let mode = std::env::args().nth(3);
+     let regions = mode.as_deref() == Some("regions");
+     let combined = mode.as_deref() == Some("combined");
+-    let study = combined || mode.as_deref() == Some("study");
++    let pelvis = mode.as_deref() == Some("pelvis");
++    let study = pelvis || combined || mode.as_deref() == Some("study");
+     let cloud = geometry_for(horse, regions)?;
+     let handle = world.resource_mut::<Assets<_>>().add(cloud);
+     let actor = world
+@@ -334,20 +335,22 @@
+     } else {
+         None
+     };
+-    for &case in if combined {
++    let cases: &[study::Study] = if pelvis {
++        &[study::Study::Timed, study::Study::Pelvis]
++    } else if combined {
+         &study::COMBINED
++    } else if study {
++        &study::CASES
+     } else {
+-        &study::CASES
+-    } {
+-        if !study && case != study::Study::Control {
+-            continue;
+-        }
++        &[study::Study::Pelvis]
++    };
++    for &case in cases {
+         let horse = Horse::variant(case);
+         if let Some(file) = &mut log {
+             study::trace(&horse, file)?;
+         }
+         for ink in [false, true] {
+-            if !study && ink != regions {
++            if (pelvis && ink) || (!study && ink != regions) {
+                 continue;
+             }
+             let regions = ink;
+@@ -364,14 +367,24 @@
+             app.world_mut()
+                 .entity_mut(actor)
+                 .insert((PointCloud3d(handle), horse.standing().skin));
+-            for (prefix, dir) in [
+-                ("horse", Vec3::X),
+-                ("angle", Vec3::new(1., 0.23, 0.8)),
+-                ("idle", Vec3::new(1., 0.15, 0.42)),
+-            ] {
++            let views = if pelvis {
++                [("horse", Vec3::X), ("rear", -Vec3::Z), ("top", Vec3::Y)]
++            } else {
++                [
++                    ("horse", Vec3::X),
++                    ("angle", Vec3::new(1., 0.23, 0.8)),
++                    ("idle", Vec3::new(1., 0.15, 0.42)),
++                ]
++            };
++            for (prefix, dir) in views {
++                let (target, distance, up) = if prefix == "top" {
++                    (Vec3::Y * 35., 235., Vec3::X)
++                } else {
++                    (centre, 350., Vec3::Y)
++                };
+                 app.world_mut().entity_mut(camera).insert(
+-                    Transform::from_translation(centre + dir.normalize() * 350.)
+-                        .looking_at(centre, Vec3::Y),
++                    Transform::from_translation(target + dir.normalize() * distance)
++                        .looking_at(target, up),
+                 );
+                 for i in 0..48 {
+                     if study {
+diff --git a/experiments/extended-rigs-20/Pelvis.py b/experiments/extended-rigs-20/Pelvis.py
+new file mode 100644
+--- /dev/null
++++ b/experiments/extended-rigs-20/Pelvis.py
+@@ -0,0 +1,22 @@
++from pathlib import Path
++import subprocess
++import sys
++
++root = Path(sys.argv[1])
++inputs, filters = [], []
++for row, (case, label) in enumerate([('Timed', 'Upright'), ('Pelvis', 'Pelvic motion')]):
++    for j, (view, crop) in enumerate([('horse', 'hflip,crop=1200:840'),
++                                      ('rear', 'crop=480:840'), ('top', 'crop=1600:840')]):
++        inputs.extend(['-pixel_format', 'rgba', '-video_size', '1600x840', '-framerate', '40',
++                       '-f', 'image2', '-vcodec', 'rawvideo', '-i',
++                       str(root/case/'clean'/f'{view}-%02d.rgba')])
++        k = 3 * row + j
++        filters.append(f'[{k}:v]{crop},scale=iw/2:ih/2:flags=lanczos[v{k}]')
++    filters.append(''.join(f'[v{3*row+j}]' for j in range(3)) +
++                   f"hstack=inputs=3,drawtext=fontfile='C\\:/Windows/Fonts/segoeuib.ttf':"
++                   f"text={label}:x=14:y=10:fontsize=20:fontcolor=white[row{row}]")
++filters.append('[row0][row1]vstack')
++subprocess.run(['ffmpeg', '-v', 'error', '-y', *inputs, '-filter_complex', ';'.join(filters),
++                '-c:v', 'libwebp_anim', '-lossless', '1', '-loop', '0', str(root/'review.webp')],
++               check=True)
++assert (root/'review.webp').read_bytes().count(b'ANMF') == 48

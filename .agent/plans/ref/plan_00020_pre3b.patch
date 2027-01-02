@@ -1,0 +1,153 @@
+diff --git a/experiments/extended-rigs-20/examples/common/horse.rs b/experiments/extended-rigs-20/examples/common/horse.rs
+--- a/experiments/extended-rigs-20/examples/common/horse.rs
++++ b/experiments/extended-rigs-20/examples/common/horse.rs
+@@ -80,7 +80,11 @@
+                 Some(hip),
+                 x,
+                 29.,
+-                if study == Study::Reach { -12. } else { -10. },
++                if study.combined() || study == Study::Reach {
++                    -12.
++                } else {
++                    -10.
++                },
+             );
+             let hock = joint(&format!("{side}_hock"), Some(stifle), x, 17., -21.);
+             let hind = joint(&format!("{side}_hind_fetlock"), Some(hock), x, 5., -21.);
+@@ -302,6 +306,8 @@
+                 root.x,
+                 if fore {
+                     5.2
++                } else if self.study.combined() {
++                    2.5
+                 } else if self.study == Study::Lift {
+                     2.0
+                 } else {
+@@ -326,7 +332,8 @@
+             // Specify the cannon angle, then solve the two upper segments in the sagittal plane.
+             let axis = plane.inverse() * delta;
+             let angle = axis.z.atan2(-axis.y) * if fore { 1. } else { 0.70 }
+-                - swing * if fore { 0.67 } else { 0.11 };
++                // Compare the solved swing with and without the extra hind cannon bend.
++                - swing * if fore { 0.67 } else if self.study.timed(){0.}else { 0.11 };
+             let lower = Vec3::new(0., -angle.cos(), angle.sin()) * knee.distance(ankle);
+             let span = axis - lower;
+             let len = span.length();
+@@ -484,7 +491,12 @@
+
+ #[test]
+ fn hind_swing_speed() {
+-    let h = Horse::new();
++    for case in super::study::COMBINED {
++        check_speed(&Horse::variant(case));
++    }
++}
++#[cfg(test)]
++fn check_speed(h: &Horse) {
+     for side in ["left", "right"] {
+         let at = |t| {
+             let s = h.walk(t);
+diff --git a/experiments/extended-rigs-20/examples/common/coat.rs b/experiments/extended-rigs-20/examples/common/coat.rs
+--- a/experiments/extended-rigs-20/examples/common/coat.rs
++++ b/experiments/extended-rigs-20/examples/common/coat.rs
+@@ -63,7 +63,7 @@
+         if !front {
+             // Broaden the thigh into the haunch rather than leaving a rod
+             // sliding across a separate sphere. Leave clearance for the cloth.
+-            if self.rig.study == super::study::Study::Shape {
++            if self.rig.study.sculpted() {
+                 self.dab(upper, [x, 36., -17.], [4.8, 8.4, 7.], BAY);
+             } else {
+                 self.dab(upper, [x, 37., -16.], [4.8, 7.5, 6.2], BAY);
+@@ -100,7 +100,7 @@
+     };
+     // Barrel and croup.
+     m.dab("back", [0., 38., 0.], [8.6, 10.3, 21.], BAY);
+-    if rig.study == super::study::Study::Shape {
++    if rig.study.sculpted() {
+         // Tuck the bottom of the fixed croup up behind the moving thigh.
+         m.dab("pelvis", [0., 40.5, -16.], [7.6, 9., 10.2], BAY);
+     } else {
+diff --git a/experiments/extended-rigs-20/examples/common/study.rs b/experiments/extended-rigs-20/examples/common/study.rs
+--- a/experiments/extended-rigs-20/examples/common/study.rs
++++ b/experiments/extended-rigs-20/examples/common/study.rs
+@@ -9,6 +9,31 @@
+     Reach,
+     Shape,
+     Lift,
++    Combined,
++    Sculpted,
++    Timed,
++    TimedSculpted,
++}
++pub const COMBINED: [Study; 5] = [
++    Study::Control,
++    Study::Combined,
++    Study::Sculpted,
++    Study::Timed,
++    Study::TimedSculpted,
++];
++impl Study {
++    pub fn combined(self) -> bool {
++        matches!(
++            self,
++            Self::Combined | Self::Sculpted | Self::Timed | Self::TimedSculpted
++        )
++    }
++    pub fn sculpted(self) -> bool {
++        matches!(self, Self::Shape | Self::Sculpted | Self::TimedSculpted)
++    }
++    pub fn timed(self) -> bool {
++        matches!(self, Self::Timed | Self::TimedSculpted)
++    }
+ }
+ pub const CASES: [Study; 5] = [
+     Study::Control,
+@@ -64,7 +89,7 @@
+ }
+ #[test]
+ fn all_strides() {
+-    for case in CASES {
++    for case in CASES.into_iter().chain(COMBINED) {
+         trace(&Horse::variant(case), &mut std::io::sink()).unwrap();
+     }
+ }
+diff --git a/experiments/extended-rigs-20/examples/standing.rs b/experiments/extended-rigs-20/examples/standing.rs
+--- a/experiments/extended-rigs-20/examples/standing.rs
++++ b/experiments/extended-rigs-20/examples/standing.rs
+@@ -281,7 +281,8 @@
+     let world = app.world_mut();
+     let mode = std::env::args().nth(3);
+     let regions = mode.as_deref() == Some("regions");
+-    let study = mode.as_deref() == Some("study");
++    let combined = mode.as_deref() == Some("combined");
++    let study = combined || mode.as_deref() == Some("study");
+     let cloud = geometry_for(horse, regions)?;
+     let handle = world.resource_mut::<Assets<_>>().add(cloud);
+     let actor = world
+@@ -333,7 +334,11 @@
+     } else {
+         None
+     };
+-    for &case in &study::CASES {
++    for &case in if combined {
++        &study::COMBINED
++    } else {
++        &study::CASES
++    } {
+         if !study && case != study::Study::Control {
+             continue;
+         }
+diff --git a/experiments/extended-rigs-20/Compare.py b/experiments/extended-rigs-20/Compare.py
+--- a/experiments/extended-rigs-20/Compare.py
++++ b/experiments/extended-rigs-20/Compare.py
+@@ -68,7 +68,8 @@
+
+ def encode(path,rows):
+     filters = []
+-    for j,label in enumerate(['Control','Hip -2','Stifle -2','Haunch','Lift -50%']):
++    labels=['Control','Combined','+ Haunch','+ Timing','+ Both'] if 'Combined' in data else ['Control','Hip -2','Stifle -2','Haunch','Lift -50%']
++    for j,label in enumerate(labels):
+         filters.append(f"drawtext=fontfile='C\\:/Windows/Fonts/segoeuib.ttf':text='{label}':expansion=none:x={j*280+16}:y=10:fontsize=21:fontcolor=white")
+     vf = 'hflip,scale=1400:'+str(360*rows)+':flags=lanczos,pad=1400:ih+48:0:48:color=0x223049,'+','.join(filters)
+     return subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pixel_format','rgba','-video_size',

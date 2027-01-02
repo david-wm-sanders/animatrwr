@@ -1,8 +1,8 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Checkpoint B approved · Stage 3A reviewed · Pre-3B next
+**Status** — Checkpoint B approved · Pre-3B approved · 3B approved
 
-**Handover** — Approved the [pre-3B comparison](#pre-3b--combined-walk). The original walk remains the control. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
+**Handover** — Use Combined + Timing with the original haunch and approved pelvic motion as the control for [3C shoulder glide](#3b3e--refine-the-walk-in-order). [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
 
 ## Progress
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
 | 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Walk reviewed |
-| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | B approved · [Pre-3B](#pre-3b--combined-walk) next · 3B–3E pending |
+| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | B approved · Pre-3B approved · 3B approved · 3C–3E pending |
 | 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | Pending |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
 | 6 | [Gait synchronisation and lasso](#stage-6--gait-synchronisation-and-lasso) | Pending |
@@ -233,15 +233,34 @@ if ($LASTEXITCODE) { throw 'Comparison failed' }
 
 ### Pre-3B — Combined walk
 
-- [ ] Combine the approved rearward stifle (−2 units) with 2.5 units of hind-hoof lift. Preserve hip height, stride and contacts.
-- [ ] Compare both haunch shapes on the combined gait. Investigate closer hock and stifle coordination, checking swing speed and ground contact.
-- [ ] Review matched captures before choosing the baseline for pelvic rotation.
+- [x] Combine the approved rearward stifle (−2 units) with 2.5 units of hind-hoof lift. Preserve hip height, stride and contacts.
+- [x] Compare both haunch shapes on the combined gait. Investigate closer hock and stifle coordination, checking swing speed and ground contact.
+- [x] Review matched captures before choosing the baseline for pelvic rotation.
+
+**Results at `e18f755` plus the [comparison patch](ref/plan_00020_pre3b.patch).** The five columns in the slow review show the control, both approved changes together, then that combination with the revised haunch, timing or both. The timing variant removes the extra 0.11 rad swing bend of the lower hind leg. The revised haunch broadens the moving thigh and reduces the fixed croup.
+
+| Walk | Peak stifle reach / height (units) | Peak hock → stifle flexion gap | Peak stifle / hock speed (units/s) |
+| --- | --- | --- | --- |
+| Control | 12.84 / 33.51 | 101 ms | 70.1 / 70.3 |
+| Combined | 10.83 / 32.20 | 100 ms | 65.0 / 65.8 |
+| Combined + Timing | 10.49 / 31.80 | 46 ms | 59.2 / 57.9 |
+
+Speeds use successive left joint positions in model space over the full 1.2 s cycle at 800 Hz. Timing brings the bends closer together while preserving the combined hoof path. Haunch changes affect geometry only. I favour **Combined + Timing**. The broader thigh softens the upper leg boundary in forward swing, especially around index 42. This is a visual preference. The photo alone cannot establish correct joint motion.
+
+**Replay.** Apply the comparison patch after 3A, rebuild and repeat its commands with a fresh output directory, `--case horse-combined` and `ultra combined`. Local evidence under `target/extended-rigs/e18f755/pre3b/` includes `review.webp` (five crops at 16 FPS), `side-42.png`, `angle-42.png`, `trace.csv` and a supplementary `walk.webp` (40 FPS control, timing, timing with reshaped haunch). Vulkan exited 0 and recovered. All 48 side and four angled clean control frames matched 3A byte for byte. Ten tests passed with none skipped, including 961 samples per side and stance drift below 0.0001 units. Strict Clippy, formatting and fresh patch replay passed. Approved Combined + Timing with the original haunch as the new default.
 
 ### 3B–3E — Refine the walk in order
 
 Use one change per comparison. Retain the accepted result as the next control. Keep each only if it improves the walk in motion and preserves stable contacts, loop continuity and direct seeking.
 
-- [ ] **3B · Pelvis.** Add small alternating yaw, roll and pitch relative to the support legs. Compare side, rear and overhead motion. Measure socket orientation and travel. Keep the upright baseline as a control and revise its exact upright test only if intentional tilt is accepted.
+- [x] **3B · Pelvis.** Add small alternating yaw, roll and pitch relative to the support legs. Compare side, rear and overhead motion. Measure socket orientation and travel. Keep the upright baseline as a control and revise its exact upright test only if intentional tilt is accepted.
+
+**3B comparison** — At `e18f755` apply the [pelvis patch](ref/plan_00020_stage3b.patch) after pre-3B. Repeat the Stage 3 build and supervised 3A commands using a fresh directory, `--case horse-pelvis` and `ultra pelvis`. Encode with `python -B experiments/extended-rigs-20/Pelvis.py $d`. Local `target/extended-rigs/e18f755/3b/review.webp` shows the upright walk above the approved pelvic motion at 40 FPS, from side, rear and overhead. All 48 upright side frames match pre-3B Timed byte for byte.
+
+The trial advances the landing hip and lowers the swing side. The back carries 40% of pelvic rotation and the chest keeps its original orientation. At 961 samples, peak absolute saddle yaw, pitch and roll were 1.08°, 0.30° and 0.83°. Side travel grew from 2.30 to 3.41 units, vertical travel from 0.80 to 0.87 and fore–aft travel from zero to 0.09. Maximum planted toe drift across four feet stayed below 0.00002 units. Vulkan exited 0 and recovered. All ten tests passed, none skipped. Formatting and strict Clippy passed.
+
+**3B approved** — Retain pelvic rotation in the default walk and keep the upright variant as a comparison and test control. Check lateral saddle motion again with a rider in Stage 5.
+
 - [ ] **3C · Shoulder.** Test scapular glide along the ribcage through reach and support. Distinguish the sliding shoulder attachment from rigid limb lengths. Inspect chest gaps, foreleg reach and saddle clearance.
 - [ ] **3D · Fetlocks.** Test compression under load and recovery at toe-off. Lock the contact point, check hoof penetration and preserve the revised hind swing speed.
 - [ ] **3E · Secondary motion.** Try ear flicks, then tail lag, then optional mane motion. Keep phase sampling deterministic. Check the 29-of-32 joint budget before adding bindings.
