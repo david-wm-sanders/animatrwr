@@ -1,6 +1,6 @@
 use super::{PhotoRequest, PhotographrwrPlugin};
 use bevy::prelude::*;
-use bevy_voxel_anim::{BillboardError, BoundsError, SnapshotError, VoxelSpawnError};
+use bevy_rwr_anim::{BillboardError, BoundsError, SnapshotError, VoxelSpawnError};
 use rwr_catalog::{discovery::DiscoveryOptions, integration::PackageRequest};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -38,7 +38,7 @@ pub fn run_headless_package(package: PackageRequest, request: PhotoRequest) -> A
 pub fn run_headless_package_with_rotation(
     package: PackageRequest,
     request: PhotoRequest,
-    rotation: bevy_voxel_anim::RotationSettings,
+    rotation: bevy_rwr_anim::RotationSettings,
 ) -> AppExit {
     run_headless_package_with_renderer(package, request, rotation, default())
 }
@@ -47,8 +47,8 @@ pub fn run_headless_package_with_rotation(
 pub fn run_headless_package_with_renderer(
     package: PackageRequest,
     request: PhotoRequest,
-    rotation: bevy_voxel_anim::RotationSettings,
-    preferences: bevy_voxel_anim::VoxelRenderPreferences,
+    rotation: bevy_rwr_anim::RotationSettings,
+    preferences: bevy_rwr_anim::VoxelRenderPreferences,
 ) -> AppExit {
     run(package, request, rotation, preferences, None)
 }
@@ -57,9 +57,9 @@ pub fn run_headless_package_with_renderer(
 pub fn run_headless_package_with_raster(
     package: PackageRequest,
     request: PhotoRequest,
-    rotation: bevy_voxel_anim::RotationSettings,
+    rotation: bevy_rwr_anim::RotationSettings,
 ) -> AppExit {
-    use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
+    use bevy_rwr_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
     run(
         package,
         request,
@@ -72,9 +72,9 @@ pub fn run_headless_package_with_raster(
 fn run(
     package: PackageRequest,
     request: PhotoRequest,
-    rotation: bevy_voxel_anim::RotationSettings,
-    preferences: bevy_voxel_anim::VoxelRenderPreferences,
-    raster: Option<bevy_voxel_anim::VoxelRasterBudget>,
+    rotation: bevy_rwr_anim::RotationSettings,
+    preferences: bevy_rwr_anim::VoxelRenderPreferences,
+    raster: Option<bevy_rwr_anim::VoxelRasterBudget>,
 ) -> AppExit {
     if preferences.gpu_visibility() {
         eprintln!(

@@ -27,7 +27,7 @@ pub(super) fn register(app: &mut App) {
         )
         .add_systems(
             Update,
-            show_menu.after(bevy_voxel_anim::VoxelAnimSet::Animate),
+            show_menu.after(bevy_rwr_anim::VoxelAnimSet::Animate),
         );
 }
 

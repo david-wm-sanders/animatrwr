@@ -98,7 +98,7 @@ impl AnimationPlayer {
     /// # Examples
     ///
     /// ```
-    /// use bevy_voxel_anim::prelude::{AnimationPlayer, ClipTransition};
+    /// use bevy_rwr_anim::prelude::{AnimationPlayer, ClipTransition};
     /// let mut player = AnimationPlayer {
     ///     clip_name: "idle".into(), time: 0.5, playing: false, speed: 1.0,
     /// };
@@ -214,7 +214,7 @@ pub use SkinnedBillboard as SkinnedMeshInstance;
 ///
 /// ```
 /// use bevy::prelude::*;
-/// use bevy_voxel_anim::prelude::{AnimationFinished, SkeletonData, VoxelAnimSet, VoxelPlaybackPlugin};
+/// use bevy_rwr_anim::prelude::{AnimationFinished, SkeletonData, VoxelAnimSet, VoxelPlaybackPlugin};
 ///
 /// #[derive(Resource, Default)]
 /// struct LastPose(Option<SkeletonData>);

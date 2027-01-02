@@ -6,7 +6,7 @@ mod sweep;
 use super::*;
 use crate::plugins::viewer::catalog::{CatalogSelection, activate_external_model};
 use bevy::ecs::system::RunSystemOnce;
-use bevy_voxel_anim::{VoxelRasterBudget, components::VoxelModelRef};
+use bevy_rwr_anim::{VoxelRasterBudget, components::VoxelModelRef};
 use rwr_catalog::integration::LoadedCatalog;
 
 fn host(external: bool) -> (App, Entity) {
@@ -79,7 +79,7 @@ fn start_configured(external: bool, timed: bool, size: UVec2, oit_fades: bool) -
     if env::var_os("RWR_ADAPTIVE_TILES").is_some() {
         assert_eq!(profile(), "ultra");
         #[cfg(feature = "visibility-probe")]
-        bevy_voxel_anim::diagnostics::enable_adaptive_tile_trial(app.sub_app_mut(RenderApp));
+        bevy_rwr_anim::diagnostics::enable_adaptive_tile_trial(app.sub_app_mut(RenderApp));
         #[cfg(not(feature = "visibility-probe"))]
         panic!("adaptive tests require visibility-probe");
     }
@@ -115,7 +115,7 @@ fn start_configured(external: bool, timed: bool, size: UVec2, oit_fades: bool) -
         if profile() == "classic" {
             world
                 .entity_mut(camera)
-                .remove::<bevy_voxel_anim::VoxelStandardCamera>();
+                .remove::<bevy_rwr_anim::VoxelStandardCamera>();
         }
         eprintln!(
             "adapter {:?}",
@@ -170,7 +170,7 @@ fn report(app: &App, camera: Entity) -> Option<Observation> {
                         && (r.compute == 0
                             || app
                                 .world()
-                                .get::<bevy_voxel_anim::VoxelCameraFade>(camera)
+                                .get::<bevy_rwr_anim::VoxelCameraFade>(camera)
                                 .is_some())
                 },
         });
@@ -543,7 +543,7 @@ fn pair_with(subject: &str) -> (App, Entity, Entity, Entity) {
 }
 
 fn arrange_pair(subject: &str, (mut app, cam): (App, Entity)) -> (App, Entity, Entity, Entity) {
-    use bevy_voxel_anim::SkinnedUniforms;
+    use bevy_rwr_anim::SkinnedUniforms;
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
     app.world_mut().write_message(ToggleGrid);
     for _ in 0..20 {
@@ -592,7 +592,7 @@ fn arrange_pair(subject: &str, (mut app, cam): (App, Entity)) -> (App, Entity, E
 #[test]
 #[ignore = "supervised High visibility on the vanilla pair"]
 fn raster_visibility_previews() {
-    use bevy_voxel_anim::{
+    use bevy_rwr_anim::{
         VoxelCameraFade, VoxelOutlineSettings,
         diagnostics::{VisibilityDiagnostics, VisibilityMode},
     };
@@ -649,7 +649,7 @@ fn raster_visibility_previews() {
 #[test]
 #[ignore = "supervised High visibility on the vanilla pair"]
 fn raster_fade_visibility() {
-    use bevy_voxel_anim::{
+    use bevy_rwr_anim::{
         VoxelCount,
         diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading},
     };
@@ -658,9 +658,7 @@ fn raster_fade_visibility() {
     let (mut app, cam, front, back) = pair();
     let world = app.world_mut();
     world.resource_mut::<VisibilityDiagnostics>().mode = VisibilityMode::Counts;
-    world
-        .entity_mut(cam)
-        .insert(bevy_voxel_anim::VoxelCameraFade);
+    world.entity_mut(cam).insert(bevy_rwr_anim::VoxelCameraFade);
     world.entity_mut(front).insert(Visibility::Inherited);
     let rear_points = world.get::<VoxelCount>(back).unwrap().0;
     let both = rear_points + world.get::<VoxelCount>(front).unwrap().0;
@@ -724,7 +722,7 @@ fn raster_fade_visibility() {
 #[ignore = "supervised High and Ultra selection across interactive viewer modes"]
 fn selection_glow_follows_the_grid() {
     use crate::plugins::viewer::{catalog::ViewerSelection, settings::SelectionGlow};
-    use bevy_voxel_anim::VoxelSelectionGlow;
+    use bevy_rwr_anim::VoxelSelectionGlow;
     let (mut app, cam) = host(true);
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
     let selected = |app: &mut App| {
@@ -797,7 +795,7 @@ fn selection_glow_follows_the_grid() {
 #[test]
 #[ignore = "supervised High and Ultra selection through camera fade"]
 fn raster_selection_fade() {
-    use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelSelectionGlow};
+    use bevy_rwr_anim::{VoxelCameraFade, VoxelCameraFadeRange, VoxelSelectionGlow};
     let (mut app, cam, front, back) = pair();
     let world = app.world_mut();
     // Vary only the fade range so the same pixels show the effect at each step.
@@ -872,9 +870,7 @@ fn raster_fade() {
             (lo.min(*p), hi.max(*p))
         });
     let centre = lo.midpoint(hi);
-    world
-        .entity_mut(cam)
-        .insert(bevy_voxel_anim::VoxelCameraFade);
+    world.entity_mut(cam).insert(bevy_rwr_anim::VoxelCameraFade);
     world.entity_mut(back).insert(Visibility::Inherited);
     world.entity_mut(front).insert(Visibility::Inherited);
     for (name, dist) in [
@@ -924,10 +920,7 @@ fn raster_recovery() {
         }
         let status = app.world().resource::<VoxelRenderStatus>();
         let result = status.raster(cam).unwrap();
-        assert_eq!(
-            result.issue,
-            Some(bevy_voxel_anim::VoxelRasterIssue::Budget)
-        );
+        assert_eq!(result.issue, Some(bevy_rwr_anim::VoxelRasterIssue::Budget));
         assert_eq!((result.composed, result.billboards), (0, 1));
         app.world_mut()
             .insert_resource(crate::plugins::ULTRA_RASTER_BUDGET);
@@ -951,7 +944,7 @@ fn raster_intervals() {
         app.sub_app_mut(RenderApp)
             .world_mut()
             .entity_mut(view)
-            .insert(bevy_voxel_anim::diagnostics::MainOnlyBillboards);
+            .insert(bevy_rwr_anim::diagnostics::MainOnlyBillboards);
     }
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
     let total = app.world().resource::<LoadedCatalog>().models.len();
@@ -1002,12 +995,12 @@ fn raster_pair_intervals() {
     world
         .entity_mut(cam)
         .insert(Transform::from_xyz(0., 27.5, 22.5))
-        .remove::<bevy_voxel_anim::VoxelCameraFade>();
+        .remove::<bevy_rwr_anim::VoxelCameraFade>();
     for scene in ["opaque", "fade"] {
         if scene == "fade" {
             app.world_mut()
                 .entity_mut(cam)
-                .insert(bevy_voxel_anim::VoxelCameraFade);
+                .insert(bevy_rwr_anim::VoxelCameraFade);
         }
         settle(&mut app, cam, 2..=2);
         intervals(&mut app, cam, scene, false, &(2..=2));
@@ -1039,7 +1032,7 @@ fn intervals(
         #[cfg(feature = "visibility-probe")]
         if adaptive {
             let view = app.world().get::<RenderEntity>(cam).unwrap().id();
-            assert!(bevy_voxel_anim::diagnostics::adaptive_tiles_fit(
+            assert!(bevy_rwr_anim::diagnostics::adaptive_tiles_fit(
                 app.sub_app(RenderApp).world(),
                 view
             ));
@@ -1084,7 +1077,7 @@ fn intervals(
 #[test]
 #[ignore = "supervised uninked winners and second camera isolation"]
 fn raster_inspect() {
-    use bevy_voxel_anim::{BillboardCapture, SkinnedUniforms};
+    use bevy_rwr_anim::{BillboardCapture, SkinnedUniforms};
     let (mut app, cam, front, back) = pair();
     let world = app.world_mut();
     world.entity_mut(front).insert(Visibility::Inherited);

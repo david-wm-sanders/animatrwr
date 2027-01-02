@@ -195,14 +195,14 @@ fn playback(icons: &Icons) -> impl Scene {
 pub(super) fn arrange(
     viewport: super::super::ViewerViewport,
     mode: Res<ViewerMode>,
-    diagnostics: Option<Res<bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
+    diagnostics: Option<Res<bevy_rwr_anim::diagnostics::VisibilityDiagnostics>>,
     mut nodes: Query<(&Part, &mut Node, &mut Visibility)>,
     added: Query<(), Added<ToolPanel>>,
     mut previous: Local<(Vec2, bool)>,
 ) {
     let current = viewport.size().unwrap_or(Vec2::new(1280., 720.));
     let extra_line =
-        diagnostics.is_some_and(|d| d.mode != bevy_voxel_anim::diagnostics::VisibilityMode::Off);
+        diagnostics.is_some_and(|d| d.mode != bevy_rwr_anim::diagnostics::VisibilityMode::Off);
     if *previous == (current, extra_line) && !mode.is_changed() && added.is_empty() {
         return;
     }

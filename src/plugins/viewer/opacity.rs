@@ -4,7 +4,7 @@ use super::{
     catalog::ViewerSelection,
 };
 use bevy::prelude::*;
-use bevy_voxel_anim::{SurfaceFade, VoxelPath, VoxelRenderPreferences, VoxelSurfaceOpacity};
+use bevy_rwr_anim::{SurfaceFade, VoxelPath, VoxelRenderPreferences, VoxelSurfaceOpacity};
 use std::time::Duration;
 
 /// How the viewer applies the current reveal fraction.

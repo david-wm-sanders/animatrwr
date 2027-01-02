@@ -16,7 +16,7 @@ use bevy::{
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelDraws,
     components::{AnimationPlayer, VoxelModelRef},
 };
@@ -120,22 +120,22 @@ type PhotoCamera = (
     &'static Projection,
     &'static GlobalTransform,
     &'static Msaa,
-    Has<bevy_voxel_anim::VoxelStandardCamera>,
-    Has<bevy_voxel_anim::VoxelRasterCamera>,
+    Has<bevy_rwr_anim::VoxelStandardCamera>,
+    Has<bevy_rwr_anim::VoxelRasterCamera>,
 );
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct Scene<'w, 's> {
-    outlines: Option<Res<'w, bevy_voxel_anim::VoxelOutlineSettings>>,
-    status: Option<Res<'w, bevy_voxel_anim::VoxelRenderStatus>>,
+    outlines: Option<Res<'w, bevy_rwr_anim::VoxelOutlineSettings>>,
+    status: Option<Res<'w, bevy_rwr_anim::VoxelRenderStatus>>,
     package: Option<Res<'w, ActivePackage>>,
     loading: Res<'w, CatalogLoading>,
     directory: Res<'w, ScreenshotDirectory>,
-    rotation: Res<'w, bevy_voxel_anim::RotationSettings>,
+    rotation: Res<'w, bevy_rwr_anim::RotationSettings>,
     selection: Res<'w, ViewerSelection>,
     catalog: Res<'w, LoadedCatalog>,
     camera: Query<'w, 's, PhotoCamera, With<ViewerCamera>>,
-    glows: Query<'w, 's, &'static bevy_voxel_anim::VoxelSelectionGlow>,
+    glows: Query<'w, 's, &'static bevy_rwr_anim::VoxelSelectionGlow>,
     characters: Query<
         'w,
         's,
@@ -223,13 +223,13 @@ impl Scene<'_, '_> {
         let raster = self.status.as_ref().and_then(|s| s.raster(id));
         let route = if ultra
             && raster.is_none_or(|r| {
-                use bevy_voxel_anim::VoxelRasterIssue::{Incomplete, Pending};
+                use bevy_rwr_anim::VoxelRasterIssue::{Incomplete, Pending};
                 matches!(r.issue, None | Some(Pending | Incomplete))
             }) {
             capture::Route::Ultra
         } else if high
             && snapshot.point_count() <= 65_536
-            && frozen_path != Some(bevy_voxel_anim::VoxelPath::VertexDirect)
+            && frozen_path != Some(bevy_rwr_anim::VoxelPath::VertexDirect)
         {
             capture::Route::High
         } else {
@@ -412,11 +412,7 @@ mod tests {
     }
 
     fn assert_frozen_buffers(world: &World, root: Entity) {
-        let buffers = |child| {
-            world
-                .get::<bevy_voxel_anim::BillboardBuffers>(child)
-                .unwrap()
-        };
+        let buffers = |child| world.get::<bevy_rwr_anim::BillboardBuffers>(child).unwrap();
         let frozen = buffers(world.resource::<PhotoDraws>().billboard);
         let live = buffers(world.get::<Children>(root).unwrap()[0]);
         assert_eq!(frozen.points, live.points);
@@ -446,7 +442,7 @@ mod tests {
     }
 
     fn check_standard_reference(size: UVec2, glow: bool) {
-        use bevy_voxel_anim::{VoxelRenderPreferences, VoxelRenderStatus, VoxelSelectionGlow};
+        use bevy_rwr_anim::{VoxelRenderPreferences, VoxelRenderStatus, VoxelSelectionGlow};
         let mut app = App::new();
         let root = PathBuf::from(std::env::var_os("RWR_DIR").unwrap());
         let output = PathBuf::from(std::env::var_os("RWR_CAMERA_OUTPUT").unwrap());
@@ -465,7 +461,7 @@ mod tests {
         if ultra {
             app.insert_resource(crate::plugins::ULTRA_RASTER_BUDGET)
                 .insert_resource(VoxelRenderPreferences::new(
-                    bevy_voxel_anim::VoxelPath::ComputeDirect,
+                    bevy_rwr_anim::VoxelPath::ComputeDirect,
                     default(),
                 ));
         } else {
@@ -545,24 +541,24 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter and an installed vanilla catalogue"]
     fn f12_preserves_frozen_ranges_across_model_switches() {
-        check_frozen_ranges(bevy_voxel_anim::VoxelRenderPreferences::new(
-            bevy_voxel_anim::VoxelPath::ComputeIndirect,
-            bevy_voxel_anim::VoxelFallback::Allow,
+        check_frozen_ranges(bevy_rwr_anim::VoxelRenderPreferences::new(
+            bevy_rwr_anim::VoxelPath::ComputeIndirect,
+            bevy_rwr_anim::VoxelFallback::Allow,
         ));
     }
 
     #[test]
     #[ignore = "requires a graphics adapter and an installed vanilla catalogue"]
     fn f12_preserves_direct_capture_during_gpu_visibility() {
-        check_frozen_ranges(bevy_voxel_anim::VoxelRenderPreferences::gpu_indirect(
-            bevy_voxel_anim::VoxelFallback::Allow,
+        check_frozen_ranges(bevy_rwr_anim::VoxelRenderPreferences::gpu_indirect(
+            bevy_rwr_anim::VoxelFallback::Allow,
         ));
     }
 
     #[test]
     #[ignore = "requires Vulkan or DX12 and an installed vanilla catalogue"]
     fn f12_preserves_direct_capture_during_voxel_compaction() {
-        check_frozen_ranges(bevy_voxel_anim::VoxelRenderPreferences::compacted());
+        check_frozen_ranges(bevy_rwr_anim::VoxelRenderPreferences::compacted());
     }
 
     fn observed_direct_capture(world: &World) -> bool {
@@ -575,7 +571,7 @@ mod tests {
                 .is_some()
         );
         world
-            .resource::<bevy_voxel_anim::VoxelRenderStatus>()
+            .resource::<bevy_rwr_anim::VoxelRenderStatus>()
             .view(view.camera)
             .is_some_and(|report| {
                 assert_eq!(report.indirect, 0);
@@ -585,7 +581,7 @@ mod tests {
 
     // Change the live preview between matching F12 captures.
     fn preview_after_shot(world: &mut World, shots: usize) {
-        use bevy_voxel_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode};
+        use bevy_rwr_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode};
         if let Some(mut live) = world.get_resource_mut::<VisibilityDiagnostics>() {
             live.mode = match shots {
                 1 => VisibilityMode::Points,
@@ -595,7 +591,7 @@ mod tests {
         }
     }
 
-    fn check_frozen_ranges(request: bevy_voxel_anim::VoxelRenderPreferences) {
+    fn check_frozen_ranges(request: bevy_rwr_anim::VoxelRenderPreferences) {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
         let root = std::env::var_os("RWR_DIR").map(PathBuf::from);
@@ -606,7 +602,7 @@ mod tests {
         let (send, counts) = std::sync::mpsc::channel();
         app.sub_app_mut(RenderApp).add_systems(
             Render,
-            (move |groups: Res<bevy_voxel_anim::VoxelBindGroups>| {
+            (move |groups: Res<bevy_rwr_anim::VoxelBindGroups>| {
                 send.send(groups.len()).unwrap();
             })
             .in_set(RenderSystems::Cleanup),
@@ -628,8 +624,8 @@ mod tests {
                     player.time = 0.;
                 }
             })
-            .after(bevy_voxel_anim::VoxelAnimSet::Spawn)
-            .before(bevy_voxel_anim::VoxelAnimSet::Animate),
+            .after(bevy_rwr_anim::VoxelAnimSet::Spawn)
+            .before(bevy_rwr_anim::VoxelAnimSet::Animate),
         );
         app.add_systems(PostUpdate, move |world: &mut World| {
             assert!(start.elapsed() < Duration::from_secs(40));
@@ -702,7 +698,7 @@ mod tests {
     // Change the live silhouette during the second photograph and restore it
     // before requesting the third. The frozen image must match both controls.
     fn change_live_appearance(world: &mut World, changed: bool) {
-        use bevy_voxel_anim::{SkinnedUniforms, components::SkinnedBillboard};
+        use bevy_rwr_anim::{SkinnedUniforms, components::SkinnedBillboard};
         let mut draws = world.query_filtered::<&mut SkinnedUniforms, With<SkinnedBillboard>>();
         let mut appearance = draws.single_mut(world).unwrap();
         *appearance = SkinnedUniforms::default();
@@ -717,15 +713,15 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
-        check_moving_capture(bevy_voxel_anim::VoxelRenderPreferences::default(), None);
+        check_moving_capture(bevy_rwr_anim::VoxelRenderPreferences::default(), None);
     }
 
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn f12_preserves_pose_and_custom_ink_on_transparency() {
         check_moving_capture(
-            bevy_voxel_anim::VoxelRenderPreferences::default(),
-            Some(bevy_voxel_anim::VoxelOutlineSettings {
+            bevy_rwr_anim::VoxelRenderPreferences::default(),
+            Some(bevy_rwr_anim::VoxelOutlineSettings {
                 colour: Vec3::Y,
                 thickness: 2.,
                 ..default()
@@ -737,13 +733,13 @@ mod tests {
     #[ignore = "requires Vulkan or DX12"]
     fn f12_preserves_moving_pose_during_voxel_compaction() {
         check_moving_capture(
-            bevy_voxel_anim::VoxelRenderPreferences::compacted(),
+            bevy_rwr_anim::VoxelRenderPreferences::compacted(),
             Some(test_ink()),
         );
     }
 
-    fn test_ink() -> bevy_voxel_anim::VoxelOutlineSettings {
-        bevy_voxel_anim::VoxelOutlineSettings {
+    fn test_ink() -> bevy_rwr_anim::VoxelOutlineSettings {
+        bevy_rwr_anim::VoxelOutlineSettings {
             colour: Vec3::Y,
             minimum_width: 2.,
             ..default()
@@ -754,8 +750,8 @@ mod tests {
     #[ignore = "requires Ultra support"]
     fn f12_preserves_moving_pose_during_compute_rasterisation() {
         check_moving_capture(
-            bevy_voxel_anim::VoxelRenderPreferences::new(
-                bevy_voxel_anim::VoxelPath::ComputeDirect,
+            bevy_rwr_anim::VoxelRenderPreferences::new(
+                bevy_rwr_anim::VoxelPath::ComputeDirect,
                 default(),
             ),
             Some(test_ink()),
@@ -763,13 +759,13 @@ mod tests {
     }
 
     fn check_moving_capture(
-        request: bevy_voxel_anim::VoxelRenderPreferences,
-        ink: Option<bevy_voxel_anim::VoxelOutlineSettings>,
+        request: bevy_rwr_anim::VoxelRenderPreferences,
+        ink: Option<bevy_rwr_anim::VoxelOutlineSettings>,
     ) {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
         app.insert_resource(request);
-        if request.path() == bevy_voxel_anim::VoxelPath::ComputeDirect {
+        if request.path() == bevy_rwr_anim::VoxelPath::ComputeDirect {
             app.insert_resource(crate::plugins::ULTRA_RASTER_BUDGET);
         }
         setup_capture(&mut app, dir.path(), REFERENCE_SIZE);
@@ -812,7 +808,7 @@ mod tests {
                 assert_eq!(world.query::<&Camera3d>().iter(world).count(), 1);
                 assert_eq!(
                     world
-                        .query::<&bevy_voxel_anim::BillboardDraw>()
+                        .query::<&bevy_rwr_anim::BillboardDraw>()
                         .iter(world)
                         .count(),
                     usize::from(shots != 3)

@@ -1,4 +1,4 @@
-# bevy_voxel_anim — Render architecture
+# bevy_rwr_anim — Render architecture
 
 [`VoxelAnimPlugin`](../src/lib.rs) installs RWR playback and reuses one [AnimatedPointCloudPlugin](../../bevy_animated_pointclouds/src/render/mod.rs) per app. The renderer owns GPU scheduling, [embedded shaders](../../bevy_animated_pointclouds/src/shader_assets.rs) and status. Register layouts before the app finishes building so the render world receives the complete registry. A windowless PNG export still uses this plugin and a render device. For CPU tools, the [standalone example](../examples/playback.rs) installs `VoxelPlaybackPlugin` with `MinimalPlugins` and `AssetPlugin`. It stops at the evaluated skeleton on the root. The render child, buffers and bounds below belong to the full plugin.
 
@@ -133,7 +133,7 @@ Install `VoxelAnimPlugin` as usual. Rasterisation is built in. The host sets one
 ```rust
 use bevy::camera::Hdr;
 use bevy::render::render_resource::TextureUsages;
-use bevy_voxel_anim::{VoxelRasterBudget, VoxelRasterCamera};
+use bevy_rwr_anim::{VoxelRasterBudget, VoxelRasterCamera};
 
 app.insert_resource(VoxelRasterBudget(allowance_bytes));
 // In a startup system, on a perspective camera with its own transform
@@ -223,7 +223,7 @@ On the GPU-indirect path, three independent checks decide whether to record work
 Set [preferences](../src/strategy.rs) before adding the plugin. For compute with direct draws, substitute `VoxelPath::ComputeDirect`.
 
 ```rust
-use bevy_voxel_anim::{VoxelAnimPlugin, VoxelFallback, VoxelPath, VoxelRenderPreferences};
+use bevy_rwr_anim::{VoxelAnimPlugin, VoxelFallback, VoxelPath, VoxelRenderPreferences};
 
 app.insert_resource(VoxelRenderPreferences::new(
     VoxelPath::ComputeIndirect,

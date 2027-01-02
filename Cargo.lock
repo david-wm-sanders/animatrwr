@@ -146,8 +146,8 @@ dependencies = [
  "bevy_enhanced_input",
  "bevy_fluent_typed",
  "bevy_msaa_oit",
+ "bevy_rwr_anim",
  "bevy_rwr_assets",
- "bevy_voxel_anim",
  "clap",
  "clap_lex",
  "gpu_benchmark",
@@ -1386,6 +1386,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_rwr_anim"
+version = "0.5.7"
+dependencies = [
+ "bevy",
+ "bevy_animated_pointclouds",
+ "bevy_msaa_oit",
+ "bevy_rwr_assets",
+ "blake3",
+ "bytemuck",
+ "gpu_benchmark",
+ "half",
+ "naga",
+ "thiserror 2.0.20",
+ "wesl",
+ "wgpu",
+]
+
+[[package]]
 name = "bevy_rwr_assets"
 version = "0.2.0"
 dependencies = [
@@ -1743,24 +1761,6 @@ dependencies = [
  "disqualified",
  "indexmap",
  "thread_local",
-]
-
-[[package]]
-name = "bevy_voxel_anim"
-version = "0.5.7"
-dependencies = [
- "bevy",
- "bevy_animated_pointclouds",
- "bevy_msaa_oit",
- "bevy_rwr_assets",
- "blake3",
- "bytemuck",
- "gpu_benchmark",
- "half",
- "naga",
- "thiserror 2.0.20",
- "wesl",
- "wgpu",
 ]
 
 [[package]]

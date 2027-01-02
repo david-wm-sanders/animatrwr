@@ -60,7 +60,7 @@ fn main() {
 
 The device needs fragment storage writes and atomics, multisampled depth reads and compute. The mesh path uses bindings 0–5, up to three storage buffers per stage and 8 × 8 workgroups. The live voxel provider adds two storage bindings for saved surfaces and actor descriptors. Check both buffer size and storage binding limits.
 
-Mixed output uses 32 bytes per pixel plus 8 bytes, about 63 MiB at 1080p and 253 MiB at 4K per view. With only voxel participants, the provider draws directly over the scene and skips that output and the mesh pool. See [camera fades](../bevy_voxel_anim/docs/render-architecture.md#multiple-fades) for the separate cost of saved surfaces.
+Mixed output uses 32 bytes per pixel plus 8 bytes, about 63 MiB at 1080p and 253 MiB at 4K per view. With only voxel participants, the provider draws directly over the scene and skips that output and the mesh pool. See [camera fades](../bevy_rwr_anim/docs/render-architecture.md#multiple-fades) for the separate cost of saved surfaces.
 
 A 16 × 16 tile reuses the fragment pool. Its 32 KiB minimum reserves one record per sample. The 256 KiB default leaves space for 7,168 additional records shared across the tile. More than eight layers use exact replay. A dense tile can still exhaust the pool.
 

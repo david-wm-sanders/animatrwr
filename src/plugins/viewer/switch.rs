@@ -9,11 +9,11 @@ use bevy::{
     prelude::*,
     tasks::{IoTaskPool, Task, block_on, poll_once},
 };
-use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     components::{AnimationPlayer, AnimationSet},
     spawn_voxel_character_with_playback,
 };
+use bevy_rwr_assets::VoxelAnimationAsset;
 use rwr_catalog::{
     PackageKey, SelectionError,
     integration::{

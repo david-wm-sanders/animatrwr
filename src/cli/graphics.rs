@@ -1,6 +1,6 @@
 //! Host policy shared by the CLI and the outline comparison executable.
 use animatrwr::plugins::viewer::settings::GraphicsProfile as Profile;
-use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
+use bevy_rwr_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
 use clap::{Args, ValueEnum, error::ErrorKind};
 
 #[derive(Clone, Copy, Debug, Default, Args)]

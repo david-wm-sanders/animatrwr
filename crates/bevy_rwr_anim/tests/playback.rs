@@ -1,9 +1,9 @@
 use bevy::{prelude::*, render::storage::ShaderBuffer};
-use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     BillboardBuffers, BillboardDraw, BillboardError, SkinnedUniforms, SnapshotError,
     VoxelGeometryCache, components::SkinnedBillboard, prelude::*,
 };
+use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
 
 fn core_app(mut app: App) -> App {
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -540,7 +540,7 @@ fn characters_share_a_pose_buffer_until_the_last_character_despawns() {
     world.get_mut::<AnimationPlayer>(first).unwrap().playing = false;
     assert!(world.get::<AnimationPlayer>(second).unwrap().playing);
     let handles = |world: &mut World| {
-        let mut query = world.query::<(&bevy_voxel_anim::BillboardDraw, &BillboardBuffers)>();
+        let mut query = world.query::<(&bevy_rwr_anim::BillboardDraw, &BillboardBuffers)>();
         query
             .iter(world)
             .map(|(draw, buffers)| (draw.point_count, buffers.points.clone(), buffers.poses.id()))
@@ -579,7 +579,7 @@ fn characters_share_a_pose_buffer_until_the_last_character_despawns() {
 
 #[test]
 fn local_appearance_overrides_follow_the_live_draw_and_snapshot_extent_is_frozen() {
-    use bevy_voxel_anim::BoneColorOverride;
+    use bevy_rwr_anim::BoneColorOverride;
     let mut app = core_app(App::new());
     let (model, animation) = assets(app.world_mut());
     let root = spawn_voxel_character(
@@ -592,7 +592,7 @@ fn local_appearance_overrides_follow_the_live_draw_and_snapshot_extent_is_frozen
     app.world_mut().flush();
     app.update();
     let world = app.world_mut();
-    let mut draws = bevy::ecs::system::SystemState::<bevy_voxel_anim::VoxelDraws>::new(world);
+    let mut draws = bevy::ecs::system::SystemState::<bevy_rwr_anim::VoxelDraws>::new(world);
     let mut capture = |world: &World| {
         draws
             .get(world)
@@ -653,7 +653,7 @@ fn snapshots_reject_missing_or_ambiguous_draws_and_invalid_slots() {
     );
     assert_ne!(original.points, neighbour.points);
 
-    let mut draws = bevy::ecs::system::SystemState::<bevy_voxel_anim::VoxelDraws>::new(world);
+    let mut draws = bevy::ecs::system::SystemState::<bevy_rwr_anim::VoxelDraws>::new(world);
     let mut snapshot = |world: &World| {
         draws
             .get(world)
@@ -723,7 +723,7 @@ fn model_events_evict_only_the_affected_geometry() {
     let first = spawn(&mut app, &model);
     let second = spawn(&mut app, &other);
     let mut draws =
-        bevy::ecs::system::SystemState::<bevy_voxel_anim::VoxelDraws>::new(app.world_mut());
+        bevy::ecs::system::SystemState::<bevy_rwr_anim::VoxelDraws>::new(app.world_mut());
     let snapshot = draws
         .get(app.world())
         .unwrap()
@@ -754,7 +754,7 @@ fn model_events_evict_only_the_affected_geometry() {
         assert_eq!(children.len(), 1);
         for child in children.iter() {
             let world = app.world();
-            let draw = world.get::<bevy_voxel_anim::BillboardDraw>(child).unwrap();
+            let draw = world.get::<bevy_rwr_anim::BillboardDraw>(child).unwrap();
             assert_eq!(draw.point_count, expected);
             let points = &world.get::<BillboardBuffers>(child).unwrap().points;
             assert_eq!(points.id(), snapshot.points());
@@ -793,7 +793,7 @@ fn model_events_evict_only_the_affected_geometry() {
 
 fn check_frozen_after_eviction(
     app: &mut App,
-    snapshot: bevy_voxel_anim::VoxelSnapshot,
+    snapshot: bevy_rwr_anim::VoxelSnapshot,
 ) -> Option<()> {
     let original = snapshot.point_count();
     let offset = snapshot.allocation().point_offset();
@@ -1106,7 +1106,7 @@ fn failed_load_stops_polling_even_when_the_other_asset_is_pending() {
 #[test]
 fn renderer_is_shared_and_playback_only_stays_independent() {
     use bevy_animated_pointclouds::{AnimatedPointCloudPlugin, Registry};
-    use bevy_voxel_anim::{VoxelAnimPlugin, VoxelPlaybackPlugin};
+    use bevy_rwr_anim::{VoxelAnimPlugin, VoxelPlaybackPlugin};
     for first in [false, true] {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));

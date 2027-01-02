@@ -108,7 +108,7 @@ The first elbow looked square and the hand nearly touched the face in profile. L
 
 ## Check roll
 
-A stick fixes its direction but leaves rotation around that direction open. The [rest frame calculation](../../../../crates/bevy_rwr_assets/src/skeleton.rs) selects a nearby reference stick and projects it perpendicular to the primary direction. The same index supplies the animated reference during [playback](../../../../crates/bevy_voxel_anim/src/animation.rs). For a degenerate projection the renderer falls back to transporting the rest axis.
+A stick fixes its direction but leaves rotation around that direction open. The [rest frame calculation](../../../../crates/bevy_rwr_assets/src/skeleton.rs) selects a nearby reference stick and projects it perpendicular to the primary direction. The same index supplies the animated reference during [playback](../../../../crates/bevy_rwr_anim/src/animation.rs). For a degenerate projection the renderer falls back to transporting the rest axis.
 
 The right forearm (13) uses the midspine-to-right-shoulder stick (6). Changing the shoulder can twist the forearm even if both its endpoints stay put. Inspect a skinned oblique view when the stick pose looks right but the limb appears twisted. Preserve the directed endpoints, especially on the legs where the two sides run in opposite directions.
 

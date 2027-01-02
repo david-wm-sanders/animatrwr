@@ -1,9 +1,9 @@
-//! Run with `cargo run -p bevy_voxel_anim --example playback`.
+//! Run with `cargo run -p bevy_rwr_anim --example playback`.
 //! To request workers, run
-//! `cargo run -p bevy_voxel_anim --features parallel-playback --example playback -- --parallel`.
+//! `cargo run -p bevy_rwr_anim --features parallel-playback --example playback -- --parallel`.
 //! Advance a bundled arm in 100 ms steps and print its tip position for one loop.
 use bevy::{prelude::*, time::TimeUpdateStrategy};
-use bevy_voxel_anim::prelude::*;
+use bevy_rwr_anim::prelude::*;
 use std::time::{Duration, Instant};
 
 #[expect(clippy::print_stdout, reason = "The example prints the arm trajectory")]

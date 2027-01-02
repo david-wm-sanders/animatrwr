@@ -2,11 +2,11 @@
 use super::DemoCharacter;
 use crate::plugins::playback::{PoseError, pose_time};
 use bevy::prelude::*;
-use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelAnimSet, VoxelSpawnSet,
     components::{AnimationPlayer, AnimationSet},
 };
+use bevy_rwr_assets::VoxelAnimationAsset;
 use rwr_catalog::{
     SelectionError, clip_key,
     integration::{CatalogAssets, CatalogLoading, DiscoveredRwrFiles, ModelError},

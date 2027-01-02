@@ -14,15 +14,15 @@ use bevy::{
     window::ExitCondition,
     winit::WinitPlugin,
 };
-use bevy_rwr_assets::{VoxelPoint, parse_animation_asset, parse_voxel_model};
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     BillboardBuffers, BoneColorOverride, SkinnedUniforms, VoxelBindGroups, VoxelCount, VoxelDraws,
     VoxelGeometryCache, prelude::*,
 };
+use bevy_rwr_assets::{VoxelPoint, parse_animation_asset, parse_voxel_model};
 use std::time::{Duration, Instant};
 
-const ARM: &str = include_str!("../crates/bevy_voxel_anim/examples/assets/arm.model");
-const ANIMATION: &str = include_str!("../crates/bevy_voxel_anim/examples/assets/arm.animations");
+const ARM: &str = include_str!("../crates/bevy_rwr_anim/examples/assets/arm.model");
+const ANIMATION: &str = include_str!("../crates/bevy_rwr_anim/examples/assets/arm.animations");
 
 // Only the final point is in the camera's field of view. Its second triangle
 // needs index 65,535 when the model has exactly 16,384 points.
@@ -113,7 +113,7 @@ fn setup(
                 tip.clone(),
                 animation.clone(),
                 Transform::from_xyz(x, y, 0.),
-                bevy_voxel_anim::components::AnimationPlayer {
+                bevy_rwr_anim::components::AnimationPlayer {
                     clip_name: "swing".into(),
                     time,
                     playing: false,
@@ -150,7 +150,7 @@ fn configure_instances(
     children: Query<&Children>,
     mut appearances: Query<&mut SkinnedUniforms>,
     mut players: Query<(
-        &mut bevy_voxel_anim::components::AnimationPlayer,
+        &mut bevy_rwr_anim::components::AnimationPlayer,
         &mut Transform,
     )>,
     mut configured: Local<Option<usize>>,
@@ -205,7 +205,7 @@ fn check_ranges(scene: Res<Scene>, children: Query<&Children>, draws: VoxelDraws
         return Ok(());
     }
     // A single snapshot must identify the shared range for both instances.
-    let range = |root| -> Result<bevy_voxel_anim::PointAllocation> {
+    let range = |root| -> Result<bevy_rwr_anim::PointAllocation> {
         Ok(draws.snapshot(children.get(root)?)?.allocation().clone())
     };
     let left = range(scene.left)?;

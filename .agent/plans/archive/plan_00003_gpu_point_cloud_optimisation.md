@@ -32,16 +32,16 @@ A voxel's distance from its stick cannot establish enclosure around cavities or 
 - [x] Test solid and hollow cubes, cavities, thin surfaces, isolated points, negative coordinates, adjacent bones and non-grid fallback.
 - [x] Measure filtering time and catalogue totals without changing rendering.
 
-**Evidence** — The initial hash set reproduced 39,605 removable points with six neighbours (17.28 ms) and 8,305 with 26 neighbours (17.24 ms). These are individual test-profile measurements for the full catalogue, excluding parsing. The final [filter](../../../crates/bevy_voxel_anim/src/point_cloud.rs) uses a temporary padded grid with one bit per bone per cell. Its ordered output matches the 26-neighbour hash set point-for-point, including colours and bindings. Clouds smaller than 27 points, unsupported positions and sparse volumes over 64 padded cells per point use full geometry.
+**Evidence** — The initial hash set reproduced 39,605 removable points with six neighbours (17.28 ms) and 8,305 with 26 neighbours (17.24 ms). These are individual test-profile measurements for the full catalogue, excluding parsing. The final [filter](../../../crates/bevy_rwr_anim/src/point_cloud.rs) uses a temporary padded grid with one bit per bone per cell. Its ordered output matches the 26-neighbour hash set point-for-point, including colours and bindings. Clouds smaller than 27 points, unsupported positions and sparse volumes over 64 padded cells per point use full geometry.
 
 Suggested commit — `Identify interior voxels using same-bone spatial occupancy`
 
 ## Phase 2 — Hollow cached GPU geometry
 
 - [x] Capture full-geometry reference images and matching release benchmarks before enabling filtering.
-- [x] Filter only on [cache](../../../crates/bevy_voxel_anim/src/cache.rs) misses in the viewer, including LAB BENCH and the embedded fallback. Keep full geometry for standalone plugin users.
-- [x] Build the [mesh and storage buffer](../../../crates/bevy_voxel_anim/src/mesh.rs) from the same ordered slice. Use its length for index width and payload bytes, and release temporary data after creation.
-- [x] Keep [bounds](../../../crates/bevy_voxel_anim/src/bounds.rs) based on all source points. Verify cache reuse and model invalidation, packed indices, both passes and material independence.
+- [x] Filter only on [cache](../../../crates/bevy_rwr_anim/src/cache.rs) misses in the viewer, including LAB BENCH and the embedded fallback. Keep full geometry for standalone plugin users.
+- [x] Build the [mesh and storage buffer](../../../crates/bevy_rwr_anim/src/mesh.rs) from the same ordered slice. Use its length for index width and payload bytes, and release temporary data after creation.
+- [x] Keep [bounds](../../../crates/bevy_rwr_anim/src/bounds.rs) based on all source points. Verify cache reuse and model invalidation, packed indices, both passes and material independence.
 
 | Full grid | Original | Six faces (initial trial) | 26 neighbours | 26 neighbours + shared meshes |
 | --- | ---: | ---: | ---: | ---: |
@@ -174,7 +174,7 @@ This diagnostic deliberately sacrifices visual quality. Thinning changes both ve
 
 ### Can a different neighbour order help?
 
-The [occupancy filter](../../../crates/bevy_voxel_anim/src/point_cloud.rs) runs on cache misses. A missing neighbour ends the enclosure test early. Changing the order can reduce first-use CPU work while producing exactly the same point cloud and per-frame GPU workload.
+The [occupancy filter](../../../crates/bevy_rwr_anim/src/point_cloud.rs) runs on cache misses. A missing neighbour ends the enclosure test early. Changing the order can reduce first-use CPU work while producing exactly the same point cloud and per-frame GPU workload.
 
 - Try opposite face pairs in Z, X, Y order if front and back faces are frequently exposed. Compare with testing each bone's narrowest axis first.
 - Treat a point on any outer plane of its bone's bounding box as exposed. Measure whether the extra bounds checks save enough lookups to justify their cost.
@@ -204,7 +204,7 @@ At unit spacing in a straight-on view, two neighbouring billboards overlap by th
 
 Removing 20% of points while increasing width to 1.8 increases summed quad area by about 15%. Measure the cost of overdraw in both passes. A zero gap in this example gives no guarantee at oblique angles.
 
-**Adaptive sizing** — Try width 1.5 for isolated details, silhouettes and thin features, 1.6 for dense surfaces and up to 1.8 beside pruned openings. Compute sizing during cache creation. One padding word in [VoxelGpuPoint](../../../crates/bevy_voxel_anim/src/mesh.rs) could store a size multiplier within the existing 32-byte record. Mirror the layout in the shader, apply the size consistently to both passes and expand animated bounds for the largest billboard.
+**Adaptive sizing** — Try width 1.5 for isolated details, silhouettes and thin features, 1.6 for dense surfaces and up to 1.8 beside pruned openings. Compute sizing during cache creation. One padding word in [VoxelGpuPoint](../../../crates/bevy_rwr_anim/src/mesh.rs) could store a size multiplier within the existing 32-byte record. Mirror the layout in the shader, apply the size consistently to both passes and expand animated bounds for the largest billboard.
 
 **Edge falloff** — Keep the centre opaque and soften the outer band of an enlarged billboard. Falloff reduces edge coverage, so test size and falloff independently before combining them. Compare these options during Phase 7.
 

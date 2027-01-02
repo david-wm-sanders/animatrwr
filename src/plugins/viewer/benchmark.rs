@@ -5,7 +5,7 @@ mod target;
 
 use super::{ViewerMode, ViewerSet, catalog::CatalogSelection};
 use bevy::{prelude::*, winit::WinitSettings};
-use bevy_voxel_anim::{VoxelCount, VoxelGeometryCache, components::AnimationPlayer};
+use bevy_rwr_anim::{VoxelCount, VoxelGeometryCache, components::AnimationPlayer};
 use gpu_benchmark::supervision::{self, Phase as TimingPhase};
 use rwr_catalog::integration::{ActivePackage, CatalogLoading};
 use std::{
@@ -96,7 +96,7 @@ impl Plugin for LabBenchPlugin {
         );
         let rotation = app
             .world()
-            .get_resource::<bevy_voxel_anim::RotationSettings>()
+            .get_resource::<bevy_rwr_anim::RotationSettings>()
             .copied()
             .unwrap_or_default();
         println!("LAB BENCH rotation={rotation}");

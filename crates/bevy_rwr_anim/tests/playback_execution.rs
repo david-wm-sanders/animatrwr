@@ -6,8 +6,8 @@ use bevy::{
     tasks::{ComputeTaskPool, TaskPoolBuilder},
     time::TimeUpdateStrategy,
 };
+use bevy_rwr_anim::prelude::*;
 use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
-use bevy_voxel_anim::prelude::*;
 use std::time::Duration;
 
 #[test]

@@ -1,20 +1,20 @@
 # animatrwr — Agent guide
 
-This Rust and Bevy workspace previews and renders Running With Rifles voxel characters. Start with the [workspace architecture](docs/architecture.md) or [voxel renderer](crates/bevy_voxel_anim/docs/render-architecture.md).
+This Rust and Bevy workspace previews and renders Running With Rifles voxel characters. Start with the [workspace architecture](docs/architecture.md) or [voxel renderer](crates/bevy_rwr_anim/docs/render-architecture.md).
 
 ## Suggested next tasks
 
 | Area | Where to resume |
 | --- | --- |
 | Conditional · Voxel visibility | [00034 · Stage 3H](.agent/plans/plan_00034_voxel_visibility_optimisation.md#3h--compare-tile-local-sample-planes) · Revisit sample storage only if profiling warrants it. |
-| Next · Reusable renderer | [00027 · Stage 5E](.agent/plans/plan_00027_point_cloud_render_strategies.md#5e--migrate-and-rename-the-rwr-integration) · Review the standalone API and adapter compatibility before renaming. |
+| Next · Reusable renderer | [00027 · Stage 5F](.agent/plans/plan_00027_point_cloud_render_strategies.md#5f--verify-isolation-and-parity) · Check OIT isolation and renderer parity after the adapter rename. |
 
 Follow the user's current request. Check the handover and review log against the working tree.
 
 ## Working agreements
 
 - Check Git status first and preserve unrelated edits. Treat installed game and Workshop files as read-only.
-- Before editing [voxel animation](crates/bevy_voxel_anim/AGENTS.md) or the [viewer](src/plugins/viewer/AGENTS.md), read the linked local guide. Read both for changes crossing that boundary.
+- Before editing [voxel animation](crates/bevy_rwr_anim/AGENTS.md) or the [viewer](src/plugins/viewer/AGENTS.md), read the linked local guide. Read both for changes crossing that boundary.
 - Keep parsing and standalone discovery independent of Bevy. Keep the animation plugin independent of discovery and viewer UI. Preserve deterministic exports and the embedded viewer fallback.
 - Prefer [typed errors with `thiserror`](docs/architecture.md#error-handling). Preserve causes and match variants for recovery. Keep `anyhow` confined to `hollowrwr`.
 - Follow the [viewer guide](docs/viewer-development.md) for Enhanced Input, Feathers and `bsn!`. Route keys and widgets through the same actions. Update all Fluent locales and typed callers together. Keep terminal and CSV output in English.

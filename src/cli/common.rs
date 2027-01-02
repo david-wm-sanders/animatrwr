@@ -1,5 +1,5 @@
 //! Discovery, character settings and value parsers shared by CLI commands.
-use bevy_voxel_anim::{RotationMethod, TransportRange, TransportRangeError};
+use bevy_rwr_anim::{RotationMethod, TransportRange, TransportRangeError};
 use clap::{
     Args,
     builder::{OsStringValueParser, TypedValueParser},
@@ -52,7 +52,7 @@ impl CharacterArgs {
         discovery: rwr_catalog::discovery::DiscoveryOptions,
     ) -> (
         rwr_catalog::integration::PackageRequest,
-        bevy_voxel_anim::RotationSettings,
+        bevy_rwr_anim::RotationSettings,
     ) {
         // None permits the embedded fallback. Even an explicit game/vanilla
         // must remain Some so a missing installation fails the request.
@@ -61,7 +61,7 @@ impl CharacterArgs {
             package: self.package,
             animations_from: self.animations_from,
         };
-        let rotation = bevy_voxel_anim::RotationSettings {
+        let rotation = bevy_rwr_anim::RotationSettings {
             method: self.rotation,
             range: self.transport_range,
         };

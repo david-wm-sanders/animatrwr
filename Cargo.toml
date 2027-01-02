@@ -6,7 +6,7 @@ members = [
     "crates/bevy_rwr_assets",
     "crates/bevy_msaa_oit",
     "crates/bevy_animated_pointclouds",
-    "crates/bevy_voxel_anim",
+    "crates/bevy_rwr_anim",
     "tools/gpu-benchmark",
     "tools/hollowrwr",
 ]
@@ -51,7 +51,7 @@ multi_threaded = ["bevy/multi_threaded"]
 # Portable Windows x64 MSVC releases bundle DXC. Development builds need no ATL.
 static-dxc = ["bevy/statically-linked-dxc"]
 # Offline ownership replay and instrumented camera sweeps only.
-visibility-probe = ["bevy_voxel_anim/visibility-probe"]
+visibility-probe = ["bevy_rwr_anim/visibility-probe"]
 
 [[example]]
 name = "voxel_visibility"
@@ -107,7 +107,7 @@ bevy = { workspace = true, features = [
 rwr_catalog = { path = "crates/rwr_catalog", features = ["bevy"] }
 bevy_msaa_oit = { path = "crates/bevy_msaa_oit" }
 bevy_rwr_assets = { path = "crates/bevy_rwr_assets" }
-bevy_voxel_anim = { path = "crates/bevy_voxel_anim" }
+bevy_rwr_anim = { path = "crates/bevy_rwr_anim" }
 png = "0.18"
 tempfile = "3"
 sys-locale = "0.3"

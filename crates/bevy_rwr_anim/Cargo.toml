@@ -1,5 +1,5 @@
 [package]
-name = "bevy_voxel_anim"
+name = "bevy_rwr_anim"
 version = "0.5.7"
 edition = "2024"
 publish = false

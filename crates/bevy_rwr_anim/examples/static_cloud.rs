@@ -14,7 +14,7 @@ use bevy::{
     },
     window::ExitCondition,
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     SkinnedUniforms, VoxelAnimPlugin, VoxelRasterBudget, VoxelRasterCamera, VoxelRenderStatus,
     VoxelSelectionGlow, VoxelSkinningWork,
     static_cloud::{Geometry, PositionColour, StaticCloudPlugin},
@@ -160,7 +160,7 @@ fn setup(
     if route == "ultra" {
         view.insert(VoxelRasterCamera);
     } else if route == "high" {
-        view.insert(bevy_voxel_anim::VoxelStandardCamera);
+        view.insert(bevy_rwr_anim::VoxelStandardCamera);
     }
     let camera = view.id();
     let (points, width) = match shape {
@@ -261,7 +261,7 @@ fn route_ready(
     let ready = match route {
         "ultra" => status
             .raster(camera)
-            .is_some_and(bevy_voxel_anim::VoxelRasterReport::matches_request),
+            .is_some_and(bevy_rwr_anim::VoxelRasterReport::matches_request),
         "high" => view.matches_request() && view.compacted == 1 && status.standard(camera),
         _ => view.matches_request(),
     };
@@ -292,7 +292,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..default()
         }));
     if route != "reference" {
-        use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences as Preferences};
+        use bevy_rwr_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences as Preferences};
         let path = match route.as_str() {
             "high" => Preferences::compacted_with_fallback(VoxelFallback::RequireRequested),
             "medium" => Preferences::new(VoxelPath::ComputeDirect, VoxelFallback::RequireRequested),
@@ -350,7 +350,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .observe(receive);
         }
         if let Some(pixels) = app.world_mut().remove_resource::<Pixels>() {
-            if ultra && !bevy_voxel_anim::static_cloud::verified(&app, true) {
+            if ultra && !bevy_rwr_anim::static_cloud::verified(&app, true) {
                 return Err("unexpected resources in static projection".into());
             }
             if shape == "probes" && style == "body" {
@@ -365,7 +365,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for _ in 0..5 {
         app.update();
     }
-    if ultra && !bevy_voxel_anim::static_cloud::verified(&app, false) {
+    if ultra && !bevy_rwr_anim::static_cloud::verified(&app, false) {
         return Err("static resources survived teardown".into());
     }
     if guarded {

@@ -5,11 +5,11 @@ use crate::plugins::viewer::{
     input::{Availability, Control, Unavailable},
 };
 use bevy::prelude::*;
-use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     RotationMethod, RotationSettings, VoxelRenderSettings,
     components::{AnimationPlayer, AnimationSet},
 };
+use bevy_rwr_assets::VoxelAnimationAsset;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Playback {
@@ -31,7 +31,7 @@ enum Display {
 pub(super) struct Presentation<'w, 's> {
     viewer: Res<'w, AnimationViewer>,
     mode: Res<'w, ViewerMode>,
-    loop_mode: Res<'w, bevy_voxel_anim::LoopMode>,
+    loop_mode: Res<'w, bevy_rwr_anim::LoopMode>,
     window: Option<Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>>,
     pointer: Query<'w, 's, &'static crate::plugins::viewer::camera::PointerLock>,
     availability: Availability<'w, 's>,

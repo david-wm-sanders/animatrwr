@@ -23,11 +23,11 @@ use super::{
     settings::{CameraTuning, ViewerPreferences},
     stress_test,
 };
-use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelAnimSet, VoxelPath, VoxelRasterCamera, VoxelRasterIssue, VoxelRasterReport,
     VoxelRenderPreferences, components::VoxelModelRef,
 };
+use bevy_rwr_assets::VoxelModelAsset;
 use rwr_catalog::integration::LoadedCatalog;
 
 pub(super) struct ViewerCameraPlugin;
@@ -58,7 +58,7 @@ impl Plugin for ViewerCameraPlugin {
             .add_systems(PostStartup, configure_camera_colour)
             .add_systems(
                 Update,
-                report_profile.run_if(resource_exists::<bevy_voxel_anim::VoxelRenderStatus>),
+                report_profile.run_if(resource_exists::<bevy_rwr_anim::VoxelRenderStatus>),
             )
             .add_systems(
                 PreUpdate,
@@ -283,7 +283,7 @@ pub(super) fn configure_camera_colour(
     preferences: Res<VoxelRenderPreferences>,
     benchmark: Option<Res<super::BenchmarkPreset>>,
     (raster, disable_oit): (
-        Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
+        Option<Res<bevy_rwr_anim::VoxelRasterBudget>>,
         Option<Res<super::DisableOitFades>>,
     ),
     mut exit: MessageWriter<AppExit>,
@@ -313,12 +313,12 @@ pub(super) fn configure_camera_colour(
     if benchmark.is_none() && raster.is_none() && !preferences.gpu_visibility() {
         commands
             .entity(*camera)
-            .insert(bevy_voxel_anim::components::PrewarmVoxelCameraFade);
+            .insert(bevy_rwr_anim::components::PrewarmVoxelCameraFade);
     }
     if preferences.compacts_voxels() {
         commands
             .entity(*camera)
-            .insert((standard_camera(), bevy_voxel_anim::VoxelStandardCamera));
+            .insert((standard_camera(), bevy_rwr_anim::VoxelStandardCamera));
     }
     if raster.is_some() {
         commands
@@ -381,10 +381,10 @@ pub(super) fn raster_issue(
 /// Report the completed frame, not the existence of a camera marker. A private
 /// fade may be the only submission, so its direct draw is not a failed remap.
 fn report_profile(
-    status: Res<bevy_voxel_anim::VoxelRenderStatus>,
+    status: Res<bevy_rwr_anim::VoxelRenderStatus>,
     camera: Single<(Entity, Has<VoxelRasterCamera>), With<ViewerCamera>>,
     prefs: Res<VoxelRenderPreferences>,
-    budget: Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
+    budget: Option<Res<bevy_rwr_anim::VoxelRasterBudget>>,
     mut last: Local<Option<(&'static str, &'static str, &'static str, &'static str)>>,
     mut last_ultra: Local<Option<(Option<VoxelPath>, Option<VoxelRasterIssue>)>>,
 ) {

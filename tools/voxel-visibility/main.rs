@@ -14,7 +14,7 @@ use bevy::{
     window::ExitCondition,
     winit::WinitPlugin,
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelFallback, VoxelPath, VoxelRenderPreferences, diagnostics::VisibilityProbe, prelude::*,
 };
 use clap::{Parser, ValueEnum};

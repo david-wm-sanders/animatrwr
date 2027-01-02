@@ -7,7 +7,7 @@ use animatrwr::plugins::viewer::{
     settings::{SettingsSource, ViewerPreferences, ViewerSettings},
 };
 use bevy::prelude::App;
-use bevy_voxel_anim::{RotationMethod, RotationSettings};
+use bevy_rwr_anim::{RotationMethod, RotationSettings};
 use clap::error::ErrorKind;
 use std::{ffi::OsString, path::PathBuf};
 
@@ -56,7 +56,7 @@ fn legacy_compaction_switch_only_applies_to_medium_indirect_benchmarks() {
 
 #[test]
 fn graphics_selection_is_shared_and_validated() {
-    use bevy_voxel_anim::{VoxelFallback, VoxelPath};
+    use bevy_rwr_anim::{VoxelFallback, VoxelPath};
     assert_eq!(viewer("").preferences.path(), VoxelPath::VertexDirect);
     assert_eq!(
         viewer("--graphics medium").preferences.path(),
@@ -113,7 +113,7 @@ fn graphics_selection_is_shared_and_validated() {
 
 #[test]
 fn high_selects_compaction_with_the_hosts_fallback_policy() {
-    use bevy_voxel_anim::{VoxelFallback, VoxelPath};
+    use bevy_rwr_anim::{VoxelFallback, VoxelPath};
     for (args, fallback) in [
         ("", VoxelFallback::Allow),
         ("view", VoxelFallback::Allow),
@@ -139,7 +139,7 @@ fn high_selects_compaction_with_the_hosts_fallback_policy() {
 
 #[test]
 fn automatic_photographs_prefer_high_and_allow_classic() {
-    use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
+    use bevy_rwr_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
 
     let reference = super::graphics::GraphicsArgs::default()
         .resolve_reference()
@@ -183,7 +183,7 @@ fn automatic_photographs_prefer_high_and_allow_classic() {
 
 #[test]
 fn standard_exports_require_automatic_submission_and_ignore_viewer_settings() {
-    use bevy_voxel_anim::VoxelFallback;
+    use bevy_rwr_anim::VoxelFallback;
 
     let directory = tempfile::tempdir().unwrap();
     for (command, name) in [
@@ -373,7 +373,7 @@ fn fresh_viewer_fades_on_auto_without_creating_a_profile() {
         assert_eq!(window.present_mode, PresentMode::Fifo);
         assert_eq!(
             request.preferences.path(),
-            bevy_voxel_anim::VoxelPath::VertexDirect
+            bevy_rwr_anim::VoxelPath::VertexDirect
         );
         assert!(request.startup.is_none());
     }
@@ -644,7 +644,7 @@ fn apply_saves_only_deliberate_edits_during_a_cli_override() {
     app.world_mut()
         .resource_mut::<ViewerSettings>()
         .apply(SettingsEdits {
-            fade_range: Edit::Set(bevy_voxel_anim::VoxelCameraFadeRange::new(12., 28.).unwrap()),
+            fade_range: Edit::Set(bevy_rwr_anim::VoxelCameraFadeRange::new(12., 28.).unwrap()),
             ..SettingsEdits::default()
         })
         .unwrap();
@@ -659,7 +659,7 @@ fn apply_saves_only_deliberate_edits_during_a_cli_override() {
 #[test]
 fn viewer_only_overrides_model_fades_for_an_explicit_range() {
     use bevy::prelude::{IsDefaultUiCamera, PostStartup};
-    use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange};
+    use bevy_rwr_anim::{VoxelCameraFade, VoxelCameraFadeRange};
 
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("animatrwr");
@@ -685,7 +685,7 @@ fn viewer_only_overrides_model_fades_for_an_explicit_range() {
 #[test]
 fn viewer_receives_preferred_language_and_per_camera_range() {
     use bevy::prelude::{IsDefaultUiCamera, PostStartup};
-    use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange};
+    use bevy_rwr_anim::{VoxelCameraFade, VoxelCameraFadeRange};
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("animatrwr");
     std::fs::create_dir(&dir).unwrap();
@@ -1518,13 +1518,13 @@ fn ultra_is_a_camera_request_independent_of_billboard_submission() {
         assert_eq!(request.requested, ("ultra", "auto"));
         assert_eq!(
             request.preferences.path(),
-            bevy_voxel_anim::VoxelPath::ComputeDirect
+            bevy_rwr_anim::VoxelPath::ComputeDirect
         );
         assert!(!request.preferences.compacts_voxels());
         if args.starts_with("benchmark") {
             assert_eq!(
                 request.preferences.fallback(),
-                bevy_voxel_anim::VoxelFallback::RequireRequested
+                bevy_rwr_anim::VoxelFallback::RequireRequested
             );
         }
     }

@@ -149,7 +149,7 @@ Verify both reader and writer resolve `bevy::platform::dirs::preferences_dir()` 
 | --- | --- | --- |
 | VSync | On, `Fifo` | Live. [Sync](../../../src/plugins/viewer/controls.rs) toggles the primary window to `AutoNoVsync` and back. |
 | Language | System preference, then en-GB | Live. [LanguageSwitch](../../../src/plugins/viewer/i18n.rs) currently expects the language dialog to stay open. Generalise that check for settings preview. Keep en-XA restricted to debug and tests. |
-| Near-camera fade | Off, hidden at 15 and opaque at 30 world units | Startup today. [The camera marker](../../../src/main.rs) carries no distances. To preview live, supply one validated range to both ordinary and Ultra paths through [the shared capsule calculation](../../../crates/bevy_voxel_anim/src/proximity.rs). Preserve the marker's current defaults for other callers. |
+| Near-camera fade | Off, hidden at 15 and opaque at 30 world units | Startup today. [The camera marker](../../../src/main.rs) carries no distances. To preview live, supply one validated range to both ordinary and Ultra paths through [the shared capsule calculation](../../../crates/bevy_rwr_anim/src/proximity.rs). Preserve the marker's current defaults for other callers. |
 | Window | Primary monitor, borderless fullscreen. Explicit size opens a resizable window. | Live fullscreen toggle and resize already exist. Defer persistence. |
 | Graphics and submission | Auto resolves to Low and direct. Medium defaults to direct, High to indirect. Ultra requires the compute rasterisation feature and automatic submission. | Treat as restart-only. Keep profile selection outside the pilot. Fade requires compatible Medium, High or Ultra. |
 | Camera controls | Orbit 540, zoom 120, grid walk 80, Shift ×3. Initial orbit distance 101.735 around `(0, 28, 0)`. | Speeds are constants today. Defer making them live resources. |
@@ -214,7 +214,7 @@ foreach ($mode in 'native', 'custom') {
 
 The [interactive entry point](../../../src/main.rs) resolves settings once. Bare flags enable VSync or fading. Use `--vsync=false` or `--near-camera-fade=false` to disable either for one session. Explicit incompatible fade requests still fail during parsing. A saved fade on Low or GPU-counted submission stays inactive with a diagnostic. [Hand-editing instructions](../../../README.md#getting-started) include a sample.
 
-The optional [camera range component](../../../crates/bevy_voxel_anim/src/proximity.rs) leaves marker-only cameras on the original curve. The [shared extraction](../../../crates/bevy_animated_pointclouds/src/render/surface.rs) supplies ordinary rendering and Ultra. The viewer caps the outer radius at half the 65-unit grid spacing (32.5). This limits overlap while Ultra supports a single partial fade. The renderer itself has no grid-specific limit.
+The optional [camera range component](../../../crates/bevy_rwr_anim/src/proximity.rs) leaves marker-only cameras on the original curve. The [shared extraction](../../../crates/bevy_animated_pointclouds/src/render/surface.rs) supplies ordinary rendering and Ultra. The viewer caps the outer radius at half the 65-unit grid spacing (32.5). This limits overlap while Ultra supports a single partial fade. The renderer itself has no grid-specific limit.
 
 **Verification on Windows.** `cargo test --workspace --locked -j 1` passed after the parallel build ran out of memory. Disposable fixtures covered file handling, defaults, invalid values, CLI precedence, benchmark isolation and startup with a real Bevy schedule. The renderer test extracted three cameras from one world and checked default, custom and disabled fading. The CLI smoke checks covered `view --help` and `--version`. No interactive launch or user file changes.
 
@@ -426,7 +426,7 @@ show_skeleton = false
 
 #### 1 · Record deliberate actions
 
-- [x] Restore both booleans at interactive startup through [`VoxelRenderSettings.bone_colors`](../../../crates/bevy_voxel_anim/src/appearance.rs) and [`AnimationViewer.show_sticks`](../../../src/plugins/viewer/mod.rs). Queue deliberate [C](../../../src/plugins/viewer/input.rs) and [G](../../../src/plugins/viewer/controls.rs) actions from keys or buttons, shared across both views, models and packages.
+- [x] Restore both booleans at interactive startup through [`VoxelRenderSettings.bone_colors`](../../../crates/bevy_rwr_anim/src/appearance.rs) and [`AnimationViewer.show_sticks`](../../../src/plugins/viewer/mod.rs). Queue deliberate [C](../../../src/plugins/viewer/input.rs) and [G](../../../src/plugins/viewer/controls.rs) actions from keys or buttons, shared across both views, models and packages.
 - [x] Ignore resource initialisation, temporary overrides and capture setup. Leave bind pose, HUD visibility, F11, VSync shortcuts, rotation, looping, selections and camera position session-only. Review further candidates individually. Playback defaults in 4.5D still require Apply.
 - [x] Make the [globe](../../../src/plugins/viewer/ui/tools/menu.rs) authoritative. Offer System and supported native language names. Keep System accessible even when only English ships. Remove the Settings language control and hide the empty Interface tab until 4.5C. Update keyboard focus, help, both locales and tests together.
 - [x] Keep `interface.language` compatible with existing files. Queue the semantic choice only after [Fluent publication](../../../src/plugins/viewer/i18n.rs) succeeds, including System resolving to the already active locale. Preserve the previous choice on failure or dismissal. Never save a detected language, automatic fallback or `--language` itself. Keep the test locale out of release choices.
@@ -541,7 +541,7 @@ maximum_width = 4.0
 #### 2 · Preview appearance in both views
 
 - [x] Add an Appearance tab with live background colour, outline visibility, colour and thickness. Show Standard minimum and maximum widths in pixels only when applicable. Keep inactive preferences through fallback. Preserve per-character overrides, transient effects and the original appearance on Cancel.
-- [x] Map thickness to [Classic’s world-space offset](../../../crates/bevy_voxel_anim/src/appearance.rs) and the [shared Standard projection](../../../crates/bevy_animated_pointclouds/src/render/standard.rs) for High and Ultra. At 100%, take 25% of projected billboard width at the actor origin and clamp to 1–4 px. Internal creases use half the exterior width. Keep depth bias and point size independent.
+- [x] Map thickness to [Classic’s world-space offset](../../../crates/bevy_rwr_anim/src/appearance.rs) and the [shared Standard projection](../../../crates/bevy_animated_pointclouds/src/render/standard.rs) for High and Ultra. At 100%, take 25% of projected billboard width at the actor origin and clamp to 1–4 px. Internal creases use half the exterior width. Keep depth bias and point size independent.
 - [x] Offer 0.25 px steps for 4× MSAA. The renderer clamps the projected width after scaling and quantises exterior coverage to four samples. Snap keyboard and pointer edits, preserving imported values until edited.
 - [x] Respect [Plan 27’s profile policy](../plan_00027_point_cloud_render_strategies.md#stage-25--separate-high-and-ultra). Keep the reusable plugin independent of TOML and UI. Hiding ink collapses Classic outline quads and zeroes Standard ink without requesting a pipeline change.
 - [x] Verify transparent F12 backgrounds and agree which appearance edits carry into F12. Keep CLI exports and timed benchmarks independent of the file.
@@ -553,7 +553,7 @@ maximum_width = 4.0
 
 #### 4.5E results · Based on `84923e5`
 
-The [Appearance editor](../../../src/plugins/viewer/ui/tools/menu/settings/widgets.rs) shows the live swatch, hex and RGB channels for each colour. The [shared outline resource](../../../crates/bevy_voxel_anim/src/appearance.rs) styles copies during bounds calculation, extraction and capture. The original uniforms remain available for cancellation, transient changes and reuse. Non-black character tints and local alpha take precedence. The default Standard floor stays at 1 px with 25% scaling.
+The [Appearance editor](../../../src/plugins/viewer/ui/tools/menu/settings/widgets.rs) shows the live swatch, hex and RGB channels for each colour. The [shared outline resource](../../../crates/bevy_rwr_anim/src/appearance.rs) styles copies during bounds calculation, extraction and capture. The original uniforms remain available for cancellation, transient changes and reuse. Non-black character tints and local alpha take precedence. The default Standard floor stays at 1 px with 25% scaling.
 
 Temporary profiles covered inherited settings, nested comments and mixed line endings, invalid values on inactive profiles, editing existing inline values and refusing unsafe structural changes. The modal tests cover both views, restoring the original clear colour and ink, saving alongside queued inspection choices, switching back to defaults and restarting.
 

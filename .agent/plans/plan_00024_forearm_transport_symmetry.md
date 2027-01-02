@@ -36,7 +36,7 @@ The following estimates use the first authored key of each named clip. **Swing**
 
 The toe shape extends towards +Y in the bind pose. For the estimate, project +Y perpendicular to the bind stick, normalise it, apply the shortest-arc rotation and take `atan2(x, z)` in degrees. This estimates a geometric direction. It does not establish the intended orientation or the exact axial correction required.
 
-The elbow and hand positions stay fixed across all seven `dog sit` keys. In isolated playback the forearms therefore remain below the [150° transport threshold](../../crates/bevy_voxel_anim/src/rotation/transport.rs). Changing how the 150°–175° transition fades out cannot fix this particular pose. The exact clip shown in the screenshots and the original game's paw orientation remain unconfirmed.
+The elbow and hand positions stay fixed across all seven `dog sit` keys. In isolated playback the forearms therefore remain below the [150° transport threshold](../../crates/bevy_rwr_anim/src/rotation/transport.rs). Changing how the 150°–175° transition fades out cannot fix this particular pose. The exact clip shown in the screenshots and the original game's paw orientation remain unconfirmed.
 
 ### Temporal continuity — Earlier forearm scan
 
@@ -52,7 +52,7 @@ The elbow and hand positions stay fixed across all seven `dog sit` keys. In isol
 
 ### Where rotation happens
 
-The [CPU pose sampler](../../crates/bevy_voxel_anim/src/animation.rs) calculates a rotation for each directed stick and applies the inverse bind pose. The [pose table](../../crates/bevy_voxel_anim/src/poses.rs) supplies those matrices to both GPU paths. Ordinary `cargo dev` uses vertex skinning. Compute skinning is opt-in and can fall back to vertex skinning.
+The [CPU pose sampler](../../crates/bevy_rwr_anim/src/animation.rs) calculates a rotation for each directed stick and applies the inverse bind pose. The [pose table](../../crates/bevy_rwr_anim/src/poses.rs) supplies those matrices to both GPU paths. Ordinary `cargo dev` uses vertex skinning. Compute skinning is opt-in and can fall back to vertex skinning.
 
 ```mermaid
 flowchart TD
@@ -72,7 +72,7 @@ flowchart TD
 - [ ] Record the reported package, model, clip name or ID, approximate time, camera, playback direction, loop or cross-fade state, launch command and rotation settings. Distinguish anatomical left from screen left. From the front, the character's left normally appears on screen right. If details are unavailable, start with the known cases below and keep the user report open.
 - [ ] Verify the selected rig's directed stick endpoints and voxel bindings. For the [vanilla humanoid](../skills/hand-author-rwr-animations/references/vanilla-humanoid.md), inspect left upper arm 10 and forearm 11 alongside right upper arm 12 and forearm 13. Confirm which segment actually twists.
 - [ ] Follow the [Photographrwr skill](../skills/photographrwr/SKILL.md). Capture clean frames, bone overlays and joint markers at identical playback times with fixed framing. Follow a distinctive off-axis sleeve voxel or use an asymmetric test point. The stick endpoints alone cannot reveal roll.
-- [ ] Compare the default build with `--features bevy_voxel_anim/experimental-compute-skinning` at the same revision and settings. Use `RUST_LOG=info,bevy_voxel_anim::render::skinning=trace` to confirm which path drew the affected frames after warm-up. Record any fallback. Check adjacent frames during motion as well as paused samples.
+- [ ] Compare the default build with `--features bevy_rwr_anim/experimental-compute-skinning` at the same revision and settings. Use `RUST_LOG=info,bevy_rwr_anim::render::skinning=trace` to confirm which path drew the affected frames after warm-up. Record any fallback. Check adjacent frames during motion as well as paused samples.
 - [ ] If the paths disagree, compare the pose slot, bone index, uploaded matrix and transformed centre against the CPU result. Check [compute dispatch and reuse](../../crates/bevy_animated_pointclouds/src/render/skinning/dispatch.rs), [centre writes](../../crates/bevy_animated_pointclouds/src/skin_centres.wesl) and [vertex lookup](../../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl). Resolve a renderer mismatch before changing rotation maths.
 
 | Case | What to inspect |
@@ -99,7 +99,7 @@ Reuse [previous capture settings](archive/plan_00017_forearm_rotation_continuity
 **Question** — Given exactly mirrored inputs, does the sampler give exactly mirrored motion within numerical tolerance?
 
 - [ ] Build a paired test from one arm's bind endpoints and complete key history. Reflect positions about the rig's sagittal plane, preserving elbow → hand order. Reflect direction vectors without translation. For a full rig swap the corresponding joint and bone indices. Leave installed files unchanged.
-- [ ] Run each original and synthetic mirror through the actual [rotation methods](../../crates/bevy_voxel_anim/src/rotation.rs) at identical times. Start with simple bends, a stationary direction, a sweep through 150° and 175° in both directions and the recorded failures. Include paths that enter the blend and turn back before full transport.
+- [ ] Run each original and synthetic mirror through the actual [rotation methods](../../crates/bevy_rwr_anim/src/rotation.rs) at identical times. Start with simple bends, a stationary direction, a sweep through 150° and 175° in both directions and the recorded failures. Include paths that enter the blend and turn back before full transport.
 - [ ] Compare the transformed pivot, direction and two independent off-axis points. For a reflection matrix `M = diag(-1, 1, 1)`, expect the mirrored rotation to equal `M R M`. Compare orientations geometrically, allowing equivalent quaternion signs. With mirrored directed axes, signed roll should reverse and absolute roll should agree away from ambiguous half-turns.
 - [ ] Measure floating-point error on well-conditioned controls and record tolerances before grading the difficult cases. Isolate exact reversal, nearly opposite directions, collapsed sticks, loop seams and cross-fades. At exact reversal the endpoints alone do not select a unique rotation axis.
 - [ ] Repeat with a fresh sampler, a warmed cache, reverse traversal and random seeks. If only one order fails, inspect guide matching and reuse. If mirrored inputs agree, compare actual left and right trajectories and count flags per entry into the correction range.
@@ -109,7 +109,7 @@ Reuse [previous capture settings](archive/plan_00017_forearm_rotation_continuity
 
 ## Stage 3 — Trace the twist through the transition
 
-The [local transport guide](../../crates/bevy_voxel_anim/src/rotation/transport.rs) starts at the first reachable key. The correction is applied locally by angle, but its target can depend on much earlier motion. The current blend applies an unwrapped twist multiplied by a smooth weight. A change of one full turn in the twist can change the result at partial weight.
+The [local transport guide](../../crates/bevy_rwr_anim/src/rotation/transport.rs) starts at the first reachable key. The correction is applied locally by angle, but its target can depend on much earlier motion. The current blend applies an unwrapped twist multiplied by a smooth weight. A change of one full turn in the twist can change the result at partial weight.
 
 - [ ] Trace the current sampler around each suspect interval at 60 Hz, then subdivide around the largest changes. Record playback and clip time, key interval, stick length, bind angle, shortest-arc orientation, transported target, loop correction, raw signed twist, unwrapped phase, selected whole turns, weight and applied correction.
 - [ ] Measure swing and signed roll separately by carrying the preceding transverse axis through the shortest swing before comparing orientations. Also record off-axis voxel displacement. Treat a quaternion sign change alone as equivalent orientation.
@@ -148,7 +148,7 @@ Avoid per-frame smoothing that changes with playback history. Consider side-spec
 
 ### Future experiment — Hybrid NLERP/SLERP
 
-Can we approximate [corrected SLERP](../../crates/bevy_voxel_anim/src/rotation.rs) more cheaply for small rotations? In [Plan 00017's clip 50 comparison](archive/plan_00017_forearm_rotation_continuity.md#stage-2--interpolate-rotations-between-keys), aligned NLERP and SLERP both held stick-axis error below 0.001° at 60 Hz. Peak forearm roll per step was 25.02° and 22.70° respectively. That trial left performance open. Keep local transport at 150°–175° as the default.
+Can we approximate [corrected SLERP](../../crates/bevy_rwr_anim/src/rotation.rs) more cheaply for small rotations? In [Plan 00017's clip 50 comparison](archive/plan_00017_forearm_rotation_continuity.md#stage-2--interpolate-rotations-between-keys), aligned NLERP and SLERP both held stick-axis error below 0.001° at 60 Hz. Peak forearm roll per step was 25.02° and 22.70° respectively. That trial left performance open. Keep local transport at 150°–175° as the default.
 
 - [ ] Check the pinned quaternion implementation for an existing small-angle shortcut. Measure the distribution of **rotation differences between neighbouring keys**. The transport range measures swing from bind and serves a different purpose.
 - [ ] Choose once per stick and key interval. For unit quaternions, negate the second when the dot product is negative. Use normalised linear interpolation when the absolute dot is at least `cos(θ / 2)` for a trial rotation threshold θ, and SLERP otherwise. Precompute the cutoff. Apply the same final alignment to the sampled stick direction in both branches.

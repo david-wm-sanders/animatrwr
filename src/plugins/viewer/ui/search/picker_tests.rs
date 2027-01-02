@@ -10,7 +10,7 @@ use rwr_catalog::{
 use std::fs;
 
 use crate::plugins::viewer::catalog::ViewerSelection;
-use bevy_voxel_anim::{VoxelGeometryCache, VoxelRenderSettings};
+use bevy_rwr_anim::{VoxelGeometryCache, VoxelRenderSettings};
 
 fn picker() -> (App, tempfile::TempDir) {
     picker_with(|_| {})
@@ -373,7 +373,7 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
 #[test]
 fn switched_grid_uses_only_the_new_roster_and_preserves_paused_playback() {
     use crate::plugins::viewer::{AnimationViewer, ViewerStartup};
-    use bevy_voxel_anim::{LoopMode, components::VoxelModelRef};
+    use bevy_rwr_anim::{LoopMode, components::VoxelModelRef};
     let (mut app, temp) = picker_with(|app| {
         app.insert_resource(ViewerStartup {
             animation: Some("0".into()),

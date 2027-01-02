@@ -12,11 +12,11 @@ use bevy::feathers::display::label;
 use bevy::prelude::*;
 use bevy::text::ComputedTextBlock;
 use bevy::ui::UiSystems;
-use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelAnimSet, VoxelCount, VoxelSpawnError,
     components::{AnimationPlayer, AnimationSet, VoxelModelRef, VoxelSpawnFailed},
 };
+use bevy_rwr_assets::VoxelAnimationAsset;
 use rwr_catalog::integration::LoadedCatalog;
 use std::fmt::Write;
 
@@ -367,8 +367,8 @@ fn update_line(text: &mut Mut<Text>, node: &mut Mut<Node>, value: String) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct VisibilityStats<'w, 's> {
-    diagnostics: Option<Res<'w, bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
-    status: Option<Res<'w, bevy_voxel_anim::VoxelRenderStatus>>,
+    diagnostics: Option<Res<'w, bevy_rwr_anim::diagnostics::VisibilityDiagnostics>>,
+    status: Option<Res<'w, bevy_rwr_anim::VoxelRenderStatus>>,
     camera: Query<'w, 's, Entity, With<ViewerCamera>>,
 }
 
@@ -425,10 +425,10 @@ fn update_frame_stats(
 fn append_visibility(
     text: &mut String,
     hud: &Hud,
-    live: &bevy_voxel_anim::diagnostics::VisibilityDiagnostics,
+    live: &bevy_rwr_anim::diagnostics::VisibilityDiagnostics,
     opaque_during_fade: Option<u32>,
 ) {
-    use bevy_voxel_anim::diagnostics::{VisibilityMode, VisibilityReading};
+    use bevy_rwr_anim::diagnostics::{VisibilityMode, VisibilityReading};
     if live.mode == VisibilityMode::Off {
         return;
     }
@@ -750,7 +750,7 @@ mod tests {
 
     #[test]
     fn live_counts_do_not_replace_the_scene_total() {
-        use bevy_voxel_anim::diagnostics::{
+        use bevy_rwr_anim::diagnostics::{
             VisibilityDiagnostics, VisibilityMode, VisibilityReading,
         };
         let app = crate::plugins::viewer::tests::embedded_viewer(App::new());

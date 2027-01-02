@@ -1,6 +1,6 @@
 //! Interactive RWR viewer, LAB BENCH and [Photographrwr](plugins::photographrwr).
 //!
-//! [`bevy_voxel_anim::VoxelAnimPlugin`] provides the asset loaders, playback and two-pass billboard
+//! [`bevy_rwr_anim::VoxelAnimPlugin`] provides the asset loaders, playback and two-pass billboard
 //! renderer. [`ViewerPlugin`] adds the interactive demo and its camera, controls,
 //! search picker and stress test.
 //!
@@ -12,7 +12,7 @@
 //! ```no_run
 //! use animatrwr::ViewerPlugin;
 //! use bevy::prelude::*;
-//! use bevy_voxel_anim::VoxelAnimPlugin;
+//! use bevy_rwr_anim::VoxelAnimPlugin;
 //! use rwr_catalog::integration::configure_rwr_source;
 //!
 //! let mut app = App::new();
@@ -22,7 +22,7 @@
 //!
 //! # Custom applications
 //!
-//! For independent playback see [`bevy_voxel_anim::spawn_voxel_character`].
+//! For independent playback see [`bevy_rwr_anim::spawn_voxel_character`].
 //! For windowless capture use [`plugins::photographrwr::run_headless`], which
 //! creates its own app and requires a compatible installation and GPU.
 #![warn(missing_docs)]

@@ -1,7 +1,7 @@
 //! Validate the file and the live editor against the same numeric limits.
 use super::SettingsIssue;
 use bevy::prelude::*;
-use bevy_voxel_anim::VoxelOutlineSettings;
+use bevy_rwr_anim::VoxelOutlineSettings;
 use serde::Deserialize;
 
 #[derive(Deserialize)]

@@ -31,7 +31,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 
 All 12 original PNGs in `renders/glow-2bffe5c/` matched the [Plan 33 SHA-256 records](../ref/plan_00033_glow_captures.csv) using `Get-FileHash`. No rebuild needed. The approved wide effect C used half-resolution Euclidean jump flooding, Gaussian falloff, separable blur and bilinear reconstruction. [Plan 33's final cost comparison](plan_00033_screen_space_outlines.md#stage-10-results) excluded that effect.
 
-[High](../../../crates/bevy_animated_pointclouds/src/render/indirect/standard/filter.rs) and [Ultra](../../../crates/bevy_animated_pointclouds/src/render/raster/pipelines.rs) both select `RINGS` and `VIEW_BATCH` without `GLOW`. The [remaining shader](../../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl) has a small local five-tap blur branch. The batched style uses the glow word for crease strength. The [binding tests](../../../crates/bevy_voxel_anim/src/render/raster/tests/scale/bindings.rs) still exercise non-batched variants. Turning on a flag alone cannot restore C.
+[High](../../../crates/bevy_animated_pointclouds/src/render/indirect/standard/filter.rs) and [Ultra](../../../crates/bevy_animated_pointclouds/src/render/raster/pipelines.rs) both select `RINGS` and `VIEW_BATCH` without `GLOW`. The [remaining shader](../../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl) has a small local five-tap blur branch. The batched style uses the glow word for crease strength. The [binding tests](../../../crates/bevy_rwr_anim/src/render/raster/tests/scale/bindings.rs) still exercise non-batched variants. Turning on a flag alone cannot restore C.
 
 ### Visual comparison
 
@@ -180,7 +180,7 @@ Build a fresh reviewer with `node .agent/plans/ref/plan_00046_review.cjs target/
 
 - [x] Test a crossing pair, a foreground wall and screen edges at 4× MSAA.
 - [x] Inspect pixel (389, 282) in the panda-front case on each sample. Cyan alone resolved to Standard there. Red alone gave RGB (174, 80, 6) and both gave (174, 81, 8).
-- [x] Check occlusion at each sample and prevent glow bleeding through opaque surfaces. Leave the independent translucent surfaces and [transparency requirements](../../../crates/bevy_voxel_anim/docs/render-architecture.md) intact for 3D.
+- [x] Check occlusion at each sample and prevent glow bleeding through opaque surfaces. Leave the independent translucent surfaces and [transparency requirements](../../../crates/bevy_rwr_anim/docs/render-architecture.md) intact for 3D.
 
 **Method** — Freeze the Stage 3B pair at 800 × 600. Bevy's 4× colour attachment only permits rendering. After each ordinary capture, [replay the halo draws](../ref/plan_00046_samples.rs) on transparent RGBA16F with the original pipeline, bindings, scissors and live depth. Extract the red and cyan contributions, scene depth and Standard ink at all 1,920,000 samples. This isolates the halo before resolve and leaves the main colour attachment alone. Compare the ordinary screenshots separately.
 
@@ -206,7 +206,7 @@ Vulkan and DX12 matched byte for byte across all 26 frame pairs within profiles.
 **Reproduction** — Use the [Stage 1 procedure](#reproduce-the-review) on the 3C revision with these temporary additions. Remove the hooks after building.
 
 1. Beside the capture include, include [plan_00046_depth.rs](../ref/plan_00046_depth.rs) the same way. In the capture fixture, call `selection_depth` in place of `selection_pair` with the same arguments.
-2. In [glow.rs](../../../crates/bevy_animated_pointclouds/src/render/glow.rs), add the following module. At the end of `Pass::record`, immediately after the draw loop, call `drop(pass);` then `sample46::record(self, ctx, device, depth, ink, &group);`. Add `pub use render::glow::sample46;` beside the glow export in [lib.rs](../../../crates/bevy_voxel_anim/src/lib.rs).
+2. In [glow.rs](../../../crates/bevy_animated_pointclouds/src/render/glow.rs), add the following module. At the end of `Pass::record`, immediately after the draw loop, call `drop(pass);` then `sample46::record(self, ctx, device, depth, ink, &group);`. Add `pub use render::glow::sample46;` beside the glow export in [lib.rs](../../../crates/bevy_rwr_anim/src/lib.rs).
 
 ```rust
 /// Temporary Plan 46 sample replay.
@@ -247,7 +247,7 @@ All 30 Vulkan/DX12 frame pairs matched, as did the 32 pairs in the seven-tap con
 
 Run `node .agent/plans/ref/plan_00046_review.cjs target/gpu-benchmark/46i renders/outline-46-ownership --ownership target/gpu-benchmark/46h`. Headless Edge checked 72 reviewer combinations. The manifest SHA-256 was `7076F377AA83C6586CAEAD06D7878894AEE5AAC09D1B1C0B2A3636CFEDD166C3`.
 
-**Regression checks** — `cargo fmt --all --check` and `cargo clippy --offline --locked -p bevy_voxel_anim --tests -- -D warnings` passed. `cargo test --release --offline --locked -p bevy_voxel_anim --lib` passed 292 tests with 137 ignored. Ran [standard_coverage_preserves_unclaimed_colour_and_depth](../../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/standard.rs) separately under the supervisor on both APIs (`46k`). All five fractional widths preserved the winning tag, colour and depth on each lane.
+**Regression checks** — `cargo fmt --all --check` and `cargo clippy --offline --locked -p bevy_voxel_anim --tests -- -D warnings` passed. `cargo test --release --offline --locked -p bevy_voxel_anim --lib` passed 292 tests with 137 ignored. Ran [standard_coverage_preserves_unclaimed_colour_and_depth](../../../crates/bevy_rwr_anim/src/render/raster/tests/coverage/standard.rs) separately under the supervisor on both APIs (`46k`). All five fractional widths preserved the winning tag, colour and depth on each lane.
 
 #### 3C.2 — Isolate the palette
 
@@ -734,9 +734,9 @@ Both deferred interval medians beat both current medians in every comparison. GP
 ### 6D — Regression checks and adoption
 
 - [x] Retain small regression checks for disabled, single, overlap, fade and export paths. Record hashes, commands, limits and deferred work. Preserve evidence before removing research code.
-- [x] Reviewed the [README](../../../README.md), [embedded defaults](../../../assets/settings.default.toml) and [renderer guide](../../../crates/bevy_voxel_anim/docs/render-architecture.md). The viewer starts with glow off. Cyan and Dark use the adjustable 4–16 px range by default. F12 freezes the active style. Photographrwr keeps its independent 12 px cyan preset at 75% strength with `--glow`.
+- [x] Reviewed the [README](../../../README.md), [embedded defaults](../../../assets/settings.default.toml) and [renderer guide](../../../crates/bevy_rwr_anim/docs/render-architecture.md). The viewer starts with glow off. Cyan and Dark use the adjustable 4–16 px range by default. F12 freezes the active style. Photographrwr keeps its independent 12 px cyan preset at 75% strength with `--glow`.
 
-**Production integration** — Working tree on `7f8d438`. [ViewColour](../../../crates/bevy_animated_pointclouds/src/render/standard.rs) chooses the final writer independently for each camera from prepared work. The new test covers Standard alone, a ready glow and a private fade with or without glow. High and Ultra use the same rule, including captures. Preserve Bevy’s load and store operations and request each attachment only when recording the pass. The [architecture guide](../../../crates/bevy_voxel_anim/docs/render-architecture.md) explains the ordering. The [6C.1 measurements](../ref/plan_00046_resolve.md) are from the isolated prototype. No trial switches or timestamps were added to production.
+**Production integration** — Working tree on `7f8d438`. [ViewColour](../../../crates/bevy_animated_pointclouds/src/render/standard.rs) chooses the final writer independently for each camera from prepared work. The new test covers Standard alone, a ready glow and a private fade with or without glow. High and Ultra use the same rule, including captures. Preserve Bevy’s load and store operations and request each attachment only when recording the pass. The [architecture guide](../../../crates/bevy_rwr_anim/docs/render-architecture.md) explains the ordering. The [6C.1 measurements](../ref/plan_00046_resolve.md) are from the isolated prototype. No trial switches or timestamps were added to production.
 
 **Verification** — Run `cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings`, `cargo test --locked -p bevy_voxel_anim --lib` and `cargo test --locked -p animatrwr --lib --bin animatrwr`. Formatting and strict Clippy passed. The ordinary suites passed 294 renderer, 222 application library and 43 CLI tests. They ignored 137, 34 and five respectively. Run the selected ignored tests separately as below.
 

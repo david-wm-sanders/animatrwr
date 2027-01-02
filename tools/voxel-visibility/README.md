@@ -65,7 +65,7 @@ The headless run also builds a separate bitset for **1/256 px and 4 ULPs**. Both
 Exercise partial words, multi-batch models, separate views and command reuse without an installed catalogue using the GPU test below.
 
 ```powershell
-cargo test --locked -p bevy_voxel_anim --lib compact_points_and_commands -- --ignored
+cargo test --locked -p bevy_rwr_anim --lib compact_points_and_commands -- --ignored
 ```
 
 ## Test the indirect redraw
@@ -127,7 +127,7 @@ Sampling is asynchronous. A pending copy prevents another request. Both numbers 
 
 ## Check Standard visibility
 
-The [Standard control](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/visibility.rs) draws the same opaque members with and without the point remap. It checks all four owner, depth and colour samples before filtering and the resulting RGBA image. Use the [supervisor](../../.agent/skills/benchmark-lab-bench/SKILL.md) with the renderer library test executable and `--ignored --exact --nocapture --test-threads=1 render::surface::tests::proximity::visibility::standard_visibility`. Use case `candidate` for strict equality. The sibling test `visibility_layers` exercises resized Standard and Classic views with live counts. The historical `baseline` exception exists only at `20c4c2e`.
+The [Standard control](../../crates/bevy_rwr_anim/src/render/surface/tests/proximity/visibility.rs) draws the same opaque members with and without the point remap. It checks all four owner, depth and colour samples before filtering and the resulting RGBA image. Use the [supervisor](../../.agent/skills/benchmark-lab-bench/SKILL.md) with the renderer library test executable and `--ignored --exact --nocapture --test-threads=1 render::surface::tests::proximity::visibility::standard_visibility`. Use case `candidate` for strict equality. The sibling test `visibility_layers` exercises resized Standard and Classic views with live counts. The historical `baseline` exception exists only at `20c4c2e`.
 
 The Medium versus High viewer comparisons explicitly use Classic on both sides. The playing partial-grid diagnostic still uses Standard on High. Keep the two-layer redraw separate from the Standard control.
 

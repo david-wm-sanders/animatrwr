@@ -41,7 +41,7 @@ The workspace already locks `thiserror` 2.0.20 transitively. The declaration alo
 | [rwr_data](../../../crates/rwr_data/src/error.rs) | Parsing and validation return `Error`. Only `Xml` exposes a source. Other variants carry record indices, names or counts. |
 | [bevy_rwr_assets](../../../crates/bevy_rwr_assets/src/loaders.rs) | Parsers, model conversion and all three loaders return `io::Error`. Direct coordinate validation returns [VoxelPositionError](../../../crates/bevy_rwr_assets/src/position.rs) with `axis` and `value`. |
 | [rwr_catalog](../../../crates/rwr_catalog/src/packages.rs) | Filesystem access uses `io::Result`. Discovery, selection and compatibility largely return `String`. [Bevy model selection](../../../crates/rwr_catalog/src/integration.rs) distinguishes `LoadFailed`, `WrongType`, `NoPoints` and `Incompatible { actual }` through `ModelError`. |
-| [bevy_voxel_anim](../../../crates/bevy_voxel_anim/src/components.rs) | `VoxelSpawnFailed.reason`, world corners and billboard extent use `String`. Snapshot lookup and transport range validation use `&'static str`. The plugin re-exports `VoxelPositionError`. |
+| [bevy_voxel_anim](../../../crates/bevy_rwr_anim/src/components.rs) | `VoxelSpawnFailed.reason`, world corners and billboard extent use `String`. Snapshot lookup and transport range validation use `&'static str`. The plugin re-exports `VoxelPositionError`. |
 
 ### Diagnostic baseline and assertions
 
@@ -150,12 +150,12 @@ All checks passed. The standalone suite passed 21 tests with no Bevy dependency.
 
 ## Stage 5 — Animation plugin errors
 
-- [x] Review [spawn resolution](../../../crates/bevy_voxel_anim/src/spawn.rs), pose and point allocation, configuration and capture. Separate pending assets from terminal failures and distinguish invalid inputs from exhausted capacity.
+- [x] Review [spawn resolution](../../../crates/bevy_rwr_anim/src/spawn.rs), pose and point allocation, configuration and capture. Separate pending assets from terminal failures and distinguish invalid inputs from exhausted capacity.
 - [x] Give `VoxelSpawnFailed.reason` a typed error. Update HUD, Photographrwr and plugin callers together. Keep the existing entity and failure notification lifecycle. Test that an unsuccessful spawn leaves no render child.
 
 ### Stage 5 results · Based on `090c9be`
 
-[`VoxelSpawnError`](../../../crates/bevy_voxel_anim/src/error.rs) distinguishes failed model and animation loads, empty models, missing clips, invalid bone indices and storage allocation failures. Both load variants retain Bevy's original `Arc<AssetLoadError>`. The [playback tests](../../../crates/bevy_voxel_anim/tests/playback.rs) verified pointer identity through both the variant and `Error::source()`, including when the other handle was still pending.
+[`VoxelSpawnError`](../../../crates/bevy_rwr_anim/src/error.rs) distinguishes failed model and animation loads, empty models, missing clips, invalid bone indices and storage allocation failures. Both load variants retain Bevy's original `Arc<AssetLoadError>`. The [playback tests](../../../crates/bevy_rwr_anim/tests/playback.rs) verified pointer identity through both the variant and `Error::source()`, including when the other handle was still pending.
 
 Reserved assets can still arrive on separate frames. A failed spawn retains its root, drops the pending component and creates no render child. Each invalid request triggered `Added<VoxelSpawnFailed>` once. A full pose table rejected a fourth character at a three-slot device limit and reused a released slot. An oversized model left the geometry cache and buffer collection empty.
 

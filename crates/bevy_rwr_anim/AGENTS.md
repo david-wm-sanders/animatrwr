@@ -20,10 +20,10 @@ Use the [workspace agreements](../../AGENTS.md#working-agreements) and [crate Ru
 The [standalone comparison](src/plugin_tests.rs) checks pose and completion after each update. The [integration suite](tests/playback.rs) checks same-update ordering with a standalone `MessageReader` and a full plugin host's `DebugDraw` consumer. Run both for schedule changes.
 
 ```sh
-cargo test --locked -p bevy_voxel_anim --lib standalone_matches_rendered_poses_and_completion_in_both_directions
-cargo test --locked -p bevy_voxel_anim --test playback
+cargo test --locked -p bevy_rwr_anim --lib standalone_matches_rendered_poses_and_completion_in_both_directions
+cargo test --locked -p bevy_rwr_anim --test playback
 ```
 
-For point layout start with `cargo test --locked -p bevy_voxel_anim --lib storage_records_match_shader_stride_and_color_order`.
+For point layout start with `cargo test --locked -p bevy_rwr_anim --lib storage_records_match_shader_stride_and_color_order`.
 Widen to the crate suite, examples and affected host tests for public contract changes. CPU checks alone cannot verify GPU output.
 For shader or draw changes rebuild and use the [GPU supervisor workflow](../../.agent/skills/benchmark-lab-bench/SKILL.md) for GPU trials and the [capture guide](../../.agent/skills/photographrwr/SKILL.md) for image comparisons.

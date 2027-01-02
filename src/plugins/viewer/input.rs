@@ -11,7 +11,7 @@ use bevy::{
     window::{MonitorSelection, PrimaryWindow, WindowMode},
 };
 use bevy_enhanced_input::prelude::*;
-use bevy_voxel_anim::{VoxelRenderSettings, components::AnimationPlayer};
+use bevy_rwr_anim::{VoxelRenderSettings, components::AnimationPlayer};
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog};
 use std::collections::HashMap;
 
@@ -413,8 +413,8 @@ fn menu_bindings() -> impl Scene {
 pub(super) struct OptionalControls<'w> {
     settings: Option<Res<'w, super::settings::ViewerSettings>>,
     cycle: Option<Res<'w, super::ShowRotationCycle>>,
-    diagnostics: Option<Res<'w, bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
-    preferences: Res<'w, bevy_voxel_anim::VoxelRenderPreferences>,
+    diagnostics: Option<Res<'w, bevy_rwr_anim::diagnostics::VisibilityDiagnostics>>,
+    preferences: Res<'w, bevy_rwr_anim::VoxelRenderPreferences>,
 }
 
 impl OptionalControls<'_> {
@@ -423,9 +423,7 @@ impl OptionalControls<'_> {
             Control::Rotation => self.cycle.is_some(),
             Control::Settings => self.settings.is_some(),
             Control::Diagnostics => self.diagnostics.is_some(),
-            Control::Opacity => {
-                self.preferences.path() == bevy_voxel_anim::VoxelPath::ComputeDirect
-            }
+            Control::Opacity => self.preferences.path() == bevy_rwr_anim::VoxelPath::ComputeDirect,
             _ => true,
         }
     }

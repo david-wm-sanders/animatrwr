@@ -19,7 +19,7 @@ use bevy::{
     window::WindowResolution,
     winit::WinitSettings,
 };
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     BillboardCapture, BillboardDraw,
     components::SkeletonData,
     prelude::{AnimationPlayer, AnimationSet, VoxelAnimPlugin, VoxelAnimSet, VoxelAnimationAsset},

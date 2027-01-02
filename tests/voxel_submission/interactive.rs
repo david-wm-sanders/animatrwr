@@ -1,11 +1,11 @@
 //! Same viewer as F12, driving a deterministic camera instead of window input.
 use super::*;
 use animatrwr::plugins::viewer::ViewerStartup;
-use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading};
-use bevy_voxel_anim::{
+use bevy_rwr_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading};
+use bevy_rwr_anim::{
     VoxelFallback, VoxelPath, VoxelRenderPreferences, VoxelRenderStatus, VoxelStandardCamera,
 };
+use bevy_rwr_assets::VoxelModelAsset;
 
 fn points(catalog: &LoadedCatalog, models: &Assets<VoxelModelAsset>) -> (u32, u32) {
     let count =

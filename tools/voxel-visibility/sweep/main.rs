@@ -16,14 +16,14 @@ use bevy::{
         renderer::{PendingCommandBuffers, RenderDevice, RenderGraph, RenderGraphSystems},
     },
 };
-use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelAnimSet, VoxelFallback, VoxelIndirectSupport, VoxelPath, VoxelRenderPreferences,
     VoxelRenderStatus,
     components::AnimationPlayer,
     diagnostics::VisibilitySweep,
     diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading},
 };
+use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 use clap::{Parser, ValueEnum};
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog, try_configure_rwr_source};
 use std::{
@@ -242,8 +242,8 @@ struct Scene<'w, 's> {
     camera: Single<'w, 's, (Entity, &'static mut Transform, &'static Msaa), With<Camera3d>>,
     status: Res<'w, VoxelRenderStatus>,
     live: Option<Res<'w, VisibilityDiagnostics>>,
-    fades: Query<'w, 's, (), With<bevy_voxel_anim::VoxelCameraFade>>,
-    glows: Query<'w, 's, (), With<bevy_voxel_anim::VoxelSelectionGlow>>,
+    fades: Query<'w, 's, (), With<bevy_rwr_anim::VoxelCameraFade>>,
+    glows: Query<'w, 's, (), With<bevy_rwr_anim::VoxelSelectionGlow>>,
 }
 
 fn verify(scene: &Scene, opts: &Options, sweep: &mut Sweep, warm: usize) {

@@ -10,8 +10,8 @@ use bevy::{
     camera::visibility::{NoFrustumCulling, RenderLayers},
     prelude::*,
 };
+use bevy_rwr_anim::components::{SkeletonData, VoxelModelRef};
 use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
-use bevy_voxel_anim::components::{SkeletonData, VoxelModelRef};
 
 pub(super) const LAYER: RenderLayers = RenderLayers::layer(2);
 pub(super) const RADIUS: f32 = 0.15;

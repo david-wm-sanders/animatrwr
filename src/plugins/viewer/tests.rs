@@ -5,16 +5,16 @@ use super::{AnimationViewer, DemoCharacter, catalog::ViewerSelection};
 use crate::ViewerPlugin;
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_msaa_oit::{MsaaOit, MsaaOitPlugin};
-use bevy_rwr_assets::{
-    VoxelAnimationAsset, VoxelModelAsset, parse_animation_asset, parse_voxel_model,
-};
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelAnimPlugin, VoxelGeometryCache,
     components::{
         AnimationFinished, AnimationPlayer, AnimationSet, PendingVoxelCharacter, SkeletonData,
         SkinnedBillboard, VoxelSpawnFailed,
     },
     spawn_voxel_character,
+};
+use bevy_rwr_assets::{
+    VoxelAnimationAsset, VoxelModelAsset, parse_animation_asset, parse_voxel_model,
 };
 use rwr_catalog::integration::LoadedCatalog;
 
@@ -145,8 +145,7 @@ fn status_cells(world: &mut World) -> Vec<String> {
 
 fn assert_hud_voxels(world: &mut World, expected: usize) {
     // Each draw reads its source range once per layer. The HUD counts voxels once.
-    let mut draws =
-        world.query_filtered::<&bevy_voxel_anim::BillboardDraw, With<SkinnedBillboard>>();
+    let mut draws = world.query_filtered::<&bevy_rwr_anim::BillboardDraw, With<SkinnedBillboard>>();
     assert_eq!(
         draws
             .iter(world)
@@ -262,8 +261,8 @@ pub(super) fn with_catalog(mut app: App) -> App {
 
 #[test]
 fn configure_set_spawns_a_full_detail_paused_pose_in_one_update() {
-    use bevy_voxel_anim::{BoneBounds, VoxelCount, sample_paused_pose};
-    use bevy_voxel_anim::{VoxelSpawnSet, spawn_voxel_character_with_playback};
+    use bevy_rwr_anim::{BoneBounds, VoxelCount, sample_paused_pose};
+    use bevy_rwr_anim::{VoxelSpawnSet, spawn_voxel_character_with_playback};
     let mut app = core_app(App::new());
     app.add_plugins(TransformPlugin);
     let (model, clips) = assets(app.world_mut());
@@ -314,7 +313,7 @@ fn configure_set_spawns_a_full_detail_paused_pose_in_one_update() {
 
 #[test]
 fn f6_keeps_the_rotation_selection_between_views() {
-    use bevy_voxel_anim::{RotationMethod::*, RotationSettings};
+    use bevy_rwr_anim::{RotationMethod::*, RotationSettings};
     let mut app = with_catalog(embedded_viewer_with(App::new(), |app| {
         app.insert_resource(super::ShowRotationCycle);
     }));
@@ -334,7 +333,7 @@ fn f6_keeps_the_rotation_selection_between_views() {
 
 #[test]
 fn grid_defers_poses_except_for_stick_overlays_and_single_view() {
-    use bevy_voxel_anim::PoseEvaluationPolicy;
+    use bevy_rwr_anim::PoseEvaluationPolicy;
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
     press_shortcut(world, KeyCode::KeyX);
@@ -441,7 +440,7 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
     player.time = end - 0.05;
     player.playing = true;
     world.run_schedule(Update);
-    assert!(!world.resource::<bevy_voxel_anim::LoopMode>().0);
+    assert!(!world.resource::<bevy_rwr_anim::LoopMode>().0);
     assert_eq!(
         finished
             .read(world.resource::<Messages<AnimationFinished>>())
@@ -450,13 +449,13 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
     );
 
     press_shortcut(world, KeyCode::KeyL);
-    assert!(world.resource::<bevy_voxel_anim::LoopMode>().0);
+    assert!(world.resource::<bevy_rwr_anim::LoopMode>().0);
     let player = world.get::<AnimationPlayer>(id).unwrap();
     assert!(player.playing);
     assert!((player.time - 0.1).abs() < 1e-5);
     world.get_mut::<AnimationPlayer>(id).unwrap().time = end - 0.05;
     press_shortcut(world, KeyCode::KeyX);
-    assert!(world.resource::<bevy_voxel_anim::LoopMode>().0);
+    assert!(world.resource::<bevy_rwr_anim::LoopMode>().0);
     let mut players = world.query::<&mut AnimationPlayer>();
     assert_eq!(players.iter(world).count(), 2);
     for mut player in players.iter_mut(world) {
@@ -472,7 +471,7 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
     );
 
     press_shortcut(world, KeyCode::KeyL);
-    assert!(!world.resource::<bevy_voxel_anim::LoopMode>().0);
+    assert!(!world.resource::<bevy_rwr_anim::LoopMode>().0);
     assert!(
         players
             .iter(world)
@@ -491,7 +490,7 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
             .all(|player| player.playing && (player.time - 0.1).abs() < 1e-5)
     );
     press_shortcut(world, KeyCode::KeyX);
-    assert!(world.resource::<bevy_voxel_anim::LoopMode>().0);
+    assert!(world.resource::<bevy_rwr_anim::LoopMode>().0);
     assert!(players.single(world).unwrap().playing);
 
     press_shortcut(world, KeyCode::KeyL);
@@ -771,7 +770,7 @@ fn colour_action_merges_clicks_and_key_edges_without_repeating() {
     let mut app = embedded_viewer(App::new());
     let bones = |app: &App| {
         app.world()
-            .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+            .resource::<bevy_rwr_anim::VoxelRenderSettings>()
             .bone_colors
     };
     assert!(!bones(&app));
@@ -807,7 +806,7 @@ fn unavailable_colour_clicks_are_discarded() {
         app.update();
         assert!(
             !app.world()
-                .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+                .resource::<bevy_rwr_anim::VoxelRenderSettings>()
                 .bone_colors
         );
     };
@@ -830,7 +829,7 @@ fn unavailable_colour_clicks_are_discarded() {
     app.update();
     assert!(
         !app.world()
-            .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+            .resource::<bevy_rwr_anim::VoxelRenderSettings>()
             .bone_colors
     );
 }
@@ -1226,7 +1225,7 @@ fn hud_rows_are_stable_across_frame_times_and_refresh_after_hiding() {
     );
     assert!(
         app.world()
-            .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+            .resource::<bevy_rwr_anim::VoxelRenderSettings>()
             .bone_colors
     );
 }
@@ -1531,7 +1530,7 @@ pub(super) fn external_viewer(app: App) -> App {
     reason = "Report installed catalogue checks and measurements under --nocapture"
 )]
 fn assert_point_page(world: &mut World, models: usize, points: usize) {
-    let mut draws = world.query::<&bevy_voxel_anim::BillboardBuffers>();
+    let mut draws = world.query::<&bevy_rwr_anim::BillboardBuffers>();
     let poses = draws.iter(world).next().unwrap().poses.id();
     let mut ranges = draws
         .iter(world)
@@ -1696,7 +1695,7 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
     let billboard = draws.billboard;
     world.run_schedule(Last);
     assert_eq!(world.resource::<PhotoDraws>().billboard, billboard);
-    assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 2);
+    assert_eq!(count::<bevy_rwr_anim::BillboardDraw>(world), 2);
     world.init_resource::<Assets<Image>>();
     type_key(&mut app, KeyCode::KeyF, "f");
     let world = app.world_mut();
@@ -1712,7 +1711,7 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
             .diagnostic()
             .contains("timed out")
     );
-    assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 1);
+    assert_eq!(count::<bevy_rwr_anim::BillboardDraw>(world), 1);
     assert!(!world.contains_resource::<PhotoDraws>());
     assert!(!world.contains_resource::<Preparation>());
 }
@@ -1930,7 +1929,7 @@ fn losing_focus_cancels_orbit_clicks_and_grid_capture_until_fresh_input() {
         assert!(!frame.drag);
         assert!(
             !app.world()
-                .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+                .resource::<bevy_rwr_anim::VoxelRenderSettings>()
                 .bone_colors
         );
     }

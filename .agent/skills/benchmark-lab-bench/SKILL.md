@@ -193,7 +193,7 @@ Require `LAB BENCH target=image` for headless or `target=window` for the visible
 
 ## Register a new workload
 
-For a custom serial fixture, follow the [surface trial](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs). Run one instrumented release executable through the single-process supervisor. Replace the command after `--` and give the case a distinct label. Estimate peak buffers, attachments and scratch space in MiB, rounding up. Count old allocations that survive a resize separately. For example, 512 MiB of peak growth with 128 MiB of additional overlap uses `--peak-mib 512 --resize-mib 128`.
+For a custom serial fixture, follow the [surface trial](../../../crates/bevy_rwr_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs). Run one instrumented release executable through the single-process supervisor. Replace the command after `--` and give the case a distinct label. Estimate peak buffers, attachments and scratch space in MiB, rounding up. Count old allocations that survive a resize separately. For example, 512 MiB of peak growth with 128 MiB of additional overlap uses `--peak-mib 512 --resize-mib 128`.
 
 Install the [driver](../../../tools/gpu-benchmark/src/lib.rs) on a synchronous Bevy app after render setup and before its first update. Request [admission](../../../tools/gpu-benchmark/src/supervision.rs) before allocating or resizing targets. The final timing request covers one fixed workload. In a fixture returning `std::io::Result<()>` with `app: &mut App` and a ready renderer, the core sequence is
 
@@ -249,4 +249,4 @@ Include the commands, package and library keys, conditions, repetitions and any 
 
 For comparisons, include the target, pacing, binary identities, evidence directory, pair count, median paired change in ms and percent, A/A noise and direction consistency. For supervised runs include the budget, peak growth over idle, recovery and any interrupted attempts. State which submission paths were verified and any outstanding limits. Report cache changes and paused writes when measured.
 
-See the [benchmark implementation](../../../src/plugins/viewer/benchmark.rs) for measurement boundaries, the [runtime cache](../../../crates/bevy_voxel_anim/src/cache.rs) for payload accounting and the [README](../../../README.md#benchmark-lab-bench) for user commands.
+See the [benchmark implementation](../../../src/plugins/viewer/benchmark.rs) for measurement boundaries, the [runtime cache](../../../crates/bevy_rwr_anim/src/cache.rs) for payload accounting and the [README](../../../README.md#benchmark-lab-bench) for user commands.

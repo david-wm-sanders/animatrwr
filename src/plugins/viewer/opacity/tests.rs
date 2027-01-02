@@ -1,5 +1,5 @@
 use super::*;
-use bevy_voxel_anim::components::AnimationPlayer;
+use bevy_rwr_anim::components::AnimationPlayer;
 
 fn close(actual: f64, expected: f64) {
     assert!((actual - expected).abs() < 1e-7, "{actual} vs {expected}");

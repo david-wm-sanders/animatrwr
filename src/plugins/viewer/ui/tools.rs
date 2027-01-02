@@ -105,7 +105,7 @@ fn install_tools(app: &mut App) {
         (layout::arrange, refresh_tools, sync_tools, popup::update)
             .chain()
             .run_if(any_with_component::<ToolPanel>)
-            .after(bevy_voxel_anim::VoxelAnimSet::Animate),
+            .after(bevy_rwr_anim::VoxelAnimSet::Animate),
     )
     .add_systems(
         PostUpdate,

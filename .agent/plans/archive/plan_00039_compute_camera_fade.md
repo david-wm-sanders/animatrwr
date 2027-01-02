@@ -32,7 +32,7 @@ Make nearby characters and their ink fade together by default in single view and
 
 ## 39B — Add ordered dithering
 
-- [x] Share the [capsule calculation](../../../crates/bevy_voxel_anim/src/proximity.rs) with a [lightweight per-camera path](../../../crates/bevy_animated_pointclouds/src/render/dither.rs). Supply per-view factors to both billboard variants without modifying shared pose or character data. Keep the disabled path cheap and capture cameras unaffected.
+- [x] Share the [capsule calculation](../../../crates/bevy_rwr_anim/src/proximity.rs) with a [lightweight per-camera path](../../../crates/bevy_animated_pointclouds/src/render/dither.rs). Supply per-view factors to both billboard variants without modifying shared pose or character data. Keep the disabled path cheap and capture cameras unaffected.
 - [x] Start with a small Bayer threshold matrix in the [billboard fragment shader](../../../crates/bevy_animated_pointclouds/src/skinned_billboard.wesl). Compare physical pixel coordinates and the character factor before writing colour or depth. All overlapping voxels and both Classic instances must agree on each hole. Keep the pattern stable across frames. Fully hidden writes nothing and fully opaque keeps the original coverage.
 - [x] Test quarter, half and three-quarter coverage over complete matrix periods. Verify opaque neighbours show through holes, with no exposed interior voxels or floating outlines. Consider explicit MSAA sample masks only if the pattern is distracting.
 
@@ -42,7 +42,7 @@ Make nearby characters and their ink fade together by default in single view and
 
 The plugin prewarms the dither variants for cameras with `VoxelCameraFade`. While a variant compiles, the ordinary opaque pipeline remains available. When any actor is near, the camera uploads two identical floats per character slot, 8 bytes in total per slot. The body and outline read these at the existing instance indices. Neither the shared character table nor the GPU command format changes. Fully hidden dithered actors still count as submissions, but write no colour or depth. Cameras with no nearby actors use the original shaders and skip the upload.
 
-The [offscreen test](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity.rs) holds the paused cowboy at 22.5 units in front of a unit-scale panda. Vary the distance range to keep the projection fixed. Compare each resolved pixel with opaque and rear-only controls captured on that same path. For pixels where the controls differ, require one consistent answer for each physical pixel position modulo four. Changing the profile can change opaque colours, so compare each route to its own controls.
+The [offscreen test](../../../crates/bevy_rwr_anim/src/render/surface/tests/proximity.rs) holds the paused cowboy at 22.5 units in front of a unit-scale panda. Vary the distance range to keep the projection fixed. Compare each resolved pixel with opaque and rear-only controls captured on that same path. For pixels where the controls differ, require one consistent answer for each physical pixel position modulo four. Changing the profile can change opaque colours, so compare each route to its own controls.
 
 **Verification · 28 December 2026.** Built with `cargo test --release --locked -p bevy_voxel_anim --lib --no-run`. Ran `camera_dither_coverage --ignored --nocapture` with the GPU supervisor, cases `dither-low` and `dither-gpu`, at 192 × 192 with 4× MSAA. The peak allowance was 3,072 MiB with 2,048 MiB reserved and no resize. All three final runs recovered with both boundaries recorded under `target/fade-39/4bef12d/final-*`.
 
@@ -63,7 +63,7 @@ All ten Vulkan image hashes matched their respective pilot runs. DX12 GPU-counte
 
 ### 39C results · Based on `2f8c888`
 
-The [recovery fixture](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery.rs) replays 15 camera positions against a paused vanilla pink cowboy and a unit-scale panda 65 units behind it. It requests the image on the first update at each position. Compare with rear-only and opaque controls on the same route, then require identical images on returning to the same position. Dithered holes must match the physical 4×4 threshold pattern. Decode smooth-fade RGB into linear light and retain the 0.015 per-channel limit from Stage 1.
+The [recovery fixture](../../../crates/bevy_rwr_anim/src/render/surface/tests/proximity/recovery.rs) replays 15 camera positions against a paused vanilla pink cowboy and a unit-scale panda 65 units behind it. It requests the image on the first update at each position. Compare with rear-only and opaque controls on the same route, then require identical images on returning to the same position. Dithered holes must match the physical 4×4 threshold pattern. Decode smooth-fade RGB into linear light and retain the 0.015 per-channel limit from Stage 1.
 
 **Vulkan pilot.** All six routes passed after correcting an inverted sRGB conversion in the test. The hidden-only image matched an empty view. A second camera still saw the character unchanged, then both views reproduced their original images. Dithered draws still submit and discard pixels. Smooth routes exclude fully hidden actors. Check the expected counts separately.
 
@@ -98,7 +98,7 @@ The [CLI tests](../../../src/cli/tests.rs) exercise graphics selection, launch p
 
 ## 39E — Review in the viewer
 
-- [x] Extend the [39C fixture](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery/cost.rs) with supervised, paired measurements. Keep readbacks and allocation inspection outside timing.
+- [x] Extend the [39C fixture](../../../crates/bevy_rwr_anim/src/render/surface/tests/proximity/recovery/cost.rs) with supervised, paired measurements. Keep readbacks and allocation inspection outside timing.
 - [x] Compare each route's 39C sweep hash and the 800 × 600 controls before measuring. Verify the hidden-only camera and restored character.
 - [x] Use the [benchmark workflow](../../skills/benchmark-lab-bench/SKILL.md) to check first-frame spikes, stationary cost and private allocations at the thresholds. Record backend and any unverified combinations.
 - [x] Prewarm High's Standard outline pipelines while the character is opaque. Make the first solo fade fail the regression test if Standard drops out.
@@ -155,7 +155,7 @@ Each round alternates the order of the solo and paired scenes. Run fade off, on,
 
 Based on `4304315`. [High](../../../crates/bevy_animated_pointclouds/src/render/indirect/standard.rs) prepares both Standard owner pipelines from the camera's mesh pipeline key. The last opaque draw can leave the group without changing that key. The solo fade reuses the ordinary owner already prepared alongside the compacted owner. Visibility previews retain their separate shader variants.
 
-The [39E test](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity/recovery/cost.rs) checks Standard with the cowboy alone at 32 units, moves straight to 22.5 and checks the first fade frame when its status is published on the next update. Initial camera startup still allows fallback while pipelines compile.
+The [39E test](../../../crates/bevy_rwr_anim/src/render/surface/tests/proximity/recovery/cost.rs) checks Standard with the cowboy alone at 32 units, moves straight to 22.5 and checks the first fade frame when its status is published on the next update. Initial camera startup still allows fallback while pipelines compile.
 
 **28 December 2026.** Both supervised `fade-high` runs kept Standard on the first solo fade frame, down from two fallback frames on each API. Vulkan and DX12 each reproduced their 39C sweep and all 16 corresponding 800 × 600 hashes from 39E. Both completed 256 sample rows and passed memory recovery. Logs are under `target/fade-39/4304315/prewarm-*`. The release plugin suite passed 298 tests with 227 ignored. Workspace formatting and strict library Clippy with `compute-rasterisation` passed. The user subsequently signed off on 39E.
 
@@ -183,9 +183,9 @@ The user reported pronounced pop-in and pop-out in Ultra while passing close to 
 
 ### How one fade works
 
-The limit applies to characters with **opacity strictly between zero and one** in the same camera. Cropping, occlusion and the number of opaque neighbours do not count towards it. The [camera distance](../../../crates/bevy_voxel_anim/src/proximity.rs) runs to a vertical segment fixed to the bind skeleton. This keeps a running arm from driving opacity.
+The limit applies to characters with **opacity strictly between zero and one** in the same camera. Cropping, occlusion and the number of opaque neighbours do not count towards it. The [camera distance](../../../crates/bevy_rwr_anim/src/proximity.rs) runs to a vertical segment fixed to the bind skeleton. This keeps a running arm from driving opacity.
 
-Remove the fading character before selecting opaque winners. Otherwise it can win a sample and discard the panda behind it before we apply opacity. Both routes follow the [independent surface rule](../../../crates/bevy_voxel_anim/docs/render-architecture.md).
+Remove the fading character before selecting opaque winners. Otherwise it can win a sample and discard the panda behind it before we apply opacity. Both routes follow the [independent surface rule](../../../crates/bevy_rwr_anim/docs/render-architecture.md).
 
 | Route | How the private surface is produced |
 | --- | --- |
@@ -216,7 +216,7 @@ flowchart TD
 - [ ] If further differences suggest incorrect ownership, read back the affected GPU actor and point IDs. CPU centre-ray predictions cannot identify the exact four MSAA winners.
 - [x] Compare 12.5–25 with 16–30 units in Ultra. Keep the outer distance below half the 65-unit grid spacing. Preserve one opacity per character.
 - [x] Repeat the matched Ultra comparison with proximity disabled to isolate near-plane clipping.
-- [x] Adapt the approach from [the existing fade test](https://github.com/david-wm-sanders/animatrwr/blob/8a0f4b241a7af718b5647bd4515d9f280080e597/crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy/view/tests/scene/fade.rs) and the [billboard controls](../../../crates/bevy_voxel_anim/src/render/surface/tests/proximity.rs). Check entry and exit, side approaches, feet, torso, head and a stationary camera during playback. Include a large model and an outstretched arm. Record whether the near plane clips either before the capsule can hide the character.
+- [x] Adapt the approach from [the existing fade test](https://github.com/david-wm-sanders/animatrwr/blob/8a0f4b241a7af718b5647bd4515d9f280080e597/crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy/view/tests/scene/fade.rs) and the [billboard controls](../../../crates/bevy_rwr_anim/src/render/surface/tests/proximity.rs). Check entry and exit, side approaches, feet, torso, head and a stationary camera during playback. Include a large model and an outstretched arm. Record whether the near plane clips either before the capsule can hide the character.
 
 #### First moving comparison · `a3e016f` plus the probe
 

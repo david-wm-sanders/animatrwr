@@ -24,7 +24,7 @@ Pause at each checkpoint. Record the revision, commands, evidence, limitations a
 
 | Existing path | What it proves | What to keep separate |
 | --- | --- | --- |
-| [Standalone playback](../../../crates/bevy_voxel_anim/examples/playback.rs) and catalogue tests | CPU pose evaluation, clip timing and asset selection without a GPU | Use `VoxelPlaybackPlugin` for simulation. GPU benchmarks need the full `VoxelAnimPlugin`. |
+| [Standalone playback](../../../crates/bevy_rwr_anim/examples/playback.rs) and catalogue tests | CPU pose evaluation, clip timing and asset selection without a GPU | Use `VoxelPlaybackPlugin` for simulation. GPU benchmarks need the full `VoxelAnimPlugin`. |
 | [Photographrwr](../../../src/plugins/photographrwr/runtime.rs) | Windowless GPU startup, offscreen targets and explicit shutdown | Keep the 60 Hz export runner, isolated camera, transparent output and PNG publication specific to exports. |
 | [F12 fixtures](../../../src/plugins/viewer/photo.rs) | A real viewer camera can target an image with UI and sticks enabled. Frozen captures survive model switches. | Preserve the 320 × 240 fixture and its overlay exclusion checks. |
 | [Grid submission test](../../../tests/voxel_submission.rs) | The real viewer renders to an 800 × 600 image and compares direct and indirect draws after camera motion and culling. | Its paused scene, hidden UI, 16 ms runner interval and screenshot waits suit pixel checks. |

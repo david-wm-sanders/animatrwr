@@ -5,7 +5,7 @@ use bevy::{
     prelude::*,
     tasks::{ComputeTaskPool, TaskPoolBuilder},
 };
-use bevy_voxel_anim::prelude::*;
+use bevy_rwr_anim::prelude::*;
 
 #[test]
 fn one_worker_falls_back_to_serial_at_registration() {

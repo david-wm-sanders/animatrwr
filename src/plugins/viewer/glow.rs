@@ -7,10 +7,10 @@ use super::{
     stress_test::StressTestState,
 };
 use bevy::{camera::CameraUpdateSystems, ecs::system::SystemParam, prelude::*};
-use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::{
+use bevy_rwr_anim::{
     VoxelRasterCamera, VoxelSelectionGlow, VoxelStandardCamera, components::VoxelModelRef,
 };
+use bevy_rwr_assets::VoxelModelAsset;
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(

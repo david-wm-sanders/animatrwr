@@ -196,7 +196,7 @@ Used `cargo clippy -p <package> --no-deps --all-targets --locked` with the appro
 ## Stage 5 — Bevy libraries
 
 - [x] Review [bevy_rwr_assets](../../../crates/bevy_rwr_assets/) for validation boundaries, skeleton limits and asset conversion failures.
-- [x] Review [bevy_voxel_anim](../../../crates/bevy_voxel_anim/) for casts, floating-point comparisons, time sampling, mesh indices and GPU data layout. Preserve the 16,384-voxel index boundary and packed point lookup.
+- [x] Review [bevy_voxel_anim](../../../crates/bevy_rwr_anim/) for casts, floating-point comparisons, time sampling, mesh indices and GPU data layout. Preserve the 16,384-voxel index boundary and packed point lookup.
 - [x] Run package tests, examples and the approved lint set. If a fix changes arithmetic or geometry, compare representative renders before accepting it.
 
 **Acceptance** — Playback, skinning, geometry and asset semantics are preserved. Avoid broad automated rewrites of numerical code.
@@ -242,7 +242,7 @@ workspace = true
 - [x] [rwr_data](../../../crates/rwr_data/Cargo.toml)
 - [x] [rwr_catalog](../../../crates/rwr_catalog/Cargo.toml)
 - [x] [bevy_rwr_assets](../../../crates/bevy_rwr_assets/Cargo.toml)
-- [x] [bevy_voxel_anim](../../../crates/bevy_voxel_anim/Cargo.toml)
+- [x] [bevy_voxel_anim](../../../crates/bevy_rwr_anim/Cargo.toml)
 - [x] Verify the effective lint flags for all five packages and remove temporary audit flags. Document the policy, test treatment and exception guidance in the [development notes](../../../README.md#development).
 - [x] Run the final checks below and record any additional installed-content or GPU checks warranted by the changes.
 

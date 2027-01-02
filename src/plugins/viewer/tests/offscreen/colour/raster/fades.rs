@@ -2,7 +2,7 @@
 //! Each timing process changes only the fade range after opaque warm-up.
 use super::*;
 use bevy_msaa_oit::experimental::{ProviderView, retained_outputs};
-use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange};
+use bevy_rwr_anim::{VoxelCameraFade, VoxelCameraFadeRange};
 use gpu_benchmark::supervision;
 
 const ACTORS: usize = 10;
@@ -178,7 +178,7 @@ fn solo() {
     let (mut app, cam, actors) = scene(HD * 2, trial);
     app.world_mut()
         .entity_mut(actors[0])
-        .insert(bevy_voxel_anim::VoxelSelectionGlow::default());
+        .insert(bevy_rwr_anim::VoxelSelectionGlow::default());
     for _ in 0..20 {
         app.update();
     }
@@ -202,7 +202,7 @@ fn solo() {
 #[test]
 #[ignore = "supervised 4K crowd zoom, rejection and return with selection glow"]
 fn zoom() {
-    use bevy_voxel_anim::{VoxelCount, VoxelSelectionGlow, diagnostics::VisibilityReading};
+    use bevy_rwr_anim::{VoxelCount, VoxelSelectionGlow, diagnostics::VisibilityReading};
     let (mut app, cam, actors) = scene(HD * 2, true);
     let high = profile() == "high";
     let world = app.world_mut();
@@ -248,8 +248,8 @@ fn zoom() {
                     matches!(
                         r.issue,
                         Some(
-                            bevy_voxel_anim::VoxelRasterIssue::Binding
-                                | bevy_voxel_anim::VoxelRasterIssue::Budget
+                            bevy_rwr_anim::VoxelRasterIssue::Binding
+                                | bevy_rwr_anim::VoxelRasterIssue::Budget
                         )
                     ),
                     "{r:?}"

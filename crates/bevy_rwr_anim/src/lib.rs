@@ -8,7 +8,7 @@
 //! # Choose one plugin
 //!
 //! - For simulation or tooling, add [`VoxelPlaybackPlugin`] after `MinimalPlugins` and `AssetPlugin`.
-//!   Run the bundled example with `cargo run -p bevy_voxel_anim --example playback`.
+//!   Run the bundled example with `cargo run -p bevy_rwr_anim --example playback`.
 //! - For rendering, add [`VoxelAnimPlugin`] after `DefaultPlugins`. It includes playback
 //!   and installs or reuses the renderer that embeds the shaders. The host supplies the camera and input.
 //!
@@ -40,7 +40,7 @@
 //!
 //! ```
 //! use bevy::prelude::*;
-//! use bevy_voxel_anim::prelude::*;
+//! use bevy_rwr_anim::prelude::*;
 //!
 //! let mut app = App::new();
 //! app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -177,7 +177,7 @@ impl Plugin for VoxelAnimPlugin {
 ///
 /// ```
 /// use bevy::prelude::*;
-/// use bevy_voxel_anim::VoxelPlaybackPlugin;
+/// use bevy_rwr_anim::VoxelPlaybackPlugin;
 ///
 /// let mut app = App::new();
 /// app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
