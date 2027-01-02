@@ -17,9 +17,11 @@ use groups::{Groups, Source};
 mod layout;
 mod pass;
 mod pipelines;
-mod registry;
+use super::registry;
 #[cfg(feature = "static-cloud")]
-pub mod static_cloud;
+pub(super) mod static_cloud;
+#[cfg(feature = "static-cloud")]
+use super::static_cloud as fixed;
 
 use super::{BillboardBuffers, BillboardDraw, GpuCloudInstance, instances::CloudInstanceTable};
 use crate::{VoxelPath, VoxelViewReport, point_pool::Uploads};
@@ -278,9 +280,9 @@ struct Inputs<'w, 's> {
     #[cfg(all(test, feature = "static-cloud"))]
     fixture: Option<Res<'w, mixed::Fixture>>,
     #[cfg(feature = "static-cloud")]
-    statics: Option<Res<'w, static_cloud::Clouds>>,
+    statics: Option<Res<'w, fixed::Clouds>>,
     #[cfg(feature = "static-cloud")]
-    static_uploads: Option<Res<'w, static_cloud::Uploads>>,
+    static_uploads: Option<Res<'w, fixed::Uploads>>,
     fades: Option<Res<'w, super::surface::Requests>>,
 }
 struct Subject<'a> {
@@ -809,9 +811,7 @@ impl Layers {
 }
 
 pub(super) fn register(app: &mut App) {
-    let registry = Registry::load(app.world().resource::<AssetServer>());
     app.sub_app_mut(RenderApp)
-        .insert_resource(registry)
         .init_resource::<Requests>()
         .init_gpu_resource::<Views>()
         .init_gpu_resource::<fades::Pool>()

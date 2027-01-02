@@ -3,9 +3,9 @@
 //! camera fades, private surfaces and OIT use the plugin's normal systems.
 use super::{
     capacity::Policy,
+    fixed::{Geometry, PositionColour},
     groups::Source,
     pipelines::Slot,
-    static_cloud::{Geometry, PositionColour},
     *,
 };
 use crate::{
@@ -435,18 +435,21 @@ fn three_layouts() {
     run(trial);
 }
 fn run(test: fn(&mut App)) {
+    run_with(
+        crate::VoxelRenderPreferences::new(VoxelPath::ComputeDirect, default()),
+        test,
+    );
+}
+fn run_with(request: crate::VoxelRenderPreferences, test: fn(&mut App)) {
     supervised_device(
         |app, _| {
-            app.insert_resource(crate::VoxelRenderPreferences::new(
-                VoxelPath::ComputeDirect,
-                default(),
-            ))
-            .insert_resource(VoxelRasterBudget(256 << 20))
-            .add_plugins((
-                MsaaOitPlugin,
-                crate::VoxelAnimPlugin,
-                static_cloud::StaticCloudPlugin,
-            ));
+            app.insert_resource(request)
+                .insert_resource(VoxelRasterBudget(256 << 20))
+                .add_plugins((
+                    MsaaOitPlugin,
+                    crate::VoxelAnimPlugin,
+                    fixed::StaticCloudPlugin,
+                ));
         },
         test,
     );
@@ -644,4 +647,126 @@ fn check_frozen(app: &mut App) {
             .raster(cam)
             .is_some_and(|r| r.issue == Some(Issue::Subject))
     });
+}
+
+#[test]
+#[ignore = "supervised static and animated billboard neighbours"]
+fn low_neighbours() {
+    run_with(
+        crate::VoxelRenderPreferences::new(VoxelPath::VertexDirect, default()),
+        neighbours,
+    );
+}
+
+#[test]
+#[ignore = "supervised static and animated billboard neighbours"]
+fn medium_neighbours() {
+    run(neighbours);
+}
+
+#[test]
+#[ignore = "supervised static and animated billboard neighbours"]
+fn high_neighbours() {
+    run_with(crate::VoxelRenderPreferences::compacted(), neighbours);
+}
+
+fn neighbours(app: &mut App) {
+    use crate::render::test_support::scene::{running_cowboy, spawn_actor};
+    let high = app
+        .world()
+        .resource::<crate::VoxelRenderPreferences>()
+        .compacts_voxels();
+    let cam = camera_on(
+        app,
+        0,
+        viewport(0, 0, SIDE, SIDE),
+        Vec3::Z * 100.,
+        UVec2::splat(SIDE),
+    );
+    app.world_mut()
+        .entity_mut(cam)
+        .insert((Hdr, DebandDither::Disabled));
+    if high {
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(crate::VoxelStandardCamera);
+    }
+    let (model, clip) = running_cowboy();
+    let actor = spawn_actor(app, model, clip, 0.2);
+    let device = app.world().resource::<RenderDevice>().clone();
+    let panel = app
+        .world_mut()
+        .resource_scope(|world, mut pool: Mut<Geometry>| {
+            pool.allocate(
+                &device,
+                &mut world.resource_mut::<Assets<ShaderBuffer>>(),
+                vec![PositionColour {
+                    position: [0.; 3],
+                    colour: 0xff00_ff00,
+                }]
+                .into_boxed_slice(),
+            )
+            .unwrap()
+        });
+    let fixed = app
+        .world_mut()
+        .spawn((
+            panel,
+            Transform::from_xyz(0., 0., 35.),
+            SkinnedUniforms {
+                point_size: 16.,
+                ..default()
+            },
+            Aabb::from_min_max(Vec3::splat(-8.), Vec3::splat(8.)),
+        ))
+        .id();
+    let wait = |app: &mut App| {
+        update_until(app, |a| {
+            let status = a.world().resource::<VoxelRenderStatus>();
+            status.view(cam).is_some_and(|v| {
+                v.matches_request()
+                    && v.expected == 2
+                    && (!high || v.compacted == 2 && status.standard(cam))
+            })
+        });
+        screenshot(app, cam)
+    };
+    let green = |image: &[u8]| {
+        image
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[..3] == [0, 255, 0])
+            .count()
+    };
+    let front = wait(app);
+    assert!(green(&front) > 500);
+    app.world_mut()
+        .get_mut::<Transform>(fixed)
+        .unwrap()
+        .translation
+        .z = -35.;
+    let behind = wait(app);
+    // Move the probe clear of the changing limb silhouette before comparing poses.
+    assert!(green(&behind) < green(&front) / 4);
+    app.world_mut()
+        .get_mut::<Transform>(fixed)
+        .unwrap()
+        .translation
+        .x = 40.;
+    let beside = wait(app);
+    assert!(green(&beside) > green(&behind));
+    app.world_mut()
+        .get_mut::<crate::components::AnimationPlayer>(actor)
+        .unwrap()
+        .time = 0.4;
+    let changed = wait(app);
+    assert!(changed != beside);
+    assert_eq!(green(&changed), green(&beside));
+    app.world_mut()
+        .get_mut::<Transform>(cam)
+        .unwrap()
+        .translation
+        .x += 8.;
+    assert!(wait(app) != changed);
 }

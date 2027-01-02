@@ -1,5 +1,7 @@
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
+@if(STATIC_POINTS)
+import bevy_voxel_anim::shaders::formats::position_colour::{PositionColour, local_position};
 import bevy_voxel_anim::shaders::formats::voxel8::{VoxelPoint8, voxel_position, voxel_bone};
 import bevy_voxel_anim::shaders::animation::skinning::skin_position;
 import bevy_voxel_anim::shaders::common::colour::{constraint_color, use_bone_color, linear_rgba8};
@@ -7,10 +9,14 @@ import bevy_voxel_anim::shaders::common::colour::{constraint_color, use_bone_col
 // Keep in sync with bevy_rwr_assets::MAX_BONES.
 const MAX_BONES: u32 = 17u;
 
+@if(STATIC_POINTS)
+@group(3) @binding(0) var<storage, read> static_points: array<PositionColour>;
+
+@if(!STATIC_POINTS)
 @group(3) @binding(0)
 var<storage, read> voxel_points: array<VoxelPoint8>;
 
-@if(!POSED_CENTRES)
+@if(!POSED_CENTRES && !STATIC_POINTS)
 @group(3) @binding(1)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
@@ -66,20 +72,42 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let is_outline = (in.instance_index & 1u) != 0u;
     // Remap only the ordinal. Both layers keep the original corner and
     // address the same model-local point for colour, position and owner ID.
+    @if(POSED_CENTRES)
+    let centre_offset = offsets[slot] & 0x7fffffffu;
     let ordinal = in.packed_point_index_and_corner >> 2u;
     @if(COMPACTED_POINTS)
-    let local_point = remap[offsets[slot] + ordinal];
+    let local_point = remap[centre_offset + ordinal];
     @if(!COMPACTED_POINTS)
     let local_point = ordinal;
-    let point = voxel_points[cloud.point_offset + local_point];
+    @if(STATIC_POINTS)
+    let point = static_points[cloud.point_offset + local_point];
+    @if(STATIC_POINTS)
+    let skinned_local = local_position(point);
+    @if(STATIC_POINTS)
+    let bone_idx = 0u;
+    @if(STATIC_POINTS)
+    let colour = point.colour;
+    @if(!STATIC_POINTS)
+    var address = cloud.point_offset + local_point;
+    // The common posed draw reads only colour for static records. The
+    // second 8-byte pair holds z and RGBA. No bone lookup is required.
+    @if(MIXED_CENTRES)
+    if (offsets[slot] & 0x80000000u) != 0u {
+        address = 2u * address + 1u;
+    }
+    @if(!STATIC_POINTS)
+    let point = voxel_points[address];
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
+    @if(!STATIC_POINTS)
+    let colour = point.packed_color;
+    @if(!STATIC_POINTS)
     let bone_idx = voxel_bone(point);
     let packed_pose = cloud.packed_pose_palette_bias;
-    @if(!POSED_CENTRES)
+    @if(!POSED_CENTRES && !STATIC_POINTS)
     let skinned_local = skin_position(voxel_position(point), poses[packed_pose & POSE_SLOT_MASK][bone_idx]);
     @if(POSED_CENTRES)
-    let skinned_local = centres[offsets[slot] + local_point];
+    let skinned_local = centres[centre_offset + local_point];
     // Apply the character transform after skinning so grid instances stay separate.
     // Each column stores one affine row. The homogeneous w carries translation.
     let center_world = skinned_local * cloud.world_from_local;
@@ -109,7 +137,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
         }
     }
     // Points and outlines use the same linear RGBA8 encoding.
-    let packed = select(point.packed_color, cloud.packed_outline_color, is_outline);
+    let packed = select(colour, cloud.packed_outline_color, is_outline);
     out.color = linear_rgba8(packed);
     if !is_outline && use_bone_color(packed_pose) {
         out.color = constraint_color(bone_idx);

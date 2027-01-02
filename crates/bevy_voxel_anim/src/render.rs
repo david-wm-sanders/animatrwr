@@ -13,9 +13,14 @@ mod instances;
 mod pipeline;
 mod queue;
 pub(crate) mod raster;
+mod registry;
 mod shared_index_buffer;
 mod skinning;
 mod standard;
+#[cfg(feature = "static-cloud")]
+pub mod static_cloud;
+#[cfg(feature = "static-cloud")]
+mod static_draw;
 pub(crate) mod status;
 mod surface;
 #[cfg(test)]
@@ -197,7 +202,7 @@ pub(super) fn register(app: &mut App) {
     bevy::asset::embedded_asset!(app, "shaders/raster/contours.wesl");
     bevy::asset::embedded_asset!(app, "shaders/raster/selection.wesl");
     bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
-    // Raster registration retains the libraries shared by the selected layouts.
+    // The registry retains the libraries shared by the selected layouts.
     bevy::asset::embedded_asset!(app, "shaders/formats/voxel8.wesl");
     bevy::asset::embedded_asset!(app, "shaders/animation/skinning.wesl");
     bevy::asset::embedded_asset!(app, "shaders/raster/compact.wesl");
@@ -224,6 +229,8 @@ pub(super) fn register(app: &mut App) {
             indirect::standard::VoxelStandardCamera,
         >::default());
     }
+    let registry = registry::Registry::load(app.world().resource::<AssetServer>());
+    app.sub_app_mut(RenderApp).insert_resource(registry);
     register_paths(app);
     raster::register(app);
     #[cfg(feature = "visibility-probe")]

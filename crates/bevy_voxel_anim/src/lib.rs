@@ -84,12 +84,12 @@ mod strategy;
 pub use render::diagnostics;
 pub use render::glow::VoxelSelectionGlow;
 pub use render::indirect::standard::VoxelStandardCamera;
-#[cfg(feature = "static-cloud")]
-#[doc(hidden)]
-pub use render::raster::static_cloud;
 pub use render::raster::{
     VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRasterReport,
 };
+#[cfg(feature = "static-cloud")]
+#[doc(hidden)]
+pub use render::static_cloud;
 pub use render::status::{
     VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished, VoxelViewReport,
 };

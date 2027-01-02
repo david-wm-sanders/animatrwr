@@ -423,7 +423,7 @@ impl Inputs<'_, '_> {
                     instances,
                     posed: if redraw {
                         self.state
-                            .probe_binding((points.buffer.id(), poses.buffer.id()))?
+                            .probe_binding((points.buffer.id(), Some(poses.buffer.id())))?
                     } else {
                         group
                     },

@@ -1,138 +1,10 @@
-//! Private 3C fixture. Opaque `PositionColour` draws for Ultra views.
+//! Ultra consumes static pages directly without scratch centres.
 use super::{Inputs, Issue, Subject, groups::Source, layout::Pages};
-use crate::{
-    BillboardDraw, SkinnedUniforms,
-    point_pool::{Lease, PageUploads, Pool},
-    render::{
-        GpuCloudInstance,
-        input::{CloudDeformation, CloudInput},
-    },
-};
+use crate::render::static_cloud::{Cloud, Clouds};
 use bevy::{
-    ecs::entity::EntityHashMap,
     prelude::*,
-    render::{
-        Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderSystems,
-        render_asset::{RenderAssets, prepare_assets},
-        renderer::{RenderDevice, RenderQueue},
-        storage::{GpuShaderBuffer, ShaderBuffer},
-        sync_world::RenderEntity,
-    },
+    render::{RenderApp, storage::ShaderBuffer},
 };
-
-/// Matches the static projector's vec3 plus one packed linear RGBA8 word.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct PositionColour {
-    /// Local coordinates in world units.
-    pub position: [f32; 3],
-    /// Linear R, G, B, A in increasing byte order.
-    pub colour: u32,
-}
-const _: () = assert!(size_of::<PositionColour>() == 16);
-
-#[derive(Component)]
-struct StaticDraw(Lease<PositionColour>);
-#[derive(Resource, Default)]
-/// Independent pages for the static example.
-pub struct Geometry(Pool<PositionColour>);
-
-impl Geometry {
-    /// Retain the caller's boxed records without repacking them.
-    /// # Errors
-    /// Returns the pool error for empty or oversized inputs.
-    pub fn allocate(
-        &mut self,
-        device: &RenderDevice,
-        pages: &mut Assets<ShaderBuffer>,
-        points: Box<[PositionColour]>,
-    ) -> Result<impl Bundle + use<>, crate::AllocationError> {
-        let limits = device.limits();
-        self.0.configure_renderer(
-            limits.max_buffer_size,
-            limits.max_storage_buffer_binding_size,
-        );
-        let point_count = points.len();
-        let opaque = points
-            .iter()
-            .all(|p| p.colour >> 24 == 255 && Vec3::from(p.position).is_finite());
-        let lease = self.0.insert(point_count, pages, || (points, opaque, 0))?;
-        Ok((BillboardDraw { point_count }, StaticDraw(lease)))
-    }
-}
-
-pub(super) type Uploads = PageUploads<PositionColour>;
-pub(super) struct Cloud {
-    points: Lease<PositionColour>,
-    row: GpuCloudInstance,
-}
-#[derive(Default, Resource)]
-pub(super) struct Clouds(pub EntityHashMap<Cloud>);
-
-type StaticSource = (
-    RenderEntity,
-    &'static StaticDraw,
-    &'static GlobalTransform,
-    &'static SkinnedUniforms,
-    &'static ViewVisibility,
-);
-
-fn extract(
-    pool: Extract<Res<Geometry>>,
-    mut uploads: ResMut<Uploads>,
-    pages: Extract<Res<Assets<ShaderBuffer>>>,
-    mut clouds: ResMut<Clouds>,
-    draws: Extract<Query<StaticSource>>,
-) {
-    uploads.collect(&pool.0);
-    clouds.0.clear();
-    for (entity, draw, world_from_local, appearance, visible) in &draws {
-        if !visible.get() {
-            continue;
-        }
-        let input = CloudInput {
-            points: &draw.0,
-            deformation: CloudDeformation::Static,
-            world_from_local,
-            appearance,
-        };
-        if let Ok(row) = input.gpu_row(&pages) {
-            clouds.0.insert(
-                entity,
-                Cloud {
-                    points: input.points.clone(),
-                    row,
-                },
-            );
-        }
-    }
-}
-
-fn upload(
-    mut uploads: ResMut<Uploads>,
-    pages: Res<RenderAssets<GpuShaderBuffer>>,
-    queue: Res<RenderQueue>,
-) {
-    uploads.write(&pages, &queue);
-}
-
-/// Install after `VoxelAnimPlugin` in the static example.
-pub struct StaticCloudPlugin;
-impl Plugin for StaticCloudPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Geometry>()
-            .sub_app_mut(RenderApp)
-            .init_resource::<Clouds>()
-            .init_gpu_resource::<Uploads>()
-            .add_systems(ExtractSchedule, extract)
-            .add_systems(
-                Render,
-                upload
-                    .in_set(RenderSystems::QueueMeshes)
-                    .after(prepare_assets::<GpuShaderBuffer>),
-            );
-    }
-}
 
 impl Inputs<'_, '_> {
     pub(super) fn static_subject(&self, cloud: &Cloud) -> Result<Subject<'_>, Issue> {
@@ -148,15 +20,9 @@ impl Inputs<'_, '_> {
             .get(cloud.points.id())
             .ok_or(Issue::Pending)?
             .buffer;
-        let layout = self
-            .registry
-            .get::<super::registry::StaticCloud>()
-            .ok_or(Issue::Pipeline)?;
         Ok(Subject {
             source: Source {
-                id: layout
-                    .bind(&cloud.points, super::registry::NoPose)
-                    .map_err(|_| Issue::Subject)?,
+                id: cloud.layout,
                 pages: Pages {
                     points,
                     poses: None,

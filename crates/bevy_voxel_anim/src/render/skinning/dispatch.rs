@@ -32,7 +32,7 @@ use bevy::{
     },
 };
 
-type Pair = (BufferId, BufferId);
+type Pair = (BufferId, Option<BufferId>);
 
 #[derive(Resource)]
 pub(in crate::render) struct Pipelines {
@@ -125,6 +125,8 @@ impl Pipelines {
         descriptor.label = Some("voxel posed billboards".into());
         descriptor.layout[3] = self.draw_layout.clone();
         descriptor.vertex.shader_defs.push("POSED_CENTRES".into());
+        #[cfg(feature = "static-cloud")]
+        descriptor.vertex.shader_defs.push("MIXED_CENTRES".into());
         descriptor
     }
 
@@ -240,14 +242,14 @@ pub(super) struct Input {
     entity: Entity,
     slot: u32,
     pair: Pair,
-    sources: (AssetId<ShaderBuffer>, AssetId<ShaderBuffer>),
+    sources: (AssetId<ShaderBuffer>, Option<AssetId<ShaderBuffer>>),
     allocation: u64,
     // Matches Job in skin_centres.wesl.
     job: UVec4,
 }
 
 struct Batch {
-    compute: BindGroup,
+    compute: Option<BindGroup>,
     draw: BindGroup,
     count: u32,
 }
@@ -262,11 +264,27 @@ pub(in crate::render) struct Prepared {
     mask: Option<BufferId>,
     kernel: Option<ComputePipelineId>,
     batches: HashMap<Pair, Batch>,
+    compute_groups: usize,
     #[cfg(test)]
     submissions: usize,
 }
 
 impl Prepared {
+    fn index_draws(&mut self, path: crate::VoxelPath, current: &[Input]) {
+        if matches!(
+            path,
+            crate::VoxelPath::ComputeIndirect | crate::VoxelPath::GpuIndirect
+        ) {
+            self.by_entity.clear();
+            self.by_entity.extend(
+                current
+                    .iter()
+                    .enumerate()
+                    .map(|(i, input)| (input.entity, i)),
+            );
+        }
+    }
+
     /// The direct path has no indirect entity table. Look up just the selected
     /// draw among this frame's validated jobs, even if several share a model.
     pub(in crate::render) fn surface_input(
@@ -290,6 +308,8 @@ pub(super) struct Sources<'w, 's> {
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     extracted: Res<'w, ExtractedAssets<GpuShaderBuffer>>,
     uploads: Res<'w, Uploads>,
+    #[cfg(feature = "static-cloud")]
+    static_uploads: Option<Res<'w, crate::render::static_cloud::Uploads>>,
     scratch: Res<'w, SkinningScratch>,
 }
 
@@ -315,8 +335,8 @@ impl Sources<'_, '_> {
             inputs.push(Input {
                 entity,
                 slot,
-                pair: (page, poses.id()),
-                sources: (buffers.points.id(), buffers.poses.id()),
+                pair: (page, Some(poses.id())),
+                sources: (buffers.points.id(), Some(buffers.poses.id())),
                 allocation: buffers.points.revision(),
                 job: UVec4::new(
                     character.point_offset,
@@ -324,6 +344,23 @@ impl Sources<'_, '_> {
                     range.end - range.start,
                     pose,
                 ),
+            });
+        }
+        #[cfg(feature = "static-cloud")]
+        for (entity, cloud) in self.draws.fixed() {
+            let (slot, row) = self.table.row(entity)?;
+            let range = self.scratch.ranges.get(slot as usize)?;
+            let page = self
+                .static_uploads
+                .as_ref()?
+                .ready_page(&cloud.points, &self.pages)?;
+            inputs.push(Input {
+                entity,
+                slot,
+                pair: (page, None),
+                sources: (cloud.points.id(), None),
+                allocation: cloud.points.revision(),
+                job: UVec4::new(row.point_offset, range.start, range.end - range.start, 0),
             });
         }
         if self.draws.mask.is_some() {
@@ -343,6 +380,50 @@ pub(super) struct Gpu<'w> {
 }
 
 impl Gpu<'_> {
+    // Camera and pose changes do not invalidate local static positions.
+    // Refill only on allocation, scratch relocation or device replacement.
+    #[cfg(feature = "static-cloud")]
+    fn cache_static(&self, sources: &Sources, output: &Buffer, prepared: &Prepared) {
+        let Some(clouds) = sources.draws.statics.as_ref() else {
+            return;
+        };
+        if clouds.0.is_empty() {
+            return;
+        }
+        let previous: HashMap<_, _> = prepared
+            .inputs
+            .iter()
+            .filter(|i| i.pair.1.is_none())
+            .map(|i| (i.slot, i))
+            .collect();
+        for (entity, cloud) in sources.draws.fixed() {
+            let Some(slot) = sources.table.slot(entity) else {
+                continue;
+            };
+            let start = sources.scratch.ranges[slot as usize].start;
+            if prepared.output == Some(output.id())
+                && previous.get(&slot).is_some_and(|old| {
+                    old.allocation == cloud.points.revision()
+                        && old.sources.0 == cloud.points.id()
+                        && old.job.y == start
+                })
+            {
+                continue;
+            }
+            let centres: Vec<_> = cloud
+                .points
+                .records()
+                .iter()
+                .map(|p| Vec3::from(p.position).extend(1.))
+                .collect();
+            self.queue.write_buffer(
+                output,
+                u64::from(start) * super::CENTRE_BYTES,
+                bytemuck::cast_slice(&centres),
+            );
+        }
+    }
+
     fn rebuild(
         &self,
         inputs: &[Input],
@@ -354,6 +435,9 @@ impl Gpu<'_> {
         let words = if mask.is_some() { 5 } else { 4 };
         for input in inputs {
             let list = jobs.entry(input.pair).or_default();
+            if input.sources.1.is_none() {
+                continue;
+            }
             list.extend(input.job.to_array());
             if mask.is_some() {
                 list.push(input.slot);
@@ -371,6 +455,21 @@ impl Gpu<'_> {
             return None;
         }
         let offsets: Vec<_> = sources.scratch.ranges.iter().map(|r| r.start).collect();
+        // Only the posed vertex decoder needs the format tag. Visibility and
+        // remap generation keep ordinary, untagged scratch ranges.
+        #[cfg(feature = "static-cloud")]
+        let offsets = {
+            let mut offsets = offsets;
+            for input in inputs {
+                if input.job.y >= 1 << 31 {
+                    return None;
+                }
+                if input.sources.1.is_none() {
+                    offsets[input.slot as usize] |= 1 << 31;
+                }
+            }
+            offsets
+        };
         let offsets = self.device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("voxel centre offsets"),
             usage: BufferUsages::STORAGE,
@@ -391,24 +490,29 @@ impl Gpu<'_> {
                 continue;
             };
             let points = &sources.pages.get(input.sources.0)?.buffer;
-            let poses = &sources.pages.get(input.sources.1)?.buffer;
-            let work = self.device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("voxel skinning jobs"),
-                usage: BufferUsages::STORAGE,
-                contents: bytemuck::cast_slice(&list),
-            });
-            let mut entries = DynamicBindGroupEntries::sequential((
-                points.as_entire_binding(),
-                poses.as_entire_binding(),
-                work.as_entire_binding(),
-                output.as_entire_binding(),
-            ));
-            if let Some(mask) = mask {
-                entries = entries.extend_sequential((mask.as_entire_binding(),));
-            }
-            let compute = self
-                .device
-                .create_bind_group("skin voxel centres", &compute, &entries);
+            let compute = if let Some(id) = input.sources.1 {
+                let poses = &sources.pages.get(id)?.buffer;
+                let work = self.device.create_buffer_with_data(&BufferInitDescriptor {
+                    label: Some("voxel skinning jobs"),
+                    usage: BufferUsages::STORAGE,
+                    contents: bytemuck::cast_slice(&list),
+                });
+                let mut entries = DynamicBindGroupEntries::sequential((
+                    points.as_entire_binding(),
+                    poses.as_entire_binding(),
+                    work.as_entire_binding(),
+                    output.as_entire_binding(),
+                ));
+                if let Some(mask) = mask {
+                    entries = entries.extend_sequential((mask.as_entire_binding(),));
+                }
+                Some(
+                    self.device
+                        .create_bind_group("skin voxel centres", &compute, &entries),
+                )
+            } else {
+                None
+            };
             let draw = draws.entry(points.id()).or_insert_with(|| {
                 self.device.create_bind_group(
                     "draw voxel centres",
@@ -487,23 +591,24 @@ pub(super) fn run(
             };
             return;
         };
-        if matches!(
-            gpu.request.path(),
-            crate::VoxelPath::ComputeIndirect | crate::VoxelPath::GpuIndirect
-        ) {
-            prepared.by_entity.clear();
-            prepared.by_entity.extend(
-                current
-                    .iter()
-                    .enumerate()
-                    .map(|(i, input)| (input.entity, i)),
-            );
-        }
+        prepared.index_draws(gpu.request.path(), &current);
+        #[cfg(feature = "static-cloud")]
+        gpu.cache_static(&sources, output, &prepared);
+        prepared.compute_groups = batches.values().filter(|b| b.compute.is_some()).count();
         prepared.batches = batches;
         prepared.output = Some(output.id());
         prepared.mask = mask_id;
         std::mem::swap(&mut prepared.inputs, &mut current);
-    } else if !pose_changed
+        prepared.kernel = None;
+    }
+    let groups = prepared.compute_groups;
+    if groups == 0 {
+        prepared.issue = None;
+        prepared.work = crate::VoxelSkinningWork::None;
+        prepared.kernel = Some(kernel.id());
+        return;
+    }
+    if !pose_changed
         && !visibility.is_some_and(|m| m.changed)
         && prepared.kernel == Some(kernel.id())
     {
@@ -516,12 +621,15 @@ pub(super) fn run(
         let mut pass = commands.begin(&gpu.device).begin_compute_pass(&default());
         pass.set_pipeline(kernel);
         for batch in prepared.batches.values() {
-            pass.set_bind_group(0, &batch.compute, &[]);
+            let Some(group) = &batch.compute else {
+                continue;
+            };
+            pass.set_bind_group(0, group, &[]);
             pass.dispatch_workgroups(batch.count, 1, 1);
         }
     });
     prepared.kernel = Some(kernel.id());
-    prepared.work = crate::VoxelSkinningWork::Dispatched(prepared.batches.len());
+    prepared.work = crate::VoxelSkinningWork::Dispatched(groups);
     prepared.issue = None;
     #[cfg(test)]
     {

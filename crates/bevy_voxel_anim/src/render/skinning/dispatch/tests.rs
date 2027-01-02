@@ -89,8 +89,8 @@ fn check_draw_bindings(
 ) {
     let batches = &prepared.batches;
     assert_ne!(
-        batches[&pair].compute.id(),
-        batches[&frozen_pair].compute.id()
+        batches[&pair].compute.as_ref().unwrap().id(),
+        batches[&frozen_pair].compute.as_ref().unwrap().id()
     );
     assert_eq!(batches[&pair].draw.id(), batches[&frozen_pair].draw.id());
     for (entity, expected_pair) in [(first, pair), (second, pair), (photo, frozen_pair)] {
@@ -180,17 +180,16 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
 
     let pages = world.resource::<RenderAssets<GpuShaderBuffer>>();
     let buffer = &pages.get(&live).unwrap().buffer;
-    let pair = (pages.get(points.id()).unwrap().buffer.id(), buffer.id());
-    let frozen_pair = (pair.0, pages.get(&frozen).unwrap().buffer.id());
-    let group = batches[&pair].compute.id();
+    let page = pages.get(points.id()).unwrap().buffer.id();
+    let pair = (page, Some(buffer.id()));
+    let frozen_pair = (pair.0, Some(pages.get(&frozen).unwrap().buffer.id()));
+    let group = batches[&pair].compute.as_ref().unwrap().id();
     check_draw_bindings(world.resource(), [first, second, photo], pair, frozen_pair);
     update_pose(&mut world, &gpu, &live, &identity);
     expected[128].y = 0.;
     assert_eq!(read_centres(&world, &gpu, second), expected);
-    assert_eq!(
-        world.resource::<Prepared>().batches[&pair].compute.id(),
-        group
-    );
+    let batch = &world.resource::<Prepared>().batches[&pair];
+    assert_eq!(batch.compute.as_ref().unwrap().id(), group);
     assert_eq!(world.resource::<Prepared>().submissions, 2);
     world.run_system_once(run).unwrap();
     assert_eq!(world.resource::<Prepared>().submissions, 2);

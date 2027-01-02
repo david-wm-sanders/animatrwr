@@ -110,6 +110,7 @@ impl SharedIndexBuffer {
 
 pub(super) fn prepare(
     mut indices: ResMut<SharedIndexBuffer>,
+    #[cfg(feature = "static-cloud")] statics: Option<Res<super::static_cloud::Clouds>>,
     draws: Query<&BillboardBuffers>,
     candidates: Option<Res<super::visibility::Candidates>>,
     device: Res<RenderDevice>,
@@ -118,8 +119,14 @@ pub(super) fn prepare(
     let mut required = current;
     let buffers = draws.iter();
     let buffers = buffers.chain(candidates.iter().flat_map(|all| all.buffers()));
-    for buffers in buffers {
-        let points = buffers.points.point_count();
+    let sizes = buffers.map(|b| b.points.point_count());
+    #[cfg(feature = "static-cloud")]
+    let sizes = sizes.chain(
+        statics
+            .iter()
+            .flat_map(|s| s.0.values().map(|c| c.points.point_count())),
+    );
+    for points in sizes {
         if points <= required as usize {
             continue;
         }

@@ -17,7 +17,7 @@ use bevy::{
             CachedRenderPipelinePhaseItem, PhaseItem, RenderCommand, RenderCommandResult,
             TrackedRenderPass,
         },
-        render_resource::PipelineCache,
+        render_resource::{BindGroup, BufferId, CachedRenderPipelineId, PipelineCache},
         storage::GpuShaderBuffer,
     },
 };
@@ -30,9 +30,39 @@ pub(super) type DrawBillboard = (
 
 pub(super) struct DrawCloudInstance;
 
+pub(super) type Source<'a> = (
+    usize,
+    (BufferId, Option<BufferId>),
+    &'a BindGroup,
+    CachedRenderPipelineId,
+);
+
+fn animated_source<'a>(
+    buffers: &BillboardBuffers,
+    slot: u32,
+    id: CachedRenderPipelineId,
+    uploads: &Uploads,
+    pages: &RenderAssets<GpuShaderBuffer>,
+    groups: &'a VoxelBindGroups,
+) -> Option<Source<'a>> {
+    let page = uploads.ready_page(&buffers.points, pages)?;
+    let poses = &pages.get(&buffers.poses)?.buffer;
+    if u64::from(slot) >= poses.size() / size_of::<crate::poses::Pose>() as u64 {
+        return None;
+    }
+    Some((
+        buffers.points.point_count(),
+        (page, Some(poses.id())),
+        groups.get(page, poses.id())?,
+        id,
+    ))
+}
+
 #[derive(SystemParam)]
 pub(super) struct DrawBindings<'w> {
     standard: Option<Res<'w, indirect::standard::Standard>>,
+    #[cfg(feature = "static-cloud")]
+    statics: Option<Res<'w, super::static_draw::Bindings>>,
     direct: Res<'w, VoxelBindGroups>,
     audit: Res<'w, super::status::Audit>,
     cache: Res<'w, PipelineCache>,
@@ -104,12 +134,12 @@ impl RenderCommand<Opaque3d> for DrawCloudInstance {
         SRes<RenderAssets<GpuShaderBuffer>>,
     );
     type ViewQuery = DrawView;
-    type ItemQuery = Read<BillboardBuffers>;
+    type ItemQuery = Option<Read<BillboardBuffers>>;
 
     fn render<'w>(
         draw: &Opaque3d,
         view: DrawViewItem<'w, '_>,
-        item: Option<&'w BillboardBuffers>,
+        item: Option<Option<&'w BillboardBuffers>>,
         (table, indices, uploads, mut groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
@@ -125,38 +155,37 @@ impl RenderCommand<Opaque3d> for DrawCloudInstance {
         if candidate.as_ref().is_some_and(indirect::Group::covered) {
             return RenderCommandResult::Success;
         }
-        let (Some(buffers), Some(binding)) = (item, table.into_inner().draw(draw.entity())) else {
+        let Some(binding) = table.into_inner().draw(draw.entity()) else {
             return RenderCommandResult::Skip;
         };
-        let (Some(page), Some(poses)) = (
-            uploads.ready_page(&buffers.points, &pages),
-            pages.get(&buffers.poses),
-        ) else {
-            return RenderCommandResult::Skip;
-        };
-        if u64::from(binding.pose_slot)
-            >= poses.buffer.size() / size_of::<crate::poses::Pose>() as u64
-        {
-            return RenderCommandResult::Skip;
-        }
-        let Some((buffer, format, count)) =
-            indices.into_inner().prefix(buffers.points.point_count())
-        else {
-            return RenderCommandResult::Skip;
-        };
-        let Some(group) = groups.direct.into_inner().get(page, poses.buffer.id()) else {
-            return RenderCommandResult::Skip;
-        };
-        // Until compaction succeeds the CPU bin may include slots skipped by the GPU.
         let id = draw.cached_pipeline();
+        let animated = item.flatten();
+        let source = animated.and_then(|b| {
+            animated_source(
+                b,
+                binding.pose_slot,
+                id,
+                &uploads,
+                &pages,
+                groups.direct.into_inner(),
+            )
+        });
+        #[cfg(feature = "static-cloud")]
+        let source = source.or_else(|| groups.statics?.into_inner().draw(draw.entity(), id));
+        let Some((points, pair, group, direct_id)) = source else {
+            return RenderCommandResult::Skip;
+        };
+        let Some((buffer, format, count)) = indices.into_inner().prefix(points) else {
+            return RenderCommandResult::Skip;
+        };
         let (group, pipeline, posed_pipeline) = if !counts.is_some_and(super::status::Counts::gpu)
             && !view.capture.is_some_and(|capture| capture.vertex_only)
             && let Some(state) = groups.skinning
-            && let Some((binding, pipeline)) = state.posed_binding(id, (page, poses.buffer.id()))
+            && let Some((binding, pipeline)) = state.posed_binding(id, pair)
         {
             (binding, pipeline, Some(pipeline.id()))
         } else {
-            let Some(pipeline) = groups.cache.into_inner().get_render_pipeline(id) else {
+            let Some(pipeline) = groups.cache.into_inner().get_render_pipeline(direct_id) else {
                 return RenderCommandResult::Skip;
             };
             (group, pipeline, None)
@@ -183,7 +212,12 @@ impl RenderCommand<Opaque3d> for DrawCloudInstance {
             .as_ref()
             .and_then(|run| run.compact)
             .map_or((pipeline, rows), |c| (&c.pipeline, &c.rows));
-        dither::set_pipeline(pass, pipeline, fade, posed_pipeline.is_some());
+        dither::set_pipeline(
+            pass,
+            pipeline,
+            fade.filter(|_| animated.is_some()),
+            posed_pipeline.is_some(),
+        );
         pass.set_bind_group(3, group, &[]);
         pass.set_bind_group(2, rows, &[]);
         pass.set_index_buffer(buffer.slice(..), format);

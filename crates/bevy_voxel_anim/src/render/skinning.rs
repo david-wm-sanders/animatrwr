@@ -151,6 +151,10 @@ impl SkinningScratch {
             .max(capacity + capacity / 2)
             .min(u64::from(self.limit));
         let mut usage = BufferUsages::STORAGE;
+        #[cfg(feature = "static-cloud")]
+        {
+            usage |= BufferUsages::COPY_DST;
+        }
         if cfg!(test) {
             usage |= BufferUsages::COPY_SRC;
         }
@@ -175,12 +179,28 @@ pub(super) struct SkinningMask {
 // Range assignment and job construction must see exactly the same characters.
 #[derive(SystemParam)]
 pub(super) struct Draws<'w, 's> {
+    #[cfg(feature = "static-cloud")]
+    statics: Option<Res<'w, super::static_cloud::Clouds>>,
+    #[cfg(feature = "static-cloud")]
+    bindings: Option<Res<'w, super::static_draw::Bindings>>,
     visible: Query<'w, 's, (Entity, &'static BillboardBuffers)>,
     mask: Option<Res<'w, SkinningMask>>,
     candidates: Option<Res<'w, super::visibility::Candidates>>,
 }
 
 impl Draws<'_, '_> {
+    #[cfg(feature = "static-cloud")]
+    fn fixed(&self) -> impl Iterator<Item = (Entity, &super::static_cloud::Cloud)> {
+        self.statics
+            .iter()
+            .filter(|_| self.mask.is_none() && self.bindings.as_ref().is_some_and(|g| g.active))
+            .flat_map(|s| {
+                s.0.iter()
+                    .filter(|(_, c)| c.points.opaque())
+                    .map(|(&e, c)| (e, c))
+            })
+    }
+
     fn iter(&self) -> impl Iterator<Item = (Entity, &BillboardBuffers)> {
         let candidates = self.candidates.as_deref().filter(|_| self.mask.is_some());
         candidates
@@ -210,12 +230,12 @@ pub(super) fn prepare(
         scratch.ranges.clear();
         return;
     }
+    let sizes = draws.iter().map(|(e, b)| (e, b.points.point_count()));
+    #[cfg(feature = "static-cloud")]
+    let sizes = sizes.chain(draws.fixed().map(|(e, c)| (e, c.points.point_count())));
     scratch.update(
         &device,
-        draws.iter().filter_map(|(entity, buffers)| {
-            let (slot, _) = table.row(entity)?;
-            Some((slot, buffers.points.point_count()))
-        }),
+        sizes.filter_map(|(entity, count)| Some((table.slot(entity)?, count))),
     );
 }
 

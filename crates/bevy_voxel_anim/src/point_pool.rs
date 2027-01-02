@@ -50,6 +50,11 @@ impl<P> Lease<P> {
         self.0.opaque
     }
 
+    #[cfg(feature = "static-cloud")]
+    pub(super) fn records(&self) -> &[P] {
+        &self.0.records
+    }
+
     // A recycled offset on the same GPU page can contain a different model.
     pub(super) fn revision(&self) -> u64 {
         self.0.revision

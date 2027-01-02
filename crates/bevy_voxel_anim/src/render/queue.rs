@@ -18,6 +18,8 @@ use bevy::{
 
 #[derive(SystemParam)]
 pub(super) struct ViewPipelines<'w> {
+    #[cfg(feature = "static-cloud")]
+    statics: Option<ResMut<'w, super::static_draw::Bindings>>,
     raster: Option<Res<'w, super::raster::Views>>,
     skinning: Option<ResMut<'w, skinning::Pipelines>>,
     keys: Res<'w, ViewKeyCache>,
@@ -43,6 +45,10 @@ pub(super) fn queue_billboards(
     dirty: Res<DirtySpecializations>,
     mut history: Local<QueueHistory>,
 ) {
+    #[cfg(feature = "static-cloud")]
+    if let Some(s) = &mut pipelines.statics {
+        s.active = false;
+    }
     if pipelines.pipeline.instance_limit == 0 {
         return;
     }
@@ -81,6 +87,10 @@ pub(super) fn queue_billboards(
         let pipeline = pipelines
             .variants
             .specialize(&pipelines.cache, &pipelines.pipeline, key);
+        #[cfg(feature = "static-cloud")]
+        if let Some(s) = &mut pipelines.statics {
+            s.specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
+        }
         if let Some(skinning) = &mut pipelines.skinning {
             skinning.specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
         }

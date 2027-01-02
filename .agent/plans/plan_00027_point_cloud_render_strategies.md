@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint C approved · 4A complete · Review the first billboard integration
+**Status** — Checkpoint C approved · 4B implemented · Review static billboards
 
-**Handover** — [4A](#4a--audit-layout-support) found that the static Low reference builds CPU quads. It cannot serve as the plugin fallback for a mixed Ultra view. Review a shared layout descriptor and a real static Low draw before extending Medium and High. Keep Matrix32 experimental, registration private and Auto unchanged.
+**Handover** — [4B](#4b--extend-the-billboard-path) passed the opaque static and mixed draw checks on Vulkan and DX12. Review caching static centres for Medium and High before [4C](#4c--verify-admission-and-fallback). Keep Matrix32 experimental, registration private and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -29,7 +29,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 3I | [Qualification](#3i--qualify-the-boundary) | Approved |
 | 4 | [Qualify generalised rendering strategies](#stage-4--qualify-generalised-rendering-strategies) · [Conditional transparency research](#resolving-deep-transparent-stacks) | In progress · D pending |
 | 4A | [Layout audit](#4a--audit-layout-support) | Complete |
-| 4B | [Billboard integration](#4b--extend-the-billboard-path) | Proposed · Review next |
+| 4B | [Billboard integration](#4b--extend-the-billboard-path) | Implemented · Review next |
 | 4C–E | [Admission](#4c--verify-admission-and-fallback) · [Workloads](#4d--compare-workloads-and-memory) · [Transparency](#4e--qualify-transparency) | Pending |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
@@ -869,7 +869,7 @@ trait PoseFormat {
 
 #### 3F results · based on `638b897`
 
-The [registry](../../crates/bevy_voxel_anim/src/render/raster/registry.rs) keeps strong shader handles by embedded path. Both matrix layouts share the 8-byte decoder and posed projector. The static projector in `shaders/raster/project_static.wesl` imports only the 16-byte position and colour decoder and the common footprint module. Both projectors emit the same `Candidate` and owner records.
+The [registry](../../crates/bevy_voxel_anim/src/render/registry.rs) keeps strong shader handles by embedded path. Both matrix layouts share the 8-byte decoder and posed projector. The static projector in `shaders/raster/project_static.wesl` imports only the 16-byte position and colour decoder and the common footprint module. Both projectors emit the same `Candidate` and owner records.
 
 `cargo test --locked -p bevy_voxel_anim --lib --test playback` passed 330 tests with 152 ignored. Adding `--features static-cloud,bevy/statically-linked-dxc` passed 331 with 153 ignored. Strict Clippy passed for both configurations and `cargo fmt --all --check` passed.
 
@@ -987,7 +987,7 @@ Use [Plan 25 · 6B.5](archive/plan_00025_compute_rasterisation.md#6b5--evaluate-
 
 **Boundary checks.** The [shader contract test](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) now checks Naga's element alignment and natural array stride against each compiled binding. Pages start at byte zero. Packed and static points advance by 8 and 16 bytes. Matrix rows advance by 1,088 or 2,048 bytes. A packed coordinate of (−256, 255, −1) on bone 16 reached (−253, 251, 4) with and without visibility masking. The arm checks include bone 31. Static inputs omit pose and centre bindings. Linear RGBA8 and the same position decoder remain shared where applicable.
 
-- The [registry](../../crates/bevy_voxel_anim/src/render/raster/registry.rs) rejects duplicate layouts, missing modules and the packed 64-matrix pair. The adapter checks active indices before packing. Binding checks the required count, local slot and page length. A type alone cannot validate those values.
+- The [registry](../../crates/bevy_voxel_anim/src/render/registry.rs) rejects duplicate layouts, missing modules and the packed 64-matrix pair. The adapter checks active indices before packing. Binding checks the required count, local slot and page length. A type alone cannot validate those values.
 - Repeated layout switches on the same entities, live pose-page replacement, reversed registration and producer order, growth, range reuse, eviction after the last snapshot and simulated resource recreation. The fixtures exercise page replacement, not arbitrary downstream shader hot reload.
 - **Found and fixed a capture defect.** A frozen height-faded draw used the opaque glow owner. The live and frozen images agreed until glow was enabled. The [regression](../../crates/bevy_voxel_anim/src/render/raster/mixed.rs) failed on Vulkan and the supervisor recovered. [Frozen glow](../../crates/bevy_voxel_anim/src/render/glow.rs) now follows the private render entity and its opacity. With live effects removed, the transparent photograph matched the original live image byte for byte with and without glow on both APIs.
 
@@ -1036,8 +1036,8 @@ Ultra already ships. Qualify each additional layout against the [current baselin
 
 **Where the paths diverge**
 
-1. [Registration](../../crates/bevy_voxel_anim/src/render/raster/registry.rs) declares the point decoder, pose contract and entry shader, installs the built-in pair and checks its module paths and stride against a closed match. [Asset registration](../../crates/bevy_voxel_anim/src/render.rs) embeds the decoder and projector. Another format currently needs edits in both places.
-2. [Static extraction](../../crates/bevy_voxel_anim/src/render/raster/static_cloud.rs) retains a typed lease, validates finite positions and opaque packed colour for Ultra, uploads pages and supplies an instance row without a pose. [Ultra groups](../../crates/bevy_voxel_anim/src/render/raster/groups.rs) skip skin jobs for these pages. The [projector](../../crates/bevy_voxel_anim/src/shaders/raster/project_static.wesl) imports the position decoder and shared footprint functions. Its [bindings](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) use draws, points, records, ranges and sources at 0, 2, 3, 19 and 20. Animated projection additionally reads centres at 1. Reuse this wiring for another compatible layout.
+1. [Registration](../../crates/bevy_voxel_anim/src/render/registry.rs) declares the point decoder, pose contract and entry shader, installs the built-in pair and checks its module paths and stride against a closed match. [Asset registration](../../crates/bevy_voxel_anim/src/render.rs) embeds the decoder and projector. Another format currently needs edits in both places.
+2. [Static extraction](../../crates/bevy_voxel_anim/src/render/static_cloud.rs) retains a typed lease, validates finite positions and opaque packed colour for Ultra, uploads pages and supplies an instance row without a pose. [Ultra groups](../../crates/bevy_voxel_anim/src/render/raster/groups.rs) skip skin jobs for these pages. The [projector](../../crates/bevy_voxel_anim/src/shaders/raster/project_static.wesl) imports the position decoder and shared footprint functions. Its [bindings](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) use draws, points, records, ranges and sources at 0, 2, 3, 19 and 20. Animated projection additionally reads centres at 1. Reuse this wiring for another compatible layout.
 3. The [Low example](../../crates/bevy_voxel_anim/examples/static_cloud.rs) expands points to a mesh for a fixed camera. The [billboard path](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) imports the packed decoder and skinning library. Group 3 always reads packed points at 0 and either poses at 1 or centres and offsets at 1 and 2. [Binding preparation](../../crates/bevy_voxel_anim/src/render/bindings.rs) and [drawing](../../crates/bevy_voxel_anim/src/render/draw.rs) require a point and pose pair. Missing buffers can skip a draw. Ultra rejection therefore cannot guarantee a complete mixed billboard image.
 4. [Compute dispatch](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) validates Matrix17 strides and binds packed points, poses, jobs and centres. [Skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl) already shares the packed decoder and deformation maths with Low. Extend selection of the layout and binding shape here. Keep hardware clip-space expansion and Ultra sample rectangles separate.
 5. [High compaction](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) consumes shared centre ranges, requires one view and pipeline across runs and admits at most 512 jobs. [Standard](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) separately requires slot < 65,535 and at most 65,536 points per draw. The [quad index](../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) changes width above 16,384 points. Neither a wider index nor ordinary indirect submission proves High coverage.
@@ -1051,9 +1051,31 @@ Ultra already ships. Qualify each additional layout against the [current baselin
 
 ### 4B — Extend the billboard path
 
-- [ ] Review moving the private layout contract above the strategy modules. Reuse the existing IDs and typed leases. Keep shader and binding specialisation local to each strategy.
-- [ ] Start with a static Low draw using the existing shared index buffer, instance table and point page. Omit pose resources and skin jobs. Compare against the independent mesh at the fixed camera, then move the camera and test an animated neighbour.
-- [ ] Reuse the static draw alongside compute-skinned Medium draws. For High, compare reading static centres directly from source pages with caching them once per allocation. Preserve shared depth and owner ordering across compatible runs. Verify the same input on each supported path and explain remaining format-specific wiring at Checkpoint D.
+- [x] Review moving the private layout contract above the strategy modules. Reuse the existing IDs and typed leases. Keep shader and binding specialisation local to each strategy.
+- [x] Start with a static Low draw using the existing shared index buffer, instance table and point page. Omit pose resources and skin jobs. Compare against the independent mesh at the fixed camera, then move the camera and test an animated neighbour.
+- [x] Reuse the static draw alongside compute-skinned Medium draws. For High, compare reading static centres directly from source pages with caching them once per allocation. Preserve shared depth and owner ordering across compatible runs. Verify the same input on each supported path and explain remaining format-specific wiring at Checkpoint D.
+
+#### 4B results against `093de9b`
+
+[Registration](../../crates/bevy_voxel_anim/src/render/registry.rs) and [static extraction](../../crates/bevy_voxel_anim/src/render/static_cloud.rs) now sit above the strategies. The experimental `static-cloud` feature keeps the typed 16-byte lease, checks the no-pose layout once during extraction and shares the instance table. The former Low mesh control is available as `reference`.
+
+| Route | How the same opaque cloud draws |
+| --- | --- |
+| Low | [Vertex variant](../../crates/bevy_voxel_anim/src/render/static_draw.rs) reads the same position and colour decoder as Ultra. One point binding, shared index prefix, no pose binding or compute work. |
+| Medium | [Prepare](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) caches static local positions in the shared centre buffer. Only animated batches dispatch skinning. |
+| High | The same centres participate in visibility and compaction alongside animated neighbours. A page change splits a draw run while retaining common depth, original point numbers and Standard owners. |
+| Ultra | Continues to project from source pages without static skin jobs. |
+
+**High choice.** Direct reads save 16 bytes per cached point. High currently binds one centre buffer for visibility and shares its range starts with the compacted remap. Source pages can each start at zero and their fourth word is colour, where visibility expects homogeneous 1. Direct mixed reads would require page-specific bindings or dispatches, separate source and remap addresses and shared depth arbitration across them. Retain cached positions for now. This is an architectural comparison. Only the cached High path was implemented and verified. Compare costs in 4D before claiming a speed advantage.
+
+The cache uploads from the retained CPU lease when a slot, allocation, range or backing buffer changes. Repeated instances still need separate ranges. The [posed vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) uses bit 31 of its private offset to select the second 8-byte pair for static colour. Visibility offsets remain untagged. This two-format shortcut and the CPU position conversion are still format-specific. Revisit a common decoder contract before opening registration to callers.
+
+**Checks.** Local evidence under `target/typed-point-and-pose/093de9b/4b/`. No timing, interactive viewer or fresh export claims.
+
+- Built `cargo build --locked -p bevy_voxel_anim --example static_cloud --features static-cloud,bevy/statically-linked-dxc`. Used the 3C supervisor settings with `<low|medium|high|ultra> <torus|solid|probes> <body|outline> image.rgba` at 320 by 256 on Vulkan and DX12. All 48 SHA-256 comparisons matched. Low and Medium used the 3I mesh controls and High and Ultra used 3H Ultra. Repeated all eight torus outlines after separating extraction and requiring active Standard on High. Static-only views reported no skinning.
+- Supervised the three [neighbour tests](../../crates/bevy_voxel_anim/src/render/raster/mixed.rs) on both APIs. Moved a green probe in front of, behind and beside the running cowboy, changed pose and translated the camera. High required both draws compacted and Standard active. The first Low fixture placed the probe at x = 26 where the moving silhouette changed 14 green pixels. At x = 40 the separate pose check stays clear of the arm. The intentional overlap test remains.
+- Both APIs also passed the 3A/3I camera, recovery, three-layout, point effect and frozen appearance controls and ten small GPU tests each using the 3I filters. Default Vulkan recovery passed separately.
+- `cargo fmt --all --check`, strict plugin Clippy and `cargo test --locked -p bevy_voxel_anim --lib --test playback` passed. Default ran 316 library and 15 playback tests with 152 ignored. Static-cloud with static DXC ran 317 and 15 with 159 ignored. GPU checks above ran separately.
 
 ### 4C — Verify admission and fallback
 

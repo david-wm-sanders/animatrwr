@@ -1,5 +1,5 @@
 //! Headless 320 x 256 RGBA8 reference. Run with --features static-cloud.
-//! Arguments: ultra|low, torus|solid|probes, body|outline|glow, output.rgba.
+//! Arguments: reference|low|medium|high|ultra, torus|solid|probes, body|outline|glow, output.rgba.
 use bevy::{
     app::PluginsState,
     camera::{Hdr, RenderTarget, primitives::Aabb},
@@ -128,7 +128,7 @@ fn receive(event: On<ScreenshotCaptured>, mut commands: Commands) {
 
 fn setup(
     app: &mut App,
-    ultra: bool,
+    route: &str,
     shape: &str,
     style: &str,
 ) -> Result<(Entity, Entity, Handle<Image>), Box<dyn std::error::Error>> {
@@ -157,8 +157,10 @@ fn setup(
         Tonemapping::None,
         DebandDither::Disabled,
     ));
-    if ultra {
+    if route == "ultra" {
         view.insert(VoxelRasterCamera);
+    } else if route == "high" {
+        view.insert(bevy_voxel_anim::VoxelStandardCamera);
     }
     let camera = view.id();
     let (points, width) = match shape {
@@ -170,7 +172,21 @@ fn setup(
     let root = world
         .spawn((Transform::IDENTITY, Visibility::default()))
         .id();
-    if ultra {
+    if route == "reference" {
+        let body = mesh(world, quads(&points, width, false));
+        world.entity_mut(body).insert(ChildOf(root));
+        if style == "outline" {
+            let ink = mesh(
+                world,
+                quads(
+                    &points,
+                    width + 2. * SkinnedUniforms::default().outline_offset,
+                    true,
+                ),
+            );
+            world.entity_mut(ink).insert(ChildOf(root));
+        }
+    } else {
         let device = world.resource::<RenderDevice>().clone();
         let bundle = world.resource_scope(|world, mut pool: Mut<Geometry>| {
             pool.allocate(
@@ -191,20 +207,6 @@ fn setup(
         ));
         if style == "glow" {
             world.entity_mut(root).insert(VoxelSelectionGlow::default());
-        }
-    } else {
-        let body = mesh(world, quads(&points, width, false));
-        world.entity_mut(body).insert(ChildOf(root));
-        if style == "outline" {
-            let ink = mesh(
-                world,
-                quads(
-                    &points,
-                    width + 2. * SkinnedUniforms::default().outline_offset,
-                    true,
-                ),
-            );
-            world.entity_mut(ink).insert(ChildOf(root));
         }
     }
     if shape == "probes" {
@@ -242,14 +244,43 @@ fn check_probes(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn route_ready(
+    route: &str,
+    camera: Entity,
+    status: Option<&VoxelRenderStatus>,
+) -> Result<bool, String> {
+    if route == "reference" {
+        return Ok(true);
+    }
+    let Some(status) = status else {
+        return Ok(false);
+    };
+    let Some(view) = status.view(camera) else {
+        return Ok(false);
+    };
+    let ready = match route {
+        "ultra" => status
+            .raster(camera)
+            .is_some_and(bevy_voxel_anim::VoxelRasterReport::matches_request),
+        "high" => view.matches_request() && view.compacted == 1 && status.standard(camera),
+        _ => view.matches_request(),
+    };
+    if ready && view.work != VoxelSkinningWork::None {
+        return Err("unexpected skinning".into());
+    }
+    Ok(ready)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [route, shape, style, path] = args.as_slice() else {
-        return Err("expected ultra|low torus|solid|probes body|outline|glow output.rgba".into());
+        return Err("expected reference|low|medium|high|ultra torus|solid|probes body|outline|glow output.rgba".into());
     };
     let ultra = route == "ultra";
-    if !(ultra || route == "low")
-        || !(matches!(style.as_str(), "body" | "outline") || ultra && style == "glow")
+    if !matches!(
+        route.as_str(),
+        "low" | "reference" | "medium" | "high" | "ultra"
+    ) || !(matches!(style.as_str(), "body" | "outline") || ultra && style == "glow")
     {
         return Err("unsupported fixture".into());
     }
@@ -260,7 +291,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             exit_condition: ExitCondition::DontExit,
             ..default()
         }));
-    if ultra {
+    if route != "reference" {
+        use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences as Preferences};
+        let path = match route.as_str() {
+            "high" => Preferences::compacted_with_fallback(VoxelFallback::RequireRequested),
+            "medium" => Preferences::new(VoxelPath::ComputeDirect, VoxelFallback::RequireRequested),
+            "low" => Preferences::new(VoxelPath::VertexDirect, VoxelFallback::RequireRequested),
+            _ => Preferences::default(),
+        };
+        app.insert_resource(path);
         app.insert_resource(VoxelRasterBudget(256 << 20))
             .add_plugins((VoxelAnimPlugin, StaticCloudPlugin));
     }
@@ -271,7 +310,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.finish();
     app.cleanup();
     gpu_benchmark::supervision::admit(&mut app, "static cloud")?;
-    let (camera, root, image) = setup(&mut app, ultra, shape, style)?;
+    let (camera, root, image) = setup(&mut app, route, shape, style)?;
     let start = Instant::now();
     app.update();
     let guarded = std::env::var_os("RWR_GPU_GUARD").is_some();
@@ -285,17 +324,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let status = app.world().get_resource::<VoxelRenderStatus>();
         let report = status.and_then(|s| s.raster(camera));
         if start.elapsed() > Duration::from_secs(30) {
-            return Err(format!("timeout: {report:?}").into());
+            return Err(format!(
+                "timeout: {report:?} {:?}",
+                status.and_then(|s| s.view(camera))
+            )
+            .into());
         }
-        if ultra && !report.is_some_and(bevy_voxel_anim::VoxelRasterReport::matches_request) {
+        if !route_ready(route, camera, status)? {
             continue;
-        }
-        if ultra
-            && !status
-                .and_then(|s| s.view(camera))
-                .is_some_and(|v| v.work == VoxelSkinningWork::None)
-        {
-            return Err("unexpected skinning".into());
         }
         if app
             .sub_app(bevy::render::RenderApp)
