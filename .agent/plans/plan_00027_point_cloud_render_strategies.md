@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint D approved · 5A audit complete · 5B next
+**Status** — Checkpoint D approved · 5A audit complete · 5B design in progress
 
-**Handover** — [4E](#4e--qualify-transparency) passed on Vulkan and DX12 at `8ce631c`. Continue [5B](#5b--design-the-public-interface) with the approved aliases and local marker types. Define ownership, validation and registration before moving code. Target a private `bevy_animated_pointclouds` crate and a separate `bevy_rwr_anim` integration. Keep Matrix32 experimental, mesh participation explicit and Auto unchanged.
+**Handover** — [4E](#4e--qualify-transparency) passed on Vulkan and DX12 at `8ce631c`. Continue [5B](#5b--design-the-public-interface) with the approved API direction. Specify the asset and pose lifetimes, registration errors and feature-off transparency behaviour before moving code. Target a private `bevy_animated_pointclouds` crate and a separate `bevy_rwr_anim` integration. Keep Matrix32 experimental, mesh participation explicit and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -35,7 +35,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 4E | [Transparency](#4e--qualify-transparency) | Complete |
 | 5 | [Extract a private renderer crate](#stage-5--extract-a-private-renderer-crate) | In progress · Checkpoint E |
 | 5A | [Audit renderer coupling](#5a--audit-renderer-coupling) | Complete |
-| 5B | [Design the public interface](#5b--design-the-public-interface) | Next |
+| 5B | [Design the public interface](#5b--design-the-public-interface) | In progress |
 | 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Pending |
 | 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Pending |
 | 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Pending |
@@ -1276,9 +1276,44 @@ Audited [Cargo.toml](../../crates/bevy_voxel_anim/Cargo.toml), Rust and WESL sou
 
 | API level | What a consumer supplies |
 | --- | --- |
-| Basic | Points, transform, bounds and appearance using a built-in layout |
+| Basic | Points, transform and optional appearance using a built-in layout. Static bounds are automatic. |
 | Animated | A compatible pose, active matrix count, deformation choice and updated conservative bounds |
 | Advanced | Custom point layout, validation, WESL decoder and optional deformation module |
+
+#### Approved API direction
+
+| Decision | Initial design | What to verify |
+| --- | --- | --- |
+| Geometry | Make `Assets<PointCloud<L>>` and a `PointCloud3d` handle the primary interface. Pool immutable geometry internally. | Instances share one upload. Replacing or removing an asset keeps outstanding draws and frozen captures valid until their leases retire. Reserve direct GPU inputs for later. |
+| Poses | Accept a simple pose component and a bulk submission path into the same renderer-owned typed tables. | Preserve dirty-row staging and avoid a second full matrix copy. Define which source owns each instance and how stale or conflicting submissions fail. |
+| Appearance | Put point size and tint in `CloudAppearance`. Compose optional outline, glow and opacity components. | Keep packed GPU rows private. Verify defaults, live changes, effect removal and capture. The adapter resolves RWR bone colours and skeleton overlays. |
+| Bounds | Derive local bounds once per static geometry revision. Accept dynamic or conservative animation-wide bounds from animated consumers. | Ensure displaced points remain visible at frustum edges. If no safe bound exists, avoid rest-pose culling. |
+| Strategies | Set a global renderer default and allow camera overrides in the design. Keep graphics profile names and Auto policy in the host. | Define precedence, strict rejection and fallback for unsupported view combinations. Preserve High's single live remap and Ultra's aggregate budget. |
+| Extensions | Design for custom decoding and deformation. Prove a consumer-defined point decoder with existing deformation first. | Validate layout, shader inputs and fallback compatibility before exposing arbitrary external WESL. |
+| Composition | Investigate a default-enabled `oit` feature making `bevy_msaa_oit` optional. Leave mesh participation explicit per camera and entity. | Compare opaque, solo fade, overlapping clouds and participating glass with the feature on and off. Document available routes and diagnostics. |
+| Compatibility | Preserve the high-level playback and spawning API through `bevy_rwr_anim`. | Audit uses of `BillboardBuffers`, `BillboardDraw`, `VoxelBindGroups`, `PointAllocation` and `SkinnedUniforms` before deciding which to adapt, re-export or retire. Review breaking changes first. |
+
+**OIT dependency check.** The [current fade provider](../../crates/bevy_voxel_anim/src/render/raster/fades.rs) imports `OitScene`, `ProviderView` and `Standalone` even for cloud-only overlap. Skipping mesh buffer allocation and removing a Cargo dependency are separate tests. Preserve independent surface ordering in default builds. Before making the dependency optional, establish the smallest feature-off path and how it reports unsupported overlap. Avoid silently substituting ordinary blending.
+
+**Basic usage target.** The standalone example should need only a registered layout, generated points and standard Bevy setup. This sketch leaves constructor error handling and exact names for the interface review.
+
+```rust
+fn setup(mut commands: Commands, mut clouds: ResMut<Assets<PointCloud<StaticCloud>>>) {
+    let torus = clouds.add(PointCloud::new(generate_torus()));
+    commands.spawn((
+        PointCloud3d(torus),
+        Transform::default(),
+        CloudOutline::default(),
+        CloudGlow::default(),
+    ));
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(0., 0., 10.).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+```
+
+#### Interface and validation checklist
 
 - [ ] Specify ownership and lifetime for validated point ranges, optional poses, transforms, bounds, appearance and frozen captures. Upload immutable points once. Keep GPU slots, page offsets, indirect arguments, tile lists and winner storage private.
 - [ ] Supply `PositionColour` (16 bytes), `VoxelPoint8` (8 bytes), `NoPose` and generic `MatrixPose<const N: usize>` in the renderer. Keep conversion from RWR source data in the adapter. Separate row capacity from active rig length and validate both against the points and device limits.
@@ -1306,6 +1341,10 @@ app.add_plugins(AnimatedPointCloudPlugin)
 
 - [ ] Test that an alias and its underlying tuple share one registration identity. Reject invalid capacities and report unsupported shader variants per route. A generic Rust type alone cannot guarantee a compatible GPU pipeline. Preserve the requested row stride on fallback and reject the draw if no compatible path exists.
 - [ ] Exercise a consumer-owned marker without requiring the consumer to implement a renderer trait for a foreign tuple. Keep registration, lifetime and device checks common to both approaches.
+
+- [ ] Sketch the component and bulk pose paths side by side. Check that the RWR adapter can retain dirty-row staging and that simple consumers need no allocation or upload code.
+- [ ] Trace the feature-off dependency graph and document the supported transparency routes. Confirm with isolated Cargo builds and GPU checks in 5F.
+- [ ] Map the existing high-level entry points, including `VoxelAnimPlugin`, `VoxelPlaybackPlugin`, `spawn_voxel_character`, `SkeletonData`, `AnimationPlayer` and `PoseSampler`, to their post-migration owners.
 
 **Deferred option D.** Revisit a blanket implementation for `(P, S)` if independent consumers repeatedly need the same boilerplate. It would overlap the built-in tuple implementations, so assess compatibility and migration before replacing them.
 
@@ -1350,6 +1389,9 @@ Build these procedural examples under `crates/bevy_animated_pointclouds/examples
 
 These are independent follow-ups. None is required for Checkpoint C.
 
+- **Renderer extensions.** Revisit GPU-derived animated bounds, explicit shared poses for synchronised crowds and direct GPU allocations. After the decoder proof, consider weighted skinning, wind, procedural animation, morphs and particle simulations. Treat destructible terrain as a separate test of editable geometry, partial uploads and bounds invalidation.
+- **Composition.** Consider a separate plugin connected through a shared provider interface if the optional OIT feature leaves too much coupling.
+
 - **Large scenes.** Test chunk-local origins, conservative spatial bounds, projected-density level of detail, incremental uploads, residency and eviction.
 - **New data sources.** Investigate GPU-produced buffers without CPU readback, synchronisation and ownership across frames. Explore procedural deformation, morph targets and wider points for 64-bone rigs.
 - **Appearance and coverage.** Compare circular, oriented and elliptical splats. Test HDR point colours without widening vanilla records. Revisit external WESL registration when a downstream format needs it.
@@ -1373,4 +1415,5 @@ These are independent follow-ups. None is required for Checkpoint C.
 | Stage 5 direction | [Extraction plan](#stage-5--extract-a-private-renderer-crate) after `8ce631c` | Approved private workspace extraction subject to 5A. Prove standalone consumers before renaming the adapter. Defer publication. |
 | 5A · Coupling audit | [Source and Cargo review](#5a--audit-renderer-coupling) at `837d4ff` | Recommend 5B. Resolve pool ownership, pose specialisation, entity mapping and shader paths before moving code. |
 | 5B · Layout design | [Built-ins and custom markers](#5b--design-the-public-interface) | Approved B + C, including `SkinnedVoxels<N>`, `StaticCloud` and `RwrLayout = SkinnedVoxels<17>`. Defer D. |
+| 5B · API direction | [Approved choices](#approved-api-direction) | Asset-first geometry, component and bulk poses, optional effects, automatic static bounds and camera overrides. Prove decoding first, investigate optional OIT and preserve high-level APIs. |
 | E · Crate boundary | | |
