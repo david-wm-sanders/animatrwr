@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint D approved · 5C.1–5C.8 complete · 5C exit review approved · 5D next
+**Status** — Checkpoint D approved · 5C.1–5C.8 complete · 5C exit review approved · 5D complete · 5E review next
 
-**Handover** — [5C.8](#5c8--verify-the-handoff-to-standalone-examples) matched all 40 representative outputs at `210c379`. Start the approved typed submission bridge in [5D](#5d--prove-standalone-consumers). Static and 32-matrix assets still need a live path from handles to draws. Custom decoding remains offline only.
+**Handover** — [5D](#5d--prove-standalone-consumers) verified standalone static and animated assets on Vulkan and DX12. Three fading frames differ by one RGB level at most. Review the API limits and agree on [5E](#5e--migrate-and-rename-the-rwr-integration) before renaming the adapter.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -45,7 +45,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 5C.6 | [Move render systems and shaders together](#5c6--move-render-systems-and-shaders-together) | Complete |
 | 5C.7 | [Exercise the extension and fallback paths](#5c7--exercise-the-extension-and-fallback-paths) | Complete |
 | 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Complete |
-| 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Next |
+| 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Complete |
 | 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Pending |
 | 5F | [Verify isolation and parity](#5f--verify-isolation-and-parity) | Pending |
 | 5G | [Document and review](#5g--document-and-review) | Pending |
@@ -1578,6 +1578,9 @@ The isolated all-feature Cargo tree contains only the renderer and `bevy_msaa_oi
 
 ### 5D — Prove standalone consumers
 
+- [x] Freeze registration at finish and connect typed leases and host poses to one renderer.
+- [x] Verify static, animated and mixed submissions against captures and reported routes on Vulkan and DX12.
+
 Build these procedural examples under `crates/bevy_animated_pointclouds/examples/` without game assets, viewer code or RWR dependencies, including development dependencies.
 
 | Example | Evidence |
@@ -1586,8 +1589,52 @@ Build these procedural examples under `crates/bevy_animated_pointclouds/examples
 | `animated_cloud.rs` | An articulated robot driven by the host with an independent 32-matrix pose. Exercise matrix 31 |
 | `mixed_clouds.rs` | The torus and independently timed robots share one renderer. Check depth crossings, overlapping fades, Standard contours, Enhanced glow and strategy selection on supported paths |
 
-- [ ] Build and run the examples independently of workspace feature unification. Compare supported routes and verify explicit fallback or rejection elsewhere. Confirm the renderer installs once.
-- [ ] Inspect the Cargo graph before migrating RWR. Record any renderer internals the examples had to access and simplify the interface where possible.
+- [x] Build and run the examples independently of workspace feature unification. Compare supported routes and verify explicit fallback or rejection elsewhere. Confirm the renderer installs once.
+- [x] Inspect the Cargo graph before migrating RWR. Record any renderer internals the examples had to access and simplify the interface where possible.
+
+##### Standalone consumers · based on `3002389`
+
+[Typed submission](../../crates/bevy_animated_pointclouds/src/render/submission.rs) publishes current leases before visibility and retains the existing per-camera projection, depth selection, contours and composition. Static handles and legacy direct allocations use separate upload cursors because each pool numbers revisions independently. The 32-matrix route reads the active pose length and slot, validates the page at admission and keeps that page out of the 17-matrix billboard fallback. When an extended member needs Ultra, withhold a partial hardware replay. The [contract tests](../../crates/bevy_animated_pointclouds/tests/registration.rs) cover registration closure, point packing limits and explicit rejection of vertex and compute-billboard routes for 32 matrices.
+
+- [Torus](../../crates/bevy_animated_pointclouds/examples/static_cloud.rs) uses a typed asset without a pose. The target name `typed_static_cloud` avoids a collision with the old adapter example.
+- [Robot](../../crates/bevy_animated_pointclouds/examples/animated_cloud.rs) drives joint 31, then restores its original pose. The public `VoxelPoint8::try_new` constructor keeps packing details out of the example.
+- [Mixed](../../crates/bevy_animated_pointclouds/examples/mixed_clouds.rs) shares one robot handle between two entities, steps their poses independently and reverses their depth order. The torus remains opaque. Verify two private fades, then glow on the first robot. Frames are deterministic host-selected samples.
+- The [shared host](../../crates/bevy_animated_pointclouds/examples/common/mod.rs) adds the renderer once and uses public names only. It still configures the static plugin, camera flags, OIT and `SkinnedUniforms` explicitly. The isolated all-feature dependency tree includes `bevy_msaa_oit` and the development-only `gpu_benchmark` harness, with no RWR or viewer crate. The workspace package remains private.
+
+
+**Verification.** Ran the [5C.8 checks](#handoff-checks--210c379) for formatting, all-feature strict Clippy, combined tests, host targets, minimal adapter, and isolated renderer tests and dependency tree. Also ran `cargo check --locked -p bevy_animated_pointclouds --no-default-features --all-targets`. Combined tests passed 348, including 16 playback checks, with 165 ignored. The isolated renderer passed 16 of those tests. Separate Vulkan regressions passed all five `photographrwr_`, both `f12_preserves_pose` and the `f12_preserves_frozen_ranges` checks using `cargo test --locked -p animatrwr` with the binary or library target and `-- --ignored --test-threads=1`. Formatting and strict all-target Clippy passed. The plan helper retained its 33 existing findings and one review.
+
+```powershell
+cargo build --release --locked -p bevy_animated_pointclouds --features static-cloud,bevy/statically-linked-dxc --examples
+```
+
+Use `tools/gpu-benchmark/supervise.py` with the 5C.8 limits and `target/release/examples/<name>.exe <profile> <output-dir>`. Local `target/typed-point-and-pose/3002389/5d/final/run.py` takes `<backend>-<name>-<profile>` arguments. All 12 final jobs on the RTX 5070 Ti completed both boundaries and recovered. Compared raw 320 × 256 RGBA8 SHA-256 values first, then checked nonmatching bytes. The initial three Vulkan pilots also passed.
+
+| Example | Vulkan vs DX12 |
+| --- | --- |
+| `typed_static_cloud` | Low and Medium matched the periodic Low outline control `04daff1b…`. High and Ultra matched the Ultra control `6093834b…`. |
+| `animated_cloud` · Ultra | All three frames matched. Raising the arm changed the image and restoring the pose reproduced the first frame exactly. |
+| `mixed_clouds` · Ultra | Opaque crossing matched. Fades, glow and reversed depth differed at 48, 51 and 48 of 81,920 pixels. Maximum RGB difference was one 8-bit level, with identical alpha. Keep separate backend hashes. |
+
+<details>
+<summary>Standalone Ultra reference hashes for new poses and overlaps</summary>
+
+```text
+robot-down       both    64cbf3b0a0e76df49705fa6da9b8ae0c877489e3c277678e40b21cb893b10248
+robot-restored   both    64cbf3b0a0e76df49705fa6da9b8ae0c877489e3c277678e40b21cb893b10248
+robot-up         both    169c68c88497b6ef40c3a2fc186614b1eaab9da08d45f83c7a7dc2d48f6ad98e
+crossing         both    11167f7db5466576036476f390f774f447cdcc391791a4ce7a86b4e408201e5c
+fades            vulkan  ebadd15ceedef0e84aeccce419d61af853db7e65de9b326ca15acd4f42f5d8c5
+fades            dx12    8db9c0ee536ae110777234d607bcfed99391e51d2ce7c9d27c81d322c727b7f4
+glow             vulkan  7d7394f1c3a4cc0f84e8ef118f28ad57bb9f1ad42e0fe1974c34877a1699de78
+glow             dx12    e605374166397413b3b761569b26ab16ba3f97148ab2db11366b7fcd75f0bca9
+reversed         vulkan  9655daecc754c2adac87608b6b0dd3e5e4fb86798f1b5b42bc0a2c09e8023416
+reversed         dx12    e0fee106d0e7ac00a570a3c928cea49258b299ed44aebce857218e8a8f3d25fd
+```
+
+</details>
+
+**Review before 5E.** Recommend proceeding to the compatibility audit before the separate rename. Keep the live 32-matrix bridge limited to `CloudPose<32>` and Ultra for now. The 17-matrix adapter retains its existing draw path. Bulk external pose submission, custom decoders and a uniform public appearance API still need live consumer coverage. The examples use conservative visibility without a culling box. The asset stores static centre bounds, but automatic padded culling and host-supplied posed bounds deserve a separate check. No interactive viewer run or performance comparison here.
 
 ### 5E — Migrate and rename the RWR integration
 

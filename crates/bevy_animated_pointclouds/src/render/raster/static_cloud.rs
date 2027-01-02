@@ -10,7 +10,7 @@ impl Inputs<'_, '_> {
     pub(super) fn static_subject(&self, cloud: &Cloud) -> Result<Subject<'_>, Issue> {
         self.static_uploads
             .as_ref()
-            .and_then(|u| u.ready_page(&cloud.points, &self.pages))
+            .and_then(|u| u.ready_page(cloud, &self.pages))
             .ok_or(Issue::Pending)?;
         let points = &self
             .pages

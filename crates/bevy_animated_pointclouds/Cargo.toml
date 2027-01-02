@@ -19,3 +19,16 @@ bevy = { workspace = true, features = ["bevy_asset", "bevy_log", "bevy_render", 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 thiserror.workspace = true
 half = "2.7.1"
+
+[dev-dependencies]
+gpu_benchmark = { path = "../../tools/gpu-benchmark" }
+bevy = { workspace = true, features = ["bevy_gizmos", "bevy_window"] }
+
+[[example]]
+name = "typed_static_cloud"
+path = "examples/static_cloud.rs"
+required-features = ["static-cloud"]
+
+[[example]]
+name = "mixed_clouds"
+required-features = ["static-cloud"]

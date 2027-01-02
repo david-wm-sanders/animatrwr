@@ -22,6 +22,7 @@ pub mod static_cloud;
 #[cfg(feature = "static-cloud")]
 mod static_draw;
 pub(crate) mod status;
+mod submission;
 mod surface;
 mod upload;
 #[cfg(test)]
@@ -140,6 +141,7 @@ impl Plugin for AnimatedPointCloudPlugin {
         // Capture layouts registered by later providers before RenderStartup.
         if app.get_sub_app(RenderApp).is_some() {
             let layouts = registry::Registry::load(app);
+            submission::install(app, &layouts);
             app.sub_app_mut(RenderApp).insert_resource(layouts);
         }
     }

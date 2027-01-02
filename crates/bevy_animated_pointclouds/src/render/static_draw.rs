@@ -80,7 +80,7 @@ pub(super) fn prepare(
     if !bindings.cameras.is_empty() {
         let layout = cache.get_bind_group_layout(&layout());
         for (&entity, cloud) in &clouds.ready {
-            let Some(id) = uploads.ready_page(&cloud.points, &pages) else {
+            let Some(id) = uploads.ready_page(cloud, &pages) else {
                 continue;
             };
             let Some(page) = pages.get(cloud.points.id()) else {

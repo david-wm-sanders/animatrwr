@@ -353,11 +353,7 @@ impl Sources<'_, '_> {
             let (slot, row) = self.table.row(entity)?;
             let range = self.scratch.ranges.get(slot as usize)?;
             // Reject only cameras that need the missing static page.
-            let Some(page) = self
-                .static_uploads
-                .as_ref()?
-                .ready_page(&cloud.points, &self.pages)
-            else {
+            let Some(page) = self.static_uploads.as_ref()?.ready_page(cloud, &self.pages) else {
                 continue;
             };
             inputs.push(Input {

@@ -51,8 +51,28 @@ impl Geometry {
     }
 }
 
-pub(super) type Uploads = PageUploads<PositionColour>;
+// Legacy direct allocations and typed assets have independent revision counters.
+#[derive(Resource, Default)]
+pub(super) struct Uploads {
+    direct: PageUploads<PositionColour>,
+    assets: PageUploads<PositionColour>,
+}
+impl Uploads {
+    pub(super) fn ready_page(
+        &self,
+        cloud: &Cloud,
+        pages: &RenderAssets<GpuShaderBuffer>,
+    ) -> Option<bevy::render::render_resource::BufferId> {
+        let uploads = if cloud.typed {
+            &self.assets
+        } else {
+            &self.direct
+        };
+        uploads.ready_page(&cloud.points, pages)
+    }
+}
 pub(super) struct Cloud {
+    typed: bool,
     pub(super) layout: super::registry::LayoutId,
     pub(super) points: Lease<PositionColour>,
     pub(super) row: GpuCloudInstance,
@@ -63,9 +83,14 @@ pub(super) struct Clouds {
     pub(super) ready: EntityHashMap<Cloud>,
 }
 
+type StaticFilter = Or<(
+    With<super::submission::Published<super::registry::StaticCloud>>,
+    With<StaticDraw>,
+)>;
 type StaticSource = (
     RenderEntity,
-    &'static StaticDraw,
+    Option<&'static super::submission::Published<super::registry::StaticCloud>>,
+    Option<&'static StaticDraw>,
     &'static GlobalTransform,
     Option<&'static SkinnedUniforms>,
     &'static BillboardDraw,
@@ -76,16 +101,19 @@ type StaticSource = (
     Option<&'static bevy_animated_pointclouds::PointEffect>,
 );
 
+type TypedPages = bevy_animated_pointclouds::CloudPages<super::registry::StaticCloud>;
 fn extract(
     registry: Res<super::registry::Registry>,
     mut table: ResMut<crate::render::instances::CloudInstanceTable>,
-    pool: Extract<Res<Geometry>>,
+    pools: Extract<(Res<Geometry>, Res<TypedPages>)>,
     mut uploads: ResMut<Uploads>,
     pages: Extract<Res<Assets<ShaderBuffer>>>,
     mut clouds: ResMut<Clouds>,
-    draws: Extract<Query<StaticSource>>,
+    draws: Extract<Query<StaticSource, StaticFilter>>,
 ) {
-    uploads.collect(&pool.0);
+    let (pool, typed_pages) = &*pools;
+    uploads.direct.collect(&pool.0);
+    uploads.assets.collect(&typed_pages.pool);
     clouds.ready.clear();
     clouds.members.clear();
     let Some(handle) = registry.get::<super::registry::StaticCloud>() else {
@@ -93,6 +121,7 @@ fn extract(
     };
     for (
         entity,
+        typed,
         draw,
         world_from_local,
         appearance,
@@ -112,12 +141,17 @@ fn extract(
         let Some(appearance) = appearance else {
             continue;
         };
-        if billboard.point_count != draw.0.point_count() {
+        let (points, typed) = match (typed, draw) {
+            (Some(asset), None) => (&asset.0, true),
+            (None, Some(legacy)) => (&legacy.0, false),
+            _ => continue,
+        };
+        if billboard.point_count != points.point_count() {
             continue;
         }
         let input = CloudInput {
             context: bevy_animated_pointclouds::draw::DrawContext::new(main, owner, bounds, effect),
-            points: &draw.0,
+            points,
             deformation: CloudDeformation::Static,
             world_from_local,
             appearance,
@@ -131,6 +165,7 @@ fn extract(
             clouds.ready.insert(
                 entity,
                 Cloud {
+                    typed,
                     layout,
                     points: input.points.clone(),
                     row,
@@ -145,13 +180,15 @@ fn upload(
     pages: Res<RenderAssets<GpuShaderBuffer>>,
     queue: Res<RenderQueue>,
 ) {
-    uploads.write(&pages, &queue);
+    uploads.direct.write(&pages, &queue);
+    uploads.assets.write(&pages, &queue);
 }
 
 /// Install after `AnimatedPointCloudPlugin` in the static example.
 pub struct StaticCloudPlugin;
 impl Plugin for StaticCloudPlugin {
     fn build(&self, app: &mut App) {
+        super::submission::install_static(app);
         app.init_resource::<Geometry>()
             .sub_app_mut(RenderApp)
             .init_resource::<Clouds>()

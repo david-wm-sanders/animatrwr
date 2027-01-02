@@ -20,6 +20,7 @@ use bevy::{
 pub(super) struct ViewPipelines<'w> {
     #[cfg(feature = "static-cloud")]
     statics: Option<ResMut<'w, super::static_draw::Bindings>>,
+    extended: Option<Res<'w, super::submission::ExtendedDraws>>,
     raster: Option<Res<'w, super::raster::Views>>,
     skinning: Option<ResMut<'w, skinning::Pipelines>>,
     keys: Res<'w, ViewKeyCache>,
@@ -65,7 +66,16 @@ pub(super) fn queue_billboards(
                 .iter_mut()
                 .find(|v| v.camera == camera && !v.eligible.is_empty())
         });
-        if pipelines.raster.as_ref().is_some_and(|v| v.owns(camera)) {
+        // Hardware cannot replay a 32-matrix pose. Withhold the complete
+        // phase on fallback instead of drawing just its static neighbours.
+        let extended = pipelines.extended.as_ref().is_some_and(|d| {
+            visible.is_some_and(|v| {
+                v.entities_cpu_culling
+                    .iter()
+                    .any(|(e, _)| d.members.contains(e))
+            })
+        });
+        if extended || pipelines.raster.as_ref().is_some_and(|v| v.owns(camera)) {
             history.suppressed.insert(camera);
             if let Some(candidate) = candidate {
                 candidate.eligible.clear();

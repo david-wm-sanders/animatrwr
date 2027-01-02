@@ -6,6 +6,23 @@ pub struct VoxelPoint8 {
     pub packed_color: u32,
 }
 
+impl VoxelPoint8 {
+    /// Pack signed coordinates in -256..=255 and a 5-bit joint index with linear RGBA8.
+    pub fn try_new(position: [i16; 3], joint: u8, colour: [u8; 4]) -> Option<Self> {
+        if joint >= 32 || position.iter().any(|v| !(-256..=255).contains(v)) {
+            return None;
+        }
+        let mut word = u32::from(joint);
+        for value in position.into_iter().rev() {
+            word = (word << 9) | u32::try_from(value + 256).ok()?;
+        }
+        Some(Self {
+            position_and_bone: word,
+            packed_color: u32::from_le_bytes(colour),
+        })
+    }
+}
+
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

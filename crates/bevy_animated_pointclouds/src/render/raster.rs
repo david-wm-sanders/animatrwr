@@ -205,6 +205,7 @@ struct Inputs<'w, 's> {
     server: Res<'w, AssetServer>,
     cache: Res<'w, PipelineCache>,
     table: Res<'w, CloudInstanceTable>,
+    extended: Option<Res<'w, super::submission::ExtendedDraws>>,
     draws: Query<'w, 's, &'static BillboardBuffers>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     uploads: Res<'w, Uploads>,
@@ -257,6 +258,44 @@ impl Inputs<'_, '_> {
         #[cfg(test)]
         if let Some(arms) = &self.independent {
             return arms.subject(self, main);
+        }
+        if let Some(draws) = self
+            .extended
+            .as_ref()
+            .filter(|d| d.members.contains(&entity))
+        {
+            let draw = draws.ready.get(&entity).ok_or(Issue::Subject)?;
+            draws
+                .uploads
+                .ready_page(&draw.points, &self.pages)
+                .ok_or(Issue::Pending)?;
+            let points = &self
+                .pages
+                .get(draw.points.id())
+                .ok_or(Issue::Pending)?
+                .buffer;
+            let poses = &self.pages.get(&draw.poses).ok_or(Issue::Pending)?.buffer;
+            let id = self
+                .registry
+                .for_route::<super::submission::Extended>(bevy_animated_pointclouds::Route::Raster)
+                .map_err(|_| Issue::Pipeline)?
+                .bind(
+                    &draw.points,
+                    MatrixPose {
+                        slot: draw.slot,
+                        active: draw.active,
+                        bytes: poses.size(),
+                    },
+                )
+                .map_err(|_| Issue::Pending)?;
+            return Ok(Subject {
+                source: Source {
+                    id,
+                    pages: [points, poses].into(),
+                },
+                row: draw.row,
+                count: u32::try_from(draw.points.point_count()).map_err(|_| Issue::Extent)?,
+            });
         }
         let b = self.draws.get(entity).map_err(|_| Issue::Pending)?;
         if !b.points.opaque() {

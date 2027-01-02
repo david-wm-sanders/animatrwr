@@ -63,6 +63,8 @@ impl Descriptor {
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum Error {
+    #[error("Register new cloud layouts before app finish")]
+    Finished,
     #[error("Conflicting layout descriptor")]
     Conflict,
     #[error("Layout does not support the requested rendering route")]
@@ -79,6 +81,7 @@ pub enum Error {
 
 #[derive(Resource, Default, Clone)]
 pub struct Registry {
+    pub(crate) finished: bool,
     entries: Vec<(TypeId, Descriptor)>,
 }
 impl Registry {
@@ -94,6 +97,9 @@ impl Registry {
         }
         if self.get::<L>().is_some() {
             return Ok(());
+        }
+        if self.finished {
+            return Err(Error::Finished);
         }
         let decoder = L::Point::DECODE_MODULE;
         let deformation = L::Pose::SKIN_MODULE;

@@ -17,6 +17,9 @@ pub use render::{
 
 struct CloudResourcesPlugin;
 impl Plugin for CloudResourcesPlugin {
+    fn finish(&self, app: &mut App) {
+        app.world_mut().resource_mut::<Registry>().finished = true;
+    }
     fn build(&self, app: &mut App) {
         app.init_resource::<Registry>()
             .configure_sets(PostUpdate, (CloudSet::Lease, CloudSet::Stage).chain());
