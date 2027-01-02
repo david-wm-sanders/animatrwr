@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint C approved · 4C complete · Review before 4D
+**Status** — Checkpoint C approved · 4D complete · Review before 4E
 
-**Handover** — [4C](#4c--verify-admission-and-fallback) verified whole-camera fallback and recovery, High owner limits and capture parity. Next compare [4D workloads and memory](#4d--compare-workloads-and-memory), including static centre caching and the observed High peak difference. Keep Matrix32 experimental, registration private and Auto unchanged.
+**Handover** — [4D](#4d--compare-workloads-and-memory) verified shared pages, two-view recovery and overlap costs. Next [qualify transparency](#4e--qualify-transparency) separately for clouds and participating meshes. Keep Matrix32 experimental, registration private and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -31,7 +31,8 @@ Can the same animated character run on a device with vertex storage, take advant
 | 4A | [Layout audit](#4a--audit-layout-support) | Complete |
 | 4B | [Billboard integration](#4b--extend-the-billboard-path) | Complete |
 | 4C | [Admission](#4c--verify-admission-and-fallback) | Complete |
-| 4D–E | [Workloads](#4d--compare-workloads-and-memory) · [Transparency](#4e--qualify-transparency) | Pending |
+| 4D | [Workloads](#4d--compare-workloads-and-memory) | Complete |
+| 4E | [Transparency](#4e--qualify-transparency) | Next |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
 Pause at each checkpoint. The original Stage 1 and 2 decisions and dated trials below document their respective revisions. Use this baseline for new work.
@@ -1097,7 +1098,50 @@ The cache uploads from the retained CPU lease when a slot, allocation, range or 
 
 ### 4D — Compare workloads and memory
 
-- [ ] Compare single clouds, full and partial grids, overlapping fades, mixed layouts, high occlusion and simultaneous captures. Include [resolution-aware storage](archive/plan_00035_surface_storage.md#stage-6--resolution-aware-winner-budgets), compact winners, per-view scratch, shared pages and replacement peaks. Preserve [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) through recovery. Keep stress tiers separate from gameplay decisions.
+- [x] Compare single clouds, full and partial grids, overlapping fades, mixed layouts, high occlusion and simultaneous captures. Include [resolution-aware storage](archive/plan_00035_surface_storage.md#stage-6--resolution-aware-winner-budgets), compact winners, per-view scratch, shared pages and replacement peaks. Preserve [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) through recovery. Keep stress tiers separate from gameplay decisions.
+
+#### 4D results against `988e984`
+
+**Production grids.** Reused the 3I and 4C release binaries without `static-cloud` (SHA-256 prefixes `83DAE0AD5CB0` and `EB01628E93F6`). Ran `scripts/Compare-LabBench.ps1` with both builds, `-Supervised -Backend vulkan -Pairs 2 -Preset quick -PeakMiB 3072 -ResizeMiB 512`, each combination of `-Grid full|partial` and `-RenderPath compact-indirect|compute-raster`. All 32 serial headless processes completed on an RTX 5070 Ti, driver 617.42, with 274 vanilla models running. Local reports under `target/typed-point-and-pose/988e984/4d/`.
+
+| Path and grid | Playing change / A/A spread (ms) | Paused change / A/A spread (ms) |
+| --- | ---: | ---: |
+| High full | +0.189 / 0.069 | +0.194 / 0.199 |
+| High partial | +0.197 / 0.518 | -0.049 / 0.272 |
+| Ultra full | -0.213 / 0.108 | -0.106 / 0.367 |
+| Ultra partial | +0.003 / 0.210 | +0.021 / 0.207 |
+
+Values are median paired changes in frame medians and largest absolute control changes. Both full playing pairs moved in the same direction for each path, but the harness rated full-grid results inconclusive and partial grids exploratory. These binaries span multiple revisions. Avoid attributing the differences to one change or changing defaults on these short runs.
+
+**Selection fade.** Repeated the 4C `raster_selection_fade` control twice per profile and API. All 56 raw frames matched. High Vulkan allocator peaks were 177,051,536 and 177,050,208 bytes against 177,050,352 in 3I. DX12 peaks were 201,981,952 and 201,195,520 against 201,195,520. The original Vulkan increase did not persist. This is the maximum sampled wgpu device allocation, including unrelated resources. It cannot isolate a buffer or driver residency.
+
+**Paired views.** The supervised `mixed::workloads::paired_views` release test uses a 256 by 256 camera, four warm updates and 31 serial updates with a device drain. Each slab contains 1,024 static points. A fully covered second slab shares the page at a different offset and leaves every pixel unchanged. Move the front slab aside and add the 1,923-point running cowboy at a fixed pose. Compare both camera images and require the original after closing the second. These concurrent offscreen cameras test shared resources independently of 4C's F12 checks.
+
+| Profile | Single / covered / mixed / two cameras, Vulkan (ms) | Same order, DX12 (ms) |
+| --- | --- | --- |
+| Medium | 0.864 / 0.790 / 0.774 / 1.140 | 1.151 / 1.045 / 1.164 / 1.707 |
+| High | 1.050 / 1.020 / 1.137 / 1.157 | 2.023 / 1.385 / 1.531 / 1.676 |
+| Ultra | 0.948 / 1.138 / 1.020 / 1.691 | 1.341 / 1.420 / 1.532 / 2.477 |
+
+- The first High test incorrectly expected two concurrent compacted views and timed out. The supervisor recovered. Both corrected runs verified ordinary submissions with Standard off for the pair and compacted Standard restored afterwards. High owns one remap. Its pair timing includes that fallback.
+- Medium and High centre capacity rose from 16,384 to 32,768 to 63,536 bytes and stayed there for the second camera. `cache_static` skips rewriting a retained slot when the output, page, allocation revision and destination match. The test measures capacity, not write frequency or isolated cache savings. Ultra reads static points directly but the app still held a 63,536-byte billboard buffer in the mixed case. Ultra private raster reservations went from 10.41 to 20.83 MiB and back.
+- `three_layouts` matched the single-layout reference through four independent fades and crossing. Four-fade mixed medians ranged from 1.58 to 1.68 ms Vulkan and 2.16 to 2.33 ms DX12, against 1.42 to 1.46 and 2.25 to 2.26 ms respectively. These small samples do not establish a general format penalty.
+
+**Overlap and storage.** Ran the 4C host's `raster::fades::cost` with case `<high|ultra>-1080-trial-<0|2|9>` and ten actors. Each entry below is one 121-frame series after settling. Changing fade count also changes the opaque workload. The nine-fade case is a stress test.
+
+| Profile | Vulkan median, 0 / 2 / 9 fades (ms) | DX12 median (ms) | Nine fades above own opaque allocation, Vulkan / DX12 |
+| --- | --- | --- | --- |
+| High | 4.02 / 3.71 / 4.25 | 5.79 / 4.52 / 4.94 | 89 / 92 MiB |
+| Ultra | 3.22 / 4.15 / 5.58 | 4.00 / 4.83 / 6.91 | 95 / 105 MiB |
+
+One High Vulkan two-fade entry took 40.45 ms. Keep this separate from sustained costs and repeat before diagnosing startup.
+
+- `verify_capacity` checked nine independent fades. Compact winner pages and metadata used 8.16 MiB dense and 2.13 MiB sparse. Ultra charged 9.66 MiB during second-view replacement, settled at 7.06 MiB and returned to 2.13 MiB. Both APIs restored the image through camera release and budget rejection.
+- `capture_and_resize_admission` models a live view plus frozen pose sharing the same point page. Adaptive single / paired reservations were 294 / 587 MiB at 1080p, 522 / 1,043 MiB at 1440p and 1,173 / 2,346 MiB at 4K. The 1440p to 4K live replacement charged 1,694 MiB. These are admission calculations, not measured peak VRAM. Keep the 3 GiB Ultra budget. Million-point preflight remains separate from viewer evidence.
+
+**Verification.** Built with `cargo test --locked --release -p bevy_voxel_anim --lib --features static-cloud,bevy/statically-linked-dxc --no-run`. The release binary passed 318 tests with 161 ignored by default. Ran the named GPU filters separately using `tools/gpu-benchmark/supervise.py`, `RWR_VIEW_PROFILE`, one test thread, Vulkan and DX12, 3,072 MiB peak, 512 MiB resize, 2,048 MiB reserve and 240 s deadline. All 32 final offscreen jobs recovered. Formatting and strict crate Clippy passed. No interactive check or windowed performance claim.
+
+**Recommendation.** Retain the existing cache and per-view admission rules. Investigate the full-grid High signal with longer paired runs if considering a performance change. Keep multi-camera High fallback explicit in 4E.
 
 ### 4E — Qualify transparency
 

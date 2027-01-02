@@ -30,6 +30,7 @@ use bevy::{
 use bevy_msaa_oit::{MsaaOit, MsaaOitPlugin};
 
 mod admission;
+mod workloads;
 
 const SIDE: u32 = 256;
 const N: u32 = 169;
