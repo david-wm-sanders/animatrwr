@@ -23,6 +23,14 @@ Adjust paths relative to your manifest. Add each crate you import directly. Use 
 | Register the installed catalogue with Bevy | `rwr_catalog` | Add `features = ["bevy"]` to this dependency |
 | Use the interactive viewer or PNG exporter | `animatrwr` | Use the root package and the [viewer setup](../README.md#plugin-setup) |
 
+## RWR playback and point cloud rendering
+
+Keep `VoxelPlaybackPlugin` for CPU tools. For a rendered character install `VoxelAnimPlugin` once. It includes playback and reuses an existing `AnimatedPointCloudPlugin`. Hosts can keep the same spawn helpers, `VoxelSpawnSet`, `VoxelAnimSet` and buffered completion messages. The RWR adapter selects `RwrLayout` (17 matrices).
+
+- Use `VoxelGeometryCache`, `BoneBounds` and `BoneColorOverride` for RWR data. The adapter stages poses and updates bone colours before rendering. Read the resulting `SkinnedUniforms` after `VoxelAnimSet::UploadMaterials`.
+- Use `VoxelDraws::snapshot` for frozen captures and `BillboardCapture` for camera-specific completion. Existing low-level consumers can still import `PointAllocation`, `BillboardBuffers`, `BillboardDraw` and `VoxelBindGroups` through the adapter. These names share the renderer's types.
+- For procedural inputs use [bevy_animated_pointclouds](../crates/bevy_animated_pointclouds/examples/) directly. Register layouts before app finish. Shader imports use `bevy_animated_pointclouds::` regardless of which plugin installed the renderer.
+
 ## Replace imports
 
 The old `animatrwr::systems`, `components` and `parsing` modules have been removed. The old paths below are relative to `animatrwr::`.

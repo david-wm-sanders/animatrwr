@@ -1,11 +1,16 @@
-//! Spawn voxel characters, evaluate their poses and optionally render them.
+//! Load and animate RWR characters. The renderer owns the shared GPU resources.
+//!
+//! The adapter specialises [`RwrLayout`] for 17 matrices. Existing hosts can keep
+//! importing render preferences, status, draw types and capture helpers here.
+//! For procedural point clouds without RWR playback, use [`bevy_animated_pointclouds`]
+//! directly.
 //!
 //! # Choose one plugin
 //!
 //! - For simulation or tooling, add [`VoxelPlaybackPlugin`] after `MinimalPlugins` and `AssetPlugin`.
 //!   Run the bundled example with `cargo run -p bevy_voxel_anim --example playback`.
 //! - For rendering, add [`VoxelAnimPlugin`] after `DefaultPlugins`. It includes playback
-//!   and embeds the shaders. The host supplies the camera and input.
+//!   and installs or reuses the renderer that embeds the shaders. The host supplies the camera and input.
 //!
 //! Both register or reuse [`RwrAssetPlugin`]. Register external asset sources before
 //! `AssetPlugin`. Bundled assets need no installation discovery.

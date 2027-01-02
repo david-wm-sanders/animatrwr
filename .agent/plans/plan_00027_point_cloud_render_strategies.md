@@ -46,7 +46,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 5C.7 | [Exercise the extension and fallback paths](#5c7--exercise-the-extension-and-fallback-paths) | Complete |
 | 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Complete |
 | 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Complete |
-| 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Pending |
+| 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | In progress |
 | 5F | [Verify isolation and parity](#5f--verify-isolation-and-parity) | Pending |
 | 5G | [Document and review](#5g--document-and-review) | Pending |
 
@@ -1638,8 +1638,12 @@ reversed         dx12    e0fee106d0e7ac00a570a3c928cea49258b299ed44aebce857218e8
 
 ### 5E — Migrate and rename the RWR integration
 
-- [ ] Finalise the 5C compatibility layer for playback, model caching, bounds, pose uploads, bone colours and snapshots after the 5D consumer review. Preserve host scheduling, capture completion and existing behaviour. Document any compatibility exports and migration steps.
+- [x] Finalise the 5C compatibility layer for playback, model caching, bounds, pose uploads, bone colours and snapshots after the 5D consumer review. Preserve host scheduling, capture completion and existing behaviour. Document any compatibility exports and migration steps.
 - [ ] Once the independent consumer works, rename `bevy_voxel_anim` to `bevy_rwr_anim` in a separate mechanical commit. Update workspace manifests, lockfile, imports, embedded paths, examples, scripts, guides, skills and active links. Preserve historical evidence.
+
+#### Compatibility audit · `4557978`
+
+Keep the [adapter schedule](../../crates/bevy_voxel_anim/src/schedule.rs), its 17-matrix specialisation and the [compatibility exports](../../docs/workspace-migration.md#rwr-playback-and-point-cloud-rendering). Pose uploads and bone colour updates remain in `UploadMaterials`. Bounds still follow transform propagation before visibility. The model cache and frozen snapshot retain renderer-owned point leases. The viewer, capture code and shared-index integration tests still consume these APIs. No export removal, shader namespace change or additional renderer installation is needed. At `4557978`, the standalone versus rendered completion test and all 16 playback integration tests passed with `static-cloud,parallel-playback,bevy/statically-linked-dxc`. Keep the package rename mechanical.
 
 ### 5F — Verify isolation and parity
 
