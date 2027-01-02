@@ -48,7 +48,7 @@ Can a transparent pane pass through two fading characters while preserving the r
 
 Order-independent transparency (OIT) allows contributors to arrive in any draw order. Exact source-over blending still needs their depth order at each sample. Keep the GPU’s triangle rasteriser for meshes. [Plan 25](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) can replace the cloud rasteriser independently. The reusable part is the merge, including opaque depth tests, indexing, sorting, overflow handling and resolve.
 
-[Plan 27](../plan_00027_point_cloud_render_strategies.md#stage-4--qualify-generalised-rendering-strategies) can proceed with typed layouts, opaque compute and independent cloud transparency. Gate the claim of **correct intersections with participating transparent meshes** on this plan. Keep mixed transparency optional for hosts and avoid an OIT dependency in point formats.
+[Plan 27](plan_00027_point_cloud_render_strategies.md#stage-4--qualify-generalised-rendering-strategies) can proceed with typed layouts, opaque compute and independent cloud transparency. Gate the claim of **correct intersections with participating transparent meshes** on this plan. Keep mixed transparency optional for hosts and avoid an OIT dependency in point formats.
 
 ```mermaid
 flowchart TD
@@ -496,7 +496,7 @@ After profiling, moved the CPU readback length assertion before timestamp decodi
 
 ### Eight-entry insertion sort
 
-**Trial · `8f852eb` plus working changes.** [Specialise the direct resolve](../../../crates/bevy_rwr_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/resolve.wgsl) to insert up to eight visible keys per sample in far-to-near order. Each key stores depth, stable ordering identity and source index. On a ninth contribution, discard the local keys and restart the exact selection sort over both complete inputs before blending. A failed capture still rejects the whole frame. This tests [Plan 27’s local sort](../plan_00027_point_cloud_render_strategies.md#resolving-deep-transparent-stacks) with the existing 32-byte mesh records.
+**Trial · `8f852eb` plus working changes.** [Specialise the direct resolve](../../../crates/bevy_rwr_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/integration/capture/resolve.wgsl) to insert up to eight visible keys per sample in far-to-near order. Each key stores depth, stable ordering identity and source index. On a ninth contribution, discard the local keys and restart the exact selection sort over both complete inputs before blending. A failed capture still rejects the whole frame. This tests [Plan 27’s local sort](plan_00027_point_cloud_render_strategies.md#resolving-deep-transparent-stacks) with the existing 32-byte mesh records.
 
 **Correctness.** Keep listed and dense selection as controls. Compare packed overlays and blended samples against listed selection, blended samples against dense selection, then check the CPU oracle. In the 256² pilot, 2,048 samples each saw six coincident panes plus two clouds at the local limit. Adding one pane sent all 2,048 through the fallback by the CPU count. Test 6, 7, 8, 9 and 33 panes with and without the clouds. The sparse 512² eight-layer case has 200,704 samples above eight contributions. The other timed stacks fit locally.
 
@@ -1096,7 +1096,7 @@ flowchart LR
     OIT -->|Ordered samples| View[Bevy camera colour and resolve]
 ```
 
-The arrows show data flow and use. The voxel integration depends on the compositor. The compositor must build without the voxel crate, RWR assets, viewer or benchmark harness. [Plan 27’s point-cloud extraction](../plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate) remains a separate decision.
+The arrows show data flow and use. The voxel integration depends on the compositor. The compositor must build without the voxel crate, RWR assets, viewer or benchmark harness. [Plan 27’s point-cloud extraction](plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate) remains a separate decision.
 
 ### 5A · Establish the sibling crate
 

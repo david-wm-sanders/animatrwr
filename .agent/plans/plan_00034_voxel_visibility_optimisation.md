@@ -24,7 +24,7 @@ Can we cut Standard contour time by scheduling the four sample groups of each bl
 | 7 | [Give each tile one owner](#stage-7--give-each-tile-one-owner) | Conditional |
 | 8 | [Fuse the mask and compaction](#stage-8--fuse-the-mask-and-compaction) | Conditional · D |
 
-Keep the [original sweep](#controlled-camera-sweep) for the history of the cutoff. The [High profile](plan_00027_point_cloud_render_strategies.md#25b--give-high-standard-contours), [selection glow](archive/plan_00046_enhanced_outlines.md#6d--regression-checks-and-adoption) and [ordered fades](archive/plan_00047_multiple_fading_characters.md#stage-7--production-adoption) have changed the workload. Stop at the review points below. No decision here changes graphics defaults.
+Keep the [original sweep](#controlled-camera-sweep) for the history of the cutoff. The [High profile](archive/plan_00027_point_cloud_render_strategies.md#25b--give-high-standard-contours), [selection glow](archive/plan_00046_enhanced_outlines.md#6d--regression-checks-and-adoption) and [ordered fades](archive/plan_00047_multiple_fading_characters.md#stage-7--production-adoption) have changed the workload. Stop at the review points below. No decision here changes graphics defaults.
 
 ## Why start with visibility?
 
@@ -599,7 +599,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 - [ ] Keep depth generation separate so all occluders are complete before testing. Compare the [existing ordered scan](../../crates/bevy_animated_pointclouds/src/render/diagnostics/compact.wgsl) with testing points and scanning local survivor bits in the same workgroup. Preserve character-local order across batches and write the indirect command once.
 - [ ] Test empty commands, partial workgroups and large models. Measure saved mask traffic and dispatch cost against synchronisation, occupancy and lost parallelism. Recheck the best combination against shipping High and unfiltered Standard, including full draw and contour time. Enable cache or bypass only if separately adopted.
 
-**Checkpoint D** — Recommend what to keep, defer or discard. Report negative results too. Return adoption decisions to [Plan 43, Stage 6](plan_00043_voxel_renderer_follow_ups.md#stage-6--verify-and-decide) and any portability constraints to [Plan 27](plan_00027_point_cloud_render_strategies.md#opt-in-high).
+**Checkpoint D** — Recommend what to keep, defer or discard. Report negative results too. Return adoption decisions to [Plan 43, Stage 6](plan_00043_voxel_renderer_follow_ups.md#stage-6--verify-and-decide) and any portability constraints to [Plan 27](archive/plan_00027_point_cloud_render_strategies.md#opt-in-high).
 
 ## Review log
 

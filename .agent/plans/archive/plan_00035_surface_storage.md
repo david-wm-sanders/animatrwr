@@ -198,11 +198,11 @@ Formatting, plugin Clippy and 75 ordinary release tests passed. The wider Vulkan
 **Later identity checks.** These become relevant when the storage or asset format changes.
 
 - [ ] In [Stage 4](#stage-4--group-disjoint-coverage), compare local IDs with a view-wide index into checked, non-overlapping instance ranges if a shared layer loses the implicit instance identity. Test empty values, range overflow and repeated models.
-- [ ] With [Plan 27’s typed formats](../plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats), test mixed point and pose layouts. Keep format decoding in the gather step so the compositor can consume the same winner records. Until then, batch only compatible bindings.
+- [ ] With [Plan 27’s typed formats](plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats), test mixed point and pose layouts. Keep format decoding in the gather step so the compositor can consume the same winner records. Until then, batch only compatible bindings.
 
 ### Pre-3A — Validate linear camera colour
 
-**Approved investigation.** Test native blending into `Rgba16Float` on both Vulkan and DX12 following [Plan 27’s camera policy](../plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Keep Vulkan as the reference. Use the existing 4× MSAA, hardware resolve and 16 px visibility cutoff. Vary only the internal camera colour format within each matched comparison. Keep the original sRGB cases and their strict assertions.
+**Approved investigation.** Test native blending into `Rgba16Float` on both Vulkan and DX12 following [Plan 27’s camera policy](plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Keep Vulkan as the reference. Use the existing 4× MSAA, hardware resolve and 16 px visibility cutoff. Vary only the internal camera colour format within each matched comparison. Keep the original sRGB cases and their strict assertions.
 
 #### 1 · Reproduce and isolate
 

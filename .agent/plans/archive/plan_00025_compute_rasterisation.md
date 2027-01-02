@@ -4,7 +4,7 @@
 
 > **Historical commands.** Use revision `62f9a5c` for the retired contention, culling, wave shading and `diagnose_bevy_*` timing filters. See [Plan 42’s filter inventory](../ref/plan_00042_renderer_inventory.md#exceptions-to-the-family-defaults). Use `8a0f4b2` for the standalone raster, culling, scale, mixed queue and winner experiments. See the [4B inventory](../ref/plan_00042_renderer_inventory.md#stage-4b-retirements). Use `2123fd6` for the extracted queue and winner fixtures retired in [4C.1](../ref/plan_00042_renderer_inventory.md#stage-4c1-review).
 
-**Status** — Checkpoints A–E approved. Stage 9 integrated. Stage 10 design reviewed. Non-RWR fixtures and extraction remain open in [Plan 27](../plan_00027_point_cloud_render_strategies.md#stage-10-findings).
+**Status** — Checkpoints A–E approved. Stage 9 integrated. Stage 10 design reviewed. Non-RWR fixtures and extraction remain open in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings).
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
@@ -69,17 +69,17 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 9.7G | [Combine Regional 64 with adaptive capacity](#97g--combine-regional-64-with-adaptive-capacity) | [G.1 · Pilots passed](#97g1-results) · [G.2 · Gameplay verified](#97g2-results) · [G.3 · Scale verified](#97g3-results) · [G.4 · Approved and verified](#97g4--production-verification) |
 | 9.7H | [Revisit parallel CPU pose evaluation](#97h--revisit-parallel-cpu-pose-evaluation) | [Baseline](#97h1-results) complete · [H.1A](#97h1a--reuse-unchanged-paused-poses) verified · [H.1B](#97h1b--reuse-bounds-and-pose-rows) verified · [H.1C](#97h1c--separate-playback-from-pose-evaluation) verified · [H.1D](#97h1d--cull-animation-with-conservative-bounds) CPU trial complete · [H.1E review](#97h1e--verify-and-review-before-h2) approved · [H.2](#97h2--compare-bevy-batches-under-both-policies) measured · [H.3](#97h3--contiguous-batches-on-bevys-compute-pool) accepted · [H.3E](#97h3e--skip-unchanged-staging-rows) approved · [H.5 measured](#97h5--when-to-use-workers) · SIMD deferred |
 | 9.7H.6 | [Production integration](#97h6--production-integration) | [A approved](#97h6a--host-contract) · [B verified](#97h6b--integrate-playback) · [C verified](#97h6c--integrate-rendered-bounds-and-uploads) · [D verified](#97h6d--verify-the-public-path) · [E measured](#97h6e--qualify-and-review) · Opt-in retained · Threading experiments deferred |
-| 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](../plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · [Checkpoint E](#checkpoint-e--integration-and-reuse) approved |
+| 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · [Checkpoint E](#checkpoint-e--integration-and-reuse) approved |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
 
 ## Relationship to Plan 00018
 
 - [Plan 33](plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the default and fallback. Use its two layers as the hardware baseline. Revisit Standard and Enhanced once the compute path can supply per-character surfaces. Keep the same shading and composition when comparing rasterisers.
-- Reuse [compute skinning](plan_00018_voxel_rendering.md#7b3--measure-and-review), [runtime selection](../plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [submission research](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts). Preserve [conventional rendering on less capable hardware](../plan_00043_voxel_renderer_follow_ups.md#stage-1--qualify-billboard-rendering). The compute prototype can start with CPU-visible characters and needs no multi-draw support.
+- Reuse [compute skinning](plan_00018_voxel_rendering.md#7b3--measure-and-review), [runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [submission research](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts). Preserve [conventional rendering on less capable hardware](../plan_00043_voxel_renderer_follow_ups.md#stage-1--qualify-billboard-rendering). The compute prototype can start with CPU-visible characters and needs no multi-draw support.
 
 - Share one [7C.1 visibility audit](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) with Stage 1. Use [7C.2](plan_00018_voxel_rendering.md#7c2--compare-compute-visibility-paths) for the hybrid alternative that draws surviving billboards. This plan develops the path that colours winning samples directly. Link results across plans instead of repeating runs.
-- Keep [6C direct billboards](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. [High](../plan_00027_point_cloud_render_strategies.md#opt-in-high) keeps possible contributors for hardware rasterisation. Ultra must resolve the actual winning samples in compute. Compare at matched camera distances and record whether High compacted, reused or bypassed. Evaluate Ultra independently of indirect submission.
+- Keep [6C direct billboards](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. [High](plan_00027_point_cloud_render_strategies.md#opt-in-high) keeps possible contributors for hardware rasterisation. Ultra must resolve the actual winning samples in compute. Compare at matched camera distances and record whether High compacted, reused or bypassed. Evaluate Ultra independently of indirect submission.
 
 ## Two ways to reach the same image
 
@@ -139,7 +139,7 @@ SHA-256 of committed bytes (LF) before extraction, checked against the normalise
 **Approved type strategy.** Use named records for GPU data and single-field structs selectively for IDs or offsets that are easy to confuse. Keep ordinary arithmetic in primitive types.
 
 - [x] Move the two-word record into `formats/voxel8.wesl`. Import it in billboard, centre skinning and surface composition. Give the decoders the typed point and use named fields. Check whether skinning still reads only the position and bone word.
-- [x] Use `VoxelPoint8` for the packed Rust and WESL records, with the suffix explicitly denoting bytes per point. Keep the public [asset-level VoxelPoint](../../../crates/bevy_rwr_assets/src/lib.rs) unchanged. Keep the same name in the layout sketch in [Plan 27](../plan_00027_point_cloud_render_strategies.md#candidate-rust-interface).
+- [x] Use `VoxelPoint8` for the packed Rust and WESL records, with the suffix explicitly denoting bytes per point. Keep the public [asset-level VoxelPoint](../../../crates/bevy_rwr_assets/src/lib.rs) unchanged. Keep the same name in the layout sketch in [Plan 27](plan_00027_point_cloud_render_strategies.md#candidate-rust-interface).
 - [x] Evaluate deriving `ShaderType` for the packed Rust record in place of `UVec2` binding declarations. Verify field offsets 0 and 4, alignment and 8-byte storage array stride against the shader.
 - [x] Trial a distinct character slot and pose slot where both appear in a masked skinning job. Verify that swapping them fails shader validation and that the 20-byte job layout survives. Extend the pattern to local point indices and pooled offsets only where it prevents a concrete mix-up.
 
@@ -154,7 +154,7 @@ Introduce modules as a second caller needs them. Keep buffer bindings, address c
 
 - [x] Move the shared calculations incrementally. Replace the palette source slicing in `compact.rs` and shader concatenation on the pilot path with imports. Preserve historical experiments outside the pilot.
 - [x] Keep Classic’s point stride, pose slots, layer numbering, sample positions and depth bias unchanged. Keep the independent hardware comparison and CPU expectations separate from the helpers under test.
-- [x] Prefer explicit imports and small entry points. Reserve `@if` for meaningful pipeline variants such as masked skinning. Document module paths, registration, binding ownership and how to add a variant in the [renderer guide](../../../crates/bevy_rwr_anim/docs/render-architecture.md). Defer generic Rust layout registration to [Plan 27 · Stage 3](../plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats).
+- [x] Prefer explicit imports and small entry points. Reserve `@if` for meaningful pipeline variants such as masked skinning. Document module paths, registration, binding ownership and how to add a variant in the [renderer guide](../../../crates/bevy_rwr_anim/docs/render-architecture.md). Defer generic Rust layout registration to [Plan 27 · Stage 3](plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats).
 
 #### 0B results
 
@@ -785,7 +785,7 @@ At frame 75, the 1,923-point cowboy needed 50,184 additional position evaluation
 
 #### A · Reuse the tiled candidate colour
 
-- [x] Introduce a small [per-point WESL function](../plan_00027_point_cloud_render_strategies.md#per-point-effects) after skinning and before projecting the two Classic footprints. Start with the existing boots-to-hat curve using unbiased, posed model-space Y. Keep bind-space height as a distinct visual experiment.
+- [x] Introduce a small [per-point WESL function](plan_00027_point_cloud_render_strategies.md#per-point-effects) after skinning and before projecting the two Classic footprints. Start with the existing boots-to-hat curve using unbiased, posed model-space Y. Keep bind-space height as a distinct visual experiment.
 - [x] Compute the fade factor once in floating point. Apply it to the main and outline colours, preserving their respective RGB and source alpha. Pack each result once into the existing 24-byte [candidate](../../../crates/bevy_animated_pointclouds/src/shaders/raster/candidate.wesl). Keep source points immutable.
 - [x] Carry the winning colour from [tile shading](../../../crates/bevy_animated_pointclouds/src/shaders/raster/compact.wesl) through [collection and resolve](https://github.com/david-wm-sanders/animatrwr/blob/8a0f4b241a7af718b5647bd4515d9f280080e597/crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl). Bypass the source-colour reload in `collect_static` and the second sweep in `shade`. Apply uniform opacity and the camera capsule factor once at composition. Premultiply once in linear space.
 - [x] Preserve depth, ownership and tie order even at zero alpha. Only the nearest sample of each character contributes. A fading foreground character must still reveal an independently resolved character behind it.
@@ -2719,7 +2719,7 @@ Based on `8dea61b` with the [standalone scale replay](https://github.com/david-w
 
 ## Stage 9 — Integrate with Bevy
 
-- [x] Follow the host’s [camera colour policy](../plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Test native linear blending into `Rgba16Float` alongside the 8-bit sRGB path. Reuse [Plan 35’s transparent panel check](plan_00035_surface_storage.md#sampleable-camera-colour) after voxel composition and verify the final SDR conversion. See [9.6B.3C](#96b3c--qualify-resolution-and-camera-colour) for the staged results and DX12 sRGB limitation.
+- [x] Follow the host’s [camera colour policy](plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Test native linear blending into `Rgba16Float` alongside the 8-bit sRGB path. Reuse [Plan 35’s transparent panel check](plan_00035_surface_storage.md#sampleable-camera-colour) after voxel composition and verify the final SDR conversion. See [9.6B.3C](#96b3c--qualify-resolution-and-camera-colour) for the staged results and DX12 sRGB limitation.
 - [ ] Account for the camera attachments separately from compute scratch when comparing staged and fused skinning.
 
 **Preferred architecture** — Run the voxel rasteriser between Bevy’s opaque and transparent passes. Read the current view’s completed opaque depth so walls and other solid meshes can reject hidden work. Composite opaque voxel colour and depth into the same view before Bevy draws transparent objects. Keep the [Stage 5 fade](#stage-5--restore-outlines-and-surface-opacity) in the transparent phase.
@@ -3842,7 +3842,7 @@ The initial Vulkan pilot failed parity before timing. The stored contour kernel 
 
 - [x] Reverse the camera around two fading characters and intersect them with a transparent Bevy mesh. Record where back-to-front item sorting fails because the nearest surface changes across the image. A single fullscreen transparent item has only one sort position.
 
-- [x] Use fixed layer counts and Bevy’s order-independent transparency as controls. Exact ordinary transparency must handle deeper stacks without truncation. Compare [local sorting with exact overflow and iterative front-to-back traversal](../plan_00027_point_cloud_render_strategies.md#resolving-deep-transparent-stacks) using identical winners, mesh inputs and tie order.
+- [x] Use fixed layer counts and Bevy’s order-independent transparency as controls. Exact ordinary transparency must handle deeper stacks without truncation. Compare [local sorting with exact overflow and iterative front-to-back traversal](plan_00027_point_cloud_render_strategies.md#resolving-deep-transparent-stacks) using identical winners, mesh inputs and tie order.
 
 - [x] Document the supported overlap cases and fallback for the two-character experiment.
 
@@ -4093,7 +4093,7 @@ Standard writes filtered colours into the second winner page with 20 bytes of ac
 
 - [x] Use the [GPU supervisor](plan_00036_gpu_benchmark_harness.md#review-log) on Vulkan and DX12. Start small, then qualify 1920 × 1080, 2560 × 1440 and 3840 × 2160 in order. Admit each increase using 3A’s peak and replacement estimates. Stop on guard failure. Record refused cases separately from verified compute renders.
 - [x] Hold pose, framing and sample count fixed. Test full targets and offset viewports. Check edge clipping, depth, Standard contours and non-empty output against a matched reference at each size. Save backend-specific hashes and investigate differences before accepting a baseline.
-- [x] Complete the [Stage 9 camera comparison](#stage-9--integrate-with-bevy) using [Plan 27’s colour policy](../plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Compare 8-bit sRGB and linear `Rgba16Float` through the transparent panel and final SDR conversion. Record attachment costs separately from compute scratch.
+- [x] Complete the [Stage 9 camera comparison](#stage-9--integrate-with-bevy) using [Plan 27’s colour policy](plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Compare 8-bit sRGB and linear `Rgba16Float` through the transparent panel and final SDR conversion. Record attachment costs separately from compute scratch.
 
 **3C method · `983cd0e` plus local changes.** Use the [B.1 release setup](#96b1-results) and run [`verify_bevy_resolution`](https://github.com/david-wm-sanders/animatrwr/blob/8a0f4b241a7af718b5647bd4515d9f280080e597/crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy/view/tests/resident/resolution.rs) once per API and combination. Set `RWR_VIEW_WIDTH` to 320, 1920, 2560 or 3840. Set `RWR_VIEW_HDR=1` for linear RGBA16F and leave it unset for 8-bit sRGB. Set `RWR_VIEW_OFFSET=1` for origin (16, 8) on a target enlarged by 64 × 16 px and leave it unset for a full target. Keep 4× MSAA, Standard contours and tone mapping off. Use a 4,864 MiB growth guard, 2,048 MiB reserve, 300 s deadline and 640 MiB resize margin, increasing the margin to 768 MiB at 1440p and 1,536 MiB at 4K.
 
@@ -4210,9 +4210,9 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 #### 9.6C — Verify capture and export
 
-**Profile qualification.** [Plan 27 · 2.5](../plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) reproduced the 46 historical Ultra hashes, exercised resize and zero-budget recovery, and compared offscreen costs. It also added [a single independent proximity surface](plan_00039_compute_camera_fade.md#plan-27-integration). Keep F12 file verification and a timed Ultra CLI decision in 9.6C–D.
+**Profile qualification.** [Plan 27 · 2.5](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) reproduced the 46 historical Ultra hashes, exercised resize and zero-budget recovery, and compared offscreen costs. It also added [a single independent proximity surface](plan_00039_compute_camera_fade.md#plan-27-integration). Keep F12 file verification and a timed Ultra CLI decision in 9.6C–D.
 
-**Profile handoff.** After [Plan 27 · 2.6](../plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release), use `--graphics ultra` without a feature flag. Keep Medium direct as the hardware reference. [High](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) supplies hardware winners to the same Standard filter. Ultra selects winners directly from projected tiles and skips High compaction.
+**Profile handoff.** After [Plan 27 · 2.6](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release), use `--graphics ultra` without a feature flag. Keep Medium direct as the hardware reference. [High](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) supplies hardware winners to the same Standard filter. Ultra selects winners directly from projected tiles and skips High compaction.
 
 - [x] **C.1 · Baseline.** At `c07ffbb`, F12 freezes Classic ink and waits for a billboard command. Photographrwr rejects High and Ultra. Hardware Standard owns one indirect camera. Ultra reports composition independently of billboard submission. On Vulkan the supervised `raster_overlap` control for each profile preserved all 3,382 fully green foreground pixels over the panda at 800 × 600. See `target/capture-96c/baseline-{high,ultra}/`.
 - [x] **C.2 · Frozen views.** Preserve the pose, camera and Standard width limits at keypress. Keep F7, proximity, UI and debug geometry out of the photograph. Isolate the secondary camera from live submission and require proof of composition for the right subject.
@@ -4257,7 +4257,7 @@ After extracting camera reuse into a helper, one Vulkan rerun stopped before cap
 - [x] **D.3** Repeat the integrated profile controls with a hardware main-only reference, single-character fades and scale checks. Distinguish unsupported workloads from valid timings.
 - [x] **D.4** Verify the workspace and record the evidence and outstanding limits for Checkpoint E.
 
-- [x] Add a strict Ultra benchmark request for the [profile comparison](../plan_00027_point_cloud_render_strategies.md#25d--review-promotion) after viewer admission works. Check the raster report for each measured frame. Compare Medium Classic, High Standard and Ultra Standard in one build. Include a hardware main-only control to separate the price of Standard from the cost of finding winners. Record fallback and exclude mixed frames.
+- [x] Add a strict Ultra benchmark request for the [profile comparison](plan_00027_point_cloud_render_strategies.md#25d--review-promotion) after viewer admission works. Check the raster report for each measured frame. Compare Medium Classic, High Standard and Ultra Standard in one build. Include a hardware main-only control to separate the price of Standard from the cost of finding winners. Record fallback and exclude mixed frames.
 
 - [x] Repeat Stage 8 comparisons with composition included. Report opaque-only cost separately from fades. Run workspace formatting, locked checks, tests and strict Clippy. Verify the ordinary build separately from the opt-in prototype. Leave interactive `cargo dev` review to the user.
 
@@ -5560,12 +5560,12 @@ The [threading investigation](#bevy-threading-overhead) is deferred and no longe
 
 ## Stage 10 — Evaluate a reusable renderer
 
-**Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](../plan_00027_point_cloud_render_strategies.md#stage-10-findings). [Permanent build availability](../plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) shipped before [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route). Review these results before considering new formats, extraction or Auto selection.
+**Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings). [Permanent build availability](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) shipped before [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route). Review these results before considering new formats, extraction or Auto selection.
 
 - [x] Trace the current inputs, view admission and output. Identify the smallest reusable contract and where RWR assumptions still enter.
 - [x] Review coordinate limits, bone IDs, chunk origins and [17- and 32-matrix pose tables](../plan_00020_extended_voxel_rigs.md). Record portability, compatibility and migration risks.
-- [ ] Use [Plan 27’s fixtures](../plan_00027_point_cloud_render_strategies.md#fixtures-and-checks) to render a static cloud without pose resources and two independently animated non-RWR instances without installation discovery or viewer dependencies. Record image, resource and maintenance evidence here by linking the results.
-- [ ] Compare a private module with a separate crate using the [extraction criteria](../plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate). Review the integrated cost and capture limits from Stage 9 before deciding on broader production use.
+- [ ] Use [Plan 27’s fixtures](plan_00027_point_cloud_render_strategies.md#fixtures-and-checks) to render a static cloud without pose resources and two independently animated non-RWR instances without installation discovery or viewer dependencies. Record image, resource and maintenance evidence here by linking the results.
+- [ ] Compare a private module with a separate crate using the [extraction criteria](plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate). Review the integrated cost and capture limits from Stage 9 before deciding on broader production use.
 
 ## Checkpoint E — Integration and reuse
 
@@ -5581,7 +5581,7 @@ The [threading investigation](#bevy-threading-overhead) is deferred and no longe
 
 1. **Keep Ultra explicit.** Preserve [Auto](../../../src/cli/graphics.rs) on Low for viewing and benchmarking and High for Photographrwr. Keep Standard contours, strict reporting and the verified hardware fallbacks. A second partially faded actor still requires whole-view fallback. Transparent mesh intersections, sample rounding and depth ties remain limits. Keep the unexplained [flat contour timing](#97f-results) on record.
 2. **Keep both transparency references.** In [9.4F.4](#94f4-results), storing winners avoided repeated work on deep stacks. Regeneration reduced the estimated 4K footprint by 689 MiB, but moving Vulkan p95 worsened. Retain the copy path as the reference for regeneration. Defer direct writes and mesh packing until a measured workload warrants them.
-3. **Hand off reuse before archival.** Keep the implementation private. [Plan 27 Stage 3](../plan_00027_point_cloud_render_strategies.md#fixtures-and-checks) owns the static and independently animated fixtures. [Stage 5](../plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate) owns extraction. Neither experiment is complete. Leave SIMD, larger stress tiers and analytical coverage deferred.
+3. **Hand off reuse before archival.** Keep the implementation private. [Plan 27 Stage 3](plan_00027_point_cloud_render_strategies.md#fixtures-and-checks) owns the static and independently animated fixtures. [Stage 5](plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate) owns extraction. Neither experiment is complete. Leave SIMD, larger stress tiers and analytical coverage deferred.
 
 **Review method.** Compared the recorded results with the merged CLI, app budget and capacity policy. `git diff 5282142 e1b9ba5 -- crates/bevy_voxel_anim src Cargo.toml Cargo.lock` was empty. The research tip is tagged `renderer-research-5282142`. No new GPU timings or image captures were taken.
 
@@ -5647,7 +5647,7 @@ Deferred after [H.6E](#97h6e--qualify-and-review) at `c63ea21`. If small-roster 
 
 ### Adaptive tile reference allocation
 
-Follow [9.7B](#97b-results) → [9.7C](#97c--recover-overflow-in-the-same-frame) → [9.7D](#97d--retest-ten-million-points) → [9.7E](#97e--bin-oversized-voxels-by-region). Carry the results into the [Ultra promotion review](../plan_00027_point_cloud_render_strategies.md#25d--review-promotion).
+Follow [9.7B](#97b-results) → [9.7C](#97c--recover-overflow-in-the-same-frame) → [9.7D](#97d--retest-ten-million-points) → [9.7E](#97e--bin-oversized-voxels-by-region). Carry the results into the [Ultra promotion review](plan_00027_point_cloud_render_strategies.md#25d--review-promotion).
 
 ### Other research
 

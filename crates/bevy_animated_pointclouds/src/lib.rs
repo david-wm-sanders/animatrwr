@@ -1,4 +1,38 @@
-//! Typed cloud resources shared by all providers in a Bevy app.
+//! Render typed point clouds in Bevy. The host supplies geometry, poses and cameras.
+//!
+//! # Add an animated cloud
+//!
+//! Call this during app construction after adding Bevy's default plugins.
+//! The host needs an Ultra camera with sampleable depth, HDR, 4× MSAA and
+//! [`VoxelRasterCamera`]. See `examples/animated_cloud.rs` and its shared
+//! camera setup for an offscreen application and a rendered pose check.
+//!
+//! ```no_run
+//! use bevy::prelude::*;
+//! use bevy_animated_pointclouds::{
+//!     AnimatedPointCloudPlugin, CloudAppExt, CloudPose, PointCloud, PointCloud3d,
+//!     Registry, Route, SkinnedVoxels, VoxelPoint8,
+//! };
+//!
+//! fn add_cloud(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+//!     type Rig = SkinnedVoxels<32>;
+//!     app.add_plugins(AnimatedPointCloudPlugin);
+//!     app.try_register_cloud_layout::<Rig>()?;
+//!     let world = app.world_mut();
+//!     world.resource::<Registry>().for_route::<Rig>(Route::Raster)?;
+//!
+//!     let point = VoxelPoint8::try_new([0, 0, 0], 0, [255, 140, 0, 255])
+//!         .ok_or("invalid position or joint")?;
+//!     let cloud = PointCloud::<Rig>::try_new(Box::new([point]))?;
+//!     let handle = world.resource_mut::<Assets<PointCloud<Rig>>>().add(cloud);
+//!     let pose = CloudPose::<32>::try_new([Mat4::IDENTITY; 32], 1)?;
+//!     world.spawn((PointCloud3d(handle), pose));
+//!     Ok(())
+//! }
+//! ```
+//!
+//! Clone the handle for another instance. Change its [`CloudPose`] to move
+//! the points independently. Check [`VoxelRenderStatus`] for actual delivery.
 use bevy::prelude::*;
 extern crate self as bevy_animated_pointclouds;
 pub use strategy::*;

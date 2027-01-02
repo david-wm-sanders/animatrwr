@@ -495,7 +495,7 @@ The [shader](https://github.com/david-wm-sanders/animatrwr/blob/8a0f4b241a7af718
 
 ## Stage 7 — Combine internal and external outlines
 
-- [x] Compare contour colour, translucent edges and glow on both [camera formats](../plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Check the final SDR image and transparent captures for clipping or fringes. Keep brightness effects optional so the reference palette survives unchanged.
+- [x] Compare contour colour, translucent edges and glow on both [camera formats](plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Check the final SDR image and transparent captures for clipping or fringes. Keep brightness effects optional so the reference palette survives unchanged.
 - [x] Composite the main surface, internal contours and external field with explicit depth and ownership rules. Check character contacts, walls, viewport edges and transparent backgrounds. Include a character just outside the viewport whose expanded outline could reach it.
 - [x] Scale external width using projected character height, with adjustable limits. Compare a stable model extent against animated bounds to avoid pulsing as limbs move. Check camera fitting, culling margins, resolution changes and F12 framing.
 - [x] Resolve a fading character's surface before applying opacity once per sample. Fade its outlines with their owner. Keep the background available and check for black remnants at zero opacity. Verify the [surface opacity contract](../../../crates/bevy_rwr_anim/docs/render-architecture.md#surface-opacity-contract) against opaque scene depth.
@@ -894,7 +894,7 @@ The frozen trial takes the posed geometry before High compaction. Release tests 
 
 **Carry forward to Plan 25.** Preserve per-character, per-lane depth and identity, stable tie handling, independent translucent surfaces and the threshold regression. Use the [hardware references](#stage-2-results) and [overlap captures](#stage-7-results) to check geometry first. Compare incremental filter and delivery costs with surfaces already available before deciding whether to replace Classic.
 
-**Checkpoint E** — Compare the cost of the second billboard layer with the full cost of surface capture, outline generation and composition. Decide whether to retain the current renderer, offer a screen-space option or pursue a replacement. Review hardware requirements and fallback behaviour with [Plan 27](../plan_00027_point_cloud_render_strategies.md) before changing defaults.
+**Checkpoint E** — Compare the cost of the second billboard layer with the full cost of surface capture, outline generation and composition. Decide whether to retain the current renderer, offer a screen-space option or pursue a replacement. Review hardware requirements and fallback behaviour with [Plan 27](plan_00027_point_cloud_render_strategies.md) before changing defaults.
 
 ### Handover to compute rasterisation
 

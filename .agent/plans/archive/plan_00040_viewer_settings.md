@@ -504,13 +504,13 @@ Windowless tests used temporary profiles, the embedded demo and a three-characte
 
 #### Standard outline refinements before the Appearance tab
 
-Keep the 1–4 px exterior range, the 25% projection rule and Classic unchanged while comparing the [High and Ultra filter](../plan_00027_point_cloud_render_strategies.md#standard-outline-refinements).
+Keep the 1–4 px exterior range, the 25% projection rule and Classic unchanged while comparing the [High and Ultra filter](plan_00027_point_cloud_render_strategies.md#standard-outline-refinements).
 
 - [x] Reduce internal line contrast at distance. Use projected voxel width before the exterior clamp so very small characters can retain more body colour. Preserve close-up contrast and the existing depth discontinuity test.
-- [x] Correct fractional exterior coverage against both empty space and other actors. Use the same four-sample rule on High and Ultra. Check colour and depth together. [Plan 27 records the GPU results](../plan_00027_point_cloud_render_strategies.md#standard-outline-refinements).
+- [x] Correct fractional exterior coverage against both empty space and other actors. Use the same four-sample rule on High and Ultra. Check colour and depth together. [Plan 27 records the GPU results](plan_00027_point_cloud_render_strategies.md#standard-outline-refinements).
 - [x] User visual review approved the improved outlines. Keep 1–4 px and 25% scaling for now.
 
-**Deferred until live tuning is available.** Compare medium-distance characters and the distant LAB BENCH grid using the Appearance panel. Revisit a 1.125 px floor between 1 and 1.25 px, then try 20% scaling against 25%. Check [the four-sample coverage limit](../plan_00027_point_cloud_render_strategies.md#standard-outline-refinements) before offering eighth-pixel steps. Include overlapping characters, near-camera fades, thin limbs and silhouette stability in motion.
+**Deferred until live tuning is available.** Compare medium-distance characters and the distant LAB BENCH grid using the Appearance panel. Revisit a 1.125 px floor between 1 and 1.25 px, then try 20% scaling against 25%. Check [the four-sample coverage limit](plan_00027_point_cloud_render_strategies.md#standard-outline-refinements) before offering eighth-pixel steps. Include overlapping characters, near-camera fades, thin limbs and silhouette stability in motion.
 
 #### Appearance settings
 
@@ -543,7 +543,7 @@ maximum_width = 4.0
 - [x] Add an Appearance tab with live background colour, outline visibility, colour and thickness. Show Standard minimum and maximum widths in pixels only when applicable. Keep inactive preferences through fallback. Preserve per-character overrides, transient effects and the original appearance on Cancel.
 - [x] Map thickness to [Classic’s world-space offset](../../../crates/bevy_rwr_anim/src/appearance.rs) and the [shared Standard projection](../../../crates/bevy_animated_pointclouds/src/render/standard.rs) for High and Ultra. At 100%, take 25% of projected billboard width at the actor origin and clamp to 1–4 px. Internal creases use half the exterior width. Keep depth bias and point size independent.
 - [x] Offer 0.25 px steps for 4× MSAA. The renderer clamps the projected width after scaling and quantises exterior coverage to four samples. Snap keyboard and pointer edits, preserving imported values until edited.
-- [x] Respect [Plan 27’s profile policy](../plan_00027_point_cloud_render_strategies.md#stage-25--separate-high-and-ultra). Keep the reusable plugin independent of TOML and UI. Hiding ink collapses Classic outline quads and zeroes Standard ink without requesting a pipeline change.
+- [x] Respect [Plan 27’s profile policy](plan_00027_point_cloud_render_strategies.md#stage-25--separate-high-and-ultra). Keep the reusable plugin independent of TOML and UI. Hiding ink collapses Classic outline quads and zeroes Standard ink without requesting a pipeline change.
 - [x] Verify transparent F12 backgrounds and agree which appearance edits carry into F12. Keep CLI exports and timed benchmarks independent of the file.
 - [x] Appearance accepted at Checkpoint D. The [visual checklist](#45e-results--based-on-84923e5) covers both views, distant silhouettes, overlaps, near-camera fades, [contrast](../plan_00026_viewer_accessibility.md#stage-3--distinguish-bones-and-joints), package switching, profile fallback and the expanded locale at 800×600. Individual manual results were not recorded.
 

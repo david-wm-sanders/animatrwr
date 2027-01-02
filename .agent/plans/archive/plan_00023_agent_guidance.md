@@ -167,7 +167,7 @@ Extend the relevant architecture page only where it lacks a useful explanation. 
 | Why optimise a copy of a model outside the viewer? | [hollowrwr ownership](plan_00019_hollowrwr.md#scope-and-ownership) |
 | Why does local transport use a 150°–175° range by default? | [Rotation decision](plan_00017_forearm_rotation_continuity.md#local-transport-angle-range) |
 | How could larger rigs retain the existing point format? | [Deferred 17- and 32-matrix tables](../plan_00020_extended_voxel_rigs.md) |
-| Why does an available Ultra renderer still need explicit selection? | [Plan 27 · Review 2.6](../plan_00027_point_cloud_render_strategies.md#26c--verify-and-review) |
+| Why does an available Ultra renderer still need explicit selection? | [Plan 27 · Review 2.6](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review) |
 | Why separate a preview, launch flags and saved settings? | [Settings workflow](../../../docs/viewer-development.md#maintain-viewer-settings) and [Plan 40](plan_00040_viewer_settings.md) |
 
 **Acceptance** — A reader can trace an adopted choice to evidence and distinguish it from an unimplemented proposal. Each entry explains when the decision might change.

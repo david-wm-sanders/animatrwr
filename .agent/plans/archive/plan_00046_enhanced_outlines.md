@@ -25,7 +25,7 @@ Can a subtle halo make a selected character easier to follow without obscuring i
 - [x] Freeze a cowboy, panda, overlapping pair and a distant LAB BENCH selection. Save Standard references with pose, camera, dimensions, backend and decoded RGBA hashes. Include a bright background and a dark one.
 - [x] Compare a solid selection halo, a soft glow and a short damage pulse. Propose the first effect, screen width and behaviour through a partially faded actor for Checkpoint A.
 
-**Checkpoint A approved** — Start with a steady per-character selection glow on High and Ultra. Keep the existing graphics profiles in [Plan 27](../plan_00027_point_cloud_render_strategies.md#25d--review-promotion).
+**Checkpoint A approved** — Start with a steady per-character selection glow on High and Ultra. Keep the existing graphics profiles in [Plan 27](plan_00027_point_cloud_render_strategies.md#25d--review-promotion).
 
 ### Stage 1 evidence
 

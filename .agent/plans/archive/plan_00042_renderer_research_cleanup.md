@@ -8,7 +8,7 @@
 
 Make [the renderer](../../../crates/bevy_animated_pointclouds/src/render) easier to navigate and maintain. Preserve the experiments in a reproducible source snapshot **(A)** and keep a smaller, permanent regression suite beside the code it protects **(C)**. Defer a [separate research crate (B)](#future-research) until a new experiment needs it.
 
-Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bevy_voxel_anim/src`. Preserve the camera, fallback and lifetime checks used to qualify [Ultra](../plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release). Report any shortfall with the live dependencies that justify it.
+Aim to remove **30,000–40,000 net Rust source lines** in 4B across `crates/bevy_voxel_anim/src`. Preserve the camera, fallback and lifetime checks used to qualify [Ultra](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release). Report any shortfall with the live dependencies that justify it.
 
 ## Progress
 
@@ -41,7 +41,7 @@ The trees also contain 75 shader files. Two nested branches, `standalone/raster`
 
 - [x] Record the clean revision, toolchain, feature sets, Tokei counts and compiler dependency files. List regular and ignored tests by fully qualified name for ordinary and `visibility-probe` builds. Save local evidence under `target/renderer-cleanup/<revision>/`.
 - [x] Map each test or related family to the behaviour it checks, owning plan, fixtures, shaders and consumers. Mark **keep**, **move**, **replace**, **archive** or **unresolved**. Give every replacement a named successor. Keep unresolved cases in place.
-- [x] Trace `use super::*`, private access, relative shader includes and test-only hooks. The raster trials borrow screenshot, fade and memory admission helpers from surface tests. Check the [MSAA OIT integration](plan_00037_unified_transparency.md), GPU supervisor case names and active work in Plans [18](plan_00018_voxel_rendering.md), [25](plan_00025_compute_rasterisation.md), [27](../plan_00027_point_cloud_render_strategies.md) and [41](../plan_00041_smooth_gpu_indirect_and_model_fades.md).
+- [x] Trace `use super::*`, private access, relative shader includes and test-only hooks. The raster trials borrow screenshot, fade and memory admission helpers from surface tests. Check the [MSAA OIT integration](plan_00037_unified_transparency.md), GPU supervisor case names and active work in Plans [18](plan_00018_voxel_rendering.md), [25](plan_00025_compute_rasterisation.md), [27](plan_00027_point_cloud_render_strategies.md) and [41](../plan_00041_smooth_gpu_indirect_and_model_fades.md).
 
 ### Inventory at `9e86b55`
 

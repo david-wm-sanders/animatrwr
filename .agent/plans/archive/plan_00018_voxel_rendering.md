@@ -8,7 +8,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Handover** — [CPU review C](#lab-bench-and-stage-c-recommendation) retained serial ECS playback. [Plan 27](../plan_00027_point_cloud_render_strategies.md#26c--verify-and-review) signed off High with Standard outlines, the F7 fixes and permanent Ultra availability. [Plan 34](../plan_00034_voxel_visibility_optimisation.md) owns visibility trials and [Plan 41](../plan_00041_smooth_gpu_indirect_and_model_fades.md) owns further fade work. See [Plan 43](../plan_00043_voxel_renderer_follow_ups.md#stage-6--verify-and-decide) for the outstanding production review.
+**Handover** — [CPU review C](#lab-bench-and-stage-c-recommendation) retained serial ECS playback. [Plan 27](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review) signed off High with Standard outlines, the F7 fixes and permanent Ultra availability. [Plan 34](../plan_00034_voxel_visibility_optimisation.md) owns visibility trials and [Plan 41](../plan_00041_smooth_gpu_indirect_and_model_fades.md) owns further fade work. See [Plan 43](../plan_00043_voxel_renderer_follow_ups.md#stage-6--verify-and-decide) for the outstanding production review.
 
 **Original research order** — [Plan 33 · Checkpoint E](plan_00033_screen_space_outlines.md#stage-10-results) retained Classic. Use the two-layer baseline and surface requirements in [Plan 25 · Compute rasterisation](plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload). Keep [interactive opacity](#7c7--preview-surface-opacity-in-the-viewer), [Stage 8 verification](#stage-8--verify-and-decide) and [visibility experiments](../plan_00034_voxel_visibility_optimisation.md#stage-3--match-visibility-to-the-draw) tracked separately.
 
@@ -33,13 +33,13 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.3](#7b3--measure-and-review) complete · Vertex/direct remains the default |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | [Complete](#6d5--compare-direct-and-indirect-submission) · E5 retained for comparison |
-| Runtime selection | [Plan 27 · Billboard paths](../plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
+| Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | 7C.1–3 | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.3 · Surface opacity](#7c3--fade-the-winning-surface) prototype complete · Initial visual review positive |
 | 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | 16 px retained after camera sweep |
-| 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | [F7 review completed in Plan 27](../plan_00027_point_cloud_render_strategies.md#26c--verify-and-review) |
+| 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | [F7 review completed in Plan 27](plan_00027_point_cloud_render_strategies.md#26c--verify-and-review) |
 | 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Deferred |
 | Pre-7C.7 | [Promote voxel visibility](#pre-7c7--promote-voxel-visibility) | Complete · [Signed off](#c--verify-and-review) |
 | Pre-7C.7D | [Investigate DX12 compatibility for High](#pre-7c7d--investigate-dx12-compatibility-for-high) | [Approved](#d3--measure-and-decide) · Vulkan preferred, DX12 available |
@@ -1824,7 +1824,7 @@ Only the paused image median cleared the A/A threshold consistently. Windowed p9
 
 ### Stage 7A — GPU-built indirect commands and counts
 
-Add GPU-built submission under the [Plan 27 Checkpoint B contract](../plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths). Force compute billboards for E5 and E6, keeping direct compute as a third control. Recheck full-grid overhead, partial-grid savings and exits before offering a High profile.
+Add GPU-built submission under the [Plan 27 Checkpoint B contract](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths). Force compute billboards for E5 and E6, keeping direct compute as a third control. Recheck full-grid overhead, partial-grid savings and exits before offering a High profile.
 
 **E6** — Move character frustum tests and command generation to compute. Cull before skinning so a character outside every camera costs no voxel transforms. Keep the E5 argument layout and group boundaries. The former separate 7A + 7B trial is part of this stage.
 
@@ -2243,7 +2243,7 @@ The first missing-compaction run failed the original cross-path equality asserti
 
 #### 7A.5 — Make billboard paths permanent
 
-**Approved direction · Option A.** Compile all four billboard paths into every `bevy_voxel_anim` build. The application already does this. Standalone hosts will lose the smaller vertex-only and compute-only build configurations. Neither feature adds dependencies. This supersedes [Plan 27’s original Cargo migration](../plan_00027_point_cloud_render_strategies.md#cargo-migration). Keep the existing startup API, CLI and device checks.
+**Approved direction · Option A.** Compile all four billboard paths into every `bevy_voxel_anim` build. The application already does this. Standalone hosts will lose the smaller vertex-only and compute-only build configurations. Neither feature adds dependencies. This supersedes [Plan 27’s original Cargo migration](plan_00027_point_cloud_render_strategies.md#cargo-migration). Keep the existing startup API, CLI and device checks.
 
 | Requested path | Runtime contract |
 | --- | --- |
@@ -2770,7 +2770,7 @@ The [latest local preview](../../../renders/boots-to-hat-3x-eased-5s.webp) keeps
 
 **Question** — Can we navigate the grid and inspect individual characters with the same image as unfiltered compute/indirect? [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) retained 9.53% of submitted points during full-grid playback. GPU time fell 18.5% there but rose 28.1% closer in. Playing frame times did not reliably improve. Windowed pause and warm entry regressed. Start with explicit selection so we can investigate those differences.
 
-- [x] **Selection.** Follow [Plan 27’s High profile](../plan_00027_point_cloud_render_strategies.md#opt-in-high). Start with `cargo dev --features visibility-probe -- view --graphics high` in a probe build. Reuse the [benchmark implementation](../../../crates/bevy_animated_pointclouds/src/render/indirect/hybrid.rs). The CPU determines character runs and command slots. Compute skins, tests visibility and writes the remap and each command’s index count. Hardware still draws main and outline instances. Defer combining this with 7A’s GPU-counted character list.
+- [x] **Selection.** Follow [Plan 27’s High profile](plan_00027_point_cloud_render_strategies.md#opt-in-high). Start with `cargo dev --features visibility-probe -- view --graphics high` in a probe build. Reuse the [benchmark implementation](../../../crates/bevy_animated_pointclouds/src/render/indirect/hybrid.rs). The CPU determines character runs and command slots. Compute skins, tests visibility and writes the remap and each command’s index count. Hardware still draws main and outline instances. Defer combining this with 7A’s GPU-counted character list.
 - [x] **Eligibility and fallback.** Check the adapter, indirect support, projection, viewport, 4× MSAA sample pattern, pipeline readiness and buffer limits before dispatch. Start with the verified Vulkan configuration. Replace assumptions that can panic or skip draws with a complete unfiltered path for unsupported interactive views. Conservatively retain uncertain near-plane cases or bypass the view. Keep strict benchmarks explicit about failures.
 - [x] **View ownership.** Scope scratch, remaps and commands to the live camera. Handle resize, fullscreen, minimisation, empty views, model and package changes and repeated grid entry/exit. Use checked sizing before allocating the depth plane (16 bytes per pixel at 4× MSAA) plus masks and commands. Verify resources are released or safely reused. Keep F12 on its existing direct capture path even with a second camera active. Leave Photographrwr unchanged.
 - [x] **Parity.** Compare against unfiltered Medium indirect at matched poses and camera positions. Include close zoom, near-plane crossings, oblique views, subpixel motion, overlapping characters, outline-only samples and the full and partial grids. Exercise fallback and capture during playback. Require no lost winners, unexplained pixel differences, missing frames or GPU validation errors.
@@ -2833,7 +2833,7 @@ The [playing-grid regression test](../../../tests/voxel_submission/interactive.r
 
 #### Pre-7C.7 — Promote voxel visibility
 
-Make High a supported, explicit choice in ordinary builds. [Plan 27](../plan_00027_point_cloud_render_strategies.md#opt-in-high) owns the profile contract. Keep the existing compute skinning, CPU-counted indirect runs, conservative 16 px cutoff and both hardware billboard layers. Leave Auto, Low, Medium and experimental GPU-counted submission unchanged.
+Make High a supported, explicit choice in ordinary builds. [Plan 27](plan_00027_point_cloud_render_strategies.md#opt-in-high) owns the profile contract. Keep the existing compute skinning, CPU-counted indirect runs, conservative 16 px cutoff and both hardware billboard layers. Leave Auto, Low, Medium and experimental GPU-counted submission unchanged.
 
 ##### A · Separate the renderer from offline research
 
@@ -2983,7 +2983,7 @@ High took longer in all DX12 pairs. Full-grid playing differences fell within A/
 
 **Checkpoint D · Approved.** Support High on both backends. Prefer Vulkan by default and allow explicit DX12 selection. Keep GPU-counted submission separate.
 
-- [x] Admit both backends under the same limits. Report the active backend and update the CLI, [profile contract](../plan_00027_point_cloud_render_strategies.md#opt-in-high) and user guidance.
+- [x] Admit both backends under the same limits. Report the active backend and update the CLI, [profile contract](plan_00027_point_cloud_render_strategies.md#opt-in-high) and user guidance.
 - [x] Verify the default selection and `WGPU_BACKEND=dx12` in separate processes. Repeat the High image, F12 and strict headless smoke checks on the shipping code.
 
 **Adapter selection.** Bevy 0.20.1 reads `WGPU_BACKEND` in `bevy_render/src/settings.rs`. In `wgpu-core` 30.0.2, `src/instance.rs` registers Vulkan before DX12 and uses a stable sort by device type. Vulkan therefore wins equal rankings. Keep the normal adapter request so a suitable DX12 device can win when Vulkan is unavailable or on a lower-ranked GPU. The plugin checks the host's device without selecting a second one.
@@ -3542,7 +3542,7 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 
 </details>
 
-**Camera colour follow-up.** The [stock Bevy control](plan_00035_surface_storage.md#sampleable-camera-colour) reproduced the DX12 sRGB discrepancy without voxel draws. Medium and High now use [native blending into a linear camera target](../plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Keep D.6 timings tied to their original format. Track the [DX12 GPU-counted submission issue](#d2--verify-coverage-and-image-parity) independently.
+**Camera colour follow-up.** The [stock Bevy control](plan_00035_surface_storage.md#sampleable-camera-colour) reproduced the DX12 sRGB discrepancy without voxel draws. Medium and High now use [native blending into a linear camera target](plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Keep D.6 timings tied to their original format. Track the [DX12 GPU-counted submission issue](#d2--verify-coverage-and-image-parity) independently.
 
 **[Plan 35 · Checkpoint B](plan_00035_surface_storage.md#5d--review) approved.** Use direct hardware winner draws into independent sparse storage for further trials, with A for single characters, B2 for grids, 4× MSAA and 32-bit ownership. Prioritise [8-byte winners](plan_00035_surface_storage.md#7a--layout-and-decode) before increasing memory budgets. Compare against the 16-byte path with [bounded verification and sparse replay](plan_00035_surface_storage.md#6c--recovery). Keep allocation internal and viewer defaults unchanged. [Mixed transparent mesh ordering](plan_00037_unified_transparency.md) remains unresolved.
 
@@ -3583,7 +3583,7 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 
 ##### 7C.7F — Standard outlines for High
 
-**Target from [Plan 27 · 2.5B](../plan_00027_point_cloud_render_strategies.md#25b--give-high-standard-contours).** High keeps compute skinning, visibility compaction and CPU-counted indirect draws. Standard is its minimum outline style. [Plan 33](plan_00033_screen_space_outlines.md#stage-10-results) measured frozen surfaces before High compaction. Prove this combination on live hardware draws. Keep Classic High as the historical control during migration.
+**Target from [Plan 27 · 2.5B](plan_00027_point_cloud_render_strategies.md#25b--give-high-standard-contours).** High keeps compute skinning, visibility compaction and CPU-counted indirect draws. Standard is its minimum outline style. [Plan 33](plan_00033_screen_space_outlines.md#stage-10-results) measured frozen surfaces before High compaction. Prove this combination on live hardware draws. Keep Classic High as the historical control during migration.
 
 **Why capture a surface?** [Compaction](../../../crates/bevy_animated_pointclouds/src/render/indirect/hybrid.rs) answers whether a point might contribute. Its masks can conservatively retain whole footprints and do not tell the filter which character won each MSAA sample. Use hardware depth and coverage for that decision. Share the filter and final composition with Ultra, keeping their inputs independent of how the winner was selected.
 
@@ -3592,9 +3592,9 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 - [ ] **Hardware winners.** Prototype a private 4× multisampled integer ID and depth pair for the view. Clear empty IDs, draw main squares and resolve each sample against Bevy’s opaque scene depth. Preserve the original point identity through remapping, the draw owner, palette and stable depth ties. Check equal depths across pages and indirect runs. Compare with the [hardware reference](plan_00033_screen_space_outlines.md#stage-2-results).
 - [x] **Shared filter.** Adapt each hardware winner to the owner, body colour and depth used by [Standard](../../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl). Start with full-view dispatch. Ultra’s empty-block test reads compute tile headers that High lacks. Disable that test for this producer and consider a hardware occupancy mask only after parity. Check scene depth at the destination of exterior ink. Present exactly once before transmission and transparency.
 - [ ] **Visibility and effects.** Compare filtered and unfiltered main draws with identical contours, including the 16 px bypass, F7 diagnostics, thin edges, animated widths and close clipping. Keep conservative bounds for the exterior margin. Only then consider dropping Classic outline tests from compaction. Exclude fading actors from opaque winners and occluders. Use independent surfaces and the same Standard style for proximity fades. Test hidden actors and overlapping rear ink.
-- [ ] **Cost and recovery.** Verify ordinary and feature-enabled builds on Vulkan and DX12. Check 4× format support, memory admission, resize peaks, camera removal and recovery. Measure hardware capture, conversion, contour and presentation costs separately. If the view cannot deliver Standard, follow [profile fallback](../plan_00027_point_cloud_render_strategies.md#25c--qualify-effects-and-fallback). Strict High requires both compaction and Standard.
+- [ ] **Cost and recovery.** Verify ordinary and feature-enabled builds on Vulkan and DX12. Check 4× format support, memory admission, resize peaks, camera removal and recovery. Measure hardware capture, conversion, contour and presentation costs separately. If the view cannot deliver Standard, follow [profile fallback](plan_00027_point_cloud_render_strategies.md#25c--qualify-effects-and-fallback). Strict High requires both compaction and Standard.
 
-**2.5B evidence.** The [paired profile results](../plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) cover Vulkan and DX12. Hardware uses one R32Uint attachment for the one-based character and local point index, one for packed linear colour and a Depth32Float attachment. The 4× MSAA capture and 8-byte filtered samples require about 36.6 MiB at 800 × 600 before allocator rounding. Keep the separate Classic control. Exact per-sample ID and depth comparisons across tied runs and isolated pass costs remain open.
+**2.5B evidence.** The [paired profile results](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) cover Vulkan and DX12. Hardware uses one R32Uint attachment for the one-based character and local point index, one for packed linear colour and a Depth32Float attachment. The 4× MSAA capture and 8-byte filtered samples require about 36.6 MiB at 800 × 600 before allocator rounding. Keep the separate Classic control. Exact per-sample ID and depth comparisons across tied runs and isolated pass costs remain open.
 
 **Review** — Require the same Standard silhouette during compaction, conservative retention and unfiltered fallback. Compare total frame time and peak storage with Classic High and compute Ultra. Review any disagreement in sample ownership before tuning the filter.
 

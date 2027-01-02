@@ -711,7 +711,7 @@ A beat the control in 178/216 GPU pairs and 159/216 serial pairs. Both repeats f
 
 - [x] Use [supervised release runs](../../skills/benchmark-lab-bench/SKILL.md) and [capture hashes](../../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Require same-backend parity for coverage, IDs, layers, depth bits and final colour. Inspect intermediate lists by original identity when append order is irrelevant.
 - [x] Run A/A controls and both A/B orders per backend. Record median and p95 GPU and serial times, preparation, uploads, scratch memory, worst regression and hardware coverage. Include the one-character case and [million-point workloads](plan_00025_compute_rasterisation.md#stage-8--scale-to-millions-of-points) when available.
-- [x] Recommend adoption, a narrower experiment or retirement per operation. Link any proposed runtime specialisation to [Plan 27](../plan_00027_point_cloud_render_strategies.md). Preserve the portable implementation and test forced fallback.
+- [x] Recommend adoption, a narrower experiment or retirement per operation. Link any proposed runtime specialisation to [Plan 27](plan_00027_point_cloud_render_strategies.md). Preserve the portable implementation and test forced fallback.
 
 **Checkpoint C** — Review repeatability and hardware coverage before any production change. Record the revision, commands, adapter, evidence and decision below.
 
@@ -786,7 +786,7 @@ cargo clippy --release --locked -p bevy_voxel_anim --features visibility-probe,b
 
 **Variation.** The DX12 partial-grid control's first A/A pair differed by about 176 µs in each process. Median A/A gaps were only 1.01 and 0.78 µs. Vulkan partial-grid median A/A gaps reached 81.06 and 80.10 µs, larger than the paired advantage. Treat its magnitude cautiously even when repeated.
 
-**Runtime gate.** Follow [Plan 27 device and view selection](../plan_00027_point_cloud_render_strategies.md#device-and-view-selection) if this path moves beyond the harness. Check enabled compute subgroups separately from packed workgroup atomics. Preserve the split 32-bit path and direct fallback. Repeat on another vendor and wave width before generalising the threshold. This review covers one RTX 5070 Ti with 32-lane waves, NVIDIA 617.42, Vulkan and static DXC DX12, 1,920 × 1,080 at 4× MSAA.
+**Runtime gate.** Follow [Plan 27 device and view selection](plan_00027_point_cloud_render_strategies.md#device-and-view-selection) if this path moves beyond the harness. Check enabled compute subgroups separately from packed workgroup atomics. Preserve the split 32-bit path and direct fallback. Repeat on another vendor and wave width before generalising the threshold. This review covers one RTX 5070 Ti with 32-lane waves, NVIDIA 617.42, Vulkan and static DXC DX12, 1,920 × 1,080 at 4× MSAA.
 
 #### Where the GPU time goes
 
