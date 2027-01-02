@@ -102,7 +102,7 @@ fn fixture(page_bytes: u64) -> (App, Entity, Handle<VoxelAnimationAsset>) {
         .depth_texture_usages =
         (TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT).into();
     app.world_mut()
-        .resource_mut::<crate::cache::VoxelGeometryCache>()
+        .resource_mut::<bevy_animated_pointclouds::CloudPages<crate::RwrLayout>>()
         .pool
         .configure_renderer(page_bytes, page_bytes);
     app.world_mut()

@@ -707,7 +707,7 @@ fn every_visible_draw_including_shared_poses() {
     app.update();
     // A separate pooled point page for each colour guarantees several runs.
     app.world_mut()
-        .resource_mut::<crate::VoxelGeometryCache>()
+        .resource_mut::<bevy_animated_pointclouds::CloudPages<crate::RwrLayout>>()
         .pool
         .configure_renderer(256, 256);
     let models = [LinearRgba::RED, LinearRgba::GREEN, LinearRgba::BLUE].map(|colour| {

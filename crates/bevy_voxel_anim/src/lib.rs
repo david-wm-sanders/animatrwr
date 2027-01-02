@@ -189,15 +189,33 @@ impl Plugin for VoxelPlaybackPlugin {
     }
 }
 
+/// Packed voxels bound to the original 17-matrix rig.
+pub type RwrLayout = bevy_animated_pointclouds::SkinnedVoxels<17>;
 struct VoxelRenderPlugin;
 
 impl Plugin for VoxelRenderPlugin {
     fn build(&self, app: &mut App) {
+        use bevy_animated_pointclouds::CloudAppExt;
+        if let Err(e) = app.try_register_cloud_layout::<RwrLayout>() {
+            error!("{e}");
+            return;
+        }
+        #[cfg(test)]
+        if let Err(e) =
+            app.try_register_cloud_layout::<bevy_animated_pointclouds::SkinnedVoxels<32>>()
+        {
+            error!("{e}");
+            return;
+        }
+        #[cfg(feature = "static-cloud")]
+        if let Err(e) = app.try_register_cloud_layout::<bevy_animated_pointclouds::StaticCloud>() {
+            error!("{e}");
+            return;
+        }
         app.init_resource::<VoxelRenderPreferences>()
             .init_resource::<VoxelRenderStatus>();
         render::register(app);
-        app.init_resource::<poses::PoseTable>()
-            .init_resource::<VoxelRenderSettings>()
+        app.init_resource::<VoxelRenderSettings>()
             .init_resource::<VoxelGeometryCache>();
         schedule::register_rendering(app);
     }

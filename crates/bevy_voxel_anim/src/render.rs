@@ -29,94 +29,24 @@ mod test_support;
 mod uniform_tests;
 pub(crate) mod visibility;
 
-use crate::{PointAllocation, SkinnedUniforms, VoxelPath, point_buffer::pack_color};
+use crate::VoxelPath;
 use bevy::{
-    camera::visibility::{VisibilityClass, add_visibility_class},
     core_pipeline::core_3d::Opaque3d,
-    math::{Affine3, Affine3Ext},
     mesh::MeshTag,
     pbr::MeshPipelineSystems,
     prelude::*,
     render::{
         ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
-        render_phase::AddRenderCommand,
-        render_resource::{ShaderType, SpecializedRenderPipelines},
-        storage::ShaderBuffer,
-        sync_component::{SyncComponent, SyncComponentPlugin},
+        render_phase::AddRenderCommand, render_resource::SpecializedRenderPipelines,
+        sync_component::SyncComponentPlugin,
     },
 };
 pub use bindings::VoxelBindGroups;
 use draw::DrawBillboard;
 use pipeline::BillboardPipeline;
 
-/// One indexed draw for both the main and outline layers.
-/// A separate visibility class keeps these draws out of the stock mesh queue.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-#[require(Transform, Visibility, VisibilityClass)]
-#[component(on_add = add_visibility_class::<BillboardDraw>)]
-pub struct BillboardDraw {
-    /// Number of quads to draw from the shared index buffer.
-    pub point_count: usize,
-}
-
-/// Resources owned by one live or frozen render child. [`MeshTag`] selects its pose row.
-/// Extraction clones this component to pin the range until the render world releases it.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
-pub struct BillboardBuffers {
-    /// Exact range within the pooled point page, including its lifetime.
-    pub points: PointAllocation,
-    /// Live pose table or independent frozen pose buffer.
-    pub poses: Handle<ShaderBuffer>,
-}
-
-const POSE_SLOT_MASK: u32 = crate::poses::MAX_POSE_SLOTS - 1;
-const FLAG_BONE_COLOR: u32 = 1 << 16;
-const BIAS_SHIFT: u32 = 17;
-
-/// Group 2 mirrors `GpuCloudInstance` in `skinned_billboard.wesl` and describes both layers.
-#[repr(C)]
-#[derive(Clone, Copy, Default, ShaderType, bytemuck::Pod, bytemuck::Zeroable)]
-struct GpuCloudInstance {
-    // First three rows of the affine transform, including translation.
-    world_from_local: [Vec4; 3],
-    packed_outline_color: u32,
-    packed_pose_palette_bias: u32,
-    point_offset: u32,
-    packed_widths: u32,
-}
-
-impl GpuCloudInstance {
-    fn new(
-        world: &GlobalTransform,
-        slot: u32,
-        point_offset: u32,
-        appearance: &SkinnedUniforms,
-    ) -> Option<Self> {
-        // A host can replace MeshTag. Never let an invalid row spill into the palette bit.
-        if slot > POSE_SLOT_MASK {
-            return None;
-        }
-        let dimensions = appearance.dimensions().ok()?;
-        let palette = if appearance.bone_color_mode == 0 {
-            0
-        } else {
-            FLAG_BONE_COLOR
-        };
-        let bias = u32::from(dimensions.bias.to_bits()) << BIAS_SHIFT;
-        Some(Self {
-            world_from_local: Affine3::from(world.affine()).to_transpose(),
-            packed_outline_color: pack_color(appearance.outline_color.to_array()),
-            packed_pose_palette_bias: slot | palette | bias,
-            point_offset,
-            packed_widths: dimensions.packed_widths(),
-        })
-    }
-}
-
-impl SyncComponent<RenderApp> for BillboardDraw {
-    type Target = BillboardBuffers;
-}
-
+use bevy_animated_pointclouds::draw::{FLAG_BONE_COLOR, GpuCloudInstance, POSE_SLOT_MASK};
+pub use bevy_animated_pointclouds::{BillboardBuffers, BillboardDraw};
 pub(super) type DrawSource = (
     &'static BillboardDraw,
     &'static BillboardBuffers,
@@ -229,7 +159,7 @@ pub(super) fn register(app: &mut App) {
             indirect::standard::VoxelStandardCamera,
         >::default());
     }
-    let registry = registry::Registry::load(app.world().resource::<AssetServer>());
+    let registry = registry::Registry::load(app);
     app.sub_app_mut(RenderApp).insert_resource(registry);
     register_paths(app);
     raster::register(app);

@@ -1,4 +1,5 @@
-use super::{GpuCloudInstance, SkinnedUniforms};
+use super::GpuCloudInstance;
+use crate::SkinnedUniforms;
 use bevy::{
     math::{Affine3, Affine3Ext},
     prelude::*,

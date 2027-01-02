@@ -17,7 +17,7 @@ fn compact_order_parity() {
     app.update();
     // Force two different point buffers with matching local point indices.
     app.world_mut()
-        .resource_mut::<crate::VoxelGeometryCache>()
+        .resource_mut::<bevy_animated_pointclouds::CloudPages<crate::RwrLayout>>()
         .pool
         .configure_renderer(256, 256);
     let clips = app

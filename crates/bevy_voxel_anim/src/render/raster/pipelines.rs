@@ -294,7 +294,7 @@ impl Pipelines {
             adaptive,
             false,
             routing,
-            Descriptor::VANILLA,
+            Descriptor::PACKED17,
             &mut SharedStages::default(),
         )
     }
@@ -391,7 +391,7 @@ impl Pipelines {
         );
         if let Some((shader, flags)) = source.skin {
             stage(
-                server.load(shader),
+                server.load(super::registry::shader_path(shader)),
                 "skin_centres",
                 flags,
                 &[
@@ -403,7 +403,7 @@ impl Pipelines {
                 |l| l.skin_groups,
             );
             stage(
-                server.load(source.project),
+                server.load(super::registry::shader_path(source.project)),
                 "project",
                 animated_flags(effects),
                 PROJECT,
@@ -411,7 +411,7 @@ impl Pipelines {
             );
         } else {
             stage(
-                server.load(source.project),
+                server.load(super::registry::shader_path(source.project)),
                 "project",
                 static_flags(effects),
                 STATIC_PROJECT,

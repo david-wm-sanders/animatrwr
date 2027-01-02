@@ -21,6 +21,7 @@ name = "static_cloud"
 required-features = ["static-cloud"]
 
 [dependencies]
+bevy_animated_pointclouds = { path = "../bevy_animated_pointclouds" }
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
 bevy_msaa_oit = { path = "../bevy_msaa_oit" }
 bevy_rwr_assets = { path = "../bevy_rwr_assets" }

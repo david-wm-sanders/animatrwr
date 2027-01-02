@@ -155,7 +155,7 @@ type CapsuleDraw = (
 fn extract(
     cameras: Extract<Query<FadeCamera, FadeFilter>>,
     prewarm: Extract<Query<RenderEntity, PrewarmFilter>>,
-    characters: Extract<Query<&Children, With<crate::components::SkeletonData>>>,
+    characters: Extract<Query<&Children>>,
     draws: Extract<Query<RenderEntity, With<BillboardDraw>>>,
     capsules: Extract<Query<CapsuleDraw, With<BillboardDraw>>>,
     mut requests: ResMut<Requests>,
@@ -166,8 +166,13 @@ fn extract(
     requests.prewarm.extend(prewarm.iter());
     for (camera, eye, effect, enabled, range) in &cameras {
         let mut manual = effect.and_then(|fx| {
-            let children = characters.get(fx.character).ok()?;
-            let draw = children.iter().find_map(|child| draws.get(child).ok())?;
+            let draw = draws.get(fx.character).ok().or_else(|| {
+                characters
+                    .get(fx.character)
+                    .ok()?
+                    .iter()
+                    .find_map(|child| draws.get(child).ok())
+            })?;
             SurfaceRequest::new(draw, fx.fade)
         });
         let mut pending = Vec::new();

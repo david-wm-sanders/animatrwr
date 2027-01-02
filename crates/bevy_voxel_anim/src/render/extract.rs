@@ -20,7 +20,10 @@ type DrawQuery = (
     Option<Read<SkinnedUniforms>>,
     Read<GlobalTransform>,
     Read<ViewVisibility>,
-    Has<crate::components::SkinnedBillboard>,
+    Entity,
+    Option<Read<bevy_animated_pointclouds::CloudOwner>>,
+    Option<Read<bevy::camera::primitives::Aabb>>,
+    Option<Read<bevy_animated_pointclouds::PointEffect>>,
 );
 
 // A missing or mismatched binding must clear the previous frame's extracted draw.
@@ -38,14 +41,23 @@ pub(super) fn extract_billboards(
 ) {
     outlines.set_if_neq(settings.as_deref().copied().unwrap_or_default());
     let mut values = Vec::with_capacity(*previous_len);
-    for (entity, source, appearance, world, visible, live) in &draws {
-        let appearance = appearance.map(|local| if live { outlines.apply(*local) } else { *local });
+    for (entity, source, appearance, world, visible, main, owner, bounds, effect) in &draws {
+        let appearance = appearance.map(|local| {
+            if owner.is_some() {
+                outlines.apply(*local)
+            } else {
+                *local
+            }
+        });
         if let Some((draw, buffers, tag)) = source
             && let Ok(slot) = u16::try_from(tag.value)
             && let Some(appearance) = appearance
             && draw.point_count == buffers.points.point_count()
         {
             let input = CloudInput {
+                context: bevy_animated_pointclouds::draw::DrawContext::new(
+                    main, owner, bounds, effect,
+                ),
                 points: &buffers.points,
                 deformation: CloudDeformation::Matrix17 {
                     page: &buffers.poses,

@@ -20,17 +20,7 @@ use bevy::{
     },
 };
 
-/// Matches the static projector's vec3 plus one packed linear RGBA8 word.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct PositionColour {
-    /// Local coordinates in world units.
-    pub position: [f32; 3],
-    /// Linear R, G, B, A in increasing byte order.
-    pub colour: u32,
-}
-const _: () = assert!(size_of::<PositionColour>() == 16);
-
+pub use bevy_animated_pointclouds::PositionColour;
 #[derive(Component)]
 struct StaticDraw(Lease<PositionColour>);
 #[derive(Resource, Default)]
@@ -80,6 +70,10 @@ type StaticSource = (
     Option<&'static SkinnedUniforms>,
     &'static BillboardDraw,
     &'static ViewVisibility,
+    Entity,
+    Option<&'static bevy_animated_pointclouds::CloudOwner>,
+    Option<&'static bevy::camera::primitives::Aabb>,
+    Option<&'static bevy_animated_pointclouds::PointEffect>,
 );
 
 fn extract(
@@ -97,7 +91,19 @@ fn extract(
     let Some(handle) = registry.get::<super::registry::StaticCloud>() else {
         return;
     };
-    for (entity, draw, world_from_local, appearance, billboard, visible) in &draws {
+    for (
+        entity,
+        draw,
+        world_from_local,
+        appearance,
+        billboard,
+        visible,
+        main,
+        owner,
+        bounds,
+        effect,
+    ) in &draws
+    {
         if !visible.get() {
             continue;
         }
@@ -110,6 +116,7 @@ fn extract(
             continue;
         }
         let input = CloudInput {
+            context: bevy_animated_pointclouds::draw::DrawContext::new(main, owner, bounds, effect),
             points: &draw.0,
             deformation: CloudDeformation::Static,
             world_from_local,

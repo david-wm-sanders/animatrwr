@@ -4,6 +4,7 @@ mod appearance;
 #[cfg(test)]
 pub(in crate::render) mod audit;
 mod capacity;
+use appearance::EffectValidation;
 pub(crate) use appearance::PointEffect;
 use appearance::StyledRow;
 pub(super) mod fades;
@@ -24,7 +25,9 @@ pub(super) mod static_cloud;
 use super::static_cloud as fixed;
 
 use super::{BillboardBuffers, BillboardDraw, GpuCloudInstance, instances::CloudInstanceTable};
-use crate::{VoxelPath, VoxelViewReport, point_pool::Uploads};
+#[cfg(test)]
+use crate::VoxelPath;
+use crate::{VoxelViewReport, point_pool::Uploads};
 use VoxelRasterIssue as Issue;
 use bevy::{
     camera::MainPassResolutionOverride,
@@ -49,77 +52,9 @@ use bevy::{
 use registry::{LayoutId, MatrixPose, Registry, Vanilla};
 use std::sync::atomic::Ordering::Relaxed;
 
-/// Request the Standard compute rasteriser on this perspective HDR
-/// camera. Requires 4× MSAA, sampleable depth and a [`VoxelRasterBudget`].
-#[derive(Component, Default)]
-pub struct VoxelRasterCamera;
-
-/// Aggregate byte allowance for requested views, including shared input
-/// pages, target estimates and overlapping replacements. No implicit budget.
-#[derive(Resource, Clone, Copy)]
-pub struct VoxelRasterBudget(pub u64);
-
-/// Reason a camera request could not produce a complete Standard frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VoxelRasterIssue {
-    /// Unsupported view, format, projection or surface effect.
-    Camera,
-    /// Missing GPU capabilities.
-    Device,
-    /// Requires supported geometry and a compatible deformation for every visible draw.
-    Subject,
-    /// Invalid viewport or point range.
-    Extent,
-    /// A binding exceeds the device's limit.
-    Binding,
-    /// A dispatch exceeds the device's limit.
-    Dispatch,
-    /// Host allowance missing or exceeded.
-    Budget,
-    /// Waiting for shaders or resident inputs.
-    Pending,
-    /// Bevy reported a shader processing or creation error.
-    Pipeline,
-    /// Submission did not match the selected route.
-    Incomplete,
-}
-
-/// One explicit camera request. A queued pipeline alone cannot satisfy it.
-#[derive(Clone, Copy, Debug)]
-pub struct VoxelRasterReport {
-    /// Main-world camera.
-    pub camera: Entity,
-    /// Render device generation.
-    pub generation: u64,
-    /// Frame within this generation.
-    pub frame: u64,
-    /// Visible members before route selection.
-    pub expected: usize,
-    /// Members recorded by the late composite.
-    pub composed: u32,
-    /// Visible actors excluded by proximity before binning.
-    pub hidden: usize,
-    /// Actors submitted as independent surfaces, included in composed.
-    pub partial: usize,
-    /// Members submitted by ordinary draws.
-    pub billboards: usize,
-    /// Completed ordinary path when the request fell back.
-    pub fallback: Option<VoxelPath>,
-    /// Reason for fallback or incomplete composition.
-    pub issue: Option<Issue>,
-}
-impl VoxelRasterReport {
-    /// Strict samples require one composite and no duplicate geometry.
-    pub fn matches_request(&self) -> bool {
-        self.issue.is_none()
-            && self.fallback.is_none()
-            && (self.expected > 0 || self.hidden > 0)
-            && self.partial <= self.expected
-            && self.composed as usize == self.expected
-            && self.billboards == 0
-    }
-}
-
+pub use bevy_animated_pointclouds::{
+    VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRasterReport,
+};
 #[derive(Resource, Default)]
 struct Requests {
     effects: EntityHashMap<PointEffect>,
@@ -338,13 +273,16 @@ impl Inputs<'_, '_> {
             return Err(Issue::Pending);
         }
         let slot = row.packed_pose_palette_bias & super::POSE_SLOT_MASK;
-        let layout = self.registry.get::<Vanilla>().ok_or(Issue::Pipeline)?;
+        let layout = self
+            .registry
+            .for_route::<Vanilla>(bevy_animated_pointclouds::Route::Raster)
+            .map_err(|_| Issue::Pipeline)?;
         let id = layout
             .bind(
                 &b.points,
                 MatrixPose {
                     slot: u16::try_from(slot).map_err(|_| Issue::Subject)?,
-                    active: bevy_rwr_assets::MAX_BONES,
+                    active: bevy_animated_pointclouds::MatrixPose::<17>::CAPACITY,
                     bytes: poses.size(),
                 },
             )

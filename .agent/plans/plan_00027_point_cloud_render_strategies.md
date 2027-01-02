@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Checkpoint D approved · 5B design recorded · 5C.1 next
+**Status** — Checkpoint D approved · 5C.1–5C.5 complete · Ownership approved · 5C.6 next
 
-**Handover** — [5B](#5b-interface-contract-for-review) recorded at `ab5bc04`. Start with [5C.1](#5c1--establish-the-crate-and-dependency-direction). Keep the existing OIT dependency during extraction as the working proposal. Review ownership after 5C.5 and the standalone handoff after 5C.8. No renderer code has moved.
+**Handover** — [Ownership after 5C.5](#ownership-review-after-5c5) approved. CPU and build checks passed. Proceed with [moving the render systems and shaders](#5c6--move-render-systems-and-shaders-together). Preserve the existing OIT provider and reserve GPU parity for the handoff.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -36,13 +36,13 @@ Can the same animated character run on a device with vertex storage, take advant
 | 5 | [Extract a private renderer crate](#stage-5--extract-a-private-renderer-crate) | In progress · Checkpoint E |
 | 5A | [Audit renderer coupling](#5a--audit-renderer-coupling) | Complete |
 | 5B | [Design the public interface](#5b--design-the-public-interface) | Design recorded |
-| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Planned |
-| 5C.1 | [Establish the crate and dependency direction](#5c1--establish-the-crate-and-dependency-direction) | Next |
-| 5C.2 | [Move layout contracts and validation](#5c2--move-layout-contracts-and-validation) | Pending |
-| 5C.3 | [Transfer geometry ownership](#5c3--transfer-geometry-ownership) | Pending |
-| 5C.4 | [Transfer pose storage and staging](#5c4--transfer-pose-storage-and-staging) | Pending |
-| 5C.5 | [Remove renderer dependencies on RWR](#5c5--remove-renderer-dependencies-on-rwr) | Pending |
-| 5C.6 | [Move render systems and shaders together](#5c6--move-render-systems-and-shaders-together) | Pending |
+| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Ownership approved |
+| 5C.1 | [Establish the crate and dependency direction](#5c1--establish-the-crate-and-dependency-direction) | Complete |
+| 5C.2 | [Move layout contracts and validation](#5c2--move-layout-contracts-and-validation) | Complete |
+| 5C.3 | [Transfer geometry ownership](#5c3--transfer-geometry-ownership) | Complete |
+| 5C.4 | [Transfer pose storage and staging](#5c4--transfer-pose-storage-and-staging) | Complete |
+| 5C.5 | [Remove renderer dependencies on RWR](#5c5--remove-renderer-dependencies-on-rwr) | Complete |
+| 5C.6 | [Move render systems and shaders together](#5c6--move-render-systems-and-shaders-together) | Next |
 | 5C.7 | [Exercise the extension and fallback paths](#5c7--exercise-the-extension-and-fallback-paths) | Pending |
 | 5C.8 | [Verify the handoff to standalone examples](#5c8--verify-the-handoff-to-standalone-examples) | Pending |
 | 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Pending |
@@ -1410,35 +1410,66 @@ Existing controls passed with `cargo test --offline --locked -p bevy_voxel_anim 
 
 #### 5C.1 — Establish the crate and dependency direction
 
-- [ ] Add `crates/bevy_animated_pointclouds` to the workspace with inherited lints, workspace Bevy settings and `publish = false`. Start with only the dependencies used by this step. Add the one-way dependency from `bevy_voxel_anim` for plugin installation. Review the lockfile.
-- [ ] Introduce `AnimatedPointCloudPlugin` and a single registration owner. Support an app without `RenderApp`. Test installing through the adapter and installing the renderer first, with multiple providers and one set of shared resources. Keep playback-only hosts free of renderer setup.
-- [ ] Check the new package on its own and inspect `cargo tree -p bevy_animated_pointclouds -e normal,build,dev`. Exclude the adapter, RWR assets, catalogue, discovery and viewer from all three edge kinds. Confirm the host still builds.
+- [x] Add `crates/bevy_animated_pointclouds` to the workspace with inherited lints, workspace Bevy settings and `publish = false`. Start with only the dependencies used by this step. Add the one-way dependency from `bevy_voxel_anim` for plugin installation. Review the lockfile.
+- [x] Introduce `AnimatedPointCloudPlugin` and a single registration owner. Support an app without `RenderApp`. Test installing through the adapter and installing the renderer first, with multiple providers and one set of shared resources. Keep playback-only hosts free of renderer setup.
+- [x] Check the new package on its own and inspect `cargo tree -p bevy_animated_pointclouds -e normal,build,dev`. Exclude the adapter, RWR assets, catalogue, discovery and viewer from all three edge kinds. Confirm the host still builds.
 
 #### 5C.2 — Move layout contracts and validation
 
-- [ ] Move the packed record, `PositionColour`, `NoPose`, `MatrixPose<N>`, built-in aliases and typed registration errors. Keep RWR coordinate conversion and `RwrLayout = SkinnedVoxels<17>` in the adapter. Separate layout descriptors from GPU pipeline creation.
-- [ ] Test a downstream marker, tuple alias identity, repeated registrations, conflicting descriptors, missing decoders, invalid capacities and active rig lengths. A rejected registration must leave the registry unchanged.
-- [ ] Define route capabilities for each layout. Keep Matrix32 experimental. Test a legal type without a shader and a raster-only layout on a vertex fallback. Reject unsupported combinations before binding any page with the wrong stride.
+- [x] Move the packed record, `PositionColour`, `NoPose`, `MatrixPose<N>`, built-in aliases and typed registration errors. Keep RWR coordinate conversion and `RwrLayout = SkinnedVoxels<17>` in the adapter. Separate layout descriptors from GPU pipeline creation.
+- [x] Test a downstream marker, tuple alias identity, repeated registrations, conflicting descriptors, missing decoders, invalid capacities and active rig lengths. A rejected registration must leave the registry unchanged.
+- [x] Define route capabilities for each layout. Keep Matrix32 experimental. Test a legal type without a shader and a raster-only layout on a vertex fallback. Reject unsupported combinations before binding any page with the wrong stride.
 
 #### 5C.3 — Transfer geometry ownership
 
-- [ ] Implement validated `PointCloud<L>` assets and `PointCloud3d<L>` handles over typed pools. Move page growth, dirty uploads and revision tracking. Keep model caching and invalidation upstream. Adapt the existing cache to retain handles and read renderer-owned allocation statistics.
-- [ ] Verify static bounds, pre-quantisation opacity and required matrix counts. Test shared instances, offset reuse, device limits, asset replacement and removal while extraction or a frozen capture still holds the previous revision.
-- [ ] Show that unchanged geometry incurs no repeat upload, a replacement uploads once per device, and published draws never mix revisions. Preserve upload ordering after page growth and before view admission.
+- [x] Implement validated `PointCloud<L>` assets and `PointCloud3d<L>` handles over typed pools. Move page growth, dirty uploads and revision tracking. Keep model caching and invalidation upstream. Adapt the existing cache to retain handles and read renderer-owned allocation statistics.
+- [x] Verify static bounds, pre-quantisation opacity and required matrix counts. Test shared instances, offset reuse, device limits, asset replacement and removal while extraction or a frozen capture still holds the previous revision.
+- [x] Show that unchanged geometry incurs no repeat upload, a replacement uploads once per device, and published draws never mix revisions. Preserve upload ordering after page growth and before view admission.
 
 #### 5C.4 — Transfer pose storage and staging
 
-- [ ] Implement the simple component and bulk writer against the same typed page allocator. Keep clocks, skeleton sampling, parallel evaluation and RWR-specific dirty selection in the adapter. Preserve direct writes into staging destinations.
-- [ ] Test initialisation, omitted rows, duplicate writers, source changes, stale generations, slot recycling and buffer recreation. Cover both 1,088-byte and 2,048-byte strides. Check that static-only scenes allocate no pose rows.
-- [ ] Verify serial and parallel playback against the same sampled poses. Exercise paused edits, seeking and off-camera re-entry. Compare dirty rows and upload counts against the existing staging controls.
+- [x] Implement the simple component and bulk writer against the same typed page allocator. Keep clocks, skeleton sampling, parallel evaluation and RWR-specific dirty selection in the adapter. Preserve direct writes into staging destinations.
+- [x] Test initialisation, omitted rows, duplicate writers, source changes, stale generations, slot recycling and buffer recreation. Cover both 1,088-byte and 2,048-byte strides. Check that static-only scenes allocate no pose rows.
+- [x] Verify serial and parallel playback against the same sampled poses. Exercise paused edits, seeking and off-camera re-entry. Compare dirty rows and upload counts against the existing staging controls.
 
 #### 5C.5 — Remove renderer dependencies on RWR
 
-- [ ] Introduce a common extracted draw with validated geometry, optional pose, stable owner, transform, bounds, appearance and effects. Support a standalone entity and an RWR root with a draw child. Remove renderer queries for skeletons, model caches and animation clocks.
-- [ ] Resolve bone colours, fade geometry and frozen snapshot inputs in the adapter. Transfer per-camera requests, status publication and capture acknowledgements to renderer-owned types. Test removal of effects, missing bounds, live despawn during capture and mismatched capture requests.
-- [ ] Inventory remaining reverse references, private test helpers, feature flags and shader paths against the [5A audit](#5a--audit-renderer-coupling). Move procedural fixtures with their owners and keep asset-backed tests upstream.
+- [x] Introduce a common extracted draw with validated geometry, optional pose, stable owner, transform, bounds, appearance and effects. Support a standalone entity and an RWR root with a draw child. Remove renderer queries for skeletons, model caches and animation clocks.
+- [x] Resolve bone colours, fade geometry and frozen snapshot inputs in the adapter. Transfer per-camera requests, status publication and capture acknowledgements to renderer-owned types. Test removal of effects, missing bounds, live despawn during capture and mismatched capture requests.
+- [x] Inventory remaining reverse references, private test helpers, feature flags and shader paths against the [5A audit](#5a--audit-renderer-coupling). Move procedural fixtures with their owners and keep asset-backed tests upstream.
 
 **Review before moving the render systems.** Confirm the dependency graph, compatibility surface and ownership changes. List any remaining reason a renderer module would need to import the adapter. Resolve these before 5C.6.
+
+##### Ownership review after 5C.5
+
+Working tree based on `86dd2d2`. The [private renderer](../../crates/bevy_animated_pointclouds/src/lib.rs) owns CPU contracts and storage. The viewer still reaches the existing render schedule through `VoxelAnimPlugin`. Playback-only hosts do not install the renderer. The renderer can register layouts without a device. A standalone app still needs 5C.6 to draw.
+
+| Boundary | Renderer owns | Adapter retains |
+| --- | --- | --- |
+| Layouts | Typed records, layout IDs, descriptor validation and route eligibility. Matrix32 remains a raster experiment. | `RwrLayout = SkinnedVoxels<17>`, signed coordinate conversion and the current embedded asset prefix. |
+| Geometry | [Immutable assets and residency](../../crates/bevy_animated_pointclouds/src/geometry.rs), page leases, revisions, dirty uploads and index usage. A frozen lease pins the same records through replacement. | Model handles, cache invalidation, source alpha before rounding, bone boxes and same-update spawn. |
+| Poses | [Typed tables](../../crates/bevy_animated_pointclouds/src/poses.rs), generations, simple component staging and checked bulk submission. Static scenes allocate no pose rows. | Clocks, skeletons, bypass, dirty masks and parallel evaluation. Both existing upload paths keep direct access to the staging destination. |
+| Views | [Draw inputs](../../crates/bevy_animated_pointclouds/src/draw.rs), appearance, effects, camera requests, reports and capture acknowledgements. | Bone palette selection, bind-capsule construction, root to child association and freezing snapshots. |
+
+**5C.6 migration inventory.** No reverse crate dependency is needed. The adapter still installs the render systems and loads the registered shader libraries. Move the registry snapshot, shared indices, upload scheduling, point and pose binding, draw systems and shader roots as one unit. Remove the temporary public bridge to table preparation, leases, GPU records and status publication where possible. Keep the existing compact 17-matrix binding isolated from the experimental 32-matrix route. Preserve the early rejection of a vertex fallback for raster-only layouts.
+
+- The source scan found 11 Rust files and 14 WESL files with the old embedded prefix or module namespace. Include offline resolvers and import tests. Recheck the snapshot timing for providers registered after the adapter. The custom decoder proof is still 5C.7.
+- Under `src/render`, 37 Rust files mention RWR assets, skeleton data or the model cache, including nested tests. Asset-backed fixtures stay upstream. The live surface query no longer reads skeletons and index accounting publishes renderer statistics. Move shader-only helpers with the passes. Keep `static-cloud` and `visibility-probe` wired through the adapter. The two parallel playback references under render are in playback tests.
+- Keep the current OIT dependency for the move. Recheck standalone handle admission, pose readiness, camera fallback and frozen captures before removing the bridges. The new component and bulk inputs have CPU coverage. Their standalone GPU rendering remains unverified.
+
+**Verification.** `cargo tree --locked -p bevy_animated_pointclouds -e normal,build,dev` showed no workspace integration dependencies. The lockfile adds one local package and one adapter edge. The standalone check caught a logging feature supplied implicitly by the example build. Declaring Bevy logging explicitly fixed it.
+
+```powershell
+cargo fmt --all --check
+cargo check --locked -p bevy_animated_pointclouds
+cargo check --locked -p bevy_voxel_anim --tests --no-default-features
+cargo check --locked -p bevy_voxel_anim --all-features --all-targets
+cargo check --locked -p animatrwr --all-targets
+cargo clippy --locked -p bevy_voxel_anim -p bevy_animated_pointclouds --lib --tests --features static-cloud,parallel-playback,bevy/statically-linked-dxc -- -D warnings
+cargo test --locked -p bevy_voxel_anim -p bevy_animated_pointclouds --lib --tests --features static-cloud,parallel-playback,bevy/statically-linked-dxc
+```
+
+All passed. 13 renderer tests, 314 adapter unit tests and 17 integration tests passed. 164 ignored. Controls covered pause, seek, off-camera re-entry, dirty rows, slot reuse, live despawn with a frozen capture, effect removal without bounds and incorrect capture identity. No interactive viewer, GPU trials or image comparisons in this review. Reserve those for the render handoff.
 
 #### 5C.6 — Move render systems and shaders together
 
@@ -1525,4 +1556,5 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 5B · Layout design | [Built-ins and custom markers](#5b--design-the-public-interface) | Approved B + C, including `SkinnedVoxels<N>`, `StaticCloud` and `RwrLayout = SkinnedVoxels<17>`. Defer D. |
 | 5B · API direction | [Approved choices](#approved-api-direction) | Asset-first geometry, component and bulk poses, optional effects, automatic static bounds and camera overrides. Prove decoding first, investigate optional OIT and preserve high-level APIs. |
 | 5B · Interface contract | [Design and CPU trial](#5b-interface-contract-for-review) at `2a282dd` | Design recorded at `ab5bc04`. Proposed OIT isolation check in 5F. |
+| 5C.5 · Ownership | [CPU and dependency checks](#ownership-review-after-5c5) based on `86dd2d2` | Approved. Move the systems and shaders together in 5C.6. |
 | E · Crate boundary | | |

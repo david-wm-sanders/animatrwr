@@ -44,25 +44,6 @@ pub(super) fn register(app: &mut SubApp) {
 /// wgpu may lower a batch to individual indirect calls.
 use crate::VoxelIndirectSupport as MultiDrawSupport;
 
-impl MultiDrawSupport {
-    pub(super) fn detect(flags: DownlevelFlags, enabled: WgpuFeatures) -> Self {
-        // A non-zero first instance selects the instance row and its centre offset.
-        if !flags.contains(DownlevelFlags::INDIRECT_EXECUTION)
-            || !enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE)
-        {
-            Self::DirectOnly
-        } else if enabled.contains(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT) {
-            Self::Native
-        } else {
-            Self::MayEmulate
-        }
-    }
-
-    const fn for_view(self, no_indirect: bool) -> Self {
-        if no_indirect { Self::DirectOnly } else { self }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DrawKey {
     pub(super) view: Entity,

@@ -1,7 +1,6 @@
 //! One immutable triangle list per device. A larger allocation replaces the
 //! whole list before rendering, so all views in a frame use the same format.
 use super::BillboardBuffers;
-use crate::VoxelGeometryCache;
 use bevy::{
     mesh::Indices,
     prelude::*,
@@ -11,6 +10,7 @@ use bevy::{
         renderer::RenderDevice,
     },
 };
+use bevy_animated_pointclouds::IndexUsage;
 
 // With four vertices per quad, the last u16 triangle can use vertex 65,535.
 const U16_QUADS: u32 = (u16::MAX as u32 + 1) / 4;
@@ -148,10 +148,10 @@ pub(super) fn prepare(
 // eviction. A headless app without a renderer reports only its point buffers.
 pub(super) fn report(indices: Res<SharedIndexBuffer>, mut main: ResMut<MainWorld>) {
     if indices.is_changed() {
-        let mut cache = main.resource_mut::<VoxelGeometryCache>();
+        let mut cache = main.get_resource_or_init::<IndexUsage>();
         let allocation = indices.allocation.as_ref();
-        cache.shared_index_buffer_capacity = allocation.map_or(0, |a| a.capacity as usize);
-        cache.shared_index_buffer_bytes = allocation.map_or(0, |a| a.bytes);
+        cache.capacity = allocation.map_or(0, |a| a.capacity as usize);
+        cache.bytes = allocation.map_or(0, |a| a.bytes);
     }
 }
 

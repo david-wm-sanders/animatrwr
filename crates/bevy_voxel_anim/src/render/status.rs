@@ -15,122 +15,9 @@ use bevy::{
 };
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-/// Skinning work for the whole visible union, shared across views.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VoxelSkinningWork {
-    /// No prepared compute output.
-    #[default]
-    None,
-    /// Number of compute batches issued.
-    Dispatched(usize),
-    /// The last complete output was still valid.
-    Reused,
-}
-
-/// One completed render frame for a camera. Counts describe submitted commands, not presentation.
-#[derive(Clone, Copy, Debug)]
-pub struct VoxelViewReport {
-    /// Main-world camera.
-    pub camera: Entity,
-    /// Render device generation.
-    pub generation: u64,
-    /// Frame number within this device generation.
-    pub frame: u64,
-    /// Original request.
-    pub requested: VoxelPath,
-    /// Best available path given build, device and camera restrictions.
-    pub available: Option<VoxelPath>,
-    /// Whether CPU-counted indirect runs can be native.
-    pub indirect_support: VoxelIndirectSupport,
-    /// Visible billboards after fully hidden proximity draws are removed.
-    pub expected: usize,
-    /// Vertex-skinned direct draws.
-    pub vertex: u32,
-    /// Compute-skinned direct draws.
-    pub compute: u32,
-    /// Indirect members. For GPU counts this is the CPU visibility reference
-    /// for the submitted view, never a synchronous GPU readback.
-    pub indirect: u32,
-    /// Indirect members drawn with the per-point remap on this camera.
-    pub compacted: u32,
-    /// Voxel geometry draw calls, excluding fullscreen composition.
-    pub calls: u32,
-    /// Frame-wide compute work.
-    pub work: VoxelSkinningWork,
-    /// Cause of any deviation from the request.
-    pub issue: Option<VoxelRenderIssue>,
-}
-
-impl VoxelViewReport {
-    /// Only a complete nonempty view can establish a single path.
-    pub fn active(&self) -> Option<VoxelPath> {
-        if self.expected == 0 || self.submitted() != self.expected {
-            return None;
-        }
-        match (self.vertex, self.compute, self.indirect) {
-            (_, 0, 0) => Some(VoxelPath::VertexDirect),
-            (0, _, 0) => Some(VoxelPath::ComputeDirect),
-            (0, 0, _) if self.available == Some(VoxelPath::GpuIndirect) => {
-                Some(VoxelPath::GpuIndirect)
-            }
-            (0, 0, _) => Some(VoxelPath::ComputeIndirect),
-            _ => None,
-        }
-    }
-
-    /// Logical draws including every indirect member.
-    pub fn submitted(&self) -> usize {
-        self.vertex as usize + self.compute as usize + self.indirect as usize
-    }
-
-    /// Whether every visible character used the requested path.
-    pub fn matches_request(&self) -> bool {
-        self.active() == Some(self.requested)
-    }
-
-    /// An indirect view drew at least one fading surface separately.
-    /// Only the opaque members of this view participate in visibility compaction.
-    pub fn has_indirect_fade(&self) -> bool {
-        self.requested == VoxelPath::ComputeIndirect
-            && self.compute > 0
-            && self.vertex == 0
-            && self.submitted() == self.expected
-            // Counts::finish flags direct draws outside the private surface pass.
-            && self.issue.is_none()
-    }
-}
-
-/// Completed camera reports from the previous render schedule.
-#[derive(Resource, Default)]
-pub struct VoxelRenderStatus(
-    Vec<VoxelViewReport>,
-    Vec<Entity>,
-    Vec<super::raster::VoxelRasterReport>,
-);
-
-impl VoxelRenderStatus {
-    /// Whether hardware Standard contours reached this camera last frame.
-    pub fn standard(&self, camera: Entity) -> bool {
-        self.1.contains(&camera)
-    }
-    /// Outcome of the previous frame's explicit Standard camera request.
-    pub fn raster(&self, camera: Entity) -> Option<&super::raster::VoxelRasterReport> {
-        self.2.iter().find(|v| v.camera == camera)
-    }
-    /// Find the last report for this main-world camera.
-    pub fn view(&self, camera: Entity) -> Option<&VoxelViewReport> {
-        self.0.iter().find(|r| r.camera == camera)
-    }
-    /// All views, including those with no visible billboards.
-    pub fn views(&self) -> &[VoxelViewReport] {
-        &self.0
-    }
-}
-
-/// Order render extraction consumers after publication of the previous frame.
-#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct VoxelStatusPublished;
-
+pub use bevy_animated_pointclouds::{
+    VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished, VoxelViewReport,
+};
 #[derive(Clone, Copy)]
 struct Capabilities {
     vertex: bool,
@@ -353,7 +240,8 @@ fn publish(
     surfaces: Option<Res<super::surface::Surfaces>>,
     prepared: Option<Res<super::skinning::Prepared>>,
 ) {
-    let mut status = main.resource_mut::<VoxelRenderStatus>();
+    let mut published = main.resource_mut::<VoxelRenderStatus>();
+    let status = published.publication();
     status.2.clear();
     status.1.clear();
     let Some(audit) = audit else {

@@ -7,8 +7,8 @@ use super::{
 };
 use crate::point_buffer::VoxelPoint8;
 use crate::{
-    PointAllocation, SkinnedUniforms, VoxelGeometryCache, VoxelPoint, VoxelPosition,
-    VoxelRasterCamera, VoxelRenderStatus,
+    PointAllocation, SkinnedUniforms, VoxelPoint, VoxelPosition, VoxelRasterCamera,
+    VoxelRenderStatus,
     point_pool::tests::read_range_on,
     render::test_support::{
         camera::{camera_on, render_id, viewport},
@@ -260,14 +260,18 @@ where
     let mut page = Page::<N>::default();
     let points = segments(bones);
     assert!(valid::<N>(N, &points));
-    let range = app
-        .world_mut()
-        .resource_scope(|world, mut cache: Mut<VoxelGeometryCache>| {
+    let range = app.world_mut().resource_scope(
+        |world, mut cache: Mut<bevy_animated_pointclouds::CloudPages<crate::RwrLayout>>| {
             cache
                 .pool
-                .allocate(&points, &mut world.resource_mut::<Assets<ShaderBuffer>>())
+                .insert(
+                    points.len(),
+                    &mut world.resource_mut::<Assets<ShaderBuffer>>(),
+                    || crate::point_buffer::pack_allocation(&points),
+                )
                 .unwrap()
-        });
+        },
+    );
     let mut angles = [0., 0.7, -0.45, -0.9];
     let actors = std::array::from_fn(|i| {
         let slot = page.insert(&device, &queue, pose(bones, angles[i]));

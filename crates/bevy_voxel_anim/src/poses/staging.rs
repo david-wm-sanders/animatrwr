@@ -19,7 +19,7 @@ pub(crate) fn destination<'a>(
     slot: &Ref<PoseSlot>,
     initialized: usize,
 ) -> (&'a mut Pose, bool) {
-    let index = usize::from(slot.0);
+    let index = usize::from(slot.index());
     (
         rows[index].take().expect("duplicate pose lease"),
         index >= initialized || slot.is_changed(),
@@ -85,7 +85,7 @@ pub(crate) fn upload_ranges(
 }
 
 fn mark(masks: &mut [u64], slot: PoseSlot) {
-    let index = usize::from(slot.0);
+    let index = usize::from(slot.index());
     masks[index / STAGING_ROWS] |= 1 << (index % STAGING_ROWS);
 }
 
@@ -101,7 +101,7 @@ fn stage(staging: Staging, filter: Filter, chunk: usize, parallel: bool) {
         edits,
         characters,
     } = staging;
-    let count = table.next as usize;
+    let count = table.len();
     let History {
         owners,
         masks,
@@ -120,7 +120,7 @@ fn stage(staging: Staging, filter: Filter, chunk: usize, parallel: bool) {
         {
             leased = true;
         }
-        owners[usize::from(slot.0)] = Some(entity);
+        owners[usize::from(slot.index())] = Some(entity);
         if filter == Filter::Mask {
             mark(masks, *slot);
         }
@@ -163,7 +163,7 @@ fn stage(staging: Staging, filter: Filter, chunk: usize, parallel: bool) {
         let Some((slot, skeleton)) = owners[index].and_then(|e| characters.get(e).ok()) else {
             return false;
         };
-        if usize::from(slot.0) != index {
+        if usize::from(slot.index()) != index {
             return false;
         }
         let source = if bypass {
@@ -336,7 +336,7 @@ fn check_slots(fused: bool, filter: Option<Filter>) {
             .filter(|event| matches!(event, AssetEvent::Modified { .. }))
             .count();
         assert_eq!(count, usize::from(modified));
-        let handle = world.resource::<PoseTable>().buffer.as_ref().unwrap();
+        let handle = world.resource::<PoseTable>().buffer().unwrap();
         let rows = world
             .resource::<Assets<ShaderBuffer>>()
             .get(handle)
@@ -387,7 +387,7 @@ fn filtered_staging_catches_late_edits_reassignment_and_recreated_buffers() {
             let (slot, _) = table.allocate(&mut buffers).unwrap();
             roots.push(app.world_mut().spawn((slot, SkeletonData::default())).id());
         }
-        let handle = table.buffer.clone().unwrap();
+        let handle = table.buffer().cloned().unwrap();
         app.insert_resource(table)
             .insert_resource(buffers)
             .insert_resource(filter)
@@ -448,7 +448,7 @@ fn filtered_staging_catches_late_edits_reassignment_and_recreated_buffers() {
                     .unwrap()
                     .0
             });
-        assert_eq!(replacement.0, 64);
+        assert_eq!(replacement.index(), 64);
         app.world_mut().entity_mut(roots[3]).insert(replacement);
         check(&mut app, &[63, 129]);
     }

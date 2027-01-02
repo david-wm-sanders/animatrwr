@@ -1,6 +1,6 @@
 //! Group 3. One immutable binding per pair of resident GPU buffers.
 use super::{BillboardBuffers, BillboardPipeline};
-use crate::{point_buffer::VoxelPoint8, poses::Pose};
+use crate::point_buffer::VoxelPoint8;
 use bevy::{
     platform::collections::HashMap,
     prelude::*,
@@ -15,6 +15,7 @@ use bevy::{
         storage::{GpuShaderBuffer, ShaderBuffer},
     },
 };
+use bevy_animated_pointclouds::draw::Pose;
 
 pub(super) fn layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor::new(

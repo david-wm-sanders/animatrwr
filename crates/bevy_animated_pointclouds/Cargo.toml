@@ -1,0 +1,14 @@
+[package]
+name = "bevy_animated_pointclouds"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_asset", "bevy_log", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+thiserror.workspace = true
+half = "2.7.1"

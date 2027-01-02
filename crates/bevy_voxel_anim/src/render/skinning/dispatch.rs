@@ -8,7 +8,6 @@ use crate::{
     VoxelBindGroups,
     point_buffer::VoxelPoint8,
     point_pool::Uploads,
-    poses::Pose,
     render::{BillboardPipeline, POSE_SLOT_MASK, compute::ComputeEncoder},
 };
 use bevy::{
@@ -31,6 +30,7 @@ use bevy::{
         storage::{GpuShaderBuffer, ShaderBuffer},
     },
 };
+use bevy_animated_pointclouds::draw::Pose;
 
 type Pair = (BufferId, Option<BufferId>);
 

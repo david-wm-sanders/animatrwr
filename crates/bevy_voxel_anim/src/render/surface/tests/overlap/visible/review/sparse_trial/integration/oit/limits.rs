@@ -17,7 +17,7 @@ fn reject_split_pages() {
     app.update();
     // Each arm takes 232 bytes. The pool cannot place both on one page.
     app.world_mut()
-        .resource_mut::<crate::VoxelGeometryCache>()
+        .resource_mut::<bevy_animated_pointclouds::CloudPages<crate::RwrLayout>>()
         .pool
         .configure_renderer(256, 256);
     let (mut app, cam, _) = correctness::spawn_arms(app);

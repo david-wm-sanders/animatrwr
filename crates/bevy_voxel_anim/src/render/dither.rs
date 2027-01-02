@@ -234,7 +234,7 @@ fn coverage_is_per_camera_and_drops_disabled_or_capture_views() {
     main.spawn((
         RenderEntity::from(draw),
         BillboardDraw { point_count: 1 },
-        CameraCapsule::from_model(&model, &bounds),
+        crate::proximity::from_model(&model, &bounds),
         GlobalTransform::IDENTITY,
     ));
     let mut camera = |z| {

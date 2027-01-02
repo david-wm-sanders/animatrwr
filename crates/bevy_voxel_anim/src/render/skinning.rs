@@ -1,12 +1,14 @@
 //! Skin the visible union once before all cameras draw.
 mod dispatch;
 use super::{BillboardBuffers, instances};
+#[cfg(test)]
+use bevy::render::render_resource::WgpuLimits;
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
     render::{
         GpuResourceAppExt, Render, RenderSystems,
-        render_resource::{Buffer, BufferDescriptor, BufferUsages, DownlevelFlags, WgpuLimits},
+        render_resource::{Buffer, BufferDescriptor, BufferUsages},
         renderer::{RenderAdapter, RenderDevice},
     },
 };
@@ -29,22 +31,8 @@ pub(super) fn register(app: &mut SubApp) {
     );
 }
 
-fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {
-    // Vertex stage uses instances, points, centres, offsets and Bevy visibility.
-    if !compute
-        || limits.max_compute_workgroup_size_x < 128
-        || limits.max_compute_invocations_per_workgroup < 128
-        || limits.max_compute_workgroups_per_dimension == 0
-        || limits.max_storage_buffers_per_shader_stage < 5
-    {
-        return 0;
-    }
-    let bytes = limits
-        .max_buffer_size
-        .min(limits.max_storage_buffer_binding_size);
-    u32::try_from(bytes / CENTRE_BYTES).unwrap_or(u32::MAX)
-}
-
+#[cfg(test)]
+use bevy_animated_pointclouds::limits::centre_limit;
 #[derive(Resource)]
 pub(super) struct SkinningScratch {
     limit: u32,
@@ -62,15 +50,7 @@ pub(super) fn device_limit(world: &World) -> u32 {
     )
 }
 
-pub(super) fn adapter_limit(adapter: &RenderAdapter, device: &RenderDevice) -> u32 {
-    let limits = device.limits();
-    let compute = adapter
-        .get_downlevel_capabilities()
-        .flags
-        .contains(DownlevelFlags::COMPUTE_SHADERS);
-    centre_limit(&limits, compute)
-}
-
+pub(super) use bevy_animated_pointclouds::limits::adapter_limit;
 impl FromWorld for SkinningScratch {
     fn from_world(world: &mut World) -> Self {
         let limits = world.resource::<RenderDevice>().limits();

@@ -1,5 +1,7 @@
 //! Immutable point records in model-local order.
-use bevy::{prelude::*, render::render_resource::ShaderType};
+use bevy::prelude::*;
+#[cfg(test)]
+use bevy::render::render_resource::ShaderType;
 use bevy_rwr_assets::{VoxelPoint, VoxelPosition};
 
 // VoxelPoint8 is the GPU record (8 bytes per point). Coordinates use nine bits each and the
@@ -7,26 +9,12 @@ use bevy_rwr_assets::{VoxelPoint, VoxelPosition};
 const _: () = assert!(bevy_rwr_assets::MAX_BONES <= 1 << 5);
 const _: () = assert!(VoxelPosition::MIN == -256 && VoxelPosition::MAX == 255);
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, ShaderType)]
-pub struct VoxelPoint8 {
-    position_and_bone: u32,
-    packed_color: u32,
-}
-
+pub use bevy_animated_pointclouds::VoxelPoint8;
 pub(super) fn point_buffer_bytes(points: usize) -> usize {
     points * size_of::<VoxelPoint8>()
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "Clamping and rounding quantise each channel to a byte"
-)]
-pub(super) fn pack_color(rgba: [f32; 4]) -> u32 {
-    u32::from_le_bytes(rgba.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8))
-}
-
+pub(crate) use bevy_animated_pointclouds::pack_color;
 /// Check source alpha during packing. Rounding a translucent point to 255
 /// must not make the allocation eligible for opaque rasterisation.
 pub(super) fn pack_allocation(points: &[VoxelPoint]) -> (Box<[VoxelPoint8]>, bool, u32) {

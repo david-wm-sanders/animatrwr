@@ -35,38 +35,7 @@ pub enum VoxelSpawnError {
     Allocation(#[from] AllocationError),
 }
 
-/// Failure to reserve storage for a character or its shared geometry.
-#[derive(Clone, Debug, Error, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum AllocationError {
-    /// No free pose slot remains at the effective device limit.
-    #[error("Pose table full ({limit} character slots)")]
-    PoseTableFull {
-        /// Maximum simultaneous character poses.
-        limit: u32,
-    },
-    /// Empty point ranges cannot back a billboard draw.
-    #[error("Cannot allocate an empty point range")]
-    EmptyRange,
-    /// A single model must fit on one page.
-    #[error("Cannot allocate {requested} voxel points on a page of up to {limit} records")]
-    PointPageLimit {
-        /// Requested number of points.
-        requested: usize,
-        /// Maximum number of points per page.
-        limit: u32,
-    },
-    /// Allocation identities cannot be reused while draws may still reference them.
-    #[error("Point allocation counter exhausted")]
-    CounterExhausted,
-    /// The exclusive end of the point range cannot be represented.
-    #[error("Point range overflow")]
-    RangeOverflow,
-    /// The storage buffer disappeared before a page could grow.
-    #[error("Missing point storage page")]
-    MissingPage,
-}
-
+pub use bevy_animated_pointclouds::AllocationError;
 /// Invalid local transport transition angles, in degrees.
 #[derive(Debug, Error, PartialEq)]
 #[error("expected finite angles with 0 <= low < high <= 180 degrees")]
@@ -77,18 +46,7 @@ pub struct TransportRangeError {
     pub high: f32,
 }
 
-/// Invalid billboard dimensions before rounding to the GPU representation.
-#[derive(Debug, Error, PartialEq)]
-#[non_exhaustive]
-pub enum BillboardError {
-    /// The main or expanded outline width is non-positive or non-finite.
-    #[error("Invalid billboard width")]
-    InvalidWidth(f32),
-    /// The outline depth offset is not finite.
-    #[error("Non-finite outline depth offset")]
-    InvalidDepthOffset(f32),
-}
-
+pub use bevy_animated_pointclouds::BillboardError;
 /// A live character could not supply a single consistent frozen draw.
 #[derive(Debug, Error, PartialEq)]
 #[non_exhaustive]

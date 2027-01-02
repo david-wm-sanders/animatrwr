@@ -1,6 +1,10 @@
 //! Immutable render assets shared by characters using the same source model.
-use super::point_buffer::point_buffer_bytes;
-use super::point_pool::{PointAllocation, PointPool};
+use super::point_buffer::{pack_allocation, point_buffer_bytes};
+use bevy_animated_pointclouds::PointCloud;
+type ModelCloud = PointCloud<crate::RwrLayout>;
+use super::point_pool::PointAllocation;
+use bevy_animated_pointclouds::CloudPages;
+type Pages = CloudPages<crate::RwrLayout>;
 use super::{VoxelSpawnError, bounds::BoneBounds};
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
@@ -13,6 +17,7 @@ pub struct VoxelCount(pub usize);
 
 #[derive(Clone)]
 pub(super) struct CachedVoxelGeometry {
+    pub source: Handle<ModelCloud>,
     pub points: PointAllocation,
     pub bounds: BoneBounds,
     pub capsule: crate::proximity::CameraCapsule,
@@ -22,7 +27,6 @@ pub(super) struct CachedVoxelGeometry {
 /// lets Bevy unload the model and evict its geometry, even outside the viewer.
 #[derive(Resource, Default)]
 pub struct VoxelGeometryCache {
-    pub(super) pool: PointPool,
     entries: HashMap<AssetId<VoxelModelAsset>, CachedVoxelGeometry>,
     pub(super) shared_index_buffer_capacity: usize,
     pub(super) shared_index_buffer_bytes: usize,
@@ -43,6 +47,8 @@ impl VoxelGeometryCache {
         id: AssetId<VoxelModelAsset>,
         model: &VoxelModelAsset,
         buffers: &mut Assets<ShaderBuffer>,
+        clouds: &mut Assets<ModelCloud>,
+        pages: &mut Pages,
     ) -> Result<CachedVoxelGeometry, VoxelSpawnError> {
         use std::collections::hash_map::Entry;
         Ok(match self.entries.entry(id) {
@@ -65,12 +71,15 @@ impl VoxelGeometryCache {
                         supported: bones,
                     });
                 }
-                let points = self.pool.allocate(&model.points, buffers)?;
+                let (records, opaque, _) = pack_allocation(&model.points);
+                let source = clouds.add(ModelCloud::from_source(records, opaque)?);
+                let points = pages.resolve(&source, clouds, buffers)?;
                 let bounds = BoneBounds::new(&model.points);
-                let capsule = crate::proximity::CameraCapsule::from_model(model, &bounds);
+                let capsule = crate::proximity::from_model(model, &bounds);
                 self.misses += 1;
                 entry
                     .insert(CachedVoxelGeometry {
+                        source,
                         points,
                         bounds,
                         capsule,
@@ -124,22 +133,30 @@ impl VoxelGeometryCache {
             .sum()
     }
 
-    fn remove(&mut self, id: AssetId<VoxelModelAsset>) {
-        self.entries.remove(&id);
+    fn remove(&mut self, id: AssetId<VoxelModelAsset>, pages: &mut Pages) {
+        if let Some(old) = self.entries.remove(&id) {
+            pages.remove(old.source.id());
+        }
     }
 }
 
 // Active render children keep their handles. Only subsequent spawns rebuild.
 pub(super) fn invalidate_geometry(
+    usage: Option<Res<bevy_animated_pointclouds::IndexUsage>>,
+    mut pages: ResMut<Pages>,
     mut events: MessageReader<AssetEvent<VoxelModelAsset>>,
     mut cache: ResMut<VoxelGeometryCache>,
 ) {
+    if let Some(usage) = usage.filter(DetectChanges::is_changed) {
+        cache.shared_index_buffer_capacity = usage.capacity;
+        cache.shared_index_buffer_bytes = usage.bytes;
+    }
     for event in events.read() {
         match event {
             AssetEvent::Modified { id }
             | AssetEvent::Removed { id }
             | AssetEvent::Unused { id } => {
-                cache.remove(*id);
+                cache.remove(*id, &mut pages);
             }
             AssetEvent::Added { .. } | AssetEvent::LoadedWithDependencies { .. } => {}
         }
@@ -154,10 +171,18 @@ mod tests {
     #[test]
     fn oversized_model_does_not_publish_partial_geometry() {
         let mut cache = VoxelGeometryCache::default();
+        let mut clouds = Assets::default();
+        let mut pages = Pages::default();
         let mut buffers = Assets::<ShaderBuffer>::default();
         let model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
-        cache.pool.configure_renderer(0, 0);
-        let result = cache.get_or_create(AssetId::default(), &model, &mut buffers);
+        pages.pool.configure_renderer(0, 0);
+        let result = cache.get_or_create(
+            AssetId::default(),
+            &model,
+            &mut buffers,
+            &mut clouds,
+            &mut pages,
+        );
         assert!(matches!(result,
             Err(VoxelSpawnError::Allocation(crate::AllocationError::PointPageLimit { requested, limit: 0 }))
                 if requested == model.points.len()
@@ -169,17 +194,19 @@ mod tests {
     #[test]
     fn equal_sized_models_keep_independent_point_ranges_across_eviction() {
         let mut cache = VoxelGeometryCache::default();
+        let mut clouds = Assets::default();
+        let mut pages = Pages::default();
         let models = Assets::<VoxelModelAsset>::default();
         let mut buffers = Assets::<ShaderBuffer>::default();
         let mut model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
         let first = models.reserve_handle();
         let second = models.reserve_handle();
         let a = cache
-            .get_or_create(first.id(), &model, &mut buffers)
+            .get_or_create(first.id(), &model, &mut buffers, &mut clouds, &mut pages)
             .unwrap();
         model.points[0].color = LinearRgba::BLACK;
         let b = cache
-            .get_or_create(second.id(), &model, &mut buffers)
+            .get_or_create(second.id(), &model, &mut buffers, &mut clouds, &mut pages)
             .unwrap();
         assert_eq!(a.points.point_count(), b.points.point_count());
         assert_eq!(a.points.id(), b.points.id());
@@ -190,16 +217,16 @@ mod tests {
         assert_eq!(n, model.points.len());
         assert_eq!(cache.payload_bytes(), 2 * point_buffer_bytes(n));
 
-        cache.remove(first.id());
+        cache.remove(first.id(), &mut pages);
         assert_eq!(cache.payload_bytes(), point_buffer_bytes(n));
         let reused = cache
-            .get_or_create(second.id(), &model, &mut buffers)
+            .get_or_create(second.id(), &model, &mut buffers, &mut clouds, &mut pages)
             .unwrap();
         assert_eq!(reused.points, b.points);
-        cache.remove(second.id());
+        cache.remove(second.id(), &mut pages);
         assert_eq!(cache.payload_bytes(), 0);
         let rebuilt = cache
-            .get_or_create(first.id(), &model, &mut buffers)
+            .get_or_create(first.id(), &model, &mut buffers, &mut clouds, &mut pages)
             .unwrap();
         assert_ne!(rebuilt.points, a.points);
     }
@@ -207,11 +234,17 @@ mod tests {
     #[test]
     fn repeated_instances_share_all_points_and_count_the_index_buffer_once() {
         let mut cache = VoxelGeometryCache::default();
+        let mut clouds = Assets::default();
+        let mut pages = Pages::default();
         let mut buffers = Assets::<ShaderBuffer>::default();
         let model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
         let id = AssetId::default();
-        let first = cache.get_or_create(id, &model, &mut buffers).unwrap();
-        let second = cache.get_or_create(id, &model, &mut buffers).unwrap();
+        let first = cache
+            .get_or_create(id, &model, &mut buffers, &mut clouds, &mut pages)
+            .unwrap();
+        let second = cache
+            .get_or_create(id, &model, &mut buffers, &mut clouds, &mut pages)
+            .unwrap();
         assert_eq!(first.points, second.points);
         assert_eq!(cache.len(), 1);
         assert_eq!((cache.misses(), cache.hits()), (1, 1));
@@ -220,7 +253,7 @@ mod tests {
         assert_eq!(cache.payload_bytes(), bytes);
         cache.shared_index_buffer_bytes = 196_608;
         assert_eq!(cache.payload_bytes(), bytes + 196_608);
-        cache.remove(id);
+        cache.remove(id, &mut pages);
         assert_eq!(cache.payload_bytes(), 196_608);
     }
 }

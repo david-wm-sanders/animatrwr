@@ -11,8 +11,8 @@ Use the [workspace agreements](../../AGENTS.md#working-agreements) and [crate Ru
 
 ## Follow the data
 
-- Trace [pose uploads](src/poses.rs) and [appearance](src/appearance.rs) to [cloud instance records](src/render/instances.rs). Keep the render child's `MeshTag` reserved for the plugin.
-- Follow [eight-byte points](src/point_buffer.rs) through the [point pool](src/point_pool.rs) and [shared index buffer](src/render/shared_index_buffer.rs). Check Rust packing, offsets, stride and [shader decoding](src/shaders/) together. Classify opacity before rounding alpha.
+- Trace [typed pose storage](../bevy_animated_pointclouds/src/poses.rs), [pose uploads](src/poses.rs) and [appearance](src/appearance.rs) to [cloud instance records](src/render/instances.rs). Keep the render child's `MeshTag` reserved for the plugin.
+- Follow [eight-byte points](src/point_buffer.rs) through the [renderer point pool](../bevy_animated_pointclouds/src/pool.rs), [upload schedule](src/point_pool.rs) and [shared index buffer](src/render/shared_index_buffer.rs). Check Rust packing, offsets, stride and [shader decoding](src/shaders/) together. Classify opacity before rounding alpha.
 - Check the [renderer architecture](docs/render-architecture.md) for path eligibility, fallback and buffer ownership before changing a pass.
 
 ## First checks from the workspace root

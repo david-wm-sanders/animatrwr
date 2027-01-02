@@ -16,10 +16,9 @@ use bevy::{
             ComputePipelineDescriptor, Extent3d, LoadOp, Operations, PipelineCache,
             RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor,
             RenderPipeline, ShaderStages, StoreOp, TextureDescriptor, TextureDimension,
-            TextureFormat, TextureFormatFeatureFlags, TextureSampleType, TextureUsages,
-            TextureView,
+            TextureFormat, TextureSampleType, TextureUsages, TextureView,
         },
-        renderer::{RenderAdapter, RenderContext, RenderDevice, RenderQueue},
+        renderer::{RenderContext, RenderDevice, RenderQueue},
         view::ViewDepthStencilTexture,
     },
 };
@@ -76,31 +75,7 @@ impl Pipelines {
     }
 }
 
-fn output_bytes(size: UVec2) -> u64 {
-    u64::from(size.x.div_ceil(8)) * u64::from(size.y.div_ceil(8)) * 64 * 4 * 8
-}
-pub(super) fn supported(adapter: &RenderAdapter, device: &RenderDevice, size: UVec2) -> bool {
-    let limits = device.limits();
-    size.min_element() > 0
-        && size.max_element() <= limits.max_texture_dimension_2d
-        && output_bytes(size)
-            <= limits
-                .max_buffer_size
-                .min(limits.max_storage_buffer_binding_size)
-        && limits.max_compute_invocations_per_workgroup >= 256
-        && [TextureFormat::R32Uint, TextureFormat::Depth32Float]
-            .iter()
-            .all(|&format| {
-                let features = adapter.get_texture_format_features(format);
-                features
-                    .flags
-                    .contains(TextureFormatFeatureFlags::MULTISAMPLE_X4)
-                    && features
-                        .allowed_usages
-                        .contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
-            })
-}
-
+use bevy_animated_pointclouds::limits::output_bytes;
 fn uniform(device: &RenderDevice, bytes: &[u8]) -> Buffer {
     device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("Standard uniform"),

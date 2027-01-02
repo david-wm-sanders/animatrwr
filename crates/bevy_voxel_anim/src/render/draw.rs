@@ -47,7 +47,7 @@ pub(super) fn animated_source<'a>(
 ) -> Option<Source<'a>> {
     let page = uploads.ready_page(&buffers.points, pages)?;
     let poses = &pages.get(&buffers.poses)?.buffer;
-    if u64::from(slot) >= poses.size() / size_of::<crate::poses::Pose>() as u64 {
+    if u64::from(slot) >= poses.size() / size_of::<bevy_animated_pointclouds::draw::Pose>() as u64 {
         return None;
     }
     Some((

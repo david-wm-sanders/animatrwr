@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) fn pending_ranges(uploads: &Uploads) -> &[PointAllocation] {
-    &uploads.pending
+    uploads.pending()
 }
 use bevy::ecs::system::SystemState;
 use bevy::render::{
@@ -30,7 +30,7 @@ fn typed_ranges_reuse_offsets_in_records_without_copying() {
     let mut wide = Pool::<PositionColour>::default();
     packed.configure_renderer(32, 32);
     wide.configure_renderer(32, 32);
-    assert_eq!((packed.limit, wide.limit), (4, 2));
+    assert_eq!((packed.limit(), wide.limit()), (4, 2));
     let compact = packed.allocate(&[point(1)], &mut pages).unwrap();
     let record = PositionColour {
         position: [1.25, -0.5, 0.125],
@@ -39,7 +39,7 @@ fn typed_ranges_reuse_offsets_in_records_without_copying() {
     let original = Box::new([record]);
     let ptr = original.as_ptr();
     let a = wide.insert(1, &mut pages, || (original, true, 0)).unwrap();
-    assert_eq!(ptr, a.0.records.as_ptr());
+    assert_eq!(ptr, a.records().as_ptr());
     let b = wide
         .insert(1, &mut pages, || (Box::new([record]), true, 0))
         .unwrap();
@@ -126,24 +126,16 @@ fn device_limits_and_failed_allocations() {
             limit: 2
         })
     );
-    assert!(pool.pages.is_empty());
+    assert_eq!(pool.page_count(), 0);
     let a = pool.allocate(&[point(0); 2], &mut buffers).unwrap();
     assert_eq!(buffers.get(a.id()).unwrap().buffer_size(), 16);
-    assert_eq!(pool.pages[0].first_fit(u32::MAX, u32::MAX), None);
-    pool.revision = u64::MAX;
-    assert_eq!(
-        pool.allocate(&[point(1)], &mut buffers),
-        Err(AllocationError::CounterExhausted)
-    );
     assert_eq!(buffers.len(), 1);
 }
 
 #[test]
 fn holes_coalesce_without_moving_live_ranges() {
-    let mut pool = PointPool {
-        limit: 8,
-        ..default()
-    };
+    let mut pool = PointPool::default();
+    pool.configure_renderer(64, 64);
     let mut buffers = Assets::default();
     let mut allocate = |points: &[VoxelPoint]| pool.allocate(points, &mut buffers).unwrap();
     let first = allocate(&[point(1); 2]);
@@ -161,7 +153,7 @@ fn holes_coalesce_without_moving_live_ranges() {
     assert_eq!(joined.id(), tail.id());
     assert_eq!(joined.point_offset(), 0);
     assert_eq!(tail.point_offset(), 6);
-    assert_eq!(pool.pages.len(), 2);
+    assert_eq!(pool.page_count(), 2);
 }
 
 #[test]
@@ -170,7 +162,7 @@ fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
     let mut buffers = Assets::default();
     let mut uploads = Uploads::default();
     let a = pool.allocate(&[point(1)], &mut buffers).unwrap();
-    let old = Arc::downgrade(&a.0);
+    let revision = a.revision();
     let child = crate::BillboardBuffers {
         points: a.clone(),
         poses: default(),
@@ -182,18 +174,18 @@ fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
     drop(a);
     let b = pool.allocate(&[point(2)], &mut buffers).unwrap();
     assert_eq!(b.point_offset(), 1);
-    uploads.pending.clear();
+    uploads.clear_for_trial();
     let c = pool.allocate(&[point(3)], &mut buffers).unwrap();
     assert_eq!(c.point_offset(), 2);
     drop(snapshot);
     let d = pool.allocate(&[point(4)], &mut buffers).unwrap();
     assert_eq!(d.point_offset(), 0);
     assert_eq!(d.id(), c.id());
-    assert!(old.upgrade().is_none());
+    assert!(d.revision() > revision);
     assert_eq!(retained_page.id(), d.id());
     uploads.collect(&pool);
     uploads.collect(&pool);
-    assert_eq!(uploads.pending, [d, b, c]);
+    assert_eq!(uploads.pending(), [d, b, c]);
 }
 
 pub(crate) fn new_device() -> RenderResources {
@@ -316,27 +308,27 @@ fn gpu_growth_reuse_and_device_recreation() {
             .is_none()
     );
     let initial = read(&gpu, pages.get(id).unwrap());
-    assert_eq!(initial, bytemuck::cast_slice::<_, u8>(&first.0.records));
+    assert_eq!(initial, bytemuck::cast_slice::<_, u8>(first.records()));
     let second = pool.allocate(&[point(3), point(4)], &mut buffers).unwrap();
     assert_eq!(id, second.id());
     assert!(uploads.ready_page(&second, &pages).is_none());
     uploads.collect(&pool);
-    assert_eq!(uploads.pending, std::slice::from_ref(&second));
+    assert_eq!(uploads.pending(), std::slice::from_ref(&second));
     uploads.write(&pages, &gpu.1);
-    assert_eq!(uploads.pending.len(), 1); // Waiting for resize.
+    assert_eq!(uploads.pending().len(), 1); // Waiting for resize.
     assert!(uploads.ready_page(&first, &pages).is_some());
     assert!(uploads.ready_page(&second, &pages).is_none());
     prepare(&gpu, &mut pages, &buffers, id);
     uploads.write(&pages, &gpu.1);
     uploads.collect(&pool);
-    assert_eq!(uploads.pending, []);
+    assert_eq!(uploads.pending(), []);
     assert!(uploads.ready_page(&second, &pages).is_some());
     let grown = read(&gpu, pages.get(id).unwrap());
     assert_eq!(grown.len(), 32);
     assert_eq!(&grown[..16], initial);
     assert_eq!(
         &grown[16..],
-        bytemuck::cast_slice::<_, u8>(&second.0.records)
+        bytemuck::cast_slice::<_, u8>(second.records())
     );
 
     drop(first);
@@ -344,7 +336,7 @@ fn gpu_growth_reuse_and_device_recreation() {
     assert_eq!(third.point_offset(), 0);
     assert!(uploads.ready_page(&third, &pages).is_none());
     uploads.collect(&pool);
-    assert_eq!(uploads.pending, std::slice::from_ref(&third));
+    assert_eq!(uploads.pending(), std::slice::from_ref(&third));
     assert!(uploads.ready_page(&third, &pages).is_none());
     assert!(uploads.ready_page(&second, &pages).is_some());
     uploads.write(&pages, &gpu.1);
@@ -352,7 +344,7 @@ fn gpu_growth_reuse_and_device_recreation() {
     let replaced = read(&gpu, pages.get(id).unwrap());
     assert_eq!(
         &replaced[..16],
-        bytemuck::cast_slice::<_, u8>(&third.0.records)
+        bytemuck::cast_slice::<_, u8>(third.records())
     );
     assert_eq!(&replaced[16..], &grown[16..]);
 
@@ -363,7 +355,7 @@ fn gpu_growth_reuse_and_device_recreation() {
     let mut uploads = Uploads::default();
     prepare(&gpu, &mut pages, &buffers, id);
     uploads.collect(&pool);
-    assert_eq!(uploads.pending.len(), 2);
+    assert_eq!(uploads.pending().len(), 2);
     uploads.write(&pages, &gpu.1);
     assert_eq!(read(&gpu, pages.get(id).unwrap()), replaced);
 }

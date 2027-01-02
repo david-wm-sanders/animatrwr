@@ -1,5 +1,6 @@
 //! Persistent resources for one view. The depth attachment belongs to Bevy
 //! and may change independently of the point and pose pages.
+use super::appearance::EffectValidation;
 use super::{
     ExtractedView, RenderDevice, RenderQueue, StyledRow, Views,
     capacity::Feedback,

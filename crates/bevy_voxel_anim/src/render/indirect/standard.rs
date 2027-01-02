@@ -22,7 +22,6 @@ use bevy::{
     prelude::*,
     render::{
         GpuResourceAppExt,
-        extract_component::ExtractComponent,
         render_resource::{
             BindGroup, Buffer, CachedRenderPipelineId, IndexFormat, PipelineCache, RenderPipeline,
             TextureFormat, TextureUsages,
@@ -36,11 +35,7 @@ use bevy::{
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// Request hardware Standard contours on the indirect view or a direct photo camera.
-#[derive(Component, Clone, Copy, Default, ExtractComponent)]
-#[extract_app(bevy::render::RenderApp)]
-pub struct VoxelStandardCamera;
-
+pub use bevy_animated_pointclouds::VoxelStandardCamera;
 // Standard packs (slot + 1) above the local point number. Zero means
 // uncovered. The shared quad index format is independent of this encoding.
 const MAX_POINTS: u32 = u16::MAX as u32 + 1;
@@ -56,19 +51,6 @@ fn standard_owner_limits_are_independent_of_index_width() {
     assert!(!owner_fits(0, 0));
     assert!(!owner_fits(0, 65_537));
     assert!(!owner_fits(65_535, 1));
-}
-
-impl VoxelStandardCamera {
-    /// Maximum number of points in a single direct hardware Standard capture.
-    pub fn capture_limit(adapter: &RenderAdapter, device: &RenderDevice) -> usize {
-        crate::render::skinning::adapter_limit(adapter, device).min(MAX_POINTS) as usize
-    }
-
-    /// Check hardware attachment and filter limits before allocating a capture target.
-    /// A successful check still requires a ready pipeline and valid subjects.
-    pub fn supports_size(adapter: &RenderAdapter, device: &RenderDevice, size: UVec2) -> bool {
-        filter::supported(adapter, device, size)
-    }
 }
 
 pub(in crate::render) fn register(app: &mut SubApp) {
@@ -332,7 +314,7 @@ impl Standard {
                 .texture()
                 .usage()
                 .contains(TextureUsages::TEXTURE_BINDING)
-            && filter::supported(&input.adapter, &input.device, size)
+            && VoxelStandardCamera::supports_size(&input.adapter, &input.device, size)
     }
 
     fn prepare(

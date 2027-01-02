@@ -3,24 +3,13 @@
 use super::{GpuCloudInstance, Issue};
 use bevy::prelude::*;
 
-#[derive(Component, Clone, Copy, PartialEq)]
-pub(crate) struct PointEffect {
-    pub tint: Vec3,
-    // Fully visible at and below x, invisible at and above y.
-    pub band: Option<Vec2>,
+pub(crate) use bevy_animated_pointclouds::draw::PointEffect;
+pub(crate) trait EffectValidation {
+    fn validate(self, row: &GpuCloudInstance, posed: bool) -> Result<(), Issue>;
+    fn tint_word(self) -> u32;
 }
-
-impl Default for PointEffect {
-    fn default() -> Self {
-        Self {
-            tint: Vec3::ONE,
-            band: None,
-        }
-    }
-}
-
-impl PointEffect {
-    pub(super) fn validate(self, row: &GpuCloudInstance, posed: bool) -> Result<(), Issue> {
+impl EffectValidation for PointEffect {
+    fn validate(self, row: &GpuCloudInstance, posed: bool) -> Result<(), Issue> {
         if !self.tint.is_finite()
             || self.tint.min_element() < 0.
             || self.tint.max_element() > 1.
@@ -34,11 +23,11 @@ impl PointEffect {
         Ok(())
     }
 
-    pub(super) fn tint_word(self) -> u32 {
+    fn tint_word(self) -> u32 {
         if self.tint == Vec3::ONE {
             return u32::MAX;
         }
-        crate::point_buffer::pack_color(self.tint.extend(1.).to_array())
+        bevy_animated_pointclouds::pack_color(self.tint.extend(1.).to_array())
     }
 }
 

@@ -170,6 +170,7 @@ fn shared_clouds_preserve_instance_uploads_across_pause_and_motion() {
         for ((actor, slot), position) in actors.into_iter().zip(0_u16..).zip(positions) {
             let transform = GlobalTransform::from_translation(position);
             let input = CloudInput {
+                context: bevy_animated_pointclouds::draw::DrawContext::new(actor, None, None, None),
                 points: &points,
                 deformation: CloudDeformation::Matrix17 { page: &page, slot },
                 world_from_local: &transform,

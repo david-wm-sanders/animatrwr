@@ -96,10 +96,7 @@ fn outline_settings_only_affect_live_draws() {
     render
         .resource_mut::<MainWorld>()
         .entity_mut(source)
-        .insert(crate::components::SkinnedBillboard {
-            skeleton: Entity::PLACEHOLDER,
-            model: default(),
-        });
+        .insert(bevy_animated_pointclouds::CloudOwner(Entity::PLACEHOLDER));
     check_extraction(&mut render, entity, true, true);
     assert_eq!(outline(&render), 0);
 }

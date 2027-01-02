@@ -25,45 +25,7 @@ use bevy::{
 };
 use std::sync::OnceLock;
 
-/// Opt into a halo on an actor root. It follows the camera fade. Each view
-/// admits up to two eligible roots in entity order. A photograph can opt
-/// into a frozen copy with [`crate::BillboardCapture::with_glow`].
-#[derive(Component, Clone, Copy, Debug)]
-pub struct VoxelSelectionGlow {
-    /// Radius in physical pixels, limited to 16. Zero disables the effect.
-    pub radius: f32,
-    /// Straight linear colour. Alpha controls the effect strength.
-    pub colour: LinearRgba,
-    /// Disable to compare the distance falloff before smoothing.
-    pub blur: bool,
-}
-
-impl VoxelSelectionGlow {
-    /// A single frozen subject uses two 8-byte pages per half-resolution cell.
-    pub fn supports_capture(device: &RenderDevice, size: UVec2) -> bool {
-        let [w, h] = size.to_array().map(|n| u64::from(n.div_ceil(2)));
-        w * h <= device.limits().max_storage_buffer_binding_size / 16
-    }
-
-    /// Whether this style requests a visible effect.
-    pub fn is_active(self) -> bool {
-        self.radius.is_finite()
-            && self.radius > 0.
-            && self.colour.alpha > 0.
-            && self.colour.to_vec4().is_finite()
-    }
-}
-
-impl Default for VoxelSelectionGlow {
-    fn default() -> Self {
-        Self {
-            radius: 12.,
-            colour: Color::srgba(50. / 255., 223. / 255., 250. / 255., 0.75).to_linear(),
-            blur: true,
-        }
-    }
-}
-
+pub use bevy_animated_pointclouds::VoxelSelectionGlow;
 struct Actor {
     root: Entity,
     style: VoxelSelectionGlow,
@@ -84,7 +46,7 @@ type SelectedDraw = (
 );
 
 pub(super) fn extract(
-    roots: Extract<Query<(Entity, &VoxelSelectionGlow, &Children)>>,
+    roots: Extract<Query<(Entity, &VoxelSelectionGlow, Option<&Children>)>>,
     draws: Extract<Query<SelectedDraw, With<super::BillboardDraw>>>,
     mut selection: ResMut<Selection>,
 ) {
@@ -93,7 +55,11 @@ pub(super) fn extract(
         if !style.is_active() {
             continue;
         }
-        if let Some((draw, transform, bounds)) = children.iter().find_map(|e| draws.get(e).ok()) {
+        if let Some((draw, transform, bounds)) = draws
+            .get(root)
+            .ok()
+            .or_else(|| children?.iter().find_map(|e| draws.get(e).ok()))
+        {
             selection.actors.insert(
                 draw,
                 Actor {
@@ -670,6 +636,40 @@ impl Pass {
 mod tests {
     use super::*;
     use crate::render::test_support::shader::{kernel_bindings, validate};
+
+    #[test]
+    fn standalone_and_parent_effects_clear_without_bounds() {
+        use bevy::{ecs::system::RunSystemOnce, render::MainWorld};
+        let mut main = MainWorld::default();
+        let mut render = World::new();
+        render.init_resource::<Selection>();
+        let [standalone, child] = std::array::from_fn(|_| render.spawn_empty().id());
+        let make = |e| {
+            (
+                RenderEntity::from(e),
+                super::super::BillboardDraw { point_count: 1 },
+            )
+        };
+        let single = main
+            .spawn((make(standalone), VoxelSelectionGlow::default()))
+            .id();
+        let root = main.spawn(VoxelSelectionGlow::default()).id();
+        main.spawn((make(child), ChildOf(root)));
+        render.insert_resource(main);
+        render.run_system_once(extract).unwrap();
+        let selected = &render.resource::<Selection>().actors;
+        assert_eq!(selected[&standalone].root, single);
+        assert!(selected[&standalone].bounds.is_none());
+        assert_eq!(selected[&child].root, root);
+        for id in [single, root] {
+            render
+                .resource_mut::<MainWorld>()
+                .entity_mut(id)
+                .remove::<VoxelSelectionGlow>();
+        }
+        render.run_system_once(extract).unwrap();
+        assert!(render.resource::<Selection>().actors.is_empty());
+    }
 
     #[test]
     fn selection_reads_standard_and_only_writes_its_own_pages() {

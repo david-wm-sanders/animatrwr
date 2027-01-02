@@ -425,6 +425,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_animated_pointclouds"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bytemuck",
+ "half",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "bevy_app"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1738,6 +1748,7 @@ name = "bevy_voxel_anim"
 version = "0.5.7"
 dependencies = [
  "bevy",
+ "bevy_animated_pointclouds",
  "bevy_msaa_oit",
  "bevy_rwr_assets",
  "blake3",

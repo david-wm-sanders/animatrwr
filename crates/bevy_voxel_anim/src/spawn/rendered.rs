@@ -10,16 +10,22 @@ use bevy::{
     prelude::*,
     render::{renderer::RenderDevice, storage::ShaderBuffer},
 };
+use bevy_animated_pointclouds::{PointCloud, PointCloud3d};
 use bevy_rwr_assets::VoxelModelAsset;
+type Pages = bevy_animated_pointclouds::CloudPages<crate::RwrLayout>;
+type ModelCloud = PointCloud<crate::RwrLayout>;
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct RenderPreparation<'w> {
     cache: ResMut<'w, VoxelGeometryCache>,
+    clouds: ResMut<'w, Assets<ModelCloud>>,
+    pages: ResMut<'w, Pages>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
     poses: ResMut<'w, PoseTable>,
 }
 
 struct PreparedDraw {
+    source: Handle<ModelCloud>,
     slot: PoseSlot,
     bounds: BoneBounds,
     capsule: crate::proximity::CameraCapsule,
@@ -42,12 +48,17 @@ impl RenderPreparation<'_> {
         let Some(model) = assets.resolve(pending, require_points)? else {
             return Ok(None);
         };
-        let geometry = self
-            .cache
-            .get_or_create(pending.model.id(), model, &mut self.buffers)?;
+        let geometry = self.cache.get_or_create(
+            pending.model.id(),
+            model,
+            &mut self.buffers,
+            &mut self.clouds,
+            &mut self.pages,
+        )?;
         // Allocate last. Only a slot attached to the root has a release hook.
         let (slot, poses) = self.poses.allocate(&mut self.buffers)?;
         Ok(Some(PreparedDraw {
+            source: geometry.source,
             slot,
             bounds: geometry.bounds,
             capsule: geometry.capsule,
@@ -63,7 +74,7 @@ impl RenderPreparation<'_> {
 // startup or device replacement. Hosts without a device retain their limits.
 pub(crate) fn configure_limits(
     device: Option<Res<RenderDevice>>,
-    mut cache: ResMut<VoxelGeometryCache>,
+    mut pages: ResMut<Pages>,
     mut poses: ResMut<PoseTable>,
 ) {
     let Some(device) = device.filter(DetectChanges::is_changed) else {
@@ -72,7 +83,7 @@ pub(crate) fn configure_limits(
     let limits = device.limits();
     let buffer = limits.max_buffer_size;
     let binding = limits.max_storage_buffer_binding_size;
-    cache.pool.configure_renderer(buffer, binding);
+    pages.pool.configure_renderer(buffer, binding);
     poses.configure_renderer(buffer, binding);
 }
 
@@ -84,6 +95,7 @@ pub(crate) fn prepare(
 ) {
     for (entity, pending) in &pending {
         let PreparedDraw {
+            source,
             slot,
             bounds,
             capsule,
@@ -105,6 +117,8 @@ pub(crate) fn prepare(
 
         commands.spawn((
             slot.tag(),
+            PointCloud3d(source),
+            bevy_animated_pointclouds::CloudOwner(entity),
             capsule,
             SkinnedUniforms::default(),
             BillboardDraw { point_count },
