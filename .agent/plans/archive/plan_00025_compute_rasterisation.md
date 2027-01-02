@@ -5565,7 +5565,7 @@ The [threading investigation](#bevy-threading-overhead) is deferred and no longe
 - [x] Trace the current inputs, view admission and output. Identify the smallest reusable contract and where RWR assumptions still enter.
 - [x] Review coordinate limits, bone IDs, chunk origins and [17- and 32-matrix pose tables](../plan_00020_extended_voxel_rigs.md). Record portability, compatibility and migration risks.
 - [ ] Use [Plan 27’s fixtures](../plan_00027_point_cloud_render_strategies.md#fixtures-and-checks) to render a static cloud without pose resources and two independently animated non-RWR instances without installation discovery or viewer dependencies. Record image, resource and maintenance evidence here by linking the results.
-- [ ] Compare a private module with a separate crate using the [extraction criteria](../plan_00027_point_cloud_render_strategies.md#stage-5--decide-whether-to-extract-a-crate). Review the integrated cost and capture limits from Stage 9 before deciding on broader production use.
+- [ ] Compare a private module with a separate crate using the [extraction criteria](../plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate). Review the integrated cost and capture limits from Stage 9 before deciding on broader production use.
 
 ## Checkpoint E — Integration and reuse
 
@@ -5581,7 +5581,7 @@ The [threading investigation](#bevy-threading-overhead) is deferred and no longe
 
 1. **Keep Ultra explicit.** Preserve [Auto](../../../src/cli/graphics.rs) on Low for viewing and benchmarking and High for Photographrwr. Keep Standard contours, strict reporting and the verified hardware fallbacks. A second partially faded actor still requires whole-view fallback. Transparent mesh intersections, sample rounding and depth ties remain limits. Keep the unexplained [flat contour timing](#97f-results) on record.
 2. **Keep both transparency references.** In [9.4F.4](#94f4-results), storing winners avoided repeated work on deep stacks. Regeneration reduced the estimated 4K footprint by 689 MiB, but moving Vulkan p95 worsened. Retain the copy path as the reference for regeneration. Defer direct writes and mesh packing until a measured workload warrants them.
-3. **Hand off reuse before archival.** Keep the implementation private. [Plan 27 Stage 3](../plan_00027_point_cloud_render_strategies.md#fixtures-and-checks) owns the static and independently animated fixtures. [Stage 5](../plan_00027_point_cloud_render_strategies.md#stage-5--decide-whether-to-extract-a-crate) owns extraction. Neither experiment is complete. Leave SIMD, larger stress tiers and analytical coverage deferred.
+3. **Hand off reuse before archival.** Keep the implementation private. [Plan 27 Stage 3](../plan_00027_point_cloud_render_strategies.md#fixtures-and-checks) owns the static and independently animated fixtures. [Stage 5](../plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate) owns extraction. Neither experiment is complete. Leave SIMD, larger stress tiers and analytical coverage deferred.
 
 **Review method.** Compared the recorded results with the merged CLI, app budget and capacity policy. `git diff 5282142 e1b9ba5 -- crates/bevy_voxel_anim src Cargo.toml Cargo.lock` was empty. The research tip is tagged `renderer-research-5282142`. No new GPU timings or image captures were taken.
 

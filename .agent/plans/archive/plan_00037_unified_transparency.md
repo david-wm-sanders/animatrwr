@@ -1096,7 +1096,7 @@ flowchart LR
     OIT -->|Ordered samples| View[Bevy camera colour and resolve]
 ```
 
-The arrows show data flow and use. The voxel integration depends on the compositor. The compositor must build without the voxel crate, RWR assets, viewer or benchmark harness. [Plan 27’s point-cloud extraction](../plan_00027_point_cloud_render_strategies.md#stage-5--decide-whether-to-extract-a-crate) remains a separate decision.
+The arrows show data flow and use. The voxel integration depends on the compositor. The compositor must build without the voxel crate, RWR assets, viewer or benchmark harness. [Plan 27’s point-cloud extraction](../plan_00027_point_cloud_render_strategies.md#stage-5--extract-a-private-renderer-crate) remains a separate decision.
 
 ### 5A · Establish the sibling crate
 

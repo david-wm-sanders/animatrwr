@@ -1,8 +1,8 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Stage 4 complete · Checkpoint D approved · Stage 5 next
+**Status** — Checkpoint D approved · Private extraction agreed · 5A next
 
-**Handover** — [4E](#4e--qualify-transparency) passed the crossing and recovery controls on both APIs. Next, [Stage 5](#stage-5--decide-whether-to-extract-a-crate) evaluates whether to extract a reusable renderer crate. Keep typed registration private, Matrix32 experimental, mesh participation explicit and Auto unchanged.
+**Handover** — [4E](#4e--qualify-transparency) passed on Vulkan and DX12 at `8ce631c`. Start the [5A coupling audit](#5a--audit-renderer-coupling) before moving code. Target a private `bevy_animated_pointclouds` crate and a separate `bevy_rwr_anim` integration. Keep Matrix32 experimental, mesh participation explicit and Auto unchanged.
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -33,7 +33,14 @@ Can the same animated character run on a device with vertex storage, take advant
 | 4C | [Admission](#4c--verify-admission-and-fallback) | Complete |
 | 4D | [Workloads](#4d--compare-workloads-and-memory) | Complete |
 | 4E | [Transparency](#4e--qualify-transparency) | Complete |
-| 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Next · Checkpoint E |
+| 5 | [Extract a private renderer crate](#stage-5--extract-a-private-renderer-crate) | Planned · Checkpoint E |
+| 5A | [Audit renderer coupling](#5a--audit-renderer-coupling) | Next |
+| 5B | [Design the public interface](#5b--design-the-public-interface) | Pending |
+| 5C | [Create the private workspace crate](#5c--create-the-private-workspace-crate) | Pending |
+| 5D | [Prove standalone consumers](#5d--prove-standalone-consumers) | Pending |
+| 5E | [Migrate and rename the RWR integration](#5e--migrate-and-rename-the-rwr-integration) | Pending |
+| 5F | [Verify isolation and parity](#5f--verify-isolation-and-parity) | Pending |
+| 5G | [Document and review](#5g--document-and-review) | Pending |
 
 Pause at each checkpoint. The original Stage 1 and 2 decisions and dated trials below document their respective revisions. Use this baseline for new work.
 
@@ -1210,24 +1217,88 @@ Apply the [no fixed layer limit](../../crates/bevy_voxel_anim/docs/render-archit
 - [ ] **Standard neighbourhood reuse.** Follow [Plan 25 · 9.4F.3A–C](archive/plan_00025_compute_rasterisation.md#94f3a--bound-the-standard-neighbourhood-cache) before scaling on-demand winners. Keep the cache internal to mixed compute resolve. Share raw depths within one workgroup and sample, retain exact direct reads for every miss and preserve independent cloud opacity. The slot count must never limit transparent layers.
 - [ ] **Resolve scheduling.** Use [Plan 25 · D.5D](archive/plan_00025_compute_rasterisation.md#94d5d--fewer-resolve-dispatches) to compare fewer, larger batches against padded direct resolve. Keep the batch size and dispatch choice internal to each strategy. Recheck the trade-off when compute replaces hardware mesh capture, since that changes fragment lifetimes and scratch storage.
 
-## Stage 5 — Decide whether to extract a crate
+## Stage 5 — Extract a private renderer crate
 
-**Optional composition boundary.** Evaluate [Plan 37’s reusable MSAA OIT plugin](archive/plan_00037_unified_transparency.md#stage-5--reusable-bevy-plugin-and-upstream-review) separately from point-cloud extraction. The point renderer supplies independent winners. A shared compositor could own mesh capture, tile ordering and final resolve for participating views. Prove that a mesh-only application needs no point-cloud dependencies and that a cloud-only application needs no mesh fragment buffers. Keep the existing composition path available until the shared path qualifies.
-
-Build on [Plan 25, Stage 10](archive/plan_00025_compute_rasterisation.md#stage-10--evaluate-a-reusable-renderer). Keep the private module by default. Before permanent extraction, prove a second consumer in a trial workspace without RWR dependencies. An example inside `bevy_voxel_anim` can prove data independence in Stage 3, but still inherits the crate’s dependency graph.
+**Decision after Checkpoint D.** Pursue a private workspace crate with `publish = false`, subject to the coupling audit. Use the [Stage 4 results](#4e--qualify-transparency) at `8ce631c` as the starting baseline. Prove an independent consumer before renaming the integration crate. Publication requires a later decision.
 
 | Owner | Responsibilities |
 | --- | --- |
-| `bevy_voxel_anim` | RWR assets, playback and blending, pose evaluation, animated bounds, model cache, bone colours, snapshots and compatibility with existing hosts. |
-| Proposed `bevy_point_cloud_render` | Layout registration, GPU pages and pose storage, instance data, visibility inputs, strategy selection, pipeline specialisation, drawing, rasterisation and composition. |
-| Host application | Camera, device preferences, user controls, diagnostics, benchmark policy and export requests. |
+| `bevy_animated_pointclouds` | Static and animated point formats, generic pose storage, GPU pages, instance records, visibility, strategy selection, shading, rasterisation, contours, glow and independent surface winners |
+| `bevy_rwr_anim` (currently `bevy_voxel_anim`) | RWR assets, playback, blending, pose evaluation, animated bounds, model cache, bone colours and snapshot preparation |
+| `bevy_msaa_oit` | Participating mesh capture, shared transparency ordering and resolve. Keep this crate independent of point clouds |
+| Host application | Cameras, device preferences, controls, diagnostics policy, benchmarks and export requests |
 
-- [ ] Define a minimal handoff of validated point ranges, optional poses, transforms, conservative bounds, appearance and lifetimes. Keep animation clocks, RWR stick conventions and discovery out of the renderer. Avoid a per-frame copy of immutable model points.
-- [ ] Test the dependency direction with a standalone Bevy example using only the renderer. Show a static cloud and an independently animated non-RWR fixture. Ensure a shared renderer installs its systems once when multiple layout providers register.
-- [ ] Audit [public plugin exports](../../crates/bevy_voxel_anim/src/lib.rs), shader asset paths, scheduling sets, resource ownership and capture acknowledgements. Compare an internal module, a private workspace crate and a published API. Document migration and discuss breaking changes separately.
-- [ ] Verify the dependency graph with Cargo and test feature isolation. Keep the renderer independent of RWR loading, animation clocks, viewer preferences and CLI packages. If extracted, add crate-local `AGENTS.md`, a short architecture guide and a minimal example. Record binding, lifetime and shader compatibility commitments before publication.
+### 5A — Audit renderer coupling
 
-**Checkpoint E** — Choose the smallest boundary that supports the proven use cases. A reusable renderer can remain internal if extraction adds more maintenance than value.
+- [ ] Trace normal, feature-gated, example and test dependencies from the [plugin exports](../../crates/bevy_voxel_anim/src/lib.rs) through extraction, rendering and capture. Classify each dependency as move, adapt or retain. Identify any dependency cycles before moving files.
+- [ ] Inventory [layout registration](../../crates/bevy_voxel_anim/src/render/registry.rs), [input validation](../../crates/bevy_voxel_anim/src/render/input.rs), [pose storage](../../crates/bevy_voxel_anim/src/poses.rs), hard-coded matrix counts, RWR asset types, embedded WESL paths, scheduling sets and capture acknowledgements. Include fallback paths and fixtures.
+- [ ] Review the proposed ownership split against [Plan 25 Stage 10](archive/plan_00025_compute_rasterisation.md#stage-10--evaluate-a-reusable-renderer). Record the smallest viable handoff and any blocking dependencies. Resolve architectural conflicts before 5C.
+
+### 5B — Design the public interface
+
+| API level | What a consumer supplies |
+| --- | --- |
+| Basic | Points, transform, bounds and appearance using a built-in layout |
+| Animated | A compatible pose, active matrix count, deformation choice and updated conservative bounds |
+| Advanced | Custom point layout, validation, WESL decoder and optional deformation module |
+
+- [ ] Specify ownership and lifetime for validated point ranges, optional poses, transforms, bounds, appearance and frozen captures. Upload immutable points once. Keep GPU slots, page offsets, indirect arguments, tile lists and winner storage private.
+- [ ] Supply `PositionColour` (16 bytes), `VoxelPoint8` (8 bytes), `NoPose` and generic `MatrixPose<const N: usize>` in the renderer. Keep conversion from RWR source data in the adapter. Separate row capacity from active rig length and validate both against the points and device limits.
+- [ ] Let the RWR adapter select `MatrixPose<17>` (1,088 bytes per row). Prove `MatrixPose<32>` (2,048 bytes) independently before promoting it beyond the experimental path. The five-bit bone index in `VoxelPoint8` addresses 32 matrices. A 64-matrix rig needs a wider index to use all its bones.
+- [ ] Design one plugin and typed layout registration. Exercise built-ins through the same decoder and deformation hooks intended for custom layouts. Prove the extension mechanism internally before exposing arbitrary external shaders. Review the minimal API and any breaking changes before migration.
+
+Illustrative consumer choices, with names subject to 5B review.
+
+```rust
+// In bevy_rwr_anim
+type RwrPose = MatrixPose<17>;
+type RwrLayout = (VoxelPoint8, RwrPose);
+
+// In a standalone Bevy application
+type TerrainLayout = (PositionColour, NoPose);
+type RobotLayout = (VoxelPoint8, MatrixPose<32>);
+
+app.add_plugins(AnimatedPointCloudPlugin)
+    .register_cloud_layout::<TerrainLayout>()
+    .register_cloud_layout::<RobotLayout>();
+```
+
+### 5C — Create the private workspace crate
+
+- [ ] Add `crates/bevy_animated_pointclouds` and migrate renderer internals behind the 5B interface. Keep the existing adapter buildable. Register systems and shared resources once across multiple layout providers.
+- [ ] Move shader assets with their owners and verify embedded imports, specialisation and missing-layout errors. Preserve the shared projected candidates and per-view strategy checks. Keep unsupported combinations explicit.
+- [ ] Preserve [Plan 37’s composition boundary](archive/plan_00037_unified_transparency.md#stage-5--reusable-bevy-plugin-and-upstream-review). Verify a mesh-only app needs no point-cloud dependency and a cloud-only view allocates no mesh fragment buffers.
+
+### 5D — Prove standalone consumers
+
+Build these procedural examples under `crates/bevy_animated_pointclouds/examples/` without game assets, viewer code or RWR dependencies, including development dependencies.
+
+| Example | Evidence |
+| --- | --- |
+| `static_cloud.rs` | A coloured torus using the basic API with no pose allocation |
+| `animated_cloud.rs` | An articulated robot driven by the host with an independent 32-matrix pose. Exercise matrix 31 |
+| `mixed_clouds.rs` | The torus and independently timed robots share one renderer. Check depth crossings, overlapping fades, Standard contours, Enhanced glow and strategy selection on supported paths |
+
+- [ ] Build and run the examples independently of workspace feature unification. Compare supported routes and verify explicit fallback or rejection elsewhere. Confirm the renderer installs once.
+- [ ] Inspect the Cargo graph before migrating RWR. Record any renderer internals the examples had to access and simplify the interface where possible.
+
+### 5E — Migrate and rename the RWR integration
+
+- [ ] Adapt playback, model caching, bounds, pose uploads, bone colours and snapshots to the shared renderer. Preserve host scheduling, capture completion and existing behaviour. Document any compatibility exports and migration steps.
+- [ ] Once the independent consumer works, rename `bevy_voxel_anim` to `bevy_rwr_anim` in a separate mechanical commit. Update workspace manifests, lockfile, imports, embedded paths, examples, scripts, guides, skills and active links. Preserve historical evidence.
+
+### 5F — Verify isolation and parity
+
+- [ ] Check `cargo tree` including normal, build and development dependencies. Test minimal and default features and the combined workspace. Exclude RWR loading, animation clocks, viewer settings and CLI packages from the renderer.
+- [ ] Repeat the [4C admission checks](#4c--verify-admission-and-fallback), [4D workload comparisons](#4d--compare-workloads-and-memory) and [4E transparency controls](#4e--qualify-transparency) on Vulkan and DX12. Compare approved hashes first. Include all four profiles, mixed layouts, fallback recovery, F12 and Photographrwr.
+- [ ] Compare performance and memory against matched pre-extraction builds, including shared allocations, per-view scratch, pose uploads and replacement peaks. Record regressions and unsupported cases separately. Keep Auto unchanged.
+
+### 5G — Document and review
+
+- [ ] Add crate-local `AGENTS.md`, a short architecture guide and a minimal getting-started example. Document layout compatibility, resource lifetimes, binding limits, shader registration and unsupported combinations.
+- [ ] Review the public surface against all three example apps and the RWR adapter. Identify further work needed for API stability, versioning, shader compatibility and publication.
+
+**Checkpoint E** — Decide whether to retain the private split based on consumer independence, interface size, parity and maintenance cost. Keep publication and broader mesh support separate decisions.
 
 ## Future research
 
@@ -1253,4 +1324,5 @@ These are independent follow-ups. None is required for Checkpoint C.
 | 3C · Static cloud | [Results](#3c--render-a-static-cloud) | Recommend keeping the per-format pools and static projector. |
 | C · Typed layouts | [3I results](#3i--qualify-the-boundary) on `bac784c` plus private capture fix | Approved. Retain private typed handles and closed built-ins. Keep Matrix32 experimental and defer public registration. Qualify strategies separately in Stage 4. |
 | D · Generalised strategies | [4E results](#4e--qualify-transparency) and 4A through 4D | Approved. Keep 4C fallbacks and 4D budgets, explicit mesh participation, private registration and experimental Matrix32. Evaluate extraction in Stage 5. |
+| Stage 5 direction | [Extraction plan](#stage-5--extract-a-private-renderer-crate) after `8ce631c` | Approved private workspace extraction subject to 5A. Prove standalone consumers before renaming the adapter. Defer publication. |
 | E · Crate boundary | | |
