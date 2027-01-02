@@ -6,6 +6,8 @@ Use this plan to pick up an unanswered question without replaying the renderer's
 
 ## Handover
 
+- **Interior contours** — [5A](#5a--interior-contours) is approved for investigation in the order B → D → E. Start with the [horse overlap](plan_00020_extended_voxel_rigs.md#hind-leg-review) independently of the deferred visibility work.
+
 - **Before publication** — Keep both crates private and OIT required. Revisit the [Plan 27 API review](archive/plan_00027_point_cloud_render_strategies.md#5g--document-and-review) for standalone layouts, pose submission, shader compatibility and versioning. Preserve the backend-specific capture hashes and stress observations.
 - **Deferred overlap research** — [Plan 47’s deep-stack options](archive/plan_00047_multiple_fading_characters.md#future-research--deep-stacks) remain available after adoption. If more than eight hits per sample become common, try preserving the ninth key, reusing opaque depth and then recording actual contributors. Retain exact replay for arbitrary depth.
 - **Resume** — [Plan 25 §9.7H](archive/plan_00025_compute_rasterisation.md#97h--revisit-parallel-cpu-pose-evaluation) owns the ECS crossover. Explicit SIMD is deferred. The separate [Stage 1](#stage-1--qualify-billboard-rendering) investigation remains deferred.
@@ -25,6 +27,7 @@ Keep the two-ghost, moving-pane and surface comparisons. Check the [retirement i
 | [3](#stage-3--reduce-pose-and-upload-work) | Can we avoid or accelerate the remaining CPU work? | Conditional |
 | [4](#stage-4--evaluate-poses-on-the-gpu) | Would GPU sampling pay for the extra data and consumers? | Conditional |
 | [5](#stage-5--check-visibility-and-sample-costs) | Can High do less work without losing coverage? | Deferred · Coordinate with Plan 34 |
+| [5A](#5a--interior-contours) | Can overlapping limbs stay readable without outlining each voxel step? | B first, then D and E |
 | [6](#stage-6--verify-and-decide) | Which changes deserve adoption? | Open · Plan 18 Stage 8 and Checkpoint C |
 
 The tracks can run independently. Apply Stage 6 to each candidate before adoption. The [optional comparisons](#optional-comparisons) need a concrete use case.
@@ -88,6 +91,16 @@ Revisit these only if profiling identifies a significant cost after Plan 34’s 
 
 - **Transparency resolve.** The [OIT shader](../../crates/bevy_msaa_oit/src/mesh.wgsl) already groups four sample slices per tile slot. Test whether arranging neighbouring occupied tiles together improves locality for sparse coverage and deep stacks. Preserve per-sample depth and transparency order.
 - **Regional 64 shading.** The [raster shader](../../crates/bevy_animated_pointclouds/src/shaders/raster/distribute.wesl) handles the samples together within a tile. Compare row-major dispatch with grouping nearby tiles that read the same regional candidate list. Keep candidate order, tie-breaking and overflow recovery unchanged.
+
+### 5A — Interior contours
+
+Keep the current [Standard and Enhanced depth test](../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl) as the control. Freeze the [Plan 20 horse](plan_00020_extended_voxel_rigs.md#hind-leg-review) before tuning. Use frame 43 from both horse revisions, then replay full strides at matched side and three-quarter cameras. Test the pink cowboy, adjacent surfaces, plain voxel stairs and a genuine occlusion as controls. Separate asset intersections from missing contour signals.
+
+- [ ] **B · Gradual depth contrast.** Compare a soft response around the current 2.5-unit step with the hard cutoff. Preserve the same-owner rule, exterior coverage, distance scaling and depth rejection. Check whether small steps accumulate noise, especially at distance and in motion. Review B before adding metadata.
+- [ ] **D · Artist-defined groups.** Prototype optional regions in the experimental host. Group connected segments into a limb and compare against one shared body region. Visualise the winning group per sample. Test a side table before changing the eight-byte point layout. Measure storage and lookup cost. A joint change alone should never force a seam.
+- [ ] **E · Combine B and D.** Use an allowed group boundary to strengthen a shallow depth edge. Keep continuous joints, equal-depth surfaces and unrelated clouds free of new seams. Compare baseline, B, D and E on the same frames. Verify the untagged path and review the authoring cost before any public API change.
+
+**Decision** — Prefer the simplest variant that restores the upper hind-leg edge without crawling lines or extra creases on controls. Inspect fades, glow, High and Ultra, F12 and Photographrwr before adoption. Measure GPU time and memory separately on Vulkan and DX12. Keep production defaults unchanged until review. Retire an unsuccessful prototype with a small reproducible overlap case.
 
 ## Optional comparisons
 

@@ -1,0 +1,200 @@
+diff --git a/experiments/extended-rigs-20/examples/common/horse.rs b/experiments/extended-rigs-20/examples/common/horse.rs
+--- a/experiments/extended-rigs-20/examples/common/horse.rs
++++ b/experiments/extended-rigs-20/examples/common/horse.rs
+@@ -266,7 +266,15 @@
+                 0.
+             };
+             let travel = if phase.is_some() {
+-                STRIDE * (STANCE * 0.5 - p + u * u * (3. - 2. * u))
++                // Keep the four contact times and planted path. A flatter velocity
++                // profile spreads the hind reach across the airborne interval.
++                // Both curves have zero endpoint velocity in world space.
++                let reach = if fore {
++                    u * u * (3. - 2. * u)
++                } else {
++                    u * u * (5. - u * (10. - u * (10. - 4. * u)))
++                };
++                STRIDE * (STANCE * 0.5 - p + reach)
+             } else if left {
+                 2.5
+             } else {
+@@ -274,11 +282,12 @@
+             };
+             let toe = Vec3::new(
+                 root.x,
+-                if fore { 5.2 } else { 4.4 } * swing,
++                if fore { 5.2 } else { 4.0 } * swing,
+                 if fore { 22. } else { -18. } + travel,
+             );
+             let toe_offset = Vec3::new(0., -5., 3.);
+-            let hoof = Quat::from_rotation_x(swing * 0.65);
++            // Hind toe curl and cannon flex previously accelerated the hock together.
++            let hoof = Quat::from_rotation_x(swing * if fore { 0.65 } else { 0.32 });
+             let fetlock = toe - hoof * toe_offset;
+             let chest_pivot = self.points[chest].2;
+             let mount = if fore {
+@@ -292,8 +301,8 @@
+             let plane = Quat::from_rotation_z(delta.x.atan2(-delta.y));
+             // Specify the cannon angle, then solve the two upper segments in the sagittal plane.
+             let axis = plane.inverse() * delta;
+-            let angle = axis.z.atan2(-axis.y) * if fore { 1. } else { 0.48 }
+-                - swing * if fore { 0.67 } else { 0.25 };
++            let angle = axis.z.atan2(-axis.y) * if fore { 1. } else { 0.70 }
++                - swing * if fore { 0.67 } else { 0.11 };
+             let lower = Vec3::new(0., -angle.cos(), angle.sin()) * knee.distance(ankle);
+             let span = axis - lower;
+             let len = span.length();
+@@ -448,3 +457,36 @@
+         }
+     }
+ }
++
++#[test]
++fn hind_swing_speed() {
++    let h = Horse::new();
++    for side in ["left", "right"] {
++        let at = |t| {
++            let s = h.walk(t);
++            let joint = |part| s.model[h.index(&format!("{side}_{part}"))].w_axis.z;
++            [
++                joint("stifle"),
++                joint("hock"),
++                joint("hind_fetlock"),
++                h.rig
++                    .anchor(&s, &format!("{side}_hind_hoof"))
++                    .unwrap()
++                    .w_axis
++                    .z,
++            ]
++        };
++        let mut prev = at(0.);
++        let mut peak = [0f32; 4];
++        for i in 1..=960 {
++            let now = at(i as f32 / 960.);
++            for j in 0..4 {
++                peak[j] = peak[j].max((now[j] - prev[j]) * 800.);
++            }
++            prev = now;
++        }
++        // A snap can leave the hoof planted correctly but whip the hock forward.
++        assert!(peak.iter().all(|&v| v < 70.0), "{peak:?}");
++        println!("{side} peak forward units/s [stifle,hock,fetlock,hoof] {peak:?}");
++    }
++}
+diff --git a/experiments/extended-rigs-20/examples/common/coat.rs b/experiments/extended-rigs-20/examples/common/coat.rs
+--- a/experiments/extended-rigs-20/examples/common/coat.rs
++++ b/experiments/extended-rigs-20/examples/common/coat.rs
+@@ -60,6 +60,14 @@
+         let [upper, lower, shin, foot] = names.each_ref().map(String::as_str);
+         let sock = (x > 0.) == front;
+         self.stroke(upper, a, b, [if front { 4.5 } else { 5.7 }, 3.6], BAY);
++        if !front {
++            // Broaden the thigh into the haunch rather than leaving a rod
++            // sliding across a separate sphere. Leave clearance for the cloth.
++            self.dab(upper, [x, 37., -16.], [4.8, 7.5, 6.2], BAY);
++            self.stroke(upper, [x, 37., -18.], b, [4.6, 3.9], BAY);
++            // The broad back of the thigh rolls into the hindquarters.
++            self.stroke(upper, [x, 39., -21.], [x, 32., -15.], [3.6, 3.6], BAY);
++        }
+         self.stroke(lower, b, c, [3.4, 2.], RUSSET);
+         self.stroke(shin, c, d, [2., 1.45], HIDE);
+         let z = d[2];
+@@ -88,7 +96,7 @@
+     };
+     // Barrel and croup.
+     m.dab("back", [0., 38., 0.], [8.6, 10.3, 21.], BAY);
+-    m.dab("pelvis", [0., 39., -16.], [9.3, 10.5, 10.2], BAY);
++    m.dab("pelvis", [0., 39., -16.], [8.0, 10.5, 10.2], BAY);
+     m.dab("chest", [0., 39., 14.], [8.6, 10.6, 10.8], BAY);
+     for (side, x) in [("left", 5.), ("right", -5.)] {
+         m.leg(side, x, false);
+@@ -229,6 +237,7 @@
+         );
+     }
+     let mut points = Vec::new();
++    let legs = ["left_hip", "right_hip", "left_stifle", "right_stifle"].map(|name| rig.index(name));
+     for (&[x, y, z], &(joint, c)) in &m.cells {
+         let open = |x, y, z| !m.cells.contains_key(&[x, y, z]);
+         let shade = if open(x, y + 1, z) {
+@@ -240,6 +249,15 @@
+         } else {
+             1.
+         };
++        // Paint the inner face and the fold against the flank in shadow.
++        // Mirror across the sagittal plane so either side can face the camera.
++        let shade = if legs.contains(&joint) && x.abs() < 5 {
++            shade * 0.53
++        } else if legs[..2].contains(&joint) && y < 36 && (2 * z + y >= 13) {
++            shade * 0.48
++        } else {
++            shade
++        };
+         let mut rgba = colour(c).to_linear().to_f32_array();
+         for v in &mut rgba[..3] {
+             *v *= shade;
+diff --git a/experiments/extended-rigs-20/examples/standing.rs b/experiments/extended-rigs-20/examples/standing.rs
+--- a/experiments/extended-rigs-20/examples/standing.rs
++++ b/experiments/extended-rigs-20/examples/standing.rs
+@@ -277,7 +277,24 @@
+     horse: &Horse,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     let world = app.world_mut();
+-    let points = coat::build(horse);
++    let mut points = coat::build(horse);
++    let regions = std::env::args().nth(3).as_deref() == Some("regions");
++    if regions {
++        use bevy_animated_pointclouds::PointFormat;
++        for point in &mut points {
++            let joint = point.metadata().2 as usize - 1;
++            let rgb = if joint == horse.index("left_hip") {
++                [255, 93, 5]
++            } else if joint == horse.index("left_stifle") {
++                [2, 230, 170]
++            } else if joint == horse.index("pelvis") {
++                [66, 53, 220]
++            } else {
++                [68, 68, 68]
++            };
++            point.packed_color = u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 255]);
++        }
++    }
+     println!("{} points", points.len());
+     let cloud = PointCloud::<SkinnedVoxels<32>>::try_new(points.into_boxed_slice())?;
+     let handle = world.resource_mut::<Assets<_>>().add(cloud);
+@@ -333,6 +350,9 @@
+                 .looking_at(centre, Vec3::Y),
+         );
+         for i in 0..48 {
++            if regions && (prefix == "idle" || !matches!(i, 0 | 6 | 12 | 18 | 24 | 30 | 36 | 42)) {
++                continue;
++            }
+             let t = i as f32 / 48.;
+             let pose = if prefix == "idle" {
+                 horse.idle(t)
+diff --git a/experiments/extended-rigs-20/Preview.ps1 b/experiments/extended-rigs-20/Preview.ps1
+--- a/experiments/extended-rigs-20/Preview.ps1
++++ b/experiments/extended-rigs-20/Preview.ps1
+@@ -1,4 +1,4 @@
+-param([string]$Directory)
++param([string]$Directory,[string]$Rig='rig',[string]$Baseline)
+ $ErrorActionPreference='Stop'
+ $d=(Resolve-Path $Directory).Path
+ @'
+@@ -40,8 +40,16 @@
+ }
+ if(Test-Path "$d/horse/0001.png"){
+     $out=New-Item -ItemType Directory -Force "$d/overlay"
+-    ffmpeg -v error -y -i "$d/horse/%04d.png" -i "$d/../rig/bones-%04d.png" -filter_complex "[1]format=rgba,colorchannelmixer=aa=0.88[bones];[0][bones]overlay" "$out/%04d.png"
++    ffmpeg -v error -y -i "$d/horse/%04d.png" -i "$d/../$Rig/bones-%04d.png" -filter_complex "[1]format=rgba,colorchannelmixer=aa=0.88[bones];[0][bones]overlay" "$out/%04d.png"
+     if($LASTEXITCODE){throw 'Overlay failed'}
+     ffmpeg -v error -y -i "$out/%04d.png" -vf "select='not(mod(n,6))',scale=-1:270,tile=4x2:padding=3:margin=3:color=0x324259" -frames:v 1 "$d/overlay-sheet.png"
+     & ./scripts/Convert-Sequence.ps1 -InputDir "$out" -Output "$d/overlay.webp" -Fps 10 -Overwrite
+ }
++
++if($Baseline) {
++    $old=(Resolve-Path $Baseline).Path
++    $pair=New-Item -ItemType Directory -Force "$d/pair"
++    ffmpeg -v error -y -i "$old/horse/%04d.png" -i "$d/horse/%04d.png" -filter_complex "[0]crop=400:400:308:174,pad=404:400:0:0:color=0x506276[a];[1]crop=400:400:308:174[b];[a][b]hstack" "$pair/%04d.png"
++    if($LASTEXITCODE){throw 'Comparison failed'}
++    & ./scripts/Convert-Sequence.ps1 -InputDir "$pair" -Output "$d/compare.webp" -Fps 16 -Overwrite
++}

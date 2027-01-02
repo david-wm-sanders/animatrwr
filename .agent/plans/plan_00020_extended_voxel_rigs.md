@@ -1,8 +1,8 @@
 # animatrwr — Extended voxel rigs and mounted characters
 
-**Status** — Stage 2 walk reviewed · Stage 3 gait refinements next
+**Status** — Checkpoint B approved · Stage 3A reference comparison next
 
-**Handover** — Use the [skeleton walk](#walk-review) as the baseline. Refine lateral weight transfer and shoulder movement before building the voxel silhouette. Keep the approved standing scale. Keep installed files read-only.
+**Handover** — Start with [3A · Reference comparison](#3a--reference-comparison) using the revised walk and the supplied mounted-horse photo. Review the hind-leg geometry before changing the gait. [Contour research](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) can proceed independently. Keep installed files read-only.
 
 ## Progress
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 1 | [Compatibility and fixture boundaries](#stage-1--compatibility-and-fixture-boundaries) | Complete · A approved |
 | 2 | [Horse skeleton and transparent reference frames](#stage-2--horse-skeleton-and-transparent-reference-frames) | Walk reviewed |
-| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | Pending · Checkpoint B |
+| 3 | [Gait and first voxel horse](#stage-3--gait-and-first-voxel-horse) | B approved · [3A–3E refinements](#3a--reference-comparison) pending |
 | 4 | [Horse and cowboy in one view](#stage-4--horse-and-cowboy-in-one-view) | Pending |
 | 5 | [Sockets and a seated rider](#stage-5--sockets-and-a-seated-rider) | Pending · Checkpoint C |
 | 6 | [Gait synchronisation and lasso](#stage-6--gait-synchronisation-and-lasso) | Pending |
@@ -135,12 +135,82 @@ if ($LASTEXITCODE -eq 0) {
 
 ## Stage 3 — Gait and first voxel horse
 
-- [ ] Evaluate local quaternion rotations and translations down the hierarchy. Compose parent and local transforms, then multiply by inverse binds for skinning. Verify bind identity, lengths, last-joint motion and a deliberate twist with an off-axis marker. Avoid inferring horse roll from endpoints.
-- [ ] Refine lateral weight transfer and shoulder motion against the Stage 2 walk. Recheck hoof slip and saddle travel from the side and inspect sway from the front.
-- [ ] Add idle breathing and verify the refined walk. Mark hoof plant and release events, measure world-space slip during stance and match forward travel to stride. Check weight transfer, head and pelvis motion, loop velocity and seeking. Compare normal speed, slow motion and a contact sheet.
-- [ ] After reviewing the skeleton loop, build an original RWR-inspired voxel horse with a readable mane, muzzle, hooves, tail and saddle. Use rigid single-joint bindings. Compare clean, skeleton-only and overlaid frames for gaps and intersections, especially knees and hocks.
+- [x] Evaluate local quaternion rotations and translations down the hierarchy. Compose parent and local transforms, then multiply by inverse binds for skinning. Verify bind identity, lengths, last-joint motion and a deliberate twist with an off-axis marker. Avoid inferring horse roll from endpoints.
+- [x] Refine lateral weight transfer and shoulder motion against the Stage 2 walk. Recheck hoof slip and saddle travel from the side and inspect sway from the front.
+- [x] Add idle breathing and verify the refined walk. Mark hoof plant and release events, measure world-space slip during stance and match forward travel to stride. Check weight transfer, head and pelvis motion, loop velocity and seeking. Compare normal speed, slow motion and a contact sheet.
+- [x] After reviewing the skeleton loop, build an original RWR-inspired voxel horse with a readable mane, muzzle, hooves, tail and saddle. Use rigid single-joint bindings. Compare clean, skeleton-only and overlaid frames for gaps and intersections, especially knees and hocks.
 
-**Checkpoint B** — Review the walk and proportions before refining the artwork. Confirm the saddle stays usable throughout a full stride.
+### Stage 3 results · `7c92295` plus [horse fixture](ref/plan_00020_stage3.patch)
+
+The bay horse uses 21,131 opaque points across all 29 active joints. The host requests the public Ultra raster route and checks that one opaque cloud matches the request at capture. The saddle, blanket and stirrups follow the back. A narrower upper thigh corrected a visible overlap with the blanket on the forward swing. Check the sock edges, shoulder and haunch creases during review. The marker at seat height stays between the raised saddle ends. Rider clearance awaits Stage 5.
+
+The walk adds lateral sway and shoulder yaw and roll. Each leg solves in a tilted plane to keep hoof targets fixed. Over 961 samples, worst planted marker drift stayed below 0.000018 units compared with 0.000011 in Stage 2. Saddle height stayed at 48.98–49.78, lateral excursion was ±1.15 and the socket stayed upright. The stride remains 30 units over 1.2 seconds. The idle breathes over three seconds. These are stylised motions without a footage match.
+
+Eight tests passed including the installed cowboy check. Checked bind identity, off-axis socket roll, tail motion, paired lengths, planted and idle feet, wrapped seeking, seam velocity by finite differences and all 29 bindings. Formatting and strict Clippy passed. Both serial Vulkan runs recovered normally. Seven WebPs contain 48 frames each. Review `coat/angle.webp`, `coat/horse.webp`, `coat/horse-slow.webp`, `coat/idle.webp`, `coat/overlay.webp` and `rig/frames{,-slow}.webp`. The overlay composites separately rendered matched perspective frames. The paired side and front stick views use orthographic cameras.
+
+**Replay** — Follow the Stage 1 environment instructions. Restore Stage 1 and Stage 2 once before applying Stage 3. Use fresh run directories. Run the rig conversion before the coat conversion for the overlay.
+
+```powershell
+git apply .agent/plans/ref/plan_00020_stage3.patch
+cargo fmt --manifest-path $m --check
+cargo test --locked --manifest-path $m --all-targets -- --include-ignored
+cargo clippy --locked --manifest-path $m --all-targets -- -D warnings
+cargo build --locked --manifest-path $m --example standing
+$root = 'target/extended-rigs/7c92295/review'
+foreach ($mode in 'rig','coat') {
+    $d = "$root/$mode"
+    New-Item -ItemType Directory -Force $d
+    $extra = @()
+    $case = 'horse-walk'
+    if ($mode -eq 'coat') {
+        $extra = @('ultra')
+        $case = 'horse-ultra'
+    }
+    python -B tools/gpu-benchmark/supervise.py --case $case --backend vulkan --peak-mib 3072 --resize-mib 512 --reserve-mib 2048 --deadline 240 --output "$d/guard" -- target/debug/examples/standing.exe $d @extra
+    if ($LASTEXITCODE) { throw 'Review GPU supervisor evidence before continuing' }
+    & ./experiments/extended-rigs-20/Preview.ps1 $d
+}
+```
+
+### Hind-leg review
+
+- [x] Compare phase-matched side and three-quarter views. The first horse showed a patch of rump below a broken crease as the near leg came forward. In the original false-colour side view at frame 43, the pelvis (purple) was visible within the left thigh (orange). The [Ultra contour shader](../../crates/bevy_animated_pointclouds/src/shaders/raster/contours.wesl) looks for a depth step of at least 2.5 units within the same cloud. It has no anatomical boundary signal.
+- [x] Narrow the fixed pelvis, broaden the moving thigh and shade the inside of both hind legs and the flank fold. The revised horse has 21,093 points. The shared renderer is unchanged. The rump now reads as a more continuous mass, though the crease can still break. If this persists across models, compare soft depth contrast with artist-defined contour groups. Avoid drawing every joint boundary or darkening all single-voxel steps.
+- [x] Spread hind-hoof travel over the existing swing using a flatter velocity curve, reduce toe curl and rebalance the cannon angle. Keep the 1.2 s cycle, 30-unit stride, forelegs and touchdown schedule. At 960 intervals per stride the peak forward speeds relative to the body changed as follows. Both sides agreed within 0.01 units/s.
+
+| Landmark | Original (units/s) | Revised (units/s) |
+| --- | ---: | ---: |
+| Stifle | 77.5 | 61.3 |
+| Hock | 90.6 | 61.9 |
+| Fetlock | 87.6 | 68.2 |
+| Hoof | 75.0 | 58.3 |
+
+Worst world-space planted marker drift remained below 0.000018 units. Nine tests passed including the new swing speed check, plus formatting and strict Clippy. The first refined skeleton run stopped after a telemetry stall and recovered. Only the fresh supervised retry and successful Ultra capture supplied the comparison. See `target/extended-rigs/7c92295/refined/coat/compare.webp` (original left, revised right), `horse.webp`, `angle.webp`, `overlay.webp` and `../rig-retry/frames.webp`.
+
+**Replay** — Keep the original Stage 3 outputs. Apply [the incremental walk patch](ref/plan_00020_stage3_walk.patch) after Stage 3 and repeat its checks and captures with a fresh root. Pass `-Baseline target/extended-rigs/7c92295/review/coat` to the coat preview script to include the comparison. Use `-Rig rig-retry` only when replaying the recorded retry directory. The host accepts `ultra regions` in place of `ultra` for eight joint-coloured poses per camera in a separate supervised run.
+
+### 3A — Reference comparison
+
+- [ ] Use the [revised gait](#hind-leg-review) as the control. The supplied photo shows a mounted horse facing right with one foreleg reaching forward. Mirror the camera direction, identify the near and far limbs and match the visible contacts. Align once to the ground and a visible body landmark. The crop, rider and unknown camera angle limit precision. One still can suggest a pose discrepancy but cannot establish swing timing or locate the hidden hip joint.
+- [ ] First test whether the hind leg **sits too high** or the **stifle reaches too far forward**. Mark the hip, stifle (forward-facing knee), hock (rearward bend), fetlock and hoof on side and three-quarter views. Compare stifle height above ground, forward reach relative to the hip, hock angle and hoof clearance in units of withers height. Mark uncertain landmarks. Check against [walking hindlimb kinematics](https://pubmed.ncbi.nlm.nih.gov/11191608/) and [pelvic limb anatomy](https://pmc.ncbi.nlm.nih.gov/articles/PMC2408980/).
+- [ ] Compare the skeleton, joint-colour map and clean silhouette at matching phases. Test a lower hip, less forward stifle excursion and a reshaped haunch separately against the unchanged control. Keep the 30-unit stride, 1.2 s period and contact schedule fixed. Check both sides and full extension for unreachable targets. Review the comparison before choosing a change. If the apparent bend comes from the silhouette, keep the joint motion.
+- [ ] For timing, use published measurements or cleared footage over one full stride. Compare peak flexion and hoof paths at equal phase. Keep frame 43 as the [contour regression case](plan_00043_voxel_renderer_follow_ups.md#5a--interior-contours) even if another pose matches the photo better.
+
+**Reference permissions** — Keep the supplied photo for visual review only. No dataset or external artwork is bundled. Continue with independently authored motion. Before downloading, fitting, retargeting or redistributing third-party material, record the source, version, licence, intended use and any attribution, commercial-use or share-alike obligations for the proposed outputs. Review unclear permissions together first.
+
+- [Vienna Horse Data Collection](https://horse.informatik.uni-bonn.de/vhdc-home.html) lists CC BY-SA 3.0. Review the specific sequence and implications for any adapted motion before use.
+- [PFERD paper](https://www.nature.com/articles/s41597-024-03312-1) and [project licences](https://github.com/jeremy431/pferd#license) distinguish the dataset, hSMAL model and tools. The [dataset terms](https://dataverse.harvard.edu/dataset.xhtml?persistentId=doi:10.7910/DVN/2EXONE&selectTab=termsTab&version=1.0) remain unverified. Keep the dataset on hold.
+
+### 3B–3E — Refine the walk in order
+
+Use one change per comparison. Retain the accepted result as the next control. Keep each only if it improves the walk in motion and preserves stable contacts, loop continuity and direct seeking.
+
+- [ ] **3B · Pelvis.** Add small alternating yaw, roll and pitch relative to the support legs. Compare side, rear and overhead motion. Measure socket orientation and travel. Keep the upright baseline as a control and revise its exact upright test only if intentional tilt is accepted.
+- [ ] **3C · Shoulder.** Test scapular glide along the ribcage through reach and support. Distinguish the sliding shoulder attachment from rigid limb lengths. Inspect chest gaps, foreleg reach and saddle clearance.
+- [ ] **3D · Fetlocks.** Test compression under load and recovery at toe-off. Lock the contact point, check hoof penetration and preserve the revised hind swing speed.
+- [ ] **3E · Secondary motion.** Try ear flicks, then tail lag, then optional mane motion. Keep phase sampling deterministic. Check the 29-of-32 joint budget before adding bindings.
+
+**Checkpoint B approved** — Keep the first Ultra horse and revised walk as the baseline for the paired scene. Follow up on hind-leg placement and gait in 3A–3E. Recheck planted feet and saddle travel after each change. Rider clearance remains a Stage 5 check. Keep trot and gallop for Stage 6.
 
 ## Stage 4 — Horse and cowboy in one view
 
@@ -214,7 +284,7 @@ The original local clip XML has SHA-256 `0EEE3D4FD002EBAC50211A49694CD7048FBEBAD
 | --- | --- |
 | Direction · `be9454d` | User approved the standalone prototype, skeleton-first review, hierarchical rotations, mounting and group effects. Retain the [Plan 27](archive/plan_00027_point_cloud_render_strategies.md) renderer. Initial scope approved. |
 | A · Contracts | Approved RWR axes, one unit per voxel, initial 50-unit withers height, standalone Bevy host, live gizmos and transparent mesh captures. |
-| B · Motion and art | Pending |
+| B · Motion and art | Approved the first Ultra horse and revised swing. Retain the [hind-leg review](#hind-leg-review) as the baseline. Compare hind-leg placement first, then pelvis, shoulder, fetlocks and secondary motion. |
 | C · Mounting | Pending |
 | D · Effects | Pending |
 | E · Adoption | Pending |
